@@ -1,0 +1,30 @@
+[package]
+name = "cilica-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+base64ct = { version = "1.8.3", features = ["alloc"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+ed25519-dalek = "3.0.0"
+getrandom = { version = "0.4.3", default-features = false, features = ["sys_rng"] }
+hkdf = { version = "0.13.0", default-features = false }
+hpke = { version = "0.15.1", default-features = false, features = ["alloc", "x25519", "chacha"] }
+rand_core = { version = "0.10.1", default-features = false }
+sha2 = { version = "0.11.1", default-features = false }
+thiserror = "2.0.21"
+unicode-normalization = "0.1.26"
+x25519-dalek = { version = "3.0.0", default-features = false }
+zeroize = { version = "1.9.2", features = ["alloc"] }
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
+
+[dev-dependencies]
+aead-stream = { version = "0.6.0", features = ["alloc"] }
+chacha20 = { version = "0.10.2", features = ["rng"] }
+hex = "0.4.3"
+serde_json = "1.0.154"

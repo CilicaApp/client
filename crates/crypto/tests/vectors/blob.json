@@ -1,0 +1,29 @@
+{
+  "blob_id": "06060606060606060606060606060606",
+  "blob_key": "cc0d49d4f8c6f2f388482605f0ff5d7ea24e269fa8e632238f83ed1946a2c1fb",
+  "chunk_size": 65536,
+  "large": [
+    {
+      "ciphertext_head": "0106060606060606060606060606060606497c62879b35fcf20833e9a2b5f919f598a3b72da8dd645fffd9df99c05d201affdf3ee0238453c2450ac23ffd0d75",
+      "ciphertext_len": 65604,
+      "ciphertext_sha256": "b686f791be369d38f31ddb544e95fc666bc4522364bf998895fc3fba02e179c1",
+      "plaintext_pattern_len": 65536
+    },
+    {
+      "ciphertext_head": "0106060606060606060606060606060606f529f88ae3cc7dae107fb7cd757d39eae9de51762cb6e5d57066363f9a2fd6c2cc77d80e4d7e3c697cb009e3c92ce0",
+      "ciphertext_len": 131256,
+      "ciphertext_sha256": "a8a6b2222b0ff15ed4f55750bd4971cc4044259473ecb4e2cc30395b98a48c64",
+      "plaintext_pattern_len": 131172
+    }
+  ],
+  "small": [
+    {
+      "ciphertext": "010606060606060606060606060606060609500fb5be807752f1eb299551a4f56c2a54d5c2f685aca02981f80ea8a29a5176b196",
+      "plaintext": ""
+    },
+    {
+      "ciphertext": "0106060606060606060606060606060606ccdfed73717b2bffc0ae5c2ef89f49c65bdf82f1164338231d2d652147c12ca3e1ae6a51c2ddcd58",
+      "plaintext": "68656c6c6f"
+    }
+  ]
+}

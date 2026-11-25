@@ -1,0 +1,165 @@
+# Cilica end-to-end encryption: format v1
+
+What `crates/crypto` implements and every client (desktop, web editor through WASM, task runner) relies on. The server never runs this code and can't open anything it produces, except the task runner (`docs/proposals/server-plan.md` §12), which opens task keys sealed to it.
+
+The goals and key hierarchy are in the server plan, §6. This document fixes the exact constructions and byte layouts so every build agrees byte for byte.
+
+## Primitives
+
+| Use | Primitive | Rust crate |
+| --- | --- | --- |
+| Symmetric encryption | XChaCha20-Poly1305 (24-byte random nonce) | `chacha20poly1305` |
+| Large blobs | STREAM (big-endian 32-bit counter, as `aead-stream`'s `StreamBE32`) over XChaCha20-Poly1305, 64 KiB chunks | `chacha20poly1305` |
+| Public-key encryption (key wrapping) | HPKE base mode, RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 | `hpke` |
+| Signatures | Ed25519, verified with `verify_strict` | `ed25519-dalek` |
+| Key derivation from high-entropy secrets | HKDF-SHA256 | `hkdf`, `sha2` |
+| Key derivation from passphrases | Argon2id (m = 64 MiB, t = 3, p = 1), 16-byte salt | `argon2` |
+| Randomness | OS CSPRNG (`getrandom` 0.4; its `wasm_js` feature on `wasm32-unknown-unknown`) | `rand_core` / `getrandom` |
+
+These are the primitives libsodium offers, used through audited pure-Rust crates so the same code builds natively and for `wasm32-unknown-unknown`. Secret key material is held in types that zeroize on drop and never implement `Debug` with their bytes.
+
+## Identifiers
+
+Accounts, devices, spaces, documents, records, blobs, links, invites and tasks are identified by UUIDs, encoded as 16 raw bytes inside every binary layout below. An epoch is a `u32`, big-endian, starting at 0 and counting up with each rotation. All integers are big-endian.
+
+X25519 secrets are 32 random bytes, clamped when used (RFC 7748). Public keys are rejected when they can't be trusted: Ed25519 keys that don't decode or have small order, and X25519 keys of low order. Every HPKE seal below is base mode with empty AAD; the context is bound through `info`.
+
+## Keys
+
+| Key | Type | Created by | Stored on the server as |
+| --- | --- | --- | --- |
+| Account signing key | Ed25519 | First device | Public half in the key directory |
+| Account encryption key | X25519 | First device | Public half in the key directory |
+| Device signing key | Ed25519 | Each device | Public half in the device certificate |
+| Device encryption key | X25519 | Each device | Public half in the device certificate |
+| Space key | 32 random bytes, one per epoch | Space owner (or any editor rotating) | Wrapped per member, and chained to the previous epoch |
+| Blob key | 32 random bytes | Uploading device | Only inside the encrypted record that references the blob |
+| Recovery secret | 32 random bytes | First device | Never. Shown once to the person |
+| Link or invite secret | 32 random bytes | Sharing device | Never. Lives in the URL fragment |
+
+## Constructions
+
+Every construction binds a **context** so a ciphertext or signature made for one purpose can't be replayed as another. Context strings are ASCII, start with `cilica/`, and end with a version.
+
+### 1. Device certificate
+
+The account signing key signs:
+
+```
+"cilica/device-cert/v1" || account_id(16) || device_id(16) || device_sign_pk(32) || device_enc_pk(32) || created_at_ms(u64)
+```
+
+and the certificate is encoded as those fields followed by the signature: `account_id(16) || device_id(16) || device_sign_pk(32) || device_enc_pk(32) || created_at_ms(u64) || signature(64)`, 168 bytes.
+
+Clients trust a device's keys only through a certificate that verifies under the account signing key they have pinned for that account.
+
+### 2. Account keys to a device
+
+When a device is approved, an existing device HPKE-seals to the new device's encryption key:
+
+- `info = "cilica/account-keys/v1" || account_id || device_id`
+- plaintext = `account_sign_seed(32) || account_enc_secret(32)`
+- output: `enc(32) || ciphertext`
+
+The sending device only seals to a certificate its own account key signed. HPKE base mode doesn't authenticate the sender, so the receiving device checks that the public keys derived from the opened secrets are the account's published (or pinned) keys, and rejects them otherwise. The same check applies after opening the recovery and vault wraps.
+
+### 3. Recovery wrap
+
+- `wrap_key = HKDF-SHA256(ikm = recovery_secret, salt = account_id, info = "cilica/recovery/v1")`
+- XChaCha20-Poly1305 over the same 64-byte plaintext as §2, `aad = "cilica/recovery/v1" || account_id`
+- output: `nonce(24) || ciphertext`
+
+The recovery secret is shown to the person as Crockford base32 (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`), read most significant bit first: 52 symbols for the 256 bits of the secret (the last symbol padded with 4 zero bits), then 4 checksum symbols for the first 20 bits of SHA-256 of the secret. The 56 symbols are printed in 14 groups of four joined by hyphens, so a typo is caught before any network request. When reading one back, case, hyphens and whitespace are ignored, `I` and `L` read as `1` and `O` as `0`, and anything else outside the alphabet, the wrong length, non-zero padding bits or a checksum mismatch is rejected.
+
+### 4. Space key wrap for a member
+
+The granting device HPKE-seals the space key to the member's **account** encryption key:
+
+- `info = "cilica/space-key/v1" || space_id || epoch || member_account_id`
+- output: `enc(32) || ciphertext`
+
+and signs, with its device signing key:
+
+```
+"cilica/space-grant/v1" || space_id || epoch || member_account_id || role(u8) || granter_device_id || sha256(enc || ciphertext)
+```
+
+The grant is encoded as `space_id(16) || epoch(u32) || member_account_id(16) || role(u8) || granter_device_id(16) || enc(32) || ciphertext(48) || signature(64)`, 197 bytes. It names its signer so the reader can find the granter's certificate, and, like the envelope's `author_device_id`, that claim is covered by the signature. The reader checks the space, epoch and member it expects and verifies the signature under the granter's certified key before decrypting; the role is only trusted after that.
+
+Roles: `1` viewer, `2` editor, `3` owner.
+
+### 5. Epoch chain
+
+When a space key is rotated to epoch `n + 1`, the previous key is encrypted under the new one, so a member holding the newest key can read the whole history while a removed member, who never gets the new key, reads nothing new:
+
+- XChaCha20-Poly1305, key = epoch `n + 1` key, `aad = "cilica/epoch-chain/v1" || space_id || (n + 1)`
+- plaintext = epoch `n` key
+- output: `nonce(24) || ciphertext`
+
+### 6. Link and invite wraps
+
+A link or invite holds a secret in the URL fragment. The server stores the current space key wrapped by it:
+
+- `wrap_key = HKDF-SHA256(ikm = link_secret, salt = space_id, info = "cilica/link/v1")`
+- XChaCha20-Poly1305, `aad = "cilica/link/v1" || space_id || epoch || link_id`
+- output: `nonce(24) || ciphertext`
+
+`link_id` is the link's or invite's UUID. The link secret is encoded in the fragment as base64url without padding (43 characters); anything else is rejected.
+
+### 7. Content envelope
+
+Every document update, snapshot, record and presence message is sealed in one envelope:
+
+```
+header  = version(u8 = 1) || kind(u8) || space_id(16) || epoch(u32) || object_id(16) || author_device_id(16)
+nonce   = 24 random bytes
+body    = XChaCha20-Poly1305(key = space key at epoch, nonce, plaintext, aad = header)
+sig     = Ed25519(device signing key, "cilica/envelope/v1" || header || nonce || body)
+envelope = header(54) || nonce(24) || body || sig(64)
+```
+
+Kinds: `1` document update, `2` document snapshot, `3` record, `4` presence. An unknown kind or version is rejected.
+
+Opening checks, in order: version, kind is expected by the caller, space and object match what the caller asked for, the author device's certificate is valid for a current member with the right role (the caller supplies the verifying key and has done the membership check), the signature verifies, then decryption. Nothing is decrypted before the signature verifies.
+
+### 8. Blobs
+
+```
+header = version(u8 = 1) || blob_id(16) || nonce_prefix(19)
+then the STREAM chunks: each 64 KiB of plaintext becomes 64 KiB + 16 bytes; the last chunk is marked final
+chunk nonce = nonce_prefix(19) || chunk_index(u32) || last(u8: 1 for the final chunk, else 0)
+per-chunk aad = "cilica/blob/v1" || blob_id
+```
+
+Every chunk but the last carries exactly 64 KiB of plaintext, and the last carries less, possibly none, so a blob whose size is a multiple of 64 KiB ends with an empty final chunk. A reader can then tell each chunk's role from its length alone, without looking ahead: a full-length chunk is never final. Blobs are limited to 2^32 chunks.
+
+The blob key is random per blob and is carried inside the (encrypted) record that references the blob, so rotating a space key never re-encrypts files. Truncation is detected by STREAM's final-chunk flag, and reordering by the chunk index in the nonce.
+
+### 9. Task keys
+
+A task key gives the server's task runner exactly the space keys in a task's scope. The owner's device HPKE-seals to the runner's published X25519 key:
+
+- `info = "cilica/task-key/v1" || task_id || runner_key_id(8)`
+- `runner_key_id` = the first 8 bytes of `SHA-256("cilica/runner-key-id/v1" || runner_pk)`
+- plaintext: `count(u32) || count × (space_id(16) || epoch(u32) || key(32))`, ordered by space id then epoch, with no space and epoch repeated
+- output: `enc(32) || ciphertext`
+
+### 10. Safety codes
+
+To compare identities in person, both sides compute `SHA-512("cilica/safety/v1" || min(a, b) || max(a, b))` over the two accounts' `account_id || sign_pk || enc_pk` strings (ordered bytewise), take the first 30 bytes as twelve 5-digit groups: each 5 bytes, read as a big-endian 40-bit integer, give two groups, its high 20 bits and its low 20 bits, each modulo 100000. The code is shown as the twelve groups, zero-padded to five digits.
+
+### 11. Vault passphrase
+
+The optional vault passphrase (server plan, §6) wraps the account keys so the web editor can unlock without another device:
+
+- `wrap_key = Argon2id(password = NFC-normalized UTF-8 passphrase, salt, m = 64 MiB, t = 3, p = 1, 32-byte output)`, version 0x13, with a random 16-byte salt
+- XChaCha20-Poly1305 over the same 64-byte plaintext as §2, `aad = "cilica/vault/v1" || account_id`
+- output: `salt(16) || nonce(24) || ciphertext`
+
+Normalizing to NFC means the same passphrase typed on different systems gives the same key. The server can guess passphrases against this wrap offline, so the app insists on a long one.
+
+## Test vectors
+
+`crates/crypto/tests/vectors/` holds JSON vectors for every construction above, generated with fixed inputs and randomness from ChaCha20 seeded with SHA-256 of the file's name. The test regenerates every vector and compares it byte for byte with the committed file, then opens each committed vector through the public API, as another implementation would. Large blobs are given as a plaintext pattern (byte `i` is `i mod 251`) with the ciphertext's length, first 64 bytes and SHA-256.
+
+The native and WASM builds run the same vectors. To run the tests as WebAssembly without extra tooling, build them for `wasm32-wasip1` (`cargo test -p cilica-crypto --target wasm32-wasip1 --no-run`) and run each test binary under Node's `node:wasi`. Any change to a layout is a new version, never an edit to v1: `CILICA_UPDATE_VECTORS=1` regenerates the files only when adding vectors.

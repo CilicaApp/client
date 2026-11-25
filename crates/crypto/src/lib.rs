@@ -1,0 +1,44 @@
+//! Cilica's end-to-end encryption, format v1.
+//!
+//! Implements every construction in `docs/sync/crypto.md`: device certificates, account keys
+//! sealed to a device, recovery and vault wraps, space-key grants, the epoch chain, link and
+//! invite wraps, the content envelope, streaming blob encryption, task keys and safety codes.
+//!
+//! The crate is pure Rust and builds natively and for `wasm32-unknown-unknown`. All randomness
+//! comes from the operating system's CSPRNG. Secret types zeroize on drop and never print their
+//! bytes. Every opening function verifies signatures before it decrypts anything, and fails with
+//! one variant per construction so callers can't tell which check rejected the input.
+
+mod account;
+mod blob;
+mod certificate;
+mod encoding;
+mod envelope;
+mod error;
+mod id;
+mod keys;
+mod link;
+mod primitives;
+mod recovery;
+mod safety;
+mod space;
+mod task;
+mod vault;
+
+#[cfg(test)]
+mod vectors;
+
+pub use blob::{BlobKey, BlobOpener, BlobSealer, CHUNK_SIZE};
+pub use certificate::DeviceCertificate;
+pub use envelope::{Envelope, EnvelopeHeader, Kind};
+pub use error::{Error, Result};
+pub use id::Id;
+pub use keys::{
+    AccountKeys, AccountPublicKeys, DeviceKeys, DevicePublicKeys, EncryptionPublicKey,
+    SigningPublicKey,
+};
+pub use link::LinkSecret;
+pub use recovery::RecoverySecret;
+pub use safety::SafetyCode;
+pub use space::{Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
+pub use task::{RunnerKeys, RunnerPublicKey, TaskKey};
