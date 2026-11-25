@@ -15,6 +15,7 @@
 @import "../ui/tabs.css" layer(components);
 @import "../ui/voice.css" layer(components);
 @import "../ui/formatbar.css" layer(components);
+@import "../ui/images.css" layer(components);
 @import "../ui/setup.css" layer(components);
 @import "../ui/installer.css" layer(components);
 
