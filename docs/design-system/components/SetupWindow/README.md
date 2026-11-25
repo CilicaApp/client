@@ -4,7 +4,7 @@ First-run setup is its own small window (560 × 700, fixed size), not a dialog. 
 
 **Art** (`SceneArt`): a dithered pixel ridgeline with drifting clouds, drawn on a canvas at a third of the window's size and scaled up without smoothing. Its colours are mixed from `bg-canvas`, `ink` and `scene-tint` (amber unless the chosen theme sets its own), so it is dawn in the light theme and night with stars in the dark one, and it repaints when the theme changes. It rises 40px and fades in over 1.6s once the window has painted. Its `sun` prop sets how high the sun stands (1, the default, here); the Windows installer (InstallerWindow) raises and lowers it. A 16px blur and a fade to `bg-canvas` cover the top 80%, so text never sits on the art; it reads clearly only at the bottom. Reduce motion keeps it still; Reduce transparency drops the blur layer.
 
-**Title band** (`SetupBand`, 44px): macOS traffic lights (or Cilica's own close button on Windows and Linux), "Set up Cilica" centred, the step count ("2 of 5") and the background sound button. The title and count are hidden on the welcome screen.
+**Title band** (`SetupBand`, 44px): macOS traffic lights (or Cilica's own close button on Windows and Linux), "Set up Cilica" centred, the step count ("2 of 6") and the background sound button. The title and count are hidden on the welcome screen.
 
 **Welcome** (`SetupWelcome`): "Welcome to *Cilica*" in Newsreader 42px, a one-line lead, four features from the README (16px icon, a title, one line), and Set up Cilica (`nt-btn-lg`). It fades and lifts 12px away before the steps come in, so the window only ever has one heading.
 

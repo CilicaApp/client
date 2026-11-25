@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    AssistantEvent, AudioLevels, Id, ImageTextStatus, ImportProgress, MeetingDetected,
-    ModelDownloadProgress, RecordingState, Segment, Settings, TaskRun,
+    AccountStatus, AppError, AssistantEvent, AudioLevels, Id, ImageTextStatus, ImportProgress,
+    MeetingDetected, ModelDownloadProgress, RecordingState, Segment, Settings, TaskRun,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -150,6 +150,15 @@ pub enum AppEvent {
     /// Finding text in images moved on: started, read more images, paused for a recording or finished.
     ImageTextProgress {
         status: ImageTextStatus,
+    },
+    /// The app signed in to a server, signed out, or learned more about its account.
+    AccountChanged {
+        status: AccountStatus,
+    },
+    /// A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked.
+    SignInFinished {
+        id: Id,
+        error: Option<AppError>,
     },
 }
 

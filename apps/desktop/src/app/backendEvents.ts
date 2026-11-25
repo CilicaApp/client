@@ -54,6 +54,7 @@ const SETTINGS_PAGES: readonly string[] = [
   "transcription",
   "cilica",
   "sounds",
+  "account",
   "swear_jar",
   "import",
 ];
@@ -186,6 +187,9 @@ function handle(queryClient: QueryClient, event: BackendEvent) {
       break;
     case "recording_state_changed":
       queryClient.setQueryData(qk.recording, event.state);
+      break;
+    case "account_changed":
+      queryClient.setQueryData(qk.account, event.status);
       break;
     case "task_run_finished":
       void queryClient.invalidateQueries({ queryKey: qk.tasks });

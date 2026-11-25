@@ -4,6 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   AudioLines,
   Bot,
+  CircleUserRound,
   Coins,
   FolderInput,
   Keyboard,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { SettingsPageId } from "@/app/router";
+import { AccountPage } from "@/features/account/AccountPage";
 import { ImportPage } from "@/features/import/ImportPage";
 import { AppearancePage } from "./pages/AppearancePage";
 import { CilicaPage } from "./pages/CilicaPage";
@@ -40,6 +42,13 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     icon: Settings2,
     keywords: ["launch", "login", "startup", "version"],
     component: GeneralPage,
+  },
+  {
+    id: "account",
+    label: "Account and sync",
+    icon: CircleUserRound,
+    keywords: ["server", "sign in", "sign out", "cloud", "plan", "self-hosted"],
+    component: AccountPage,
   },
   {
     id: "appearance",

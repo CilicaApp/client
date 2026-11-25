@@ -1,5 +1,5 @@
 /**
- * Step 5, the last: theme and note typeface. A theme change repaints this window and its art at
+ * Step 6, the last: theme and note typeface. A theme change repaints this window and its art at
  * once. Its button opens Cilica; there is no separate ending page.
  */
 import { ArrowRight } from "lucide-react";

@@ -1,5 +1,5 @@
 /**
- * Step 2: where speech is turned into text. On this Mac, any of the Whisper models (the one that
+ * Step 3: where speech is turned into text. On this Mac, any of the Whisper models (the one that
  * suits this computer is marked; Download fetches it and switches to it, and the download keeps
  * going in a pill after setup moves on). Or a cloud service with the person's own key: the
  * engine only changes once the key is saved, so nothing is sent before then.

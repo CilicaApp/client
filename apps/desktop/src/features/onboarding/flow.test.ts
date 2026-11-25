@@ -31,7 +31,7 @@ describe("setup flow", () => {
     expect(state.current).toBe(2);
     expect(stepStatus(state, 0)).toBe("done");
     expect(stepStatus(state, 1)).toBe("done");
-    expect(state.skipped).toEqual({ speech: true });
+    expect(state.skipped).toEqual({ permissions: true });
   });
 
   it("clears a skip once the step is done properly", () => {
@@ -41,7 +41,7 @@ describe("setup flow", () => {
       { type: "reopen", index: 0 },
       { type: "next", skipped: false },
     );
-    expect(state.skipped.permissions).toBeUndefined();
+    expect(state.skipped.account).toBeUndefined();
     expect(state.current).toBe(1);
   });
 
@@ -49,6 +49,10 @@ describe("setup flow", () => {
     const state = run({ type: "start" }, { type: "next", skipped: false });
     expect(flowReducer(state, { type: "reopen", index: 3 })).toBe(state);
     expect(flowReducer(state, { type: "reopen", index: 0 }).current).toBe(0);
+  });
+
+  it("asks how Cilica is used before anything else", () => {
+    expect(STEPS[0]).toBe("account");
   });
 
   it("ends on the last step: there is no page after it", () => {

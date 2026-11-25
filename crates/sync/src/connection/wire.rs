@@ -1,0 +1,311 @@
+//! The server's JSON, exactly as it sends it, and its conversion to the app's domain types.
+//! Unknown fields are ignored and missing optional ones defaulted, so a newer server still reads.
+
+use std::collections::BTreeMap;
+
+use cilica_domain::{
+    Entitlements, EntitlementState, OperatorLinks, PlanQuotas, PlanRef, ServerAccount, ServerFeature, ServerInfo, SignInMethods, SignUpPolicy, Timestamp,
+};
+use serde::Deserialize;
+
+use super::address::ServerAddress;
+
+// ---------- Capabilities ---------- //
+
+/// `GET /.well-known/cilica`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CapabilitiesDocument {
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    pub protocol: Protocol,
+    pub sign_in: SignInWire,
+    pub sign_up: SignUpPolicy,
+    #[serde(default)]
+    pub features: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub links: LinksWire,
+    #[serde(default)]
+    pub limits: LimitsWire,
+}
+
+/// The protocol range a server speaks.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Protocol {
+    pub current: u32,
+    pub minimum: u32,
+}
+
+/// Sign-in methods as the server names them.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SignInWire {
+    #[serde(default)]
+    pub password: bool,
+    #[serde(default)]
+    pub magic_link: bool,
+    #[serde(default)]
+    pub passkey: bool,
+    #[serde(default)]
+    pub social: Vec<String>,
+}
+
+/// Operator links; any may be missing.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct LinksWire {
+    pub upgrade: Option<String>,
+    pub billing: Option<String>,
+    pub privacy: Option<String>,
+    pub support: Option<String>,
+}
+
+/// Server limits.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LimitsWire {
+    #[serde(default)]
+    pub max_upload_bytes: f64,
+}
+
+impl CapabilitiesDocument {
+    /// The app's view of the document. Links that aren't safe web addresses are dropped.
+    pub fn into_info(self, address: &ServerAddress) -> ServerInfo {
+        let safe = |link: Option<String>| link.filter(|l| ServerAddress::is_safe_link(l));
+        let name = self.name.trim();
+        ServerInfo {
+            url: address.to_string(),
+            name: if name.is_empty() { address.host() } else { name.to_string() },
+            version: self.version,
+            sign_in: SignInMethods {
+                password: self.sign_in.password,
+                magic_link: self.sign_in.magic_link,
+                passkey: self.sign_in.passkey,
+                social: self.sign_in.social,
+            },
+            sign_up: self.sign_up,
+            features: features(self.features.into_iter().filter(|(_, v)| !v.is_null() && *v != serde_json::Value::Bool(false)).map(|(k, _)| k)),
+            links: OperatorLinks {
+                upgrade: safe(self.links.upgrade),
+                billing: safe(self.links.billing),
+                privacy: safe(self.links.privacy),
+                support: safe(self.links.support),
+            },
+            max_upload_bytes: self.limits.max_upload_bytes,
+        }
+    }
+}
+
+// ---------- Device sign-in ---------- //
+
+/// `POST /api/auth/device/code`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct DeviceCodeWire {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: Option<String>,
+    pub expires_in: u32,
+    /// Seconds between polls; RFC 8628 says 5 when absent.
+    pub interval: Option<u32>,
+}
+
+/// `POST /api/auth/device/token` when the person has approved.
+#[derive(Debug, Deserialize)]
+pub(crate) struct TokenWire {
+    pub access_token: String,
+}
+
+/// An OAuth-style error (`authorization_pending`, `slow_down`, …).
+#[derive(Debug, Deserialize)]
+pub(crate) struct OAuthErrorWire {
+    pub error: String,
+    pub error_description: Option<String>,
+}
+
+// ---------- Errors ---------- //
+
+/// The error shapes the server uses: `/api/v1` sends `{ error: { code, message } }`, Better Auth
+/// sends `{ message, code }` or the OAuth `{ error, error_description }`.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ErrorBody {
+    Api { error: ApiErrorWire },
+    /// `error` is the OAuth code; it only tells this shape apart from the others.
+    OAuth {
+        #[serde(rename = "error")]
+        _code: String,
+        error_description: Option<String>,
+    },
+    Auth { message: String },
+}
+
+/// The inner object of an `/api/v1` error.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ApiErrorWire {
+    pub message: String,
+}
+
+impl ErrorBody {
+    /// The sentence for people, when the server wrote one.
+    pub fn message(self) -> Option<String> {
+        let message = match self {
+            Self::Api { error } => error.message,
+            Self::OAuth { error_description, .. } => error_description?,
+            Self::Auth { message } => message,
+        };
+        let message = message.trim().to_string();
+        (!message.is_empty()).then_some(message)
+    }
+}
+
+// ---------- Account ---------- //
+
+/// `GET /api/v1/me`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MeWire {
+    pub account: AccountWire,
+    pub entitlements: EntitlementsWire,
+}
+
+/// The account part of `/me`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AccountWire {
+    pub id: String,
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub email_verified: bool,
+}
+
+/// A plan or add-on.
+#[derive(Debug, Deserialize)]
+pub(crate) struct PlanWire {
+    pub id: String,
+    pub name: String,
+}
+
+/// The entitlements part of `/me`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EntitlementsWire {
+    pub plan: PlanWire,
+    #[serde(default)]
+    pub addons: Vec<PlanWire>,
+    #[serde(default)]
+    pub features: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub quotas: QuotasWire,
+    pub state: EntitlementState,
+    pub valid_until: Option<Timestamp>,
+}
+
+/// Quotas; a missing one is unlimited.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuotasWire {
+    pub storage_bytes: Option<f64>,
+    pub transcription_seconds_per_month: Option<f64>,
+    pub ai_credits_per_month: Option<f64>,
+    pub seats: Option<f64>,
+    pub remote_tasks: Option<f64>,
+}
+
+impl MeWire {
+    /// The app's view of the account and what it can use.
+    pub fn into_domain(self) -> (ServerAccount, Entitlements) {
+        let account = ServerAccount { id: self.account.id, email: self.account.email, name: self.account.name, email_verified: self.account.email_verified };
+        let e = self.entitlements;
+        let plan = |p: PlanWire| PlanRef { id: p.id, name: p.name };
+        let entitlements = Entitlements {
+            plan: plan(e.plan),
+            addons: e.addons.into_iter().map(plan).collect(),
+            features: features(e.features.into_iter().filter(|(_, on)| *on).map(|(k, _)| k)),
+            quotas: PlanQuotas {
+                storage_bytes: e.quotas.storage_bytes,
+                transcription_seconds_per_month: e.quotas.transcription_seconds_per_month,
+                ai_credits_per_month: e.quotas.ai_credits_per_month,
+                seats: e.quotas.seats,
+                remote_tasks: e.quotas.remote_tasks,
+            },
+            state: e.state,
+            valid_until: e.valid_until,
+        };
+        (account, entitlements)
+    }
+}
+
+// ---------- Helpers ---------- //
+
+/// Known feature names in a stable order; names this app doesn't know yet are skipped.
+fn features(names: impl Iterator<Item = String>) -> Vec<ServerFeature> {
+    let mut out: Vec<ServerFeature> = names
+        .filter_map(|name| match name.as_str() {
+            "sync" => Some(ServerFeature::Sync),
+            "backup" => Some(ServerFeature::Backup),
+            "webEditor" => Some(ServerFeature::WebEditor),
+            "sharing" => Some(ServerFeature::Sharing),
+            "linkSharing" => Some(ServerFeature::LinkSharing),
+            "collaboration" => Some(ServerFeature::Collaboration),
+            "transcription" => Some(ServerFeature::Transcription),
+            "ai" => Some(ServerFeature::Ai),
+            "remoteTasks" => Some(ServerFeature::RemoteTasks),
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_capabilities_document_and_drops_unsafe_links() {
+        let doc: CapabilitiesDocument = serde_json::from_str(
+            r#"{"name":"Home server","version":"0.1.0","protocol":{"current":1,"minimum":1},
+            "signIn":{"password":true,"magicLink":false,"passkey":true,"social":[]},
+            "signUp":"invite","features":{"sync":{},"ai":{"details":{"models":["x"]}},"teleport":{}},
+            "links":{"upgrade":"https://example.com/up","support":"javascript:alert(1)"},
+            "limits":{"maxUploadBytes":536870912},"extra":true}"#,
+        )
+        .unwrap();
+        let info = doc.into_info(&ServerAddress::parse("example.com").unwrap());
+        assert_eq!(info.name, "Home server");
+        assert_eq!(info.url, "https://example.com");
+        assert_eq!(info.features, vec![ServerFeature::Sync, ServerFeature::Ai]);
+        assert_eq!(info.links.upgrade.as_deref(), Some("https://example.com/up"));
+        assert_eq!(info.links.support, None);
+        assert_eq!(info.sign_up, SignUpPolicy::Invite);
+    }
+
+    #[test]
+    fn reads_me_with_missing_quotas_as_unlimited() {
+        let me: MeWire = serde_json::from_str(
+            r#"{"account":{"id":"u1","email":"a@b.c","name":"A","emailVerified":true},
+            "entitlements":{"plan":{"id":"free","name":"Free"},"addons":[],"features":{"sync":true,"ai":false},
+            "quotas":{"storageBytes":1000},"state":"grace","validUntil":"2026-12-01T00:00:00.000Z"}}"#,
+        )
+        .unwrap();
+        let (account, entitlements) = me.into_domain();
+        assert_eq!(account.email, "a@b.c");
+        assert_eq!(entitlements.features, vec![ServerFeature::Sync]);
+        assert_eq!(entitlements.quotas.storage_bytes, Some(1000.0));
+        assert_eq!(entitlements.quotas.seats, None);
+        assert_eq!(entitlements.state, EntitlementState::Grace);
+        assert!(entitlements.valid_until.is_some());
+    }
+
+    #[test]
+    fn finds_the_message_in_each_error_shape() {
+        let read = |s: &str| serde_json::from_str::<ErrorBody>(s).unwrap().message();
+        assert_eq!(read(r#"{"error":{"code":"x","message":"Nope.","requestId":"r"}}"#).as_deref(), Some("Nope."));
+        assert_eq!(read(r#"{"error":"access_denied","error_description":"Denied."}"#).as_deref(), Some("Denied."));
+        assert_eq!(read(r#"{"message":"Invite only.","code":"X"}"#).as_deref(), Some("Invite only."));
+        assert_eq!(read(r#"{"error":"slow_down"}"#), None);
+    }
+}

@@ -6,6 +6,7 @@
  * notes.ts (notes, categories, versions, Trash, search, settings), recording.ts, assistant.ts, tasks.ts.
  */
 import type { BackendEvent, Commands } from "@/ipc/types";
+import { accountCommands } from "./account";
 import { assistantCommands } from "./assistant";
 import { attachmentsCommands } from "./attachments";
 import { homeCommands } from "./home";
@@ -63,6 +64,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx);
   const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx);
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
+  const { dispose: disposeAccount, ...account } = accountCommands(ctx);
   const impl: Impl = {
     ...notesCommands(ctx),
     ...attachmentsCommands(ctx),
@@ -76,6 +78,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...assistant,
     ...tasks,
     ...imports,
+    ...account,
     ...windowCommands(),
     ...updatesCommands(ctx),
     getSynonyms: (text: string) => mockSynonyms(text),
@@ -111,6 +114,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       disposeAssistant();
       disposeTasks();
       disposeImports();
+      disposeAccount();
     },
   };
 }

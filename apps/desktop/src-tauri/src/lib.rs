@@ -159,7 +159,13 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::attachments::fetch_image,
             commands::attachments::attachments_dir,
             commands::attachments::save_image_copy,
-            commands::image_text::image_text_status
+            commands::image_text::image_text_status,
+            commands::account::account_status,
+            commands::account::account_refresh,
+            commands::account::account_inspect_server,
+            commands::account::account_start_sign_in,
+            commands::account::account_cancel_sign_in,
+            commands::account::account_sign_out
         ])
         .events(collect_events![events::BackendEvent])
 }
@@ -229,6 +235,7 @@ pub fn run() {
         commands::ollama::setup(&handle, &core)?;
         commands::tasks::setup(&handle, &core)?;
         commands::import::setup(&handle, &core)?;
+        commands::account::setup(&handle, &core)?;
         commands::updates::setup(&handle);
         app.manage(core);
         Ok(())

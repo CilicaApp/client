@@ -60,6 +60,7 @@ cilica-thesaurus = { path = "../../../crates/thesaurus" }
 sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
 auto-launch = "0.6.0"
 cilica-attachments = { path = "../../../crates/attachments" }
+cilica-sync = { path = "../../../crates/sync" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

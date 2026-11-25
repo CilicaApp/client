@@ -1,5 +1,5 @@
 /**
- * Step 3: where Cilica's language model runs. Anthropic with a key, Ollama on this computer, any
+ * Step 4: where Cilica's language model runs. Anthropic with a key, Ollama on this computer, any
  * OpenAI-compatible server, or the experimental Claude Code bridge. Keys go to the keychain and
  * are checked before they are kept; nothing here changes the provider until it works.
  */

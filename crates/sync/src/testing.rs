@@ -1,0 +1,169 @@
+//! A tiny HTTP server on loopback for tests: each request goes to a handler that picks the reply,
+//! and every request is kept so tests can check what the app sent.
+
+use std::sync::{Arc, Mutex};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// One request as the server saw it.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    /// Header names in lower case.
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl Request {
+    /// A header's value, by lower-case name.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    /// The body as JSON.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.body).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+/// A reply: status line, extra headers and a body.
+pub struct Reply {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl Reply {
+    /// A JSON reply.
+    pub fn json(status: u16, body: serde_json::Value) -> Self {
+        Self { status, headers: vec![("content-type".into(), "application/json".into())], body: body.to_string() }
+    }
+
+    /// An empty reply with one header.
+    pub fn with_header(status: u16, name: &str, value: &str) -> Self {
+        Self { status, headers: vec![(name.into(), value.into())], body: String::new() }
+    }
+}
+
+/// Picks the reply for each request.
+type Handler = Arc<dyn Fn(&Request) -> Reply + Send + Sync>;
+
+/// The running server.
+pub struct MockServer {
+    pub url: String,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+impl MockServer {
+    /// Starts a server on 127.0.0.1 answering every request with `handler`.
+    pub async fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let handler: Handler = Arc::new(handler);
+        let seen = Arc::clone(&requests);
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let (handler, seen) = (Arc::clone(&handler), Arc::clone(&seen));
+                tokio::spawn(async move { serve(socket, handler, seen).await });
+            }
+        });
+        Self { url, requests }
+    }
+
+    /// Every request so far.
+    pub fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    /// Requests to `path` so far.
+    pub fn requests_to(&self, path: &str) -> Vec<Request> {
+        self.requests().into_iter().filter(|r| r.path == path).collect()
+    }
+}
+
+/// Reads one request from `socket`, answers it and closes the connection.
+async fn serve(mut socket: TcpStream, handler: Handler, seen: Arc<Mutex<Vec<Request>>>) {
+    // Read the head, then as much body as Content-Length says
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        let Ok(n) = socket.read(&mut chunk).await else { return };
+        if n == 0 {
+            return;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+    let mut lines = head.split("\r\n");
+    let mut start = lines.next().unwrap_or_default().split(' ');
+    let (method, path) = (start.next().unwrap_or_default().to_string(), start.next().unwrap_or_default().to_string());
+    let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(n, v)| (n.trim().to_lowercase(), v.trim().to_string())).collect();
+    let length: usize = headers.iter().find(|(n, _)| n == "content-length").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+    while buf.len() < head_end + length {
+        let Ok(n) = socket.read(&mut chunk).await else { return };
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
+
+    // Answer and record
+    let request = Request { method, path, headers, body };
+    let reply = handler(&request);
+    seen.lock().unwrap().push(request);
+    let mut out = format!("HTTP/1.1 {} X\r\nconnection: close\r\ncontent-length: {}\r\n", reply.status, reply.body.len());
+    for (name, value) in &reply.headers {
+        out.push_str(&format!("{name}: {value}\r\n"));
+    }
+    out.push_str("\r\n");
+    out.push_str(&reply.body);
+    let _ = socket.write_all(out.as_bytes()).await;
+    let _ = socket.shutdown().await;
+}
+
+// ---------- Canned server documents ---------- //
+
+/// A capabilities document with the given protocol range.
+pub fn capabilities(current: u32, minimum: u32) -> serde_json::Value {
+    serde_json::json!({
+        "name": "Test server",
+        "version": "0.1.0",
+        "protocol": { "current": current, "minimum": minimum },
+        "signIn": { "password": true, "magicLink": false, "passkey": true, "social": [] },
+        "signUp": "invite",
+        "features": { "sync": {} },
+        "links": { "upgrade": "https://example.com/upgrade" },
+        "limits": { "maxUploadBytes": 1024 }
+    })
+}
+
+/// A device code answer pointing at `base`.
+pub fn device_code(base: &str) -> serde_json::Value {
+    serde_json::json!({
+        "device_code": "device-secret",
+        "user_code": "ABCD-EFGH",
+        "verification_uri": format!("{base}/device"),
+        "verification_uri_complete": format!("{base}/device?user_code=ABCD-EFGH"),
+        "expires_in": 600,
+        "interval": 1
+    })
+}
+
+/// `/api/v1/me` for an account on the free plan.
+pub fn me() -> serde_json::Value {
+    serde_json::json!({
+        "account": { "id": "user-1", "email": "ada@example.com", "name": "Ada", "emailVerified": true },
+        "entitlements": {
+            "plan": { "id": "free", "name": "Free" }, "addons": [],
+            "features": { "sync": true }, "quotas": { "storageBytes": 1073741824 },
+            "state": "active", "validUntil": null
+        }
+    })
+}

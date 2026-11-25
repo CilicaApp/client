@@ -1,5 +1,5 @@
 /**
- * Step 1: the OS permissions recording needs, as buttons that invite and then confirm, plus the
+ * Step 2: the OS permissions recording needs, as buttons that invite and then confirm, plus the
  * choice to record when a meeting starts (Accessibility only matters for that). Only the
  * microphone is needed to go on; you can write notes without recording, so it can be skipped.
  */

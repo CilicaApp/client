@@ -23,11 +23,11 @@ pub struct RecordingArea {
 }
 
 /// Routes toasts through the shell, which holds them until the UI is listening (an interrupted
-/// recording is finished at launch, before the window has painted). Everything else goes
-/// straight to the UI.
-struct AreaSink {
-    inner: Events,
-    app: AppHandle,
+/// recording is finished at launch, before the window has painted; an ended server session is
+/// noticed then too). Everything else goes straight to the UI.
+pub(crate) struct AreaSink {
+    pub(crate) inner: Events,
+    pub(crate) app: AppHandle,
 }
 
 impl EventSink for AreaSink {

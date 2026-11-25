@@ -7,6 +7,8 @@
  * arguments going to it use the Deserialize shape.
  */
 import type {
+  AccountDetails_Serialize,
+  AccountStatus_Serialize,
   AiAction_Serialize,
   AiSettings_Serialize,
   AppEvent_Serialize,
@@ -16,6 +18,7 @@ import type {
   ClaudeCodeStatus_Serialize,
   CloudSttSettings_Serialize,
   commands,
+  Entitlements_Serialize,
   GraphNode_Serialize,
   HomeFace_Serialize,
   HomeGlance_Serialize,
@@ -38,11 +41,13 @@ import type {
   NoteSummary_Serialize,
   NoteVersion_Serialize,
   OllamaStatus_Serialize,
+  OperatorLinks_Serialize,
   Overheard_Serialize,
   Pace_Serialize,
   Person_Serialize,
   PersonMeeting_Serialize,
   PersonVoice_Serialize,
+  PlanQuotas_Serialize,
   Proposal_Serialize,
   ProposalKind_Serialize,
   ProviderStatus_Serialize,
@@ -51,8 +56,10 @@ import type {
   SavedImage,
   SearchHit_Serialize,
   Segment_Serialize,
+  ServerInfo_Serialize,
   Settings_Deserialize,
   Settings_Serialize,
+  SignInCode_Serialize,
   Silence_Serialize,
   SoundSettings_Serialize,
   Speaker_Serialize,
@@ -93,6 +100,7 @@ export type {
   DateField,
   DetectedLocation,
   DetectMode,
+  EntitlementState,
   ErrorCode,
   GraphEdge,
   GraphEdgeKind,
@@ -117,6 +125,7 @@ export type {
   PermissionKind,
   PermissionStatus,
   Permissions,
+  PlanRef,
   PromptChip,
   ProposalSource,
   ProposalStatus,
@@ -128,6 +137,11 @@ export type {
   Role,
   SearchFacets,
   SearchSource,
+  ServerAccount,
+  ServerConnection,
+  ServerFeature,
+  SignInMethods,
+  SignUpPolicy,
   SpeakerCount,
   SpeakerDetection,
   SpeakerModel,
@@ -232,6 +246,14 @@ export type ImportKeyStatus = ImportKeyStatus_Serialize;
 export type ImportPreview = ImportPreview_Serialize;
 export type ImportProgress = ImportProgress_Serialize;
 export type ImportRun = ImportRun_Serialize;
+
+export type AccountStatus = AccountStatus_Serialize;
+export type AccountDetails = AccountDetails_Serialize;
+export type ServerInfo = ServerInfo_Serialize;
+export type OperatorLinks = OperatorLinks_Serialize;
+export type Entitlements = Entitlements_Serialize;
+export type PlanQuotas = PlanQuotas_Serialize;
+export type SignInCode = SignInCode_Serialize;
 
 export type ToastRequest = ToastRequest_Serialize;
 export type ToastAction = ToastAction_Serialize;

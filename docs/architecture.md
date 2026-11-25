@@ -15,6 +15,7 @@ apps/desktop/
       import.rs       Settings › Import: detection, previews, imports, keys (keychain `import.<provider>`)
       attachments.rs  images in notes: save, read dropped files, download, Save as, the attachments folder; startup migration and clean-up; the macOS HEIC converter (`sips`)
       image_text.rs   text in images: wires ImageTextQueue to settings, recordings and saves; `image_text_status`; the macOS recognizer (Apple Vision)
+      account.rs      Settings › Account and sync and the setup step: server lookup, browser sign-in, refresh, sign-out; the session token (keychain `server.session`)
     shell/            windows, tray, taskbar, app menu, global hotkey, material, haptics, spelling
       onboarding.rs   the first-run setup window
       status.rs       recording state + clock → the labels below (pure, unit-tested)
@@ -23,7 +24,7 @@ apps/desktop/
       thumbbar.rs     Windows only: thumbnail toolbar buttons (ITaskbarList3)
   src/
     app/              root layout, providers, keybind registry, motion presets
-    features/         sidebar, note, transcript, recorder, assistant, people, tasks, activity, trash, settings, onboarding, palette, import, installer
+    features/         sidebar, note, transcript, recorder, assistant, people, tasks, activity, trash, settings, onboarding, palette, import, installer, account
     ui/               design-system components (the only place raw styling lives)
     lib/toast/        in-house toast library
     ipc/              bindings.ts (generated) + client.ts (real or mock backend) + event bus; installer/ is the same for Cilica Setup
@@ -47,6 +48,7 @@ crates/
   attachments/        images as files: ImageStore (type sniffing, decode checks, TIFF/HEIC conversion, shrinking, content-hash names), WebFetcher (safe downloads), Markdown helpers, NoteImages (move inline images out of notes, find references, delete unused files), ImageTextQueue (reads text in note images in the background, one at a time, through a `TextRecognizer`; pauses while recording)
   import/             notes from other apps: file formats, local databases, API-key accounts, preview, re-import, undo (docs/import.md)
   thesaurus/          synonyms for the selection toolbar, from the bundled ABC Thesaurus, cleaned (no network)
+  sync/               the connection to a Cilica server (docs/proposals/server-plan.md): `connection` (addresses, the HTTP client, capabilities and the protocol check), `account` (device sign-in through the browser, the account and plan, sign-out; the connection kept under the settings key `server_connection`, the token only in a `SessionVault`). The sync engine will live here
 ```
 
 ## The contract
@@ -65,10 +67,11 @@ Crates receive an `Events` handle (`Arc<dyn EventSink>`) and call `events.emit(A
 
 - `data_changed { scopes, note_id }`: invalidate TanStack Query keys. Emit this after any write the UI did not make itself (AI, scheduler, pipeline).
 - `recording_state_changed`, `audio_levels`, `transcript_segment`, `note_body_stream`, `meeting_detected`, `meeting_ended`, `model_download`, `assistant`, `task_run_finished`, `settings_changed`, `toast`, `import_progress`, `open_note` (the main window opens that note; sent when setup finishes).
+- `account_changed { status }`: signed in, signed out (here or by the server) or the account's details refreshed; the UI replaces its `account` query. `sign_in_finished { id, error }`: a browser sign-in started with `account_start_sign_in` ended (`error` is `None` when it worked, `cancelled` when stopped).
 
 ## Startup
 
-`lib.rs` opens the database (`Core::init`), then calls each `commands::<area>::setup(app, &core)` in order: settings, notes, recording, assistant, tasks. Each area builds its own service there and registers it with `app.manage(...)`; commands take it as `State<'_, YourService>` alongside `State<'_, Core>`. The main window starts hidden; the UI calls `showMainWindow` after first paint.
+`lib.rs` opens the database (`Core::init`), then calls each `commands::<area>::setup(app, &core)` in order: settings, notes, recording, assistant, tasks, import, account (which checks a signed-in account in the background). Each area builds its own service there and registers it with `app.manage(...)`; commands take it as `State<'_, YourService>` alongside `State<'_, Core>`. The main window starts hidden; the UI calls `showMainWindow` after first paint.
 
 Every window loads the same bundle; `main.tsx` picks the root from `?window=`: the main app or `onboarding` (first-run setup). There is no floating recording window: a recording shows in the note's title band, the tray and the taskbar or Dock (see Recording status below). On a first launch (`onboarding_done` false) `shell::setup` also builds the setup window (`shell/onboarding.rs`), and `showMainWindow` leaves the main window hidden while it is open. `finish_onboarding` (Open Cilica, or closing the window) marks setup done, writes the welcome note (`Db::create_welcome_note`), emits `open_note`, closes setup and shows the main window. `open_onboarding` reopens setup from Settings.
 
@@ -92,6 +95,7 @@ Every window loads the same bundle; `main.tsx` picks the root from `?window=`: t
 | Audio | `crates/{audio,detect,stt,diarize,pipeline}`, `crates/store/src/transcripts.rs`, `src-tauri/src/commands/recording.rs` |
 | AI | `crates/{llm,agent,scheduler,mcp}`, `crates/store/src/{assistant,tasks}.rs`, `src-tauri/src/commands/{assistant,tasks}.rs` |
 | Import | `crates/import`, `crates/store/src/imports.rs`, `crates/store/migrations/0004_imports.sql`, `src-tauri/src/commands/import.rs`, `src/features/import`, `src/ui/ImportParts.tsx` |
+| Server | `crates/sync`, `crates/domain/src/server.rs`, `src-tauri/src/commands/account.rs`, `src/features/account`, `src/features/onboarding/AccountStep.tsx`, `src/ui/Account.tsx`, `src/ipc/mock/account.ts` |
 
 Shared files (`Cargo.toml` manifests, `src-tauri/src/lib.rs` command list, `crates/domain`): make small additive edits only, and re-read the file right before editing because another agent may have just changed it.
 

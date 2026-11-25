@@ -333,6 +333,27 @@ export const commands = {
 	 *  it is reading now or waiting for a recording to end.
 	 */
 	imageTextStatus: () => __TAURI_INVOKE<ImageTextStatus>("image_text_status"),
+	/**
+	 *  How Cilica is used right now: just this computer, or signed in to a server with what it last
+	 *  said about the account. No network.
+	 */
+	accountStatus: () => __TAURI_INVOKE<AccountStatus_Serialize>("account_status"),
+	/**  Ask the server about the account and its plan again. A session the server ended signs out. */
+	accountRefresh: () => __TAURI_INVOKE<AccountStatus_Serialize>("account_refresh"),
+	/**  Look up the server at an address the person typed: its name and what it offers. Nothing is kept. */
+	accountInspectServer: (address: string) => __TAURI_INVOKE<ServerInfo_Serialize>("account_inspect_server", { address }),
+	/**
+	 *  Start signing in to the server at `address` and open its sign-in page in the browser. The
+	 *  result arrives as `sign_in_finished` (and `account_changed` when it worked).
+	 */
+	accountStartSignIn: (address: string) => __TAURI_INVOKE<SignInCode_Serialize>("account_start_sign_in", { address }),
+	/**  Stop waiting for a browser sign-in. */
+	accountCancelSignIn: () => __TAURI_INVOKE<null>("account_cancel_sign_in"),
+	/**
+	 *  Sign out: end the session on the server, remove the token from the keychain and forget the
+	 *  server. Notes on this computer stay.
+	 */
+	accountSignOut: () => __TAURI_INVOKE<AccountStatus_Serialize>("account_sign_out"),
 };
 
 /** Events */
@@ -341,6 +362,46 @@ export const events = {
 };
 
 /* Types */
+/**  What the server said when the app last asked. */
+export type AccountDetails = AccountDetails_Serialize | AccountDetails_Deserialize;
+
+/**  What the server said when the app last asked. */
+export type AccountDetails_Deserialize = {
+	server: ServerInfo_Deserialize,
+	account: ServerAccount,
+	entitlements: Entitlements_Deserialize,
+	checked_at: string,
+};
+
+/**  What the server said when the app last asked. */
+export type AccountDetails_Serialize = {
+	server: ServerInfo_Serialize,
+	account: ServerAccount,
+	entitlements: Entitlements_Serialize,
+	checked_at: string,
+};
+
+/**  How this app uses Cilica: on its own, or signed in to a server. */
+export type AccountStatus = AccountStatus_Serialize | AccountStatus_Deserialize;
+
+/**  How this app uses Cilica: on its own, or signed in to a server. */
+export type AccountStatus_Deserialize = 
+/**  Just this computer. Nothing is sent anywhere. */
+{ type: "local" } | { type: "signed_in"; connection: ServerConnection; 
+/**  `None` until the server has answered since the app started. */
+details?: AccountDetails_Deserialize | null; 
+/**  Why the latest check did not reach the server, for people. */
+problem?: string | null };
+
+/**  How this app uses Cilica: on its own, or signed in to a server. */
+export type AccountStatus_Serialize = 
+/**  Just this computer. Nothing is sent anywhere. */
+{ type: "local" } | { type: "signed_in"; connection: ServerConnection; 
+/**  `None` until the server has answered since the app started. */
+details: AccountDetails_Serialize | null; 
+/**  Why the latest check did not reach the server, for people. */
+problem: string | null };
+
 /**  One tool call by the assistant: the audit-log row. */
 export type AiAction = AiAction_Serialize | AiAction_Deserialize;
 
@@ -466,7 +527,11 @@ export type AppEvent_Deserialize =
 /**  What the transcription test has heard so far (the whole text, replacing the last). */
 { type: "transcription_test_progress"; text: string } | 
 /**  Finding text in images moved on: started, read more images, paused for a recording or finished. */
-{ type: "image_text_progress"; status: ImageTextStatus };
+{ type: "image_text_progress"; status: ImageTextStatus } | 
+/**  The app signed in to a server, signed out, or learned more about its account. */
+{ type: "account_changed"; status: AccountStatus_Deserialize } | 
+/**  A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked. */
+{ type: "sign_in_finished"; id: string; error?: AppError | null };
 
 /**
  *  Everything the backend tells the UI. Crates emit these through an [`EventSink`];
@@ -495,7 +560,11 @@ export type AppEvent_Serialize =
 /**  What the transcription test has heard so far (the whole text, replacing the last). */
 { type: "transcription_test_progress"; text: string } | 
 /**  Finding text in images moved on: started, read more images, paused for a recording or finished. */
-{ type: "image_text_progress"; status: ImageTextStatus };
+{ type: "image_text_progress"; status: ImageTextStatus } | 
+/**  The app signed in to a server, signed out, or learned more about its account. */
+{ type: "account_changed"; status: AccountStatus_Serialize } | 
+/**  A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked. */
+{ type: "sign_in_finished"; id: string; error: AppError | null };
 
 /**  Facts about this build and machine that the UI needs to pick its chrome. */
 export type AppInfo = {
@@ -687,6 +756,40 @@ export type DetectedLocation = {
 	attachments: number,
 	/**  Things found that Cilica will not import, such as Obsidian canvases. */
 	unsupported: UnsupportedItem[],
+};
+
+/**  Where an account stands with its plan. */
+export type EntitlementState = "active" | 
+/**  The plan has ended but everything still works for a short while. */
+"grace" | 
+/**  The plan has ended; the account is back on the server's default plan. */
+"lapsed";
+
+/**  What the account can use right now. */
+export type Entitlements = Entitlements_Serialize | Entitlements_Deserialize;
+
+/**  What the account can use right now. */
+export type Entitlements_Deserialize = {
+	plan: PlanRef,
+	addons: PlanRef[],
+	/**  Features switched on, in a stable order. */
+	features: ServerFeature[],
+	quotas: PlanQuotas_Deserialize,
+	state: EntitlementState,
+	/**  When the current plan ends, if it does. */
+	valid_until?: string | null,
+};
+
+/**  What the account can use right now. */
+export type Entitlements_Serialize = {
+	plan: PlanRef,
+	addons: PlanRef[],
+	/**  Features switched on, in a stable order. */
+	features: ServerFeature[],
+	quotas: PlanQuotas_Serialize,
+	state: EntitlementState,
+	/**  When the current plan ends, if it does. */
+	valid_until: string | null,
 };
 
 /**  Machine-readable error class. The UI switches on this; `message` is for people. */
@@ -1706,6 +1809,25 @@ export type OllamaStatus_Serialize = {
 	version: string | null,
 };
 
+/**  Links the server's operator set. Each is an `https://` (or local `http://`) address, or absent. */
+export type OperatorLinks = OperatorLinks_Serialize | OperatorLinks_Deserialize;
+
+/**  Links the server's operator set. Each is an `https://` (or local `http://`) address, or absent. */
+export type OperatorLinks_Deserialize = {
+	upgrade?: string | null,
+	billing?: string | null,
+	privacy?: string | null,
+	support?: string | null,
+};
+
+/**  Links the server's operator set. Each is an `https://` (or local `http://`) address, or absent. */
+export type OperatorLinks_Serialize = {
+	upgrade: string | null,
+	billing: string | null,
+	privacy: string | null,
+	support: string | null,
+};
+
 /**  One quote from a meeting, with who said it and where to find it. */
 export type Overheard = Overheard_Serialize | Overheard_Deserialize;
 
@@ -1903,6 +2025,33 @@ export type Person_Serialize = {
 	is_self: boolean,
 	/**  When they were last in a meeting. */
 	last_met: string | null,
+};
+
+/**  Limits that come with a plan. `None` means unlimited. */
+export type PlanQuotas = PlanQuotas_Serialize | PlanQuotas_Deserialize;
+
+/**  Limits that come with a plan. `None` means unlimited. */
+export type PlanQuotas_Deserialize = {
+	storage_bytes?: number | null,
+	transcription_seconds_per_month?: number | null,
+	ai_credits_per_month?: number | null,
+	seats?: number | null,
+	remote_tasks?: number | null,
+};
+
+/**  Limits that come with a plan. `None` means unlimited. */
+export type PlanQuotas_Serialize = {
+	storage_bytes: number | null,
+	transcription_seconds_per_month: number | null,
+	ai_credits_per_month: number | null,
+	seats: number | null,
+	remote_tasks: number | null,
+};
+
+/**  A plan or add-on, by name. */
+export type PlanRef = {
+	id: string,
+	name: string,
 };
 
 /**  A suggested prompt shown in the assistant's empty state. */
@@ -2205,6 +2354,71 @@ export type Segment_Serialize = {
 	is_final: boolean,
 };
 
+/**  The signed-in person, as the server knows them. */
+export type ServerAccount = {
+	id: string,
+	email: string,
+	name: string,
+	email_verified: boolean,
+};
+
+/**
+ *  The server this app is signed in to, as kept in the database. Nothing here is secret: the
+ *  session token lives in the OS keychain.
+ */
+export type ServerConnection = {
+	url: string,
+	server_name: string,
+	account_id: string,
+	account_email: string,
+	signed_in_at: string,
+};
+
+/**  Something a server can offer, or a plan can include. */
+export type ServerFeature = "sync" | "backup" | "web_editor" | "sharing" | "link_sharing" | "collaboration" | "transcription" | "ai" | "remote_tasks";
+
+/**
+ *  A server's public description (its capabilities document), as the app shows it before and
+ *  after signing in.
+ */
+export type ServerInfo = ServerInfo_Serialize | ServerInfo_Deserialize;
+
+/**
+ *  A server's public description (its capabilities document), as the app shows it before and
+ *  after signing in.
+ */
+export type ServerInfo_Deserialize = {
+	/**  The normalised address: `https://example.com`, or a local `http://` one. */
+	url: string,
+	name: string,
+	version: string,
+	sign_in: SignInMethods,
+	sign_up: SignUpPolicy,
+	/**  What the server offers, in a stable order. */
+	features: ServerFeature[],
+	links: OperatorLinks_Deserialize,
+	/**  Largest single upload, in bytes. */
+	max_upload_bytes: number | null,
+};
+
+/**
+ *  A server's public description (its capabilities document), as the app shows it before and
+ *  after signing in.
+ */
+export type ServerInfo_Serialize = {
+	/**  The normalised address: `https://example.com`, or a local `http://` one. */
+	url: string,
+	name: string,
+	version: string,
+	sign_in: SignInMethods,
+	sign_up: SignUpPolicy,
+	/**  What the server offers, in a stable order. */
+	features: ServerFeature[],
+	links: OperatorLinks_Serialize,
+	/**  Largest single upload, in bytes. */
+	max_upload_bytes: number | null,
+};
+
 /**  Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here. */
 export type Settings = Settings_Serialize | Settings_Deserialize;
 
@@ -2253,6 +2467,51 @@ export type Settings_Serialize = {
 	onboarding_done: boolean,
 	updates: UpdateSettings_Serialize,
 };
+
+/**  A sign-in waiting for the person to approve it in their browser. */
+export type SignInCode = SignInCode_Serialize | SignInCode_Deserialize;
+
+/**  A sign-in waiting for the person to approve it in their browser. */
+export type SignInCode_Deserialize = {
+	/**  Matches the `sign_in_finished` event for this attempt. */
+	id: string,
+	/**  The code the browser shows, so the person can check it is this app asking. */
+	user_code: string,
+	/**  The sign-in page, for people to type in by hand. */
+	verification_uri: string,
+	/**  The sign-in page with the code filled in. */
+	verification_uri_complete: string,
+	server: ServerInfo_Deserialize,
+};
+
+/**  A sign-in waiting for the person to approve it in their browser. */
+export type SignInCode_Serialize = {
+	/**  Matches the `sign_in_finished` event for this attempt. */
+	id: string,
+	/**  The code the browser shows, so the person can check it is this app asking. */
+	user_code: string,
+	/**  The sign-in page, for people to type in by hand. */
+	verification_uri: string,
+	/**  The sign-in page with the code filled in. */
+	verification_uri_complete: string,
+	server: ServerInfo_Serialize,
+};
+
+/**  The ways a server lets people sign in (on its own web page; the app only sees the result). */
+export type SignInMethods = {
+	password: boolean,
+	magic_link: boolean,
+	passkey: boolean,
+	/**  Social providers by name ("google", "apple"). */
+	social: string[],
+};
+
+/**  Who may create an account on a server. */
+export type SignUpPolicy = "open" | 
+/**  Only people the server's admin invites. */
+"invite" | 
+/**  Only email addresses on domains the admin allows. */
+"domains" | "closed";
 
 export type Silence = Silence_Serialize | Silence_Deserialize;
 
