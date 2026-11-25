@@ -1,0 +1,66 @@
+# Server API for clients
+
+What the desktop app and the web editor call on a Cilica server. The server's source is the `cilica-server` repository; its sync protocol schema is `proto/cilica/sync/v1/sync.proto` there (vendored into this repo by `crates/sync`). Encryption formats are in [crypto.md](crypto.md).
+
+## Conventions
+
+- Base URL: the server address the person chose. All paths below are absolute on it.
+- **Session:** `Authorization: Bearer <token>` from device sign-in (stored in the OS keychain only).
+- **Device:** most routes also need `X-Cilica-Device: <device id>`, which must be a registered device bound to this session (see Devices). Without it, or from another session, they answer 403.
+- JSON routes take and return JSON with bytes as **unpadded base64url**. Sync routes take and return `application/x-protobuf`.
+- Errors from `/api/v1` and `/api/manage` are `{ "error": { "code", "message", "requestId" } }`. Errors from `/api/auth` are Better Auth's `{ "message", "code"? }`, or OAuth-style `{ "error", "error_description" }` for device sign-in. Messages are written for people and can be shown as they are.
+- Ids are lowercase UUID strings. Epochs start at 0.
+
+## Server and account
+
+| | |
+| --- | --- |
+| `GET /.well-known/cilica` | Public capabilities: name, version, `protocol { current, minimum }`, sign-in methods, sign-up policy, `features` (with details), operator `links`, limits. The client supports protocol 1. |
+| `POST /api/auth/device/code` `{ client_id: "cilica-desktop" }` | Starts device sign-in. Open `verification_uri_complete` in the browser. |
+| `POST /api/auth/device/token` | Poll with the device code (RFC 8628 errors: `authorization_pending`, `slow_down`, `expired_token`, `access_denied`). Success: `{ access_token, token_type: "Bearer" }`. |
+| `GET /api/v1/me` | `{ account, entitlements: { plan, addons, features, quotas, state, validUntil, usage } }`. 401 means the session ended. |
+| `POST /api/auth/sign-out` | Ends the session. |
+
+## Keys and devices (phase 2)
+
+| | |
+| --- | --- |
+| `GET /api/v1/keys` | `{ account: { signPk, encPk } \| null, hasRecovery, devices: [{ id, name, platform, signPk, encPk, certificate, certifiedAtMs, createdAt, lastSeenAt }] }`. `certificate` is the 64-byte signature of crypto.md §1. |
+| `POST /api/v1/keys` | First device sets up encryption: `{ signPk, encPk, recoveryWrap, device: { id, name, platform, signPk, encPk, certificate, certifiedAtMs }, personalSpace: { id, grant: { wrapped, signature } } }`. The grant is for epoch 0, role owner, signed by this device (crypto.md §4: `wrapped` is `enc ‖ ciphertext`, `signature` covers the granter device id). 409 `keys_exist` if already set up. Binds this session to the device. |
+| `POST /api/v1/devices/approvals` | A signed-in device without keys asks to join: `{ id, name, platform, signPk, encPk }` → `{ id, expiresAt }` (10 minutes). Show the pairing code (crypto.md §13). |
+| `GET /api/v1/devices/approvals/{id}/result` | The new device polls: `{ status: "pending" \| "denied" \| "expired" }`, or once `{ status: "approved", sealedAccountKeys, certificate, certifiedAtMs }` (the request is then gone). |
+| `GET /api/v1/devices/approvals` *(device)* | Requests an existing device can approve. Show each with its pairing code; only offer Approve after the person confirms the codes match. |
+| `POST /api/v1/devices/approvals/{id}/approve` *(device)* | `{ sealedAccountKeys, certificate, certifiedAtMs }` — the account keys sealed to the new device (§2) and its certificate (§1). |
+| `POST /api/v1/devices/approvals/{id}/deny` *(device)* | |
+| `GET /api/v1/keys/recovery` | `{ wrapped }` — the recovery wrap (§3), for a device that has the recovery key. |
+| `POST /api/v1/devices/recovered` | A device that unlocked with the recovery key registers itself with a self-made certificate: same body as `device` above. |
+| `PUT /api/v1/keys/recovery` *(device)* | `{ wrapped }` — replace the recovery wrap after making a new recovery key. |
+| `POST /api/v1/devices/{id}/challenge` | After signing in again on a registered device: `{ challenge }`. |
+| `POST /api/v1/devices/{id}/rebind` | `{ challenge, signature }` (crypto.md §12) — binds the new session to the device. |
+| `DELETE /api/v1/devices/{id}` *(device)* | Removes a device and ends its session. Then rotate the personal space key. |
+| `GET /api/v1/spaces` *(device)* | Spaces the account belongs to with its newest grant: `{ spaces: [{ spaceId, epoch, role, wrapped, grantedBy, signature, kind, currentEpoch, ownerId }] }`. |
+| `GET /api/v1/spaces/{id}/chain` *(device)* | `{ chain: [{ epoch, wrappedPrevious }] }` (§5). |
+| `POST /api/v1/spaces/{id}/rotate` *(device, editor or owner)* | `{ epoch: current + 1, grants: [{ userId, role, wrapped, signature }], wrappedPrevious }`. 409 `epoch_conflict` if someone else rotated first. |
+
+## Sync (phase 4)
+
+Protobuf, device required. Envelope headers (crypto.md §7) must match the request: right kind, space, item id and this device as author, and an epoch no newer than the space's. Writing needs the space owner's plan to include sync (402 `sync_unavailable` otherwise; reads always work).
+
+| | |
+| --- | --- |
+| `POST /api/v1/sync/push` | `PushRequest { space_id, records: [RecordWrite { id, base_change, envelope, tombstone }], docs: [DocAppend { doc_id, envelopes }] }` → `PushResponse { records: [RecordResult { id, change \| current }], docs: [DocAppendResult { doc_id, first_seq, last_seq }], change }`. Record writes are compare-and-set on `base_change` (0 for new); a refused write returns the current version (change 0 and an empty envelope mean it doesn't exist) to merge and retry. At most 500 items; records ≤ 256 KiB, updates ≤ 1 MiB. |
+| `GET /api/v1/sync/spaces/{space}/changes?since=&limit=` | `Changes { records, docs: [DocHead { doc_id, seq, snapshot_seq, change, deleted }], cursor, more }`. Store `cursor`; ask again while `more`. |
+| `GET /api/v1/sync/docs/{doc}?after=` | `DocLog { snapshot?, updates, more }` — the snapshot first when `after` is older than it. Pages of 1000 updates. |
+| `POST /api/v1/sync/docs/{doc}/snapshot` | `Snapshot { doc_id, seq, envelope }` → `SnapshotAck { seq }`. Compacts the log up to `seq`. Snapshots up to 64 MiB. |
+| `DELETE /api/v1/sync/docs/{doc}` | Deletes a note body for good; others see `deleted` in changes. |
+| `POST /api/v1/sync/blobs` | `BlobUpload { blob_id, space_id, size }` → `BlobTicket { url, method, headers }`. Upload the encrypted bytes (crypto.md §8) to `url`, then `POST /api/v1/sync/blobs/{blob}/complete`. 507 `storage_full` when over quota (text keeps syncing). |
+| `GET /api/v1/sync/blobs/{blob}` | `BlobTicket` to download from. Links last 15 minutes. |
+
+## Realtime (phase 4)
+
+1. `POST /api/v1/realtime/ticket` *(device)* → `{ ticket }`, valid for one minute.
+2. Open a WebSocket at `wss://<server>/api/v1/realtime?ticket=…` (binary frames: `ClientFrame` up, `ServerFrame` down).
+3. `Subscribe { space_ids, doc_ids }` for open spaces and notes (only notes that exist on the server). Each frame's `ref` comes back in its `Ack` or `Error`.
+4. You receive `SpaceChanged` (pull changes), `DocUpdates` (apply; your own appends come back too, which is harmless for CRDT updates), `Presence` (encrypted awareness, never stored), `EntitlementsChanged` (fetch `/api/v1/me`), and `GoingAway { retry_after_ms }` before a server restart.
+5. `DocAppend` over the socket is acknowledged with `Ack { append }`, the same as an HTTP push. `Presence` needs a `presence` envelope (kind 4) for a note you follow.
+6. Rate limit: 50 frames a second. Reconnect with backoff and jitter, and pull on reconnect: the socket is a fast hint, the server's log is the source of truth.

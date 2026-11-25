@@ -158,6 +158,27 @@ The optional vault passphrase (server plan, §6) wraps the account keys so the w
 
 Normalizing to NFC means the same passphrase typed on different systems gives the same key. The server can guess passphrases against this wrap offline, so the app insists on a long one.
 
+### 12. Device rebind
+
+When a registered device signs in again (its old session ended), it re-attaches to its new session by proving it still holds its device key. The server issues a challenge (`issued_at_ms(u64) || hmac(32)`, valid for five minutes) and the device signs, with its device signing key:
+
+```
+"cilica/device-rebind/v1" || device_id(16) || challenge(40)
+```
+
+Replaying a signature within the five minutes only repeats the same rebind, so the server doesn't track used challenges.
+
+### 13. Pairing code
+
+When a new device asks to join an account (§2), both devices show a pairing code derived from the new device's public keys, and the person checks they match before approving:
+
+```
+digest = SHA-256("cilica/pairing/v1" || account_id || new_device_id || new_device_sign_pk || new_device_enc_pk)
+code   = the first 4 bytes of digest as a big-endian u32, modulo 1,000,000, shown as six digits in two groups of three
+```
+
+The existing device computes it from the request the server relays; the new device computes it from its own keys. A server that swapped in keys of its own would make the codes differ, so approving a matching code means the account keys are sealed to the device the person is holding. The approving device must not offer an Approve button until the person has confirmed the codes match.
+
 ## Test vectors
 
 `crates/crypto/tests/vectors/` holds JSON vectors for every construction above, generated with fixed inputs and randomness from ChaCha20 seeded with SHA-256 of the file's name. The test regenerates every vector and compares it byte for byte with the committed file, then opens each committed vector through the public API, as another implementation would. Large blobs are given as a plaintext pattern (byte `i` is `i mod 251`) with the ciphertext's length, first 64 bytes and SHA-256.
