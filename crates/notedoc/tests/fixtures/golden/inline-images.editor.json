@@ -1,0 +1,401 @@
+{
+  "markdown": "Text with ![inline image](x.png) inside.\n\nTwo ![a](a.png) and ![b](b.png) images.\n\n\n| Cell | Image       |\n| ---- | ----------- |\n| text | ![i](i.png) |\n\n\n![badge](https://img.example/b.svg) linked image",
+  "markdownFromY": "\n| Cell | Image |\n| ---- | ----- |\n| text |       |\n",
+  "markdownTwice": "Text with ![inline image](x.png) inside.\n\nTwo ![a](a.png) and ![b](b.png) images.\n\n\n| Cell | Image       |\n| ---- | ----------- |\n| text | ![i](i.png) |\n\n\n![badge](https://img.example/b.svg) linked image",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Text with ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "align": null,
+              "alt": "inline image",
+              "height": null,
+              "pending": null,
+              "src": "x.png",
+              "title": null,
+              "width": null
+            },
+            "type": "image"
+          },
+          {
+            "text": " inside.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Two ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "align": null,
+              "alt": "a",
+              "height": null,
+              "pending": null,
+              "src": "a.png",
+              "title": null,
+              "width": null
+            },
+            "type": "image"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "align": null,
+              "alt": "b",
+              "height": null,
+              "pending": null,
+              "src": "b.png",
+              "title": null,
+              "width": null
+            },
+            "type": "image"
+          },
+          {
+            "text": " images.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Cell",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Image",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "text",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "attrs": {
+                          "align": null,
+                          "alt": "i",
+                          "height": null,
+                          "pending": null,
+                          "src": "i.png",
+                          "title": null,
+                          "width": null
+                        },
+                        "type": "image"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "align": null,
+              "alt": "badge",
+              "height": null,
+              "pending": null,
+              "src": "https://img.example/b.svg",
+              "title": null,
+              "width": null
+            },
+            "type": "image"
+          },
+          {
+            "text": " linked image",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Text with "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "alt": "inline image",
+            "src": "x.png"
+          },
+          "children": [],
+          "element": "image"
+        },
+        {
+          "text": [
+            {
+              "insert": " inside."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Two "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "alt": "a",
+            "src": "a.png"
+          },
+          "children": [],
+          "element": "image"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "alt": "b",
+            "src": "b.png"
+          },
+          "children": [],
+          "element": "image"
+        },
+        {
+          "text": [
+            {
+              "insert": " images."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Cell"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Image"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "text"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "alt": "i",
+                        "src": "i.png"
+                      },
+                      "children": [],
+                      "element": "image"
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        }
+      ],
+      "element": "table"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "alt": "badge",
+            "src": "https://img.example/b.svg"
+          },
+          "children": [],
+          "element": "image"
+        },
+        {
+          "text": [
+            {
+              "insert": " linked image"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

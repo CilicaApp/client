@@ -1,0 +1,329 @@
+{
+  "markdown": "# Interview loop template\n\n1. **Intro call** (30 min): motivation, logistics, salary range.\n2. **Portfolio review** (60 min): two projects, one they are proud of and one that went wrong.\n3. **Working session** (90 min): a real problem from our backlog.\n4. **Team chat** (45 min): no evaluation, just questions both ways.\n\n> Write feedback within 24 hours, before talking to the rest of the panel.\n\nUsed for [[Design lead, round 2]]. #hiring",
+  "markdownFromY": "# Interview loop template\n\n1. **Intro call** (30 min): motivation, logistics, salary range.\n2. **Portfolio review** (60 min): two projects, one they are proud of and one that went wrong.\n3. **Working session** (90 min): a real problem from our backlog.\n4. **Team chat** (45 min): no evaluation, just questions both ways.\n\n> Write feedback within 24 hours, before talking to the rest of the panel.\n\nUsed for [[Design lead, round 2]]. #hiring",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Interview loop template",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "attrs": {
+          "start": 1,
+          "type": null
+        },
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "type": "bold"
+                      }
+                    ],
+                    "text": "Intro call",
+                    "type": "text"
+                  },
+                  {
+                    "text": " (30 min): motivation, logistics, salary range.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "type": "bold"
+                      }
+                    ],
+                    "text": "Portfolio review",
+                    "type": "text"
+                  },
+                  {
+                    "text": " (60 min): two projects, one they are proud of and one that went wrong.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "type": "bold"
+                      }
+                    ],
+                    "text": "Working session",
+                    "type": "text"
+                  },
+                  {
+                    "text": " (90 min): a real problem from our backlog.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "type": "bold"
+                      }
+                    ],
+                    "text": "Team chat",
+                    "type": "text"
+                  },
+                  {
+                    "text": " (45 min): no evaluation, just questions both ways.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "orderedList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Write feedback within 24 hours, before talking to the rest of the panel.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "content": [
+          {
+            "text": "Used for ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Design lead, round 2"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ". #hiring",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Interview loop template"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {
+        "start": 1
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "bold": {}
+                      },
+                      "insert": "Intro call"
+                    },
+                    {
+                      "insert": " (30 min): motivation, logistics, salary range."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "bold": {}
+                      },
+                      "insert": "Portfolio review"
+                    },
+                    {
+                      "insert": " (60 min): two projects, one they are proud of and one that went wrong."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "bold": {}
+                      },
+                      "insert": "Working session"
+                    },
+                    {
+                      "insert": " (90 min): a real problem from our backlog."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "bold": {}
+                      },
+                      "insert": "Team chat"
+                    },
+                    {
+                      "insert": " (45 min): no evaluation, just questions both ways."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "orderedList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "Write feedback within 24 hours, before talking to the rest of the panel."
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Used for "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Design lead, round 2"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": ". #hiring"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

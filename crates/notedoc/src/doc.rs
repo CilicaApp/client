@@ -1,0 +1,193 @@
+//! [`NoteDoc`]: one note body as a Yjs document, with Markdown in and out and edits applied as
+//! Yjs transactions.
+
+use serde_json::Value;
+use yrs::updates::decoder::Decode;
+use yrs::updates::encoder::Encode;
+use yrs::{
+    ClientID, Doc, OffsetKind, Options, ReadTxn, StateVector, Transact, Update, XmlFragment,
+    XmlFragmentRef,
+};
+
+use crate::Error;
+use crate::edit::Sync;
+use crate::markdown::{MarkdownReader, MarkdownWriter};
+use crate::node::Node;
+use crate::schema::NodeType;
+use crate::ydoc::{FRAGMENT, YReader, YWriter, dump};
+
+/// The client ID every import uses, so importing the same Markdown on two devices produces the
+/// same Yjs items and the two copies merge into one instead of doubling the note. Only the
+/// import transaction carries it: the document is reopened with a fresh client ID before any
+/// further edit.
+pub const IMPORT_CLIENT_ID: u64 = 0x0c11_1ca0;
+
+/// A note body as a Yjs document, laid out the way the editor's Collaboration extension binds to
+/// it (see [`crate::ydoc`]). Offsets inside text count UTF-16 code units, as in JavaScript.
+pub struct NoteDoc {
+    doc: Doc,
+    fragment: XmlFragmentRef,
+}
+
+impl Default for NoteDoc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NoteDoc {
+    // ---------- Construction ---------- //
+
+    /// An empty document with a random 32-bit client ID, the range yjs uses. yrs picks 53-bit
+    /// IDs, which make every update about 15% larger (each item's origins carry the ID).
+    pub fn new() -> Self {
+        let random = Options::default().client_id.get();
+        Self::with_client_id(random & 0xffff_ffff)
+    }
+
+    /// An empty document with a chosen client ID. Each live replica needs its own; reusing one
+    /// across replicas that edit concurrently corrupts the document.
+    pub fn with_client_id(client_id: u64) -> Self {
+        Self::with_options(Options {
+            offset_kind: OffsetKind::Utf16,
+            ..Options::with_client_id(ClientID::new(client_id))
+        })
+    }
+
+    /// Wraps a yrs document with `options`.
+    fn with_options(options: Options) -> Self {
+        let doc = Doc::with_options(options);
+        let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+        NoteDoc { doc, fragment }
+    }
+
+    /// A document holding `markdown`, written by a random client ID. For converting an existing
+    /// note on more than one device, use [`NoteDoc::import`].
+    pub fn from_markdown(markdown: &str) -> Self {
+        let note = Self::new();
+        note.set_node(&MarkdownReader::read(markdown));
+        note
+    }
+
+    /// The Yjs update that creates `markdown` as a document, the same bytes' worth of items on
+    /// every device (written by [`IMPORT_CLIENT_ID`] from an empty document). Open it with
+    /// [`NoteDoc::from_update`], which gives the document a fresh client ID for editing.
+    pub fn import(markdown: &str) -> Vec<u8> {
+        let note = Self::with_client_id(IMPORT_CLIENT_ID);
+        note.set_node(&MarkdownReader::read(markdown));
+        note.encode_state_as_update()
+    }
+
+    /// A document (with a random client ID) holding the state in a Yjs update.
+    pub fn from_update(update: &[u8]) -> Result<Self, Error> {
+        let note = Self::new();
+        note.apply_update(update)?;
+        Ok(note)
+    }
+
+    // ---------- Reading ---------- //
+
+    /// The underlying yrs document, for observing or syncing it.
+    pub fn doc(&self) -> &Doc {
+        &self.doc
+    }
+
+    /// The document tree (ProseMirror JSON shape).
+    pub fn to_node(&self) -> Result<Node, Error> {
+        let txn = self.doc.transact();
+        let mut content = YReader::children(&txn, &self.fragment)?;
+        // An empty fragment opens in the editor as one empty paragraph
+        if content.is_empty() {
+            content.push(Node::new(NodeType::Paragraph));
+        }
+        Ok(Node::with_content(NodeType::Doc, content))
+    }
+
+    /// The Markdown the editor would write for this document.
+    pub fn to_markdown(&self) -> Result<String, Error> {
+        Ok(MarkdownWriter::write(&self.to_node()?))
+    }
+
+    /// The canonical structure dump compared against y-prosemirror in the cross-check.
+    pub fn dump(&self) -> Value {
+        dump(&self.doc.transact(), &self.fragment)
+    }
+
+    // ---------- Sync ---------- //
+
+    /// The whole document as one Yjs update (v1 encoding, what yjs uses by default).
+    pub fn encode_state_as_update(&self) -> Vec<u8> {
+        self.doc
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default())
+    }
+
+    /// This document's state vector, to ask another replica for what it is missing.
+    pub fn state_vector(&self) -> Vec<u8> {
+        self.doc.transact().state_vector().encode_v1()
+    }
+
+    /// The changes a replica with `state_vector` has not seen yet.
+    pub fn encode_diff(&self, state_vector: &[u8]) -> Result<Vec<u8>, Error> {
+        let sv = StateVector::decode_v1(state_vector).map_err(|e| Error::Update(e.to_string()))?;
+        Ok(self.doc.transact().encode_state_as_update_v1(&sv))
+    }
+
+    /// Applies a Yjs update from another replica (or from storage).
+    pub fn apply_update(&self, update: &[u8]) -> Result<(), Error> {
+        let update = Update::decode_v1(update).map_err(|e| Error::Update(e.to_string()))?;
+        self.doc
+            .transact_mut()
+            .apply_update(update)
+            .map_err(|e| Error::Update(e.to_string()))
+    }
+
+    // ---------- Editing ---------- //
+
+    /// Replaces the whole body with `doc` in one transaction (for creating a document; to
+    /// change an existing one without trampling concurrent edits use [`NoteDoc::apply_markdown`]).
+    pub fn set_node(&self, doc: &Node) {
+        let mut txn = self.doc.transact_mut();
+        let len = self.fragment.len(&txn);
+        if len > 0 {
+            self.fragment.remove_range(&mut txn, 0, len);
+        }
+        YWriter::insert(&mut txn, &self.fragment, 0, &doc.content);
+    }
+
+    /// Changes the body to `markdown` with the smallest edit: blocks that did not change are left
+    /// alone, containers (lists, quotes, tables) are updated child by child, and text inside a
+    /// changed paragraph, heading or code block is spliced rather than replaced. Concurrent typing
+    /// elsewhere, or in the untouched part of the same paragraph, survives the merge. This is how
+    /// an assistant edit, proposed as Markdown, lands on a live document.
+    pub fn apply_markdown(&self, markdown: &str) -> Result<(), Error> {
+        let target = MarkdownReader::read(markdown);
+        let current = self.to_node()?;
+        let mut txn = self.doc.transact_mut();
+        Sync::children(&mut txn, &self.fragment, &current.content, &target.content);
+        Ok(())
+    }
+
+    /// Replaces `count` top-level blocks starting at `index` with the blocks `markdown` reads as
+    /// (`count` 0 inserts, empty Markdown with a `count` deletes).
+    pub fn replace_blocks(&self, index: u32, count: u32, markdown: &str) -> Result<(), Error> {
+        let blocks = if markdown.trim().is_empty() {
+            Vec::new()
+        } else {
+            MarkdownReader::read(markdown).content
+        };
+        let mut txn = self.doc.transact_mut();
+        let len = self.fragment.len(&txn);
+        if index > len {
+            return Err(Error::Edit(format!(
+                "block {index} is past the end of the note ({len} blocks)"
+            )));
+        }
+        let count = count.min(len - index);
+        if count > 0 {
+            self.fragment.remove_range(&mut txn, index, count);
+        }
+        YWriter::insert(&mut txn, &self.fragment, index, &blocks);
+        Ok(())
+    }
+}

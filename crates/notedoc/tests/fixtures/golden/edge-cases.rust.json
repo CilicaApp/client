@@ -1,0 +1,1118 @@
+{
+  "markdown": "## Closed heading\n\n\n\n*a **b** c* and **a*b*c** and foo*bar*baz\n\n~~struck `code`~~ and `code ~~not struck~~`\n\n[a &amp; b](https://x.y) and [`code` link](https://x.y)\n\nLine with  \nbreak and Ctrl keys.\n\n- plus bullet\n- second\n\n1. zero start\n2. one\n3. \\[ \\] not a task in a numbered list\n\n> quote with\n>\n> - a list\n>\n> ```js\n> code();\n> ```\n\n- item\n  ```sh\n  echo code in item\n  ```\n- line one  \nhard break in item\n\n\n| Code   | Empty |\n| ------ | ----- |\n| `a\\|b` |       |\n|        | x     |\n",
+  "markdownFromY": "## Closed heading\n\n\n\n*a **b** c* and **a*b*c** and foo*bar*baz\n\n~~struck `code`~~ and `code ~~not struck~~`\n\n[a &amp; b](https://x.y) and [`code` link](https://x.y)\n\nLine with  \nbreak and Ctrl keys.\n\n- plus bullet\n- second\n\n1. zero start\n2. one\n3. \\[ \\] not a task in a numbered list\n\n> quote with\n>\n> - a list\n>\n> ```js\n> code();\n> ```\n\n- item\n  ```sh\n  echo code in item\n  ```\n- line one  \nhard break in item\n\n\n| Code   | Empty |\n| ------ | ----- |\n| `a\\|b` |       |\n|        | x     |\n",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Closed heading",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "attrs": {
+          "level": 1
+        },
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "a ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "b",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": " c",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "a",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "b",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "c",
+            "type": "text"
+          },
+          {
+            "text": " and foo",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "bar",
+            "type": "text"
+          },
+          {
+            "text": "baz",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "strike"
+              }
+            ],
+            "text": "struck ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              },
+              {
+                "type": "strike"
+              }
+            ],
+            "text": "code",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              }
+            ],
+            "text": "code ~~not struck~~",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "a & b",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              },
+              {
+                "type": "code"
+              }
+            ],
+            "text": "code",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": " link",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Line with",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "text": "break and Ctrl keys.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "plus bullet",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "second",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "attrs": {
+          "start": 1,
+          "type": null
+        },
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "zero start",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "one",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "[ ] not a task in a numbered list",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "orderedList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "quote with",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "a list",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "listItem"
+              }
+            ],
+            "type": "bulletList"
+          },
+          {
+            "attrs": {
+              "language": "js"
+            },
+            "content": [
+              {
+                "text": "code();",
+                "type": "text"
+              }
+            ],
+            "type": "codeBlock"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "item",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "language": "sh"
+                },
+                "content": [
+                  {
+                    "text": "echo code in item",
+                    "type": "text"
+                  }
+                ],
+                "type": "codeBlock"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "line one",
+                    "type": "text"
+                  },
+                  {
+                    "type": "hardBreak"
+                  },
+                  {
+                    "text": "hard break in item",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Code",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Empty",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "marks": [
+                          {
+                            "type": "code"
+                          }
+                        ],
+                        "text": "a|b",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "x",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Closed heading"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "a "
+            },
+            {
+              "attributes": {
+                "bold": {},
+                "italic": {}
+              },
+              "insert": "b"
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": " c"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "a"
+            },
+            {
+              "attributes": {
+                "bold": {},
+                "italic": {}
+              },
+              "insert": "b"
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "c"
+            },
+            {
+              "insert": " and foo"
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "bar"
+            },
+            {
+              "insert": "baz"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "strike": {}
+              },
+              "insert": "struck "
+            },
+            {
+              "attributes": {
+                "code": {},
+                "strike": {}
+              },
+              "insert": "code"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "code": {}
+              },
+              "insert": "code ~~not struck~~"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "a & b"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "code": {},
+                "link": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "code"
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": " link"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Line with"
+            }
+          ]
+        },
+        {
+          "attrs": {},
+          "children": [],
+          "element": "hardBreak"
+        },
+        {
+          "text": [
+            {
+              "insert": "break and Ctrl keys."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "plus bullet"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "second"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {
+        "start": 1
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "zero start"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "one"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "[ ] not a task in a numbered list"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "orderedList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "quote with"
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "a list"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "listItem"
+            }
+          ],
+          "element": "bulletList"
+        },
+        {
+          "attrs": {
+            "language": "js"
+          },
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "code();"
+                }
+              ]
+            }
+          ],
+          "element": "codeBlock"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "item"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            },
+            {
+              "attrs": {
+                "language": "sh"
+              },
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "echo code in item"
+                    }
+                  ]
+                }
+              ],
+              "element": "codeBlock"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "line one"
+                    }
+                  ]
+                },
+                {
+                  "attrs": {},
+                  "children": [],
+                  "element": "hardBreak"
+                },
+                {
+                  "text": [
+                    {
+                      "insert": "hard break in item"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Code"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Empty"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "attributes": {
+                            "code": {}
+                          },
+                          "insert": "a|b"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "x"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        }
+      ],
+      "element": "table"
+    }
+  ]
+}

@@ -1,0 +1,481 @@
+{
+  "markdown": "## Summary\n\nMarco walked through how his team buys tools. Seat-based pricing feels punishing for occasional users; he would rather pay for active members. The annual discount matters less than a clear upgrade path.\n\n## Decisions\n\n- Test an *active member* price with three design partners. \\[24:10\\]\n- Keep the free plan, but cap recorded hours rather than notes. \\[29:40\\]\n\n## Action items\n\n- [ ] Write up the active-member model with two worked examples (You, next Tuesday)\n- [ ] Ask finance whether monthly true-ups are possible (Priya)\n\n## Open questions\n\n- How do we count a member who only reads notes?\n- Is 20 recorded hours a month enough for the free plan?\n\nFollow-up to [[Q3 planning sync]] with [[Marco Diaz]]. #pricing #customers/interviews",
+  "markdownFromY": "## Summary\n\nMarco walked through how his team buys tools. Seat-based pricing feels punishing for occasional users; he would rather pay for active members. The annual discount matters less than a clear upgrade path.\n\n## Decisions\n\n- Test an *active member* price with three design partners. \\[24:10\\]\n- Keep the free plan, but cap recorded hours rather than notes. \\[29:40\\]\n\n## Action items\n\n- [ ] Write up the active-member model with two worked examples (You, next Tuesday)\n- [ ] Ask finance whether monthly true-ups are possible (Priya)\n\n## Open questions\n\n- How do we count a member who only reads notes?\n- Is 20 recorded hours a month enough for the free plan?\n\nFollow-up to [[Q3 planning sync]] with [[Marco Diaz]]. #pricing #customers/interviews",
+  "markdownTwice": "## Summary\n\nMarco walked through how his team buys tools. Seat-based pricing feels punishing for occasional users; he would rather pay for active members. The annual discount matters less than a clear upgrade path.\n\n## Decisions\n\n- Test an *active member* price with three design partners. \\[24:10\\]\n- Keep the free plan, but cap recorded hours rather than notes. \\[29:40\\]\n\n## Action items\n\n- [ ] Write up the active-member model with two worked examples (You, next Tuesday)\n- [ ] Ask finance whether monthly true-ups are possible (Priya)\n\n## Open questions\n\n- How do we count a member who only reads notes?\n- Is 20 recorded hours a month enough for the free plan?\n\nFollow-up to [[Q3 planning sync]] with [[Marco Diaz]]. #pricing #customers/interviews",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Summary",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Marco walked through how his team buys tools. Seat-based pricing feels punishing for occasional users; he would rather pay for active members. The annual discount matters less than a clear upgrade path.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Decisions",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Test an ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "italic"
+                      }
+                    ],
+                    "text": "active member",
+                    "type": "text"
+                  },
+                  {
+                    "text": " price with three design partners. [24:10]",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Keep the free plan, but cap recorded hours rather than notes. [29:40]",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Action items",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Write up the active-member model with two worked examples (You, next Tuesday)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Ask finance whether monthly true-ups are possible (Priya)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Open questions",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "How do we count a member who only reads notes?",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Is 20 recorded hours a month enough for the free plan?",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "text": "Follow-up to ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Q3 planning sync"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " with ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Marco Diaz"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ". #pricing #customers/interviews",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Summary"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Marco walked through how his team buys tools. Seat-based pricing feels punishing for occasional users; he would rather pay for active members. The annual discount matters less than a clear upgrade path."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Decisions"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Test an "
+                    },
+                    {
+                      "attributes": {
+                        "italic": {}
+                      },
+                      "insert": "active member"
+                    },
+                    {
+                      "insert": " price with three design partners. [24:10]"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Keep the free plan, but cap recorded hours rather than notes. [29:40]"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Action items"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Write up the active-member model with two worked examples (You, next Tuesday)"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Ask finance whether monthly true-ups are possible (Priya)"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Open questions"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "How do we count a member who only reads notes?"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Is 20 recorded hours a month enough for the free plan?"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Follow-up to "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Q3 planning sync"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " with "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Marco Diaz"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": ". #pricing #customers/interviews"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

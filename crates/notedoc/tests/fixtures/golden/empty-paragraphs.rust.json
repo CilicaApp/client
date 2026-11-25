@@ -1,0 +1,123 @@
+{
+  "markdown": "Before\n\n\n\n&nbsp;\n\nAfter\n\nTwo blank lines above (normalised away)\n\n\n\nThree blank lines above",
+  "markdownFromY": "Before\n\n\n\n&nbsp;\n\nAfter\n\nTwo blank lines above (normalised away)\n\n\n\nThree blank lines above",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Before",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "type": "paragraph"
+      },
+      {
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "After",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Two blank lines above (normalised away)",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Three blank lines above",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Before"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "After"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Two blank lines above (normalised away)"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Three blank lines above"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

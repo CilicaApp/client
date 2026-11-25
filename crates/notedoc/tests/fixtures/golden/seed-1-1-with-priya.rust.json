@@ -1,0 +1,295 @@
+{
+  "markdown": "# 1:1 with Priya\n\n- Rollout plan for onboarding is on track for Thursday.\n- She would like a second designer on pricing by October.\n- Asked for feedback on her last review: *specific and kind*, keep doing it.\n\n- [ ] Draft the job post for a second product designer\n\nSee [[Onboarding review]] and [[Pricing interview, Marco]]. #one-on-one",
+  "markdownFromY": "# 1:1 with Priya\n\n- Rollout plan for onboarding is on track for Thursday.\n- She would like a second designer on pricing by October.\n- Asked for feedback on her last review: *specific and kind*, keep doing it.\n\n- [ ] Draft the job post for a second product designer\n\nSee [[Onboarding review]] and [[Pricing interview, Marco]]. #one-on-one",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "1:1 with Priya",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Rollout plan for onboarding is on track for Thursday.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "She would like a second designer on pricing by October.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Asked for feedback on her last review: ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "italic"
+                      }
+                    ],
+                    "text": "specific and kind",
+                    "type": "text"
+                  },
+                  {
+                    "text": ", keep doing it.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Draft the job post for a second product designer",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "content": [
+          {
+            "text": "See ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Onboarding review"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Pricing interview, Marco"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ". #one-on-one",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "1:1 with Priya"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Rollout plan for onboarding is on track for Thursday."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "She would like a second designer on pricing by October."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Asked for feedback on her last review: "
+                    },
+                    {
+                      "attributes": {
+                        "italic": {}
+                      },
+                      "insert": "specific and kind"
+                    },
+                    {
+                      "insert": ", keep doing it."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Draft the job post for a second product designer"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "See "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Onboarding review"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Pricing interview, Marco"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": ". #one-on-one"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

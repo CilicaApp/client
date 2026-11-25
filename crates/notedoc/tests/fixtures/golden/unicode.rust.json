@@ -1,0 +1,99 @@
+{
+  "markdown": "Emoji 😀 and 👩🏽‍💻 and flags 🇸🇮.\n\nAccents: ü, é, ñ, ø. CJK: 日本語の文章. RTL: שלום עולם.\n\nCombining: é (e + accent) and zero width: a​b.\n\nMath-ish: 2 &lt; 3 &gt; 1 &amp; 4 &amp;&amp; 5.",
+  "markdownFromY": "Emoji 😀 and 👩🏽‍💻 and flags 🇸🇮.\n\nAccents: ü, é, ñ, ø. CJK: 日本語の文章. RTL: שלום עולם.\n\nCombining: é (e + accent) and zero width: a​b.\n\nMath-ish: 2 &lt; 3 &gt; 1 &amp; 4 &amp;&amp; 5.",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Emoji 😀 and 👩🏽‍💻 and flags 🇸🇮.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Accents: ü, é, ñ, ø. CJK: 日本語の文章. RTL: שלום עולם.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Combining: é (e + accent) and zero width: a​b.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Math-ish: 2 < 3 > 1 & 4 && 5.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Emoji 😀 and 👩🏽‍💻 and flags 🇸🇮."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Accents: ü, é, ñ, ø. CJK: 日本語の文章. RTL: שלום עולם."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Combining: é (e + accent) and zero width: a​b."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Math-ish: 2 < 3 > 1 & 4 && 5."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

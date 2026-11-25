@@ -1,0 +1,81 @@
+{
+  "markdown": "*bold both italic*",
+  "markdownFromY": "*bold both italic*",
+  "markdownTwice": "*bold both italic*",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "italic"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "bold ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              },
+              {
+                "type": "italic"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "both",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": " italic",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "bold "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "both"
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": " italic"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

@@ -1,0 +1,150 @@
+{
+  "markdown": "Line one  \nline two\n\nBackslash break  \nnext line\n\n**Bold across**  \n**a break**",
+  "markdownFromY": "Line one  \nline two\n\nBackslash break  \nnext line\n\n**Bold across**  \n**a break**",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Line one",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "text": "line two",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Backslash break",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "text": "next line",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "Bold across",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "a break",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Line one"
+            }
+          ]
+        },
+        {
+          "attrs": {},
+          "children": [],
+          "element": "hardBreak"
+        },
+        {
+          "text": [
+            {
+              "insert": "line two"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Backslash break"
+            }
+          ]
+        },
+        {
+          "attrs": {},
+          "children": [],
+          "element": "hardBreak"
+        },
+        {
+          "text": [
+            {
+              "insert": "next line"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "Bold across"
+            }
+          ]
+        },
+        {
+          "attrs": {},
+          "children": [],
+          "element": "hardBreak"
+        },
+        {
+          "text": [
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "a break"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

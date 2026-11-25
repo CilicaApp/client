@@ -1,0 +1,188 @@
+{
+  "markdown": "Escapes: \\*not em\\* \\_not em\\_ \\[not link\\] \\`not code\\` \\~not sub\\~ \\\\ backslash.\n\nSpecials that stay: 1. not a list # not heading &gt; not quote | pipe ^caret\n\nEntities: &amp; &lt; &gt; \" © 😀 &amp;copy; &amp;nbsp;.\n\nAsterisks in maths: 3 \\* 4 \\* 5 is 60, snake\\_case\\_name, 2*3*4.\n\nUnderscores: **init** and *single* and intra\\_word\\_under.",
+  "markdownFromY": "Escapes: \\*not em\\* \\_not em\\_ \\[not link\\] \\`not code\\` \\~not sub\\~ \\\\ backslash.\n\nSpecials that stay: 1. not a list # not heading &gt; not quote | pipe ^caret\n\nEntities: &amp; &lt; &gt; \" © 😀 &amp;copy; &amp;nbsp;.\n\nAsterisks in maths: 3 \\* 4 \\* 5 is 60, snake\\_case\\_name, 2*3*4.\n\nUnderscores: **init** and *single* and intra\\_word\\_under.",
+  "markdownTwice": "Escapes: \\*not em\\* \\_not em\\_ \\[not link\\] \\`not code\\` \\~not sub\\~ \\\\ backslash.\n\nSpecials that stay: 1. not a list # not heading &gt; not quote | pipe ^caret\n\nEntities: &amp; &lt; &gt; \" © 😀 &amp;copy; &amp;nbsp;.\n\nAsterisks in maths: 3 \\* 4 \\* 5 is 60, snake\\_case\\_name, 2*3*4.\n\nUnderscores: **init** and *single* and intra\\_word\\_under.",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Escapes: *not em* _not em_ [not link] `not code` ~not sub~ \\ backslash.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Specials that stay: 1. not a list # not heading > not quote | pipe ^caret",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Entities: & < > \" © 😀 &copy; &nbsp;.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Asterisks in maths: 3 * 4 * 5 is 60, snake_case_name, 2",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "3",
+            "type": "text"
+          },
+          {
+            "text": "4.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Underscores: ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "init",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "single",
+            "type": "text"
+          },
+          {
+            "text": " and intra_word_under.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Escapes: *not em* _not em_ [not link] `not code` ~not sub~ \\ backslash."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Specials that stay: 1. not a list # not heading > not quote | pipe ^caret"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Entities: & < > \" © 😀 &copy; &nbsp;."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Asterisks in maths: 3 * 4 * 5 is 60, snake_case_name, 2"
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "3"
+            },
+            {
+              "insert": "4."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Underscores: "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "init"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "single"
+            },
+            {
+              "insert": " and intra_word_under."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

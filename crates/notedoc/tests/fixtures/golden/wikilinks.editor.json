@@ -1,0 +1,451 @@
+{
+  "markdown": "See [[Q3 planning]] and [[Note#Head|the alias]].\n\n![[Pricing interview, Marco]]\n\n- [[Item]] in a list\n- [[Second]]\n\n[[A]][[B]] and [[folder/Deep note.md]]\n\nCode stays code: `[[not a link]]`\n\n[[Plan#Goals|the goals]] and [[Alias with spaces| spaced]]\n\n**Bold** [[Link]] and [[Other|shown]]",
+  "markdownFromY": "See [[Q3 planning]] and [[Note#Head|the alias]].\n\n![[Pricing interview, Marco]]\n\n- [[Item]] in a list\n- [[Second]]\n\n[[A]][[B]] and [[folder/Deep note.md]]\n\nCode stays code: `[[not a link]]`\n\n[[Plan#Goals|the goals]] and [[Alias with spaces| spaced]]\n\n**Bold** [[Link]] and [[Other|shown]]",
+  "markdownTwice": "See [[Q3 planning]] and [[Note#Head|the alias]].\n\n![[Pricing interview, Marco]]\n\n- [[Item]] in a list\n- [[Second]]\n\n[[A]][[B]] and [[folder/Deep note.md]]\n\nCode stays code: `[[not a link]]`\n\n[[Plan#Goals|the goals]] and [[Alias with spaces| spaced]]\n\n**Bold** [[Link]] and [[Other|shown]]",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "See ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Q3 planning"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": "the alias",
+              "embed": false,
+              "target": "Note#Head"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "alias": null,
+              "embed": true,
+              "target": "Pricing interview, Marco"
+            },
+            "type": "wikiLink"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "attrs": {
+                      "alias": null,
+                      "embed": false,
+                      "target": "Item"
+                    },
+                    "type": "wikiLink"
+                  },
+                  {
+                    "text": " in a list",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "attrs": {
+                      "alias": null,
+                      "embed": false,
+                      "target": "Second"
+                    },
+                    "type": "wikiLink"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "A"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "B"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "folder/Deep note.md"
+            },
+            "type": "wikiLink"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Code stays code: ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              }
+            ],
+            "text": "[[not a link]]",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "alias": "the goals",
+              "embed": false,
+              "target": "Plan#Goals"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": " spaced",
+              "embed": false,
+              "target": "Alias with spaces"
+            },
+            "type": "wikiLink"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "Bold ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Link"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": "shown",
+              "embed": false,
+              "target": "Other"
+            },
+            "type": "wikiLink"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "See "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Q3 planning"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "alias": "the alias",
+            "embed": false,
+            "target": "Note#Head"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "embed": true,
+            "target": "Pricing interview, Marco"
+          },
+          "children": [],
+          "element": "wikiLink"
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "embed": false,
+                    "target": "Item"
+                  },
+                  "children": [],
+                  "element": "wikiLink"
+                },
+                {
+                  "text": [
+                    {
+                      "insert": " in a list"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "embed": false,
+                    "target": "Second"
+                  },
+                  "children": [],
+                  "element": "wikiLink"
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "embed": false,
+            "target": "A"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "B"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "folder/Deep note.md"
+          },
+          "children": [],
+          "element": "wikiLink"
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Code stays code: "
+            },
+            {
+              "attributes": {
+                "code": {}
+              },
+              "insert": "[[not a link]]"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "alias": "the goals",
+            "embed": false,
+            "target": "Plan#Goals"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "alias": " spaced",
+            "embed": false,
+            "target": "Alias with spaces"
+          },
+          "children": [],
+          "element": "wikiLink"
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "Bold "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Link"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "alias": "shown",
+            "embed": false,
+            "target": "Other"
+          },
+          "children": [],
+          "element": "wikiLink"
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

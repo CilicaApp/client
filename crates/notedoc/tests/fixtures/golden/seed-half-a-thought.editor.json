@@ -1,0 +1,34 @@
+{
+  "markdown": "Something about how onboarding and pricing are really the same problem because",
+  "markdownFromY": "Something about how onboarding and pricing are really the same problem because",
+  "markdownTwice": "Something about how onboarding and pricing are really the same problem because",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Something about how onboarding and pricing are really the same problem because",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Something about how onboarding and pricing are really the same problem because"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

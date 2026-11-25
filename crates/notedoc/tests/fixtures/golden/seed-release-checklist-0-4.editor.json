@@ -1,0 +1,304 @@
+{
+  "markdown": "# Release checklist 0.4\n\n- [x] Bump the version in `tauri.conf.json`\n- [x] Run the full test suite\n- [ ] Notarise the macOS build\n- [ ] Write the release notes\n- [ ] Post in the beta channel\n\n```bash\nbun run build\nxcrun notarytool submit Cilica.dmg --wait\n```\n\nShip it once notarisation comes back clean.",
+  "markdownFromY": "# Release checklist 0.4\n\n- [x] Bump the version in `tauri.conf.json`\n- [x] Run the full test suite\n- [ ] Notarise the macOS build\n- [ ] Write the release notes\n- [ ] Post in the beta channel\n\n```bash\nbun run build\nxcrun notarytool submit Cilica.dmg --wait\n```\n\nShip it once notarisation comes back clean.",
+  "markdownTwice": "# Release checklist 0.4\n\n- [x] Bump the version in `tauri.conf.json`\n- [x] Run the full test suite\n- [ ] Notarise the macOS build\n- [ ] Write the release notes\n- [ ] Post in the beta channel\n\n```bash\nbun run build\nxcrun notarytool submit Cilica.dmg --wait\n```\n\nShip it once notarisation comes back clean.",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Release checklist 0.4",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": true
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Bump the version in ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "code"
+                      }
+                    ],
+                    "text": "tauri.conf.json",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": true
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Run the full test suite",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Notarise the macOS build",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Write the release notes",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Post in the beta channel",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "attrs": {
+          "language": "bash"
+        },
+        "content": [
+          {
+            "text": "bun run build\nxcrun notarytool submit Cilica.dmg --wait",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "Ship it once notarisation comes back clean.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Release checklist 0.4"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": true
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Bump the version in "
+                    },
+                    {
+                      "attributes": {
+                        "code": {}
+                      },
+                      "insert": "tauri.conf.json"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": true
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Run the full test suite"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Notarise the macOS build"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Write the release notes"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Post in the beta channel"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {
+        "language": "bash"
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "bun run build\nxcrun notarytool submit Cilica.dmg --wait"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Ship it once notarisation comes back clean."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

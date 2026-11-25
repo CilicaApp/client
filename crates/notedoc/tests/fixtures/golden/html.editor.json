@@ -1,0 +1,122 @@
+{
+  "markdown": "Inline **bold html**, *emphasis* and span.\n\nA block of html\n\nUnknown &lt;enter foo bar&gt; tag stays.",
+  "markdownFromY": "Inline **bold html**, *emphasis* and span.\n\nA block of html\n\nUnknown &lt;enter foo bar&gt; tag stays.",
+  "markdownTwice": "Inline **bold html**, *emphasis* and span.\n\nA block of html\n\nUnknown &lt;enter foo bar&gt; tag stays.",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Inline ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "bold html",
+            "type": "text"
+          },
+          {
+            "text": ", ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "emphasis",
+            "type": "text"
+          },
+          {
+            "text": " and span.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "A block of html",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Unknown <enter foo bar> tag stays.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Inline "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "bold html"
+            },
+            {
+              "insert": ", "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "emphasis"
+            },
+            {
+              "insert": " and span."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "A block of html"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Unknown <enter foo bar> tag stays."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

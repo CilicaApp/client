@@ -1,0 +1,321 @@
+{
+  "markdown": "---\n\n## aliases: \\[FTS ranking, search relevance\\]\n\n# Search ranking notes\n\nFTS5 with `bm25()` gets us most of the way. Titles should outrank bodies, and transcripts come last.\n\n```sql\nSELECT note_id, bm25(notes_fts, 10.0, 4.0, 1.0) AS rank\nFROM notes_fts\nWHERE notes_fts MATCH ?\nORDER BY rank\nLIMIT 20;\n```\n\n- Prefix matching on the last term so results appear while typing.\n- Highlight with `highlight()`, but cap excerpts at about 90 characters.\n- Recency breaks ties.\n\nShould meeting titles count more than note titles? Do people search transcripts by speaker?\n\nCompare with the onboarding review numbers before we change ranking.",
+  "markdownFromY": "---\n\n## aliases: \\[FTS ranking, search relevance\\]\n\n# Search ranking notes\n\nFTS5 with `bm25()` gets us most of the way. Titles should outrank bodies, and transcripts come last.\n\n```sql\nSELECT note_id, bm25(notes_fts, 10.0, 4.0, 1.0) AS rank\nFROM notes_fts\nWHERE notes_fts MATCH ?\nORDER BY rank\nLIMIT 20;\n```\n\n- Prefix matching on the last term so results appear while typing.\n- Highlight with `highlight()`, but cap excerpts at about 90 characters.\n- Recency breaks ties.\n\nShould meeting titles count more than note titles? Do people search transcripts by speaker?\n\nCompare with the onboarding review numbers before we change ranking.",
+  "markdownTwice": "---\n\n## aliases: \\[FTS ranking, search relevance\\]\n\n# Search ranking notes\n\nFTS5 with `bm25()` gets us most of the way. Titles should outrank bodies, and transcripts come last.\n\n```sql\nSELECT note_id, bm25(notes_fts, 10.0, 4.0, 1.0) AS rank\nFROM notes_fts\nWHERE notes_fts MATCH ?\nORDER BY rank\nLIMIT 20;\n```\n\n- Prefix matching on the last term so results appear while typing.\n- Highlight with `highlight()`, but cap excerpts at about 90 characters.\n- Recency breaks ties.\n\nShould meeting titles count more than note titles? Do people search transcripts by speaker?\n\nCompare with the onboarding review numbers before we change ranking.",
+  "pm": {
+    "content": [
+      {
+        "type": "horizontalRule"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "aliases: [FTS ranking, search relevance]",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Search ranking notes",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "FTS5 with ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              }
+            ],
+            "text": "bm25()",
+            "type": "text"
+          },
+          {
+            "text": " gets us most of the way. Titles should outrank bodies, and transcripts come last.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "language": "sql"
+        },
+        "content": [
+          {
+            "text": "SELECT note_id, bm25(notes_fts, 10.0, 4.0, 1.0) AS rank\nFROM notes_fts\nWHERE notes_fts MATCH ?\nORDER BY rank\nLIMIT 20;",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Prefix matching on the last term so results appear while typing.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Highlight with ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "code"
+                      }
+                    ],
+                    "text": "highlight()",
+                    "type": "text"
+                  },
+                  {
+                    "text": ", but cap excerpts at about 90 characters.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Recency breaks ties.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "text": "Should meeting titles count more than note titles? Do people search transcripts by speaker?",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Compare with the onboarding review numbers before we change ranking.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [],
+      "element": "horizontalRule"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "aliases: [FTS ranking, search relevance]"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Search ranking notes"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "FTS5 with "
+            },
+            {
+              "attributes": {
+                "code": {}
+              },
+              "insert": "bm25()"
+            },
+            {
+              "insert": " gets us most of the way. Titles should outrank bodies, and transcripts come last."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "language": "sql"
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "SELECT note_id, bm25(notes_fts, 10.0, 4.0, 1.0) AS rank\nFROM notes_fts\nWHERE notes_fts MATCH ?\nORDER BY rank\nLIMIT 20;"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Prefix matching on the last term so results appear while typing."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Highlight with "
+                    },
+                    {
+                      "attributes": {
+                        "code": {}
+                      },
+                      "insert": "highlight()"
+                    },
+                    {
+                      "insert": ", but cap excerpts at about 90 characters."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Recency breaks ties."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Should meeting titles count more than note titles? Do people search transcripts by speaker?"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Compare with the onboarding review numbers before we change ranking."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

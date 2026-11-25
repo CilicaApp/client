@@ -1,0 +1,577 @@
+{
+  "markdown": "A plain paragraph with **bold**, *italic*, ~~strike~~ and `code`.\n\n***Bold and italic*** together, **bold with *nested italic* inside** and *italic with **bold** inside*.\n\n**Bold with a [link](https://cilica.app) inside** and plain, [**bold link**](https://example.com).\n\nA [link with a title](https://example.com \"The title\") and [a relative one](notes/plan.md).\n\nCode with backticks: ``a`b`` and `` `edge` `` spans.\n\nSoft line\nbreak in one paragraph.",
+  "markdownFromY": "A plain paragraph with **bold**, *italic*, ~~strike~~ and `code`.\n\n***Bold and italic*** together, **bold with *nested italic* inside** and *italic with **bold** inside*.\n\n**Bold with a [link](https://cilica.app) inside** and plain, [**bold link**](https://example.com).\n\nA [link with a title](https://example.com \"The title\") and [a relative one](notes/plan.md).\n\nCode with backticks: ``a`b`` and `` `edge` `` spans.\n\nSoft line\nbreak in one paragraph.",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "A plain paragraph with ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "bold",
+            "type": "text"
+          },
+          {
+            "text": ", ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "italic",
+            "type": "text"
+          },
+          {
+            "text": ", ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "strike"
+              }
+            ],
+            "text": "strike",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              }
+            ],
+            "text": "code",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "bold"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "Bold and italic",
+            "type": "text"
+          },
+          {
+            "text": " together, ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "bold with ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "nested italic",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": " inside",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "italic with ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              },
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "bold",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": " inside",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "Bold with a ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://cilica.app",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              },
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "link",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": " inside",
+            "type": "text"
+          },
+          {
+            "text": " and plain, ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              },
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "bold link",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "A ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": "The title"
+                },
+                "type": "link"
+              }
+            ],
+            "text": "link with a title",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "notes/plan.md",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "a relative one",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Code with backticks: ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              }
+            ],
+            "text": "a`b",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              }
+            ],
+            "text": "`edge`",
+            "type": "text"
+          },
+          {
+            "text": " spans.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Soft line\nbreak in one paragraph.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "A plain paragraph with "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "bold"
+            },
+            {
+              "insert": ", "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "italic"
+            },
+            {
+              "insert": ", "
+            },
+            {
+              "attributes": {
+                "strike": {}
+              },
+              "insert": "strike"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "code": {}
+              },
+              "insert": "code"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "bold": {},
+                "italic": {}
+              },
+              "insert": "Bold and italic"
+            },
+            {
+              "insert": " together, "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "bold with "
+            },
+            {
+              "attributes": {
+                "bold": {},
+                "italic": {}
+              },
+              "insert": "nested italic"
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": " inside"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "italic with "
+            },
+            {
+              "attributes": {
+                "bold": {},
+                "italic": {}
+              },
+              "insert": "bold"
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": " inside"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "Bold with a "
+            },
+            {
+              "attributes": {
+                "bold": {},
+                "link": {
+                  "class": null,
+                  "href": "https://cilica.app",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "link"
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": " inside"
+            },
+            {
+              "insert": " and plain, "
+            },
+            {
+              "attributes": {
+                "bold": {},
+                "link": {
+                  "class": null,
+                  "href": "https://example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "bold link"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "A "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": "The title"
+                }
+              },
+              "insert": "link with a title"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "notes/plan.md",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "a relative one"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Code with backticks: "
+            },
+            {
+              "attributes": {
+                "code": {}
+              },
+              "insert": "a`b"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "code": {}
+              },
+              "insert": "`edge`"
+            },
+            {
+              "insert": " spans."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Soft line\nbreak in one paragraph."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}
