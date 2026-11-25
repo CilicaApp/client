@@ -451,6 +451,8 @@ pub struct Settings {
 
 impl Settings {
     /// Whether the swear jar counts and shows itself: on in Settings › Swear jar, and not hidden by
+    /// Keep several notes open as tabs in a bar along the bottom of the window. Off by default.
+    pub tabs: bool,
     /// Safe for work.
     pub fn swear_jar_on(&self) -> bool {
         self.swear_jar.enabled && !self.safe_for_work
@@ -509,6 +511,13 @@ mod tests {
 mod ai_model_tests {
     use super::*;
 
+
+    #[test]
+    fn tabs_are_off_until_turned_on() {
+        assert!(!Settings::default().tabs);
+        let settings: Settings = serde_json::from_str(r#"{"launch_at_login":true}"#).unwrap();
+        assert!(!settings.tabs);
+    }
     #[test]
     fn ollama_models_are_replaced_for_anthropic() {
         let mut ai = AiSettings {

@@ -2225,6 +2225,8 @@ export type SoundSettings_Deserialize = {
 
 export type SoundSettings_Serialize = {
 	enabled: boolean,
+	/**  Keep several notes open as tabs in a bar along the bottom of the window. Off by default. */
+	tabs?: boolean,
 	recording_start_stop: boolean,
 	notes_ready: boolean,
 	notes_ready_sound: ReadySound,
@@ -2246,6 +2248,8 @@ export type SpeakerCount = {
 /**  Why a meeting's speakers could not be told apart, so its lines have no speaker. */
 export type SpeakerDetection = 
 /**  Speaker labels were off in Settings › Transcription when it was recorded. */
+	/**  Keep several notes open as tabs in a bar along the bottom of the window. Off by default. */
+	tabs: boolean,
 "off" | 
 /**  The voice model could not be loaded. */
 "unavailable";

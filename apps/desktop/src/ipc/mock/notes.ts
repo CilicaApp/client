@@ -617,3 +617,4 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
     updates: pick(current.updates, input.updates),
   };
 }
+    tabs: input.tabs ?? current.tabs,

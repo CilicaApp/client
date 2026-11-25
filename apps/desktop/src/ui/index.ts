@@ -54,6 +54,7 @@ export * from "./Switch";
 export * from "./SynonymPanel";
 export * from "./TextArea";
 export * from "./ThemeChoice";
+export * from "./TabBar";
 export * from "./Thread";
 export * from "./TitleInput";
 export * from "./Tooltip";
