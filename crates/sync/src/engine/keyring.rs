@@ -101,7 +101,7 @@ impl Keyring {
 
     /// The server id of the record for a row (crypto.md §14).
     pub fn record_id(&self, collection: &str, local_id: &str) -> Uuid {
-        Uuid::from_bytes(*self.identity.account.record_id(self.identity.account(), collection, local_id).as_bytes())
+        Uuid::from_bytes(*self.identity.bundle.record_key.record_id(collection, local_id).as_bytes())
     }
 
     /// Seals `plaintext` as `kind` for `object`, under the current epoch, signed by this device.

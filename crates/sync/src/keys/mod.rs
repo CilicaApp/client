@@ -11,6 +11,7 @@
 mod access;
 mod approve;
 mod devices;
+mod history;
 mod join;
 mod material;
 mod store;
@@ -240,11 +241,6 @@ impl Keys {
             self.lock_down(Phase::NeedsUnlock { has_recovery_key: directory.has_recovery, problem: None });
             return Ok(());
         };
-        if identity.account.public_keys() != published {
-            self.lock_down(Phase::KeysChanged(session.connection.server_name.clone()));
-            return Ok(());
-        }
-
         // Still on the account, and attached to this session
         let identity = Arc::new(identity);
         let bound = if directory.devices.iter().any(|device| device.id == identity.device_id) { self.bind(&session, &identity).await } else { Err(SyncError::DeviceRemoved) };
@@ -253,6 +249,20 @@ impl Keys {
             Err(SyncError::DeviceRemoved) => return self.removed(&session, directory.has_recovery).await,
             Err(error) => return self.unreachable(error, Some((identity, spaces))).await,
         }
+
+        // The account moved to new keys: collect them, sealed to this device
+        let identity = if identity.bundle.keys.public_keys() == published {
+            identity
+        } else {
+            match self.collect_rotation(&session, &directory, &identity).await {
+                Ok(renewed) => Arc::new(renewed),
+                Err(SyncError::KeysChanged { .. }) => {
+                    self.lock_down(Phase::KeysChanged(session.connection.server_name.clone()));
+                    return Ok(());
+                }
+                Err(error) => return self.unreachable(error, Some((identity, spaces))).await,
+            }
+        };
 
         // Unlocked; space keys catch up in the background of this check
         let saved = !self.trust.recovery_key_unsaved(&session.connection).await?;
@@ -277,10 +287,17 @@ impl Keys {
         match (published, pinned) {
             // Seen before: they must not have changed, and the server can't forget them
             (Some(published), Some(pinned)) if published == pinned => Ok(Some(published)),
+            // Moved on through rotations that verify from the pinned keys: pin the new ones
+            (Some(published), Some(pinned))
+                if directory.account.as_ref().and_then(|wire| history::account_history(crypto_id(account_id(session).ok()?), wire)).is_some_and(|history| history::on_path(&history, &pinned)) =>
+            {
+                self.trust.pin(&session.connection, &published).await?;
+                Ok(Some(published))
+            }
             (_, Some(_)) => self.keys_changed(session),
             // First sight: pin them, unless this computer already holds other keys
             (Some(published), None) => {
-                if local.is_some_and(|identity| identity.account.public_keys() != published) {
+                if local.is_some_and(|identity| identity.bundle.keys.public_keys() != published) {
                     return self.keys_changed(session);
                 }
                 self.trust.pin(&session.connection, &published).await?;
@@ -296,6 +313,31 @@ impl Keys {
                 Ok(None)
             }
         }
+    }
+
+    /// Opens the account's new keys after another device rotated them (crypto.md §15): the bundle
+    /// sealed to this device must hold exactly the published keys at the published generation.
+    /// Fails with [`SyncError::KeysChanged`] when there's none for this device or it doesn't match.
+    async fn collect_rotation(&self, session: &Session, directory: &KeyStatusWire, identity: &Identity) -> SyncResult<Identity> {
+        let wire = directory.account.as_ref().ok_or_else(|| unverified(session))?;
+        let published = public_keys(wire).map_err(|_| unverified(session))?;
+        let changed = || SyncError::KeysChanged { server: session.connection.server_name.clone() };
+        let caller = Caller::device(&session.token, identity.device_id);
+        let handoff = match session.client.handoff(caller).await {
+            Ok(Some(handoff)) if handoff.generation == wire.generation => handoff,
+            Ok(_) => return Err(changed()),
+            Err(error) => return Err(error),
+        };
+        let mut bundle = identity.device.open_account_bundle(identity.account(), identity.device(), &handoff.sealed.0, &published, wire.generation).map_err(|_| changed())?;
+        bundle.recovery = bundle.recovery.or(identity.bundle.recovery);
+        let renewed = Identity { server: identity.server.clone(), account_id: identity.account_id, device_id: identity.device_id, device: cilica_crypto::DeviceKeys::from_bytes(&identity.device.to_bytes()), bundle };
+        let spaces = self.store.load(&renewed.server, renewed.account_id)?.map(|(_, spaces)| spaces).unwrap_or_default();
+        self.store.save(&renewed, &spaces)?;
+        if let Err(error) = session.client.collected_handoff(caller, wire.generation).await {
+            tracing::debug!(code = ?error.code(), "could not tell the server the new keys were collected");
+        }
+        tracing::info!(generation = wire.generation, "collected the account's new keys");
+        Ok(renewed)
     }
 
     /// Stops everything because the server's keys for the account changed.

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use cilica_crypto::{AccountKeys, DeviceCertificate, DeviceKeys, DevicePublicKeys, PairingCode, RecoverySecret, Role, SpaceEpoch, SpaceKey};
+use cilica_crypto::{AccountBundle, AccountKeys, DeviceCertificate, DeviceKeys, DevicePublicKeys, PairingCode, RecoverySecret, Role, SpaceEpoch, SpaceKey};
 use cilica_domain::{EncryptionStatus, RecoveryKey, Timestamp, new_id, now};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::store::{CachedSpace, Identity, SpaceKeys, crypto_id};
 use super::{Keys, Phase, account_id, certificate_bytes, now_ms, unverified};
 use crate::connection::{ApprovalResultWire, Caller, CertifiedDeviceWire, DeviceWire, InitializeWire, PersonalSpaceWire, SealedGrantWire};
+use crate::account::Session;
 use crate::error::{SyncError, SyncResult};
 
 /// How long past its expiry this device keeps asking about a request the server stopped
@@ -54,14 +55,15 @@ impl Keys {
         let aid = crypto_id(account_id);
 
         // The account's keys, this device's keys and its certificate
-        let account = AccountKeys::generate();
+        let recovery = RecoverySecret::generate();
+        let bundle = AccountBundle::first(aid, AccountKeys::generate(), Some(recovery.public_key(aid)));
+        let account = &bundle.keys;
         let device = DeviceKeys::generate();
         let device_id = new_id();
         let certified_at_ms = now_ms();
         let certificate = account.certify_device(aid, crypto_id(device_id), &device.public_keys(), certified_at_ms);
 
-        // The recovery key, and the personal space at epoch 0 granted to the account as owner
-        let recovery = RecoverySecret::generate();
+        // The personal space at epoch 0 granted to the account as owner
         let space_id = new_id();
         let space_key = SpaceKey::generate();
         let at = SpaceEpoch::new(crypto_id(space_id), 0);
@@ -70,14 +72,15 @@ impl Keys {
         let body = InitializeWire {
             sign_pk: published.sign.to_bytes().as_slice().into(),
             enc_pk: published.enc.to_bytes().as_slice().into(),
-            recovery_wrap: account.wrap_for_recovery(aid, &recovery).into(),
+            recovery_wrap: bundle.wrap_for_recovery(aid).expect("set-up knows the recovery key").into(),
+            recovery_version: 2,
             device: CertifiedDeviceWire { device: self.introduce(device_id, &device.public_keys()), certificate: certificate.signature().as_slice().into(), certified_at_ms },
             personal_space: PersonalSpaceWire { id: space_id, grant: SealedGrantWire { wrapped: grant.wrapped().into(), signature: grant.signature().as_slice().into() } },
         };
 
         // Keep the keys before publishing them, so a lost answer can't leave the account with
         // keys no device holds; until the recovery key is confirmed, it counts as unsaved
-        let identity = Identity { server: session.connection.url.clone(), account_id, device_id, device, account };
+        let identity = Identity { server: session.connection.url.clone(), account_id, device_id, device, bundle };
         let spaces = SpaceKeys::from([(space_id, CachedSpace { epoch: 0, key: space_key, rotate: false })]);
         self.store.save(&identity, &spaces)?;
         self.trust.set_recovery_key_unsaved(&session.connection, true).await?;
@@ -217,7 +220,8 @@ impl Keys {
         let (aid, did) = (crypto_id(joining.account_id), crypto_id(joining.device_id));
 
         // HPKE doesn't say who sealed it: the keys must be the account's pinned ones
-        let account = joining.device.open_account_keys(aid, did, sealed, &pinned).map_err(|_| unverified(&session))?;
+        let generation = self.published_generation(&session).await?;
+        let bundle = joining.device.open_account_bundle(aid, did, sealed, &pinned, generation).map_err(|_| unverified(&session))?;
         let certificate = certificate_bytes(aid, did, &joining.device.public_keys(), certified_at_ms, signature);
         DeviceCertificate::verify(&certificate, aid, &pinned).map_err(|_| unverified(&session))?;
 
@@ -227,7 +231,7 @@ impl Keys {
             account_id: joining.account_id,
             device_id: joining.device_id,
             device: DeviceKeys::from_bytes(&joining.device.to_bytes()),
-            account,
+            bundle,
         };
         self.store.save(&identity, &SpaceKeys::new())?;
         self.trust.set_recovery_key_unsaved(&session.connection, false).await?;
@@ -260,7 +264,9 @@ impl Keys {
         // Open the account keys; they must be the ones pinned for the account
         let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(&session))?;
         let wrap = self.settle(session.client.recovery_wrap(Caller::session(&session.token)).await).await?;
-        let account = secret.open_account_keys(aid, &wrap, &pinned).map_err(|_| SyncError::WrongRecoveryKey)?;
+        let generation = self.published_generation(&session).await?;
+        let bundle = secret.open_bundle(aid, &wrap, &pinned, generation).map_err(|_| SyncError::WrongRecoveryKey)?;
+        let account = &bundle.keys;
 
         // Certify new keys for this device with the account key, keep them, register
         let device = DeviceKeys::generate();
@@ -268,7 +274,7 @@ impl Keys {
         let certified_at_ms = now_ms();
         let certificate = account.certify_device(aid, crypto_id(device_id), &device.public_keys(), certified_at_ms);
         let wire = CertifiedDeviceWire { device: self.introduce(device_id, &device.public_keys()), certificate: certificate.signature().as_slice().into(), certified_at_ms };
-        let identity = Identity { server: session.connection.url.clone(), account_id, device_id, device, account };
+        let identity = Identity { server: session.connection.url.clone(), account_id, device_id, device, bundle };
         self.store.save(&identity, &SpaceKeys::new())?;
         if let Err(error) = self.settle(session.client.register_recovered(Caller::session(&session.token), &wire).await).await {
             self.store.clear()?;
@@ -285,6 +291,12 @@ impl Keys {
     }
 
     // ---------- Helpers ---------- //
+
+    /// The generation of the account's published keys.
+    async fn published_generation(&self, session: &Session) -> SyncResult<u32> {
+        let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
+        Ok(directory.account.map_or(0, |account| account.generation))
+    }
 
     /// This device as it introduces itself to the account.
     fn introduce(&self, device_id: Uuid, keys: &DevicePublicKeys) -> DeviceWire {
