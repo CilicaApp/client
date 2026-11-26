@@ -9,6 +9,7 @@ import { useId, useState } from "react";
 import { can, isWeb } from "@/app/platform";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { SettingsServiceOffers } from "@/features/services/ServiceOffers";
+import { onlyThisDevice, webSignOutCopy } from "@/features/web/signOut";
 import type { AccountStatus, Entitlements, ServerInfo } from "@/ipc/types";
 import { toast } from "@/lib/toast";
 import {
@@ -35,7 +36,7 @@ import {
 import { featureList, operatorLinks, planLines, planState, seatsLine, signUpLine } from "./plan";
 import { SyncSettings } from "./SyncSettings";
 import { shownServer } from "./signIn";
-import { useEncryptionStatus } from "./useEncryption";
+import { useDevices, useEncryptionStatus } from "./useEncryption";
 
 const TITLE = "Account and sync";
 
@@ -63,6 +64,8 @@ function SignedIn({ status }: { status: SignedInStatus }) {
   const name = connection.server_name;
   const links = details ? operatorLinks(details.server.links) : [];
   const unlocked = useEncryptionStatus().data?.type === "ready";
+  const { data: devices } = useDevices(isWeb && unlocked);
+  const web = isWeb ? webSignOutCopy(name, onlyThisDevice(devices)) : null;
 
   const leave = () =>
     signOut.mutate(undefined, { onSuccess: () => toast.success(`Signed out of ${name}`) });
@@ -121,7 +124,7 @@ function SignedIn({ status }: { status: SignedInStatus }) {
           }
           control={
             <Button size="sm" loading={signOut.isPending} onClick={() => setConfirm("sign_out")}>
-              Sign out
+              {web?.button ?? "Sign out"}
             </Button>
           }
         />
@@ -166,13 +169,13 @@ function SignedIn({ status }: { status: SignedInStatus }) {
       <ConfirmDialog
         open={confirm === "sign_out"}
         onOpenChange={(open) => !open && setConfirm(null)}
-        title={`Sign out of ${name}?`}
+        title={web?.title ?? `Sign out of ${name}?`}
         body={
-          isWeb
-            ? `Cilica removes ${THIS_DEVICE} from your account and deletes its keys and its copy of your notes. Your notes stay on ${name} and your other devices. To use Cilica here again, sign in and unlock it with another device or your recovery key.`
-            : `Your notes stay on ${THIS_DEVICE}, and so do its encryption keys, so signing in again to the same account unlocks it without your recovery key. To take ${THIS_DEVICE} off the account, remove it from one of your other devices.`
+          web?.body ??
+          `Your notes stay on ${THIS_DEVICE}, and so do its encryption keys, so signing in again to the same account unlocks it without your recovery key. To take ${THIS_DEVICE} off the account, remove it from one of your other devices.`
         }
-        confirmLabel="Sign out"
+        confirmLabel={web?.confirm ?? "Sign out"}
+        destructive={isWeb}
         onConfirm={leave}
       />
       <ConfirmDialog
