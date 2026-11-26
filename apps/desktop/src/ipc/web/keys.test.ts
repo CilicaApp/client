@@ -96,7 +96,8 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
           signPk: fromBase64Url(String(entry.device.signPk)),
           encPk: fromBase64Url(String(entry.device.encPk)),
         };
-        const { sealed, certificate } = core.sealAccountKeys(secret, ACCOUNT, id, keys, at);
+        const bundle = core.bundleFirst(ACCOUNT, secret);
+        const { sealed, certificate } = core.sealAccountKeys(bundle, ACCOUNT, id, keys, at);
         entry.answer = {
           status: "approved",
           sealedAccountKeys: toBase64Url(sealed),
@@ -258,8 +259,10 @@ describe("Keys", { timeout: 10_000 }, () => {
     await keys.requestApproval();
     server.approveAll();
     await settled(keys, "unavailable");
-    const stored = await vault.get<{ deviceId: string; accountSecret: string }>("keys:identity");
-    expect(fromBase64Url(String(stored?.accountSecret))).toEqual(accountSecret);
+    const stored = await vault.get<{ deviceId: string; bundle: string }>("keys:identity");
+    expect(core.bundleOpen(fromBase64Url(String(stored?.bundle))).accountSecret).toEqual(
+      accountSecret,
+    );
 
     // A second visit finds the keys in the vault without asking for approval again
     const again = new Keys(
@@ -362,9 +365,10 @@ describe("Keys as the account's first device", () => {
         pinned: published,
       }),
     ).toBe(true);
+    expect(init.recoveryVersion).toBe(2);
     expect(
-      core.recoveryOpen(code, server.accountId, fromBase64Url(init.recoveryWrap), published),
-    ).toEqual(keys.unlocked()?.accountSecret);
+      core.recoveryOpen(code, server.accountId, fromBase64Url(init.recoveryWrap), published, 0),
+    ).toEqual(keys.unlocked()?.bundle);
     expect((await keys.personalKeys()).epoch).toBe(0);
 
     // Saved once confirmed, and the keys are in the vault for the next visit
@@ -427,8 +431,9 @@ describe("Keys as the account's first device", () => {
       certificate: fromBase64Url(answer.certificate),
       certifiedAtMs: answer.certifiedAtMs,
       pinned: published,
+      generation: 0,
     });
-    expect(opened).toEqual(keys.unlocked()?.accountSecret);
+    expect(opened).toEqual(keys.unlocked()?.bundle);
 
     // A new recovery key replaces the wrap and has to be confirmed again
     const { code } = await keys.newRecoveryKey();
@@ -438,8 +443,144 @@ describe("Keys as the account's first device", () => {
         server.accountId,
         fromBase64Url(server.recoveryWraps[0] ?? ""),
         published,
+        0,
       ),
-    ).toEqual(opened);
+    ).toEqual(keys.unlocked()?.bundle);
     expect(keys.current()).toEqual({ type: "ready", recovery_key_saved: false });
   });
 });
+
+describe("Keys following the account's rotations", () => {
+  const v = vector("account_rotation");
+  const account = bytesUuid(hex(v.account_id));
+  const first = hex(v.previous_keys);
+  const firstPub = core.publicKeys(first);
+  const nextBundle = hex(v.next_bundle);
+  const next = core.bundleOpen(nextBundle);
+  const nextPub = core.publicKeys(next.accountSecret);
+  const DESKTOP = "019a0000-0000-7000-8000-0000000000d1";
+  const BROWSER = "019a0000-0000-7000-8000-0000000000b1";
+  const SPACE = "019a0000-0000-7000-8000-0000000000e1";
+  const desktop = core.deviceNew();
+  const browser = core.deviceNew();
+  const pair = (keys: { signPk: Uint8Array; encPk: Uint8Array }) => ({
+    signPk: toBase64Url(keys.signPk),
+    encPk: toBase64Url(keys.encPk),
+  });
+
+  /** A server whose account rotated once, after this browser kept its generation-0 keys. */
+  function rotatedServer(statement: Uint8Array = hex(v.statement)) {
+    const collected: number[] = [];
+    const listed = (id: string, keys: typeof desktop) => ({
+      id,
+      name: id === DESKTOP ? "Desktop" : "Chrome on macOS",
+      platform: id === DESKTOP ? "macos" : "web",
+      ...pair(keys),
+      certificate: toBase64Url(core.certify(next.accountSecret, account, id, keys, 7)),
+      certifiedAtMs: 7,
+      generation: 1,
+    });
+    const grant = core.grant({
+      deviceSecret: desktop.secret,
+      deviceId: DESKTOP,
+      key: core.spaceKeyNew(),
+      spaceId: SPACE,
+      epoch: 1,
+      memberAccountId: account,
+      member: nextPub,
+      role: 3,
+    });
+    const server = {
+      deviceId: null as string | null,
+      collected,
+      keyStatus: async () => ({
+        account: {
+          ...pair(nextPub),
+          generation: 1,
+          rotations: [
+            { statement: toBase64Url(statement), previous: toBase64Url(concatKeys(firstPub)) },
+          ],
+        },
+        hasRecovery: true,
+        devices: [listed(DESKTOP, desktop), listed(BROWSER, browser)],
+        removedDevices: [],
+      }),
+      spaces: async () => ({
+        spaces: [
+          {
+            spaceId: SPACE,
+            epoch: 1,
+            role: 3,
+            grantedBy: DESKTOP,
+            wrapped: toBase64Url(grant.wrapped),
+            signature: toBase64Url(grant.signature),
+            kind: "personal",
+            currentEpoch: 1,
+            ownerId: account,
+          },
+        ],
+      }),
+      handoff: async () => ({
+        handoff: {
+          generation: 1,
+          sealed: toBase64Url(
+            core.sealAccountKeys(nextBundle, account, BROWSER, browser, 7).sealed,
+          ),
+        },
+      }),
+      collectedHandoff: async (generation: number) => void collected.push(generation),
+    };
+    return server;
+  }
+
+  /** A browser that kept generation 0 the way phase 7 stored it (bare account keys, no generation). */
+  async function keptBrowser(server: ReturnType<typeof rotatedServer>) {
+    const vault = await Vault.open(factory);
+    await vault.write([
+      [
+        "keys:identity",
+        {
+          accountId: account,
+          deviceId: BROWSER,
+          deviceSecret: toBase64Url(browser.secret),
+          accountSecret: toBase64Url(first),
+        },
+      ],
+      ["keys:pin", { accountId: account, ...pair(firstPub) }],
+    ]);
+    return new Keys(core, server as unknown as ServerClient, vault, account, "Chrome", "Cilica");
+  }
+
+  it("follows a verified rotation, collects its handoff and checks devices by generation", async () => {
+    const server = rotatedServer();
+    const keys = await keptBrowser(server);
+    expect((await keys.check()).type).toBe("ready");
+    const identity = keys.unlocked();
+    expect(identity?.generation).toBe(1);
+    expect(identity?.accountSecret).toEqual(next.accountSecret);
+    // Record ids carry on from generation 0
+    expect(identity?.recordKey).toEqual(next.recordKey);
+    expect(server.collected).toEqual([1]);
+    expect(keys.generations()).toEqual([firstPub, nextPub]);
+    const trusted = await keys.trustedDevices();
+    expect([...trusted.current.keys()].sort()).toEqual([BROWSER, DESKTOP].sort());
+  });
+
+  it("stops when a rotation doesn't follow from the pinned keys", async () => {
+    // A statement made by someone who never held the pinned keys
+    const forged = hex(v.statement);
+    forged[100] = (forged[100] ?? 0) ^ 1;
+    const server = rotatedServer(forged);
+    const keys = await keptBrowser(server);
+    expect((await keys.check()).type).toBe("keys_changed");
+    expect(server.collected).toEqual([]);
+  });
+});
+
+/** `sign_pk || enc_pk`. */
+function concatKeys(keys: { signPk: Uint8Array; encPk: Uint8Array }): Uint8Array {
+  const out = new Uint8Array(64);
+  out.set(keys.signPk, 0);
+  out.set(keys.encPk, 32);
+  return out;
+}

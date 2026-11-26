@@ -1,9 +1,11 @@
 //! Cilica's end-to-end encryption, format v1.
 //!
 //! Implements every construction in `docs/sync/crypto.md`: device certificates, account keys
-//! sealed to a device, recovery and vault wraps, space-key grants, the epoch chain, link and
-//! invite wraps, the content envelope, streaming blob encryption, task keys, safety codes, device
-//! rebind signatures, pairing codes and record ids, plus the plaintext framing inside envelopes.
+//! sealed to a device, recovery and vault wraps, space-key grants, the epoch chain, link wraps
+//! and link-session proofs, the content envelope, streaming blob encryption, task keys, safety codes,
+//! device rebind signatures, pairing codes and record ids, account key rotation and the bundle
+//! devices hold, shared spaces' record ids, and link and guest certificates, plus the plaintext
+//! framing inside envelopes.
 //!
 //! The crate is pure Rust and builds natively and for `wasm32-unknown-unknown`. All randomness
 //! comes from the operating system's CSPRNG. Secret types zeroize on drop and never print their
@@ -24,7 +26,10 @@ pub mod plaintext;
 mod primitives;
 mod record;
 mod recovery;
+mod roster;
+mod rotation;
 mod safety;
+mod shared;
 mod space;
 mod task;
 mod vault;
@@ -44,6 +49,9 @@ pub use keys::{
 pub use link::LinkSecret;
 pub use pairing::{PairingCode, REBIND_CHALLENGE_LEN};
 pub use recovery::RecoverySecret;
+pub use roster::{AccountHistory, Author, Roster, RosterPerson};
+pub use rotation::{AccountBundle, AccountRotation, RecordIdKey};
+pub use shared::{GuestCertificate, LinkCertificate, LinkSigningKey, SpaceRecordKey, link_session_message};
 pub use safety::SafetyCode;
 pub use space::{Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
 pub use task::{RunnerIdentity, RunnerKeys, RunnerPublicIdentity, RunnerPublicKey, TaskKey};

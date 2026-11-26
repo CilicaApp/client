@@ -2,7 +2,7 @@
 
 use crate::encoding::Reader;
 use crate::primitives::{NONCE_LEN, TAG_LEN, open_with_nonce, random, seal_with_nonce};
-use crate::{DeviceKeys, DevicePublicKeys, Error, Id, Result, SpaceKey};
+use crate::{DeviceKeys, DevicePublicKeys, Error, Id, Result, SigningPublicKey, SpaceKey};
 
 /// Signature prefix for an envelope.
 const CONTEXT: &[u8] = b"cilica/envelope/v1";
@@ -147,6 +147,18 @@ impl<'a> Envelope<'a> {
         author: &DevicePublicKeys,
         key: &SpaceKey,
     ) -> Result<Vec<u8>> {
+        self.open_signed(kind, space_id, object_id, &author.sign, key)
+    }
+
+    /// As [`Self::open`], for an author known only by a signing key: a link guest (§16).
+    pub fn open_signed(
+        &self,
+        kind: Kind,
+        space_id: Id,
+        object_id: Id,
+        author: &SigningPublicKey,
+        key: &SpaceKey,
+    ) -> Result<Vec<u8>> {
         // Check the context the caller expects
         let header = &self.header;
         if header.kind != kind || header.space_id != space_id || header.object_id != object_id {
@@ -155,7 +167,7 @@ impl<'a> Envelope<'a> {
 
         // Verify the signature before decrypting anything
         let message = signed_message(self.header_bytes, &self.nonce, self.body);
-        if !author.sign.verifies(&message, &self.signature) {
+        if !author.verifies(&message, &self.signature) {
             return Err(Error::Envelope);
         }
 

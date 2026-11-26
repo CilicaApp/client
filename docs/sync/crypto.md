@@ -35,7 +35,8 @@ X25519 secrets are 32 random bytes, clamped when used (RFC 7748). Public keys ar
 | Space key | 32 random bytes, one per epoch | Space owner (or any editor rotating) | Wrapped per member, and chained to the previous epoch |
 | Blob key | 32 random bytes | Uploading device | Only inside the encrypted record that references the blob |
 | Recovery secret | 32 random bytes | First device | Never. Shown once to the person |
-| Link or invite secret | 32 random bytes | Sharing device | Never. Lives in the URL fragment |
+| Link secret | 32 random bytes | Owner's device | Never in the clear. Lives in the URL fragment; sealed under the space key for members (§16) |
+| Record-id key | HKDF-Extract of the generation-0 account keys | First device | Never. Every device holds it in its bundle (§15) |
 
 ## Constructions
 
@@ -55,6 +56,8 @@ Clients trust a device's keys only through a certificate that verifies under the
 
 ### 2. Account keys to a device
 
+Version 2 (current) seals the account's **bundle** (§15) instead of the bare keys, with `info = "cilica/account-keys/v2" || account_id || device_id`. Openers try v2, then v1 (which is the bare keys of generation 0). Version 1 is described here:
+
 When a device is approved, an existing device HPKE-seals to the new device's encryption key:
 
 - `info = "cilica/account-keys/v1" || account_id || device_id`
@@ -64,6 +67,8 @@ When a device is approved, an existing device HPKE-seals to the new device's enc
 The sending device only seals to a certificate its own account key signed. HPKE base mode doesn't authenticate the sender, so the receiving device checks that the public keys derived from the opened secrets are the account's published (or pinned) keys, and rejects them otherwise. The same check applies after opening the recovery and vault wraps.
 
 ### 3. Recovery wrap
+
+Version 2 (current, the server's `recoveryVersion: 2`) seals the bundle to a key the recovery secret derives, so it can be made again after a rotation without the recovery key: `recovery_kem_secret = HKDF-SHA256(ikm = recovery_secret, salt = account_id, info = "cilica/recovery-kem/v1")`, its X25519 public key is the **recovery public key**, and the wrap is an HPKE seal to it with `info = "cilica/recovery/v2" || account_id`, plaintext the bundle (§15). Openers tell the versions apart by length (v1 is 104 bytes). A v1 wrap only ever holds generation 0. Version 1 is described here:
 
 - `wrap_key = HKDF-SHA256(ikm = recovery_secret, salt = account_id, info = "cilica/recovery/v1")`
 - XChaCha20-Poly1305 over the same 64-byte plaintext as §2, `aad = "cilica/recovery/v1" || account_id`
@@ -96,15 +101,15 @@ When a space key is rotated to epoch `n + 1`, the previous key is encrypted unde
 - plaintext = epoch `n` key
 - output: `nonce(24) || ciphertext`
 
-### 6. Link and invite wraps
+### 6. Link wraps
 
-A link or invite holds a secret in the URL fragment. The server stores the current space key wrapped by it:
+A shared link holds a secret in the URL fragment (`<server>/shared/<link_id>#<secret>`). The server stores the current space key wrapped by it, re-wrapped by the owner's device at every rotation while the link is on. Invites by email carry no key at all: the owner's device grants the key (§4) once the invitee has keys of their own (server plan §9).
 
 - `wrap_key = HKDF-SHA256(ikm = link_secret, salt = space_id, info = "cilica/link/v1")`
 - XChaCha20-Poly1305, `aad = "cilica/link/v1" || space_id || epoch || link_id`
 - output: `nonce(24) || ciphertext`
 
-`link_id` is the link's or invite's UUID. The link secret is encoded in the fragment as base64url without padding (43 characters); anything else is rejected.
+`link_id` is the link's UUID. The link secret is encoded in the fragment as base64url without padding (43 characters); anything else is rejected.
 
 ### 7. Content envelope
 
@@ -118,7 +123,7 @@ sig     = Ed25519(device signing key, "cilica/envelope/v1" || header || nonce ||
 envelope = header(54) || nonce(24) || body || sig(64)
 ```
 
-Kinds: `1` document update, `2` document snapshot, `3` record, `4` presence, `5` task result (§9). An unknown kind or version is rejected.
+Kinds: `1` document update, `2` document snapshot, `3` record, `4` presence, `5` task result (§9). An unknown kind or version is rejected. Presence (kind 4) carries a Yjs awareness update for the note `object_id` names; it's relayed and never stored.
 
 Opening checks, in order: version, kind is expected by the caller, space and object match what the caller asked for, the author device's certificate is valid for a current member with the right role (the caller supplies the verifying key and has done the membership check), the signature verifies, then decryption. Nothing is decrypted before the signature verifies.
 
@@ -195,7 +200,63 @@ okm = HKDF-SHA256(ikm = account_sign_seed || account_enc_secret, salt = account_
 id  = okm[0..16], with byte 6 = (byte 6 & 0x0f) | 0x80 (version 8) and byte 8 = (byte 8 & 0x3f) | 0x80 (RFC 9562 variant)
 ```
 
-`collection` is the record's kind (`note`, `person`, `setting`, …, at most 255 bytes) and `local_id` the row's id in the app (or a fixed name such as `settings`), both UTF-8. A reader checks that a record's payload names the collection and id its record id derives from, and drops it otherwise. Shared spaces will need a key the members share instead of the account's; that is a new version.
+`collection` is the record's kind (`note`, `person`, `setting`, …, at most 255 bytes) and `local_id` the row's id in the app (or a fixed name such as `settings`), both UTF-8. A reader checks that a record's payload names the collection and id its record id derives from, and drops it otherwise.
+
+The HKDF-Extract half of this derivation, `record_id_key = HKDF-Extract(salt = account_id, ikm = account_sign_seed || account_enc_secret)` over the **generation-0** keys, is kept in the account's bundle (§15) and carries on through rotations, so ids never change; `id` is then `HKDF-Expand(record_id_key, info)`.
+
+**Version 2, shared spaces.** Records in a shared space use a key every member has instead:
+
+```
+space_record_key = HKDF-SHA256(ikm = the space's epoch-0 key, salt = space_id, info = "cilica/space-record-key/v1")
+okm = HKDF-SHA256(ikm = space_record_key, salt = space_id, info = "cilica/space-record-id/v1" || len(collection)(u8) || collection || local_id)
+id  = okm[0..16] with the version and variant bits set as above
+```
+
+Members reach the epoch-0 key through the epoch chain (§5), so the ids never change when the space key rotates. A shared space holds collection `note` (the note's own fields: title, kind, meeting times, properties and so on; its category, order and Trash state are each person's own and stay in their personal space) and `transcript` (`local_id` the note id; the final lines with each speaker's name as plain text, written by the owner; never people, voiceprints or speaker links).
+
+### 15. Account key generations
+
+Removing a device must leave it unable to read anything new or to act as the account, but it holds the account keys. So removing a device moves the account to new keys, generation `g + 1` (generation 0 is set-up's).
+
+**The bundle** every device holds (and §2 v2 and §3 v2 seal): `generation(u32) || sign_seed(32) || enc_secret(32) || record_id_key(32) || recovery_pk(32)`, 132 bytes, `recovery_pk` all zeros when this device doesn't know the recovery public key (devices that set up the account, made a recovery key, recovered with one, or were approved by one that knew it, do).
+
+**The statement**, signed by the old signing key (which ties it to what was pinned) and by the new one (which proves it's held):
+
+```
+fields    = account_id(16) || generation(u32 = g + 1) || new_sign_pk(32) || new_enc_pk(32)
+message   = "cilica/account-rotation/v1" || fields
+statement = fields || old_signature(64) || new_signature(64)        212 bytes
+```
+
+The removing device sends, in one request (`POST /api/v1/keys/rotate`): the statement; a new certificate (§1) under the new key for every current device; the new bundle sealed (§2 v2) to every other current device, which each collects once (`GET /api/v1/keys/handoff`); the bundle sealed for recovery (§3 v2), or nothing when it doesn't know the recovery public key, in which case the server drops the old wrap (it would only open keys the account replaced) and the app asks the person to make a new recovery key; and the personal space's next epoch granted to the new encryption key (§4, §5). The server checks both signatures and every certificate and stores the keys each statement moved from beside it. Every shared space the account belongs to is marked for a new key (§17), because its current key was sealed to keys the removed device holds; its owner's next device online rotates it.
+
+**Following a rotation.** A device or contact that pinned keys at generation `p` follows the statements from there: each must verify under the keys before it, in order, ending at the published keys. A device then opens its handoff and checks the bundle's keys and generation are the ones it reached. Anything else is a key change that didn't verify, and stops everything (§10, Pinned contacts).
+
+**What the removed device can still do.** It keeps what it could already read. It can't open grants at new epochs (sealed to the new key), can't certify devices anyone accepts (certificates must verify under the generation they name, and new ones under the current one), and can't rotate (the server only takes statements signed by the current key). Certificates of older generations still verify, so what removed devices wrote before still opens. With a server that colludes with it, it could still write content under epochs it holds the key for; clients verify signatures, not the server's clock, so that limit is inherent to any system that keeps history readable.
+
+### 16. Links and guests
+
+A link's secret derives an Ed25519 **link signing key**: the seed is `HKDF-SHA256(ikm = link_secret, salt = space_id, info = "cilica/link-sign/v1")`.
+
+- **Link certificate**, made by the owner's device: `space_id(16) || link_id(16) || role(u8: 1 view, 2 edit) || link_sign_pk(32) || granter_device_id(16) || signature(64)`, 145 bytes, the signature over `"cilica/link-cert/v1" || the fields before it`. Changing the link's role makes a new certificate; the server keeps every one, so what guests wrote under an earlier role still verifies.
+- **Proving the link** without showing it: the server issues a challenge and the visitor signs `"cilica/link-session/v1" || link_id || challenge` with the link signing key; the server checks it under the certified `link_sign_pk` and opens a link session.
+- **Guests.** Someone editing through a link makes their own Ed25519 key, a guest id (UUID), and a **guest certificate** signed by the link signing key: `space_id(16) || link_id(16) || guest_id(16) || guest_sign_pk(32) || created_at_ms(u64) || signature(64)`, 152 bytes, the signature over `"cilica/guest-cert/v1" || the fields before it`. Envelopes they write name `guest_id` as `author_device_id` and are signed with that key. A view link has no guests: it reads and shows no presence.
+- **The secret for members.** So any member can copy the link and the owner's devices can re-wrap it at a rotation, the link secret is kept sealed under the space key: XChaCha20-Poly1305 with `aad = "cilica/link-secret/v1" || space_id || epoch || link_id`, `nonce(24) || ciphertext`.
+
+Turning a link off rotates the space (§17) without it, so the link's holders can't read anything new.
+
+### 17. Shared space rosters
+
+Clients check every envelope in a shared space against a roster they verify themselves from what the server lists (`GET /api/v1/shares/{space}`, or `GET /api/v1/links/{link}/roster` for a link session):
+
+- Each person's keys follow their rotations (§15) from the keys the first statement moved from to the published ones; a contact's pinned keys must be on that path. Their devices count when their certificate verifies under the generation it names.
+- The owner at epoch 0 is the account whose role-3 grant there is signed by its own device. The owner at epoch `n > 0` holds the role-3 grant at `n`, signed by a device of the owner at `n - 1`. Every other grant at epoch `n` must be signed by a device of the owner at `n` or `n - 1` (the outgoing owner signs a transfer).
+- Links count when a certificate is signed by a device of any owner the space has had, and their guests when the guest certificate is signed by the link's key.
+- Content (kinds 1, 2, 3) at epoch `n` opens only when its author is a device of an account whose grant at `n` is editor or owner, or a guest of an editing link. Presence (kind 4) opens from anyone in the roster.
+
+The owner's device rotates a shared space when someone leaves or is removed, when the link is turned off, and when a member's account keys rotate: a new key, a grant to each member's current published key (members still waiting for a key stay waiting), the previous key chained under the new one (§5), and the link re-wrapped (§6, §16) when it's on. Members verify grants they receive as in §4, with the owner rule above.
+
+**Pinned contacts.** The first time a computer wraps a key for someone or checks their grant, it pins their account keys and generation (settings key `server_contact_keys`). Later keys must be reached from the pin through verified rotations; then the pin moves on quietly. A change that doesn't verify marks the person `key_changed`: nothing new is wrapped for them until the person compares the safety code (§10) and confirms.
 
 ## Plaintexts
 

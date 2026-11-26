@@ -191,6 +191,18 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::sync::sync_follow_notes,
             commands::sync::sync_fetch_attachment,
             commands::sync::sync_set_back_up_recordings,
+            commands::sharing::sharing_get,
+            commands::sharing::sharing_add_person,
+            commands::sharing::sharing_set_role,
+            commands::sharing::sharing_remove_person,
+            commands::sharing::sharing_cancel_invite,
+            commands::sharing::sharing_set_link,
+            commands::sharing::sharing_transfer,
+            commands::sharing::sharing_trust_new_keys,
+            commands::sharing::sharing_stop,
+            commands::sharing::sharing_leave,
+            commands::sharing::sharing_shared_with_me,
+            commands::sharing::sharing_presence,
             commands::server_services::choose_cilica_assistant,
             commands::server_services::choose_cilica_transcription
         ])
@@ -265,6 +277,7 @@ pub fn run() {
         commands::account::setup(&handle, &core)?;
         commands::encryption::setup(&handle, &core)?;
         commands::sync::setup(&handle, &core)?;
+        commands::sharing::setup(&handle, &core)?;
         commands::tasks::setup_remote(&handle, &core)?;
         commands::server_services::setup(&handle, &core)?;
         commands::updates::setup(&handle);

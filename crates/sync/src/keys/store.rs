@@ -3,7 +3,8 @@
 //! Three entries sit beside the session token, each JSON naming the account it belongs to:
 //!
 //! - `server.device-keys`: this device's id and its own key pair, with the server and account.
-//! - `server.account-keys`: the account's private keys, shared by every device of the account.
+//! - `server.account-keys`: the account's bundle (crypto.md §15): its private keys of the current
+//!   generation, the record-id key and the recovery public key, shared by every device of the account.
 //! - `server.space-keys`: the newest key of each of the account's spaces, cached so a key granted
 //!   by a device that was later removed still opens here. Older epochs come from the epoch chain.
 //!
@@ -14,7 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
-use cilica_crypto::{AccountKeys, DeviceKeys, Id, SpaceKey};
+use cilica_crypto::{AccountBundle, AccountKeys, DeviceKeys, Id, SpaceKey};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -66,7 +67,8 @@ pub(crate) struct Identity {
     pub account_id: Uuid,
     pub device_id: Uuid,
     pub device: DeviceKeys,
-    pub account: AccountKeys,
+    /// The account's keys of the current generation, its record-id key and recovery public key.
+    pub bundle: AccountBundle,
 }
 
 impl Identity {
@@ -110,12 +112,15 @@ struct DeviceEntry {
     keys: Secret<64>,
 }
 
-/// `server.account-keys`.
+/// `server.account-keys`. `bundle` is the full bundle (crypto.md §15); entries from before it have
+/// only `keys`, the generation-0 account keys, from which the bundle follows.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AccountEntry {
     account_id: Uuid,
     keys: Secret<64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bundle: Option<Secret<132>>,
 }
 
 /// `server.space-keys`.
@@ -189,7 +194,10 @@ impl KeyStore {
             account_id,
             device_id: device.device_id,
             device: DeviceKeys::from_bytes(&device.keys.0),
-            account: AccountKeys::from_bytes(&account.keys.0),
+            bundle: match &account.bundle {
+                Some(bundle) => AccountBundle::from_bytes(bundle.0.as_ref()).map_err(|_| SyncError::Keychain)?,
+                None => AccountBundle::first(crypto_id(account_id), AccountKeys::from_bytes(&account.keys.0), None),
+            },
         };
         let spaces = spaces.into_iter().map(|(id, s)| (id, CachedSpace { epoch: s.epoch, key: SpaceKey::from_bytes(&s.key.0), rotate: s.rotate })).collect();
         Ok(Some((identity, spaces)))
@@ -197,7 +205,8 @@ impl KeyStore {
 
     /// Saves an identity and its space keys: account and spaces first, the device entry last.
     pub fn save(&self, identity: &Identity, spaces: &SpaceKeys) -> SyncResult<()> {
-        let account = AccountEntry { account_id: identity.account_id, keys: Secret(identity.account.to_bytes()) };
+        let bundle: [u8; 132] = identity.bundle.to_bytes().as_slice().try_into().map_err(|_| SyncError::Keychain)?;
+        let account = AccountEntry { account_id: identity.account_id, keys: Secret(identity.bundle.keys.to_bytes()), bundle: Some(Secret(Zeroizing::new(bundle))) };
         self.write(KeyEntry::Account, &account)?;
         self.save_spaces(identity.account_id, spaces)?;
         let device = DeviceEntry { server: identity.server.clone(), account_id: identity.account_id, device_id: identity.device_id, keys: Secret(identity.device.to_bytes()) };

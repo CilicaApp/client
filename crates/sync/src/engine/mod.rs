@@ -40,7 +40,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) use self::keyring::{Opener, Unopened};
 pub(crate) use cilica_crypto::plaintext::{frame, unframe};
-pub(crate) use self::record::Payload;
+pub(crate) use self::record::{Payload, RecordState};
+pub(crate) use self::clock::Clock;
 use self::realtime::Live;
 use crate::account::Account;
 use crate::error::SyncResult;

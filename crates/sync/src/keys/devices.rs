@@ -1,15 +1,16 @@
 //! The account's devices and keys once unlocked: listing and removing devices, the personal
 //! space key and its rotation after a removal (crypto.md §4, §5), and making a new recovery key.
 
-use cilica_crypto::{AccountPublicKeys, DeviceCertificate, DevicePublicKeys, EncryptionPublicKey, Id, RecoverySecret, Role, SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant};
+use cilica_crypto::{AccountBundle, AccountHistory, DeviceKeys, Id, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
 use cilica_domain::{AccountDevice, AccountStatus, EncryptionStatus, RecoveryKey, now};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::store::{CachedSpace, Identity, crypto_id};
-use super::{Keys, account_id, certificate_bytes, unverified};
+use super::history::{account_history, certified_keys, on_path};
+use super::{Keys, account_id, now_ms, unverified};
 use crate::account::Session;
-use crate::connection::{Caller, ListedKeys, MemberGrantWire, RotateWire, SpaceWire};
+use crate::connection::{Caller, HandoffOutWire, KeyStatusWire, NextEpochWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The kind the server gives each account's own space.
@@ -25,6 +26,7 @@ impl Keys {
         let aid = crypto_id(account_id(&session)?);
         let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
         let pinned = self.trust.pinned(&session.connection).await?;
+        let history = directory.account.as_ref().and_then(|wire| account_history(aid, wire)).filter(|history| pinned.as_ref().is_some_and(|pinned| on_path(history, pinned)));
         let this = self.live().identity.as_ref().map(|identity| identity.device_id);
 
         let mut devices: Vec<AccountDevice> = directory
@@ -37,7 +39,7 @@ impl Keys {
                 added_at: device.created_at,
                 last_seen_at: device.last_seen_at,
                 this_device: Some(device.id) == this,
-                verified: pinned.as_ref().is_some_and(|pinned| certified_keys(aid, device.listed(), pinned).is_some()),
+                verified: history.as_ref().is_some_and(|history| certified_keys(aid, device.listed(), history).is_some()),
             })
             .collect();
         devices.sort_by(|a, b| b.this_device.cmp(&a.this_device).then(b.last_seen_at.cmp(&a.last_seen_at)));
@@ -45,8 +47,10 @@ impl Keys {
     }
 
     /// Removes another device from the account: its session ends and it gets nothing new. Then
-    /// the personal space moves to a new key, chained to the old one. A rotation that fails is
-    /// tried again on later polls.
+    /// the account moves to new keys (crypto.md §15), so the removed device can't read anything
+    /// new or act as the account: new certificates for the other devices, the new keys sealed to
+    /// each, the recovery wrap, and the personal space's next key. A rotation that fails is tried
+    /// again on later polls; the server already refuses everything from the removed device.
     pub async fn remove_device(&self, id: &str) -> SyncResult<Vec<AccountDevice>> {
         let target = Uuid::parse_str(id).map_err(|_| SyncError::UnknownDevice)?;
         {
@@ -65,13 +69,79 @@ impl Keys {
             }
             tracing::info!("removed a device from the account");
 
-            // New content gets a key the removed device was never given
-            if let Err(error) = self.rotate(&session, &identity, space_id, &current).await {
-                tracing::warn!(code = ?error.code(), "removed the device, but the space key will be changed later");
+            // New keys the removed device was never given
+            if let Err(error) = self.rotate_account(&session, &identity, space_id, &current).await {
+                tracing::warn!(code = ?error.code(), "removed the device, but the account's keys will be changed later");
                 self.cache_space(&identity, space_id, CachedSpace { rotate: true, ..current })?;
             }
         }
         self.devices().await
+    }
+
+    /// Moves the account to its next key generation and the personal space to its next epoch, all
+    /// in one request (crypto.md §15). Someone else rotating first counts as done: this device then
+    /// collects the new keys like any other.
+    async fn rotate_account(&self, session: &Session, identity: &Identity, space_id: Uuid, current: &CachedSpace) -> SyncResult<()> {
+        let aid = identity.account();
+        let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
+        let history = self.verified_history(session, &directory, aid).await?;
+
+        // New keys, and every current device certified under them; the others get the keys sealed
+        let (next, statement) = identity.bundle.rotate(aid);
+        let certified_at_ms = now_ms();
+        let mut devices = Vec::new();
+        let mut handoffs = Vec::new();
+        for device in &directory.devices {
+            let keys = certified_keys(aid, device.listed(), &history).ok_or_else(|| unverified(session))?;
+            let certificate = next.keys.certify_device(aid, crypto_id(device.id), &keys, certified_at_ms);
+            devices.push(RecertifiedWire { id: device.id, certificate: certificate.signature().as_slice().into(), certified_at_ms });
+            if device.id != identity.device_id {
+                handoffs.push(HandoffOutWire { device_id: device.id, sealed: next.seal_to_device(&certificate).map_err(|_| unverified(session))?.into() });
+            }
+        }
+
+        // The personal space's next key, granted to the new account key, the old one chained under it
+        let epoch = current.epoch + 1;
+        let key = SpaceKey::generate();
+        let at = SpaceEpoch::new(crypto_id(space_id), epoch);
+        let grant = identity.device.grant_space_key(identity.device(), &key, at, aid, &next.keys.public_keys(), Role::Owner);
+        let recovery = next.wrap_for_recovery(aid);
+        let body = RotateAccountWire {
+            statement: statement.to_bytes().into(),
+            devices,
+            handoffs,
+            recovery_wrap: recovery.clone().map(Into::into),
+            personal_space: NextEpochWire {
+                epoch,
+                grant: SealedGrantWire { wrapped: grant.wrapped().into(), signature: grant.signature().as_slice().into() },
+                wrapped_previous: key.chain_previous(at, &current.key).into(),
+            },
+        };
+
+        // Publish; a conflict means another device already moved the account on
+        match self.settle(session.client.rotate_account(Caller::device(&session.token, identity.device_id), &body).await).await {
+            Ok(()) => {}
+            Err(SyncError::Server { code: Some(code), .. }) if code == "rotation_conflict" || code == "epoch_conflict" => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        tracing::info!(generation = next.generation, "moved the account to new keys");
+
+        // Keep the new keys; without a recovery wrap the person needs a new recovery key
+        let published = next.keys.public_keys();
+        let renewed = Identity { server: identity.server.clone(), account_id: identity.account_id, device_id: identity.device_id, device: DeviceKeys::from_bytes(&identity.device.to_bytes()), bundle: next };
+        self.trust.pin(&session.connection, &published).await?;
+        self.replace_identity(renewed, space_id, CachedSpace { epoch, key, rotate: false })?;
+        if recovery.is_none() {
+            self.trust.set_recovery_key_unsaved(&session.connection, true).await?;
+            self.recovery_saved(false);
+        }
+        Ok(())
+    }
+
+    /// The account's history from the key directory, which must pass through the pinned keys.
+    pub(super) async fn verified_history(&self, session: &Session, directory: &KeyStatusWire, account: Id) -> SyncResult<AccountHistory> {
+        let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
+        directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, &pinned)).ok_or_else(|| unverified(session))
     }
 
     // ---------- Space keys ---------- //
@@ -98,50 +168,20 @@ impl Keys {
             return Err(unverified(session));
         }
         let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
-        let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
+        let history = self.verified_history(session, &directory, identity.account()).await?;
         // Only a current device: one removed from the account can't grant anything any more
-        let granter = directory.devices.iter().find(|device| device.id == personal.granted_by).and_then(|device| certified_keys(identity.account(), device.listed(), &pinned)).ok_or_else(|| unverified(session))?;
+        let granter = directory.devices.iter().find(|device| device.id == personal.granted_by).and_then(|device| certified_keys(identity.account(), device.listed(), &history)).ok_or_else(|| unverified(session))?;
 
         // Open it as the account it was made for
         let grant = SpaceKeyGrant::from_bytes(&grant_bytes(&personal, identity.account())).map_err(|_| unverified(session))?;
         let at = SpaceEpoch::new(crypto_id(personal.space_id), personal.epoch);
-        let (key, role) = grant.open(at, identity.account(), &identity.account, &granter).map_err(|_| unverified(session))?;
+        let (key, role) = grant.open(at, identity.account(), &identity.bundle.keys, &granter).map_err(|_| unverified(session))?;
         if role != Role::Owner {
             return Err(unverified(session));
         }
         let cached = CachedSpace { epoch: personal.epoch, key, rotate: false };
         self.cache_space(identity, personal.space_id, cached.clone())?;
         Ok((personal.space_id, cached))
-    }
-
-    /// Moves the personal space to its next epoch: a new key granted to the account as owner and
-    /// the previous key chained under it. Someone else rotating first counts as done.
-    async fn rotate(&self, session: &Session, identity: &Identity, space_id: Uuid, current: &CachedSpace) -> SyncResult<()> {
-        // The new key, granted to the account and signed by this device
-        let next = current.epoch + 1;
-        let key = SpaceKey::generate();
-        let at = SpaceEpoch::new(crypto_id(space_id), next);
-        let grant = identity.device.grant_space_key(identity.device(), &key, at, identity.account(), &identity.account.public_keys(), Role::Owner);
-        let body = RotateWire {
-            epoch: next,
-            grants: vec![MemberGrantWire {
-                user_id: session.connection.account_id.clone(),
-                role: Role::Owner as u8,
-                wrapped: grant.wrapped().into(),
-                signature: grant.signature().as_slice().into(),
-            }],
-            wrapped_previous: key.chain_previous(at, &current.key).into(),
-        };
-
-        // Publish; a conflict means another device already moved it on
-        match self.settle(session.client.rotate(Caller::device(&session.token, identity.device_id), space_id, &body).await).await {
-            Ok(()) => {
-                tracing::info!(epoch = next, "changed the personal space key");
-                self.cache_space(identity, space_id, CachedSpace { epoch: next, key, rotate: false })
-            }
-            Err(SyncError::Server { code: Some(code), .. }) if code == "epoch_conflict" => self.personal_key(session, identity).await.map(drop),
-            Err(error) => Err(error),
-        }
     }
 
     /// Tries again to rotate keys a device removal left owed.
@@ -152,12 +192,33 @@ impl Keys {
         let _op = self.op.lock().await;
         let outcome = async {
             let (space_id, current) = self.personal_key(session, identity).await?;
-            if current.rotate { self.rotate(session, identity, space_id, &current).await } else { Ok(()) }
+            if current.rotate { self.rotate_account(session, identity, space_id, &current).await } else { Ok(()) }
         }
         .await;
         if let Err(error) = outcome {
             tracing::debug!(code = ?error.code(), "the space key still couldn't be changed");
         }
+    }
+
+    /// Replaces this computer's identity (new account keys) and the personal space's key, in memory
+    /// and in the keychain.
+    fn replace_identity(&self, identity: Identity, space_id: Uuid, personal: CachedSpace) -> SyncResult<()> {
+        let spaces = {
+            let mut live = self.live();
+            live.spaces.insert(space_id, personal);
+            live.spaces.clone()
+        };
+        self.store.save(&identity, &spaces)?;
+        self.live().identity = Some(std::sync::Arc::new(identity));
+        Ok(())
+    }
+
+    /// Replaces this computer's identity, keeping the space keys.
+    pub(super) fn replace_identity_only(&self, identity: Identity) -> SyncResult<()> {
+        let spaces = self.live().spaces.clone();
+        self.store.save(&identity, &spaces)?;
+        self.live().identity = Some(std::sync::Arc::new(identity));
+        Ok(())
     }
 
     /// Keeps a space key in memory and in the keychain.
@@ -182,7 +243,9 @@ impl Keys {
         // Unsaved from the moment it might replace the old one
         let was_unsaved = !self.live().recovery_key_saved;
         let secret = RecoverySecret::generate();
-        let wrapped = identity.account.wrap_for_recovery(identity.account(), &secret);
+        let mut bundle = AccountBundle::from_bytes(&identity.bundle.to_bytes()).map_err(|_| SyncError::Keychain)?;
+        bundle.recovery = Some(secret.public_key(identity.account()));
+        let wrapped = bundle.wrap_for_recovery(identity.account()).expect("the bundle knows the recovery key");
         self.trust.set_recovery_key_unsaved(&session.connection, true).await?;
         let replaced = self.settle(session.client.replace_recovery_wrap(Caller::device(&session.token, identity.device_id), &wrapped).await).await;
         if let Err(error) = replaced {
@@ -196,6 +259,8 @@ impl Keys {
         }
 
         tracing::info!("made a new recovery key");
+        let renewed = Identity { server: identity.server.clone(), account_id: identity.account_id, device_id: identity.device_id, device: DeviceKeys::from_bytes(&identity.device.to_bytes()), bundle };
+        self.replace_identity_only(renewed)?;
         self.recovery_saved(false);
         Ok(RecoveryKey { code: secret.to_code().to_string() })
     }
@@ -231,17 +296,6 @@ impl Keys {
 }
 
 // ---------- Verifying what the server lists ---------- //
-
-/// A listed device's keys, current or removed, when its certificate verifies under the account's
-/// pinned key.
-pub(super) fn certified_keys(account: Id, device: ListedKeys<'_>, pinned: &AccountPublicKeys) -> Option<DevicePublicKeys> {
-    let keys = DevicePublicKeys {
-        sign: SigningPublicKey::from_bytes(&device.sign_pk.array()?).ok()?,
-        enc: EncryptionPublicKey::from_bytes(&device.enc_pk.array()?).ok()?,
-    };
-    let bytes = certificate_bytes(account, crypto_id(device.id), &keys, device.certified_at_ms, &device.certificate.0);
-    DeviceCertificate::verify(&bytes, account, pinned).ok().map(|certificate| *certificate.keys())
-}
 
 /// The encoded grant for the account's newest grant in a space, as crypto.md §4 lays it out.
 fn grant_bytes(space: &SpaceWire, member: Id) -> Vec<u8> {

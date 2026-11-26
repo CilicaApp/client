@@ -1,0 +1,217 @@
+// @vitest-environment node
+/**
+ * Shared notes in the signed-in web editor, against a fake server holding a real shared space:
+ * a member opens the note from the grant made for them (checked against the verified roster) and
+ * edits it as their device; a viewer can't; the owner's browser hands the key to a member waiting
+ * for it, moves the space to a new key nobody removed can open, and stops wrapping for someone
+ * whose keys changed without verifying.
+ */
+import { describe, expect, it } from "vitest";
+import { fromBase64Url, toBase64Url } from "../bytes";
+import { testCore } from "../core/testing";
+import type { Identity, Keys } from "../keys";
+import { ServerClient } from "../server/client";
+import { MemoryVault, SyncStore } from "../sync/store";
+import type { Vault } from "../vault/vault";
+import { WebSharing } from "./sharing";
+import { encodedGrant, person, type TestPerson, TestSpace } from "./testing";
+
+const core = testCore();
+
+/** The server client as `who`'s device. */
+function clientFor(space: TestSpace, who: TestPerson): ServerClient {
+  const client = new ServerClient("http://cilica.test", space.fetcher());
+  client.deviceId = who.deviceId;
+  return client;
+}
+
+/** `WebSharing` for `who`, against `space`'s fake server. */
+async function sharingFor(space: TestSpace, who: TestPerson) {
+  space.viewer = who;
+  const vault = new MemoryVault();
+  const identity: Identity = {
+    accountId: who.id,
+    deviceId: who.deviceId,
+    deviceSecret: who.device.secret,
+    bundle: core.bundleFirst(who.id, who.account.secret),
+    generation: 0,
+    accountSecret: who.account.secret,
+    recordKey: new Uint8Array(32),
+  };
+  const personal = await SyncStore.load(vault, who.deviceId);
+  const events: string[] = [];
+  const sharing = new WebSharing(
+    core,
+    clientFor(space, who),
+    { generations: () => [who.account] } as unknown as Keys,
+    vault as unknown as Vault,
+    identity,
+    { id: who.id, name: who.name },
+    personal,
+    (collection, localId) => `${collection}-${localId}`,
+    () => ({ sharing: true, links: true }),
+    {
+      sharingChanged: () => events.push("sharing"),
+      notesChanged: (ids) => events.push(`notes:${ids.join(",")}`),
+      presence: () => {},
+      personalChanged: () => {},
+    },
+  );
+  await sharing.start({ sendPresence: () => true, resubscribe: () => {} });
+  await sharing.settled();
+  return { sharing, events, vault };
+}
+
+/** A space owned by Ada with a note in it. */
+function sharedNote() {
+  const ada = person(core, "Ada");
+  const space = new TestSpace(core, ada);
+  space.writeTitle("Launch plan");
+  space.writeBody("# Launch\n\nShip it.");
+  return { ada, space };
+}
+
+describe("WebSharing", { timeout: 10_000 }, () => {
+  it("opens a note shared with a member, who edits it as their device", async () => {
+    const { space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { sharing } = await sharingFor(space, mia);
+
+    expect(sharing.sharedWithMe()).toEqual([
+      expect.objectContaining({
+        note_id: space.noteId,
+        title: "Launch plan",
+        owner_name: "Ada",
+        role: "editor",
+        waiting_for_key: false,
+      }),
+    ]);
+    const note = sharing.notes().get(space.noteId);
+    expect(note?.canEdit).toBe(true);
+
+    // An edit goes up sealed by Mia's device
+    note?.store.edit("note", space.noteId, () => note.recordId, { title: "Launch plan, v2" });
+    await sharing.pushAll();
+    const [recordId, written] = [...space.records].at(-1) ?? [];
+    expect(recordId).toBe(note?.recordId);
+    expect(core.header(written?.envelope ?? new Uint8Array()).authorDeviceId).toBe(mia.deviceId);
+
+    // The share dialog: people with safety codes, Mia not the owner
+    const dialog = await sharing.get(space.noteId);
+    expect(dialog.shared).toBe(true);
+    expect(dialog.offer.people).toBe(false);
+    const ada = dialog.people.find((p) => p.name === "Ada");
+    expect(ada?.safety_code).toMatch(/^\d{5}( \d{5}){11}$/);
+    sharing.close();
+  });
+
+  it("lets a viewer read but not edit", async () => {
+    const { space } = sharedNote();
+    const vic = person(core, "Vic");
+    space.members.push({ person: vic, role: 1 });
+    space.grantTo(vic, 1);
+    const { sharing } = await sharingFor(space, vic);
+    expect(sharing.notes().get(space.noteId)?.canEdit).toBe(false);
+    expect(sharing.sharedWithMe()[0]?.role).toBe("viewer");
+    sharing.close();
+  });
+
+  it("as the owner's browser, hands the key to a member waiting and rotates once they're removed", async () => {
+    const { ada, space } = sharedNote();
+    const bob = person(core, "Bob");
+    space.members.push({ person: bob, role: 2 });
+    const { sharing } = await sharingFor(space, ada);
+
+    // Bob was waiting: the browser granted the key, and it opens for him
+    const bobsGrant = space.grants.find((g) => g.userId === bob.id && g.epoch === 0);
+    expect(bobsGrant).toBeDefined();
+    const opened = core.openGrant({
+      accountSecret: bob.account.secret,
+      memberAccountId: bob.id,
+      grant: encodedGrant(space.spaceId, bobsGrant as NonNullable<typeof bobsGrant>),
+      granter: ada.device,
+      spaceId: space.spaceId,
+      epoch: 0,
+    });
+    expect(opened).toEqual({ key: space.keys.get(0), role: 2 });
+
+    // Removing Bob moves the space to a key only Ada gets, chained back to the old one
+    await sharing.removePerson(space.noteId, bob.id);
+    expect(space.epoch).toBe(1);
+    expect(space.grants.filter((g) => g.epoch === 1).map((g) => g.userId)).toEqual([ada.id]);
+    const adaGrant = space.grants.find((g) => g.epoch === 1);
+    const next = core.openGrant({
+      accountSecret: ada.account.secret,
+      memberAccountId: ada.id,
+      grant: encodedGrant(space.spaceId, adaGrant as NonNullable<typeof adaGrant>),
+      granter: ada.device,
+      spaceId: space.spaceId,
+      epoch: 1,
+    });
+    const previous = core.openChain(
+      next.key,
+      space.spaceId,
+      1,
+      fromBase64Url(space.chain[0]?.wrappedPrevious ?? ""),
+    );
+    expect(previous).toEqual(space.keys.get(0));
+    sharing.close();
+  });
+
+  it("stops wrapping for someone whose keys changed without verifying", async () => {
+    const { ada, space } = sharedNote();
+    const bob = person(core, "Bob");
+    space.members.push({ person: bob, role: 2 });
+    space.grantTo(bob, 2);
+    const first = await sharingFor(space, ada);
+    // Bob's keys were pinned when his grant was checked; now the server lists other keys
+    await first.sharing.get(space.noteId);
+    first.sharing.close();
+    const swapped = core.deviceNew();
+    bob.account = swapped;
+    space.grants.splice(
+      space.grants.findIndex((g) => g.userId === bob.id),
+      1,
+    );
+    const again = new WebSharing(
+      core,
+      clientFor(space, ada),
+      { generations: () => [ada.account] } as unknown as Keys,
+      first.vault as unknown as Vault,
+      {
+        accountId: ada.id,
+        deviceId: ada.deviceId,
+        deviceSecret: ada.device.secret,
+        bundle: new Uint8Array(),
+        generation: 0,
+        accountSecret: ada.account.secret,
+        recordKey: new Uint8Array(32),
+      },
+      { id: ada.id, name: ada.name },
+      await SyncStore.load(first.vault, ada.deviceId),
+      (c, l) => `${c}-${l}`,
+      () => ({ sharing: true, links: true }),
+      {
+        sharingChanged: () => {},
+        notesChanged: () => {},
+        presence: () => {},
+        personalChanged: () => {},
+      },
+    );
+    await again.start({ sendPresence: () => true, resubscribe: () => {} });
+    await again.settled();
+    expect(space.grants.some((g) => g.userId === bob.id)).toBe(false);
+    const dialog = await again.get(space.noteId);
+    expect(dialog.people.find((p) => p.name === "Bob")?.key_changed).toBe(true);
+
+    // After comparing safety codes, the person confirms and the key goes to Bob's new keys
+    await again.trustNewKeys(space.noteId, bob.id);
+    expect(space.grants.some((g) => g.userId === bob.id)).toBe(true);
+    expect(toBase64Url(swapped.signPk)).toBe(
+      space.roster().people.find((p) => p.userId === bob.id)?.keys?.signPk,
+    );
+    again.close();
+  });
+});

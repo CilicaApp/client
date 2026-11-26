@@ -20,7 +20,7 @@ What the desktop app and the web editor call on a Cilica server. The server's so
 | `POST /api/auth/device/token` | Poll with the device code (RFC 8628 errors: `authorization_pending`, `slow_down`, `expired_token`, `access_denied`). Success: `{ access_token, token_type: "Bearer" }`. |
 | `GET /api/v1/me` | `{ account, entitlements: { plan, addons, features, quotas, state, validUntil }, usage: { period, aiCredits, transcriptionSeconds, storageBytes } }`. 401 means the session ended. |
 | `POST /api/auth/sign-out` | Ends the session. |
-| `GET /api/v1/web-editor` | `{ state: "ready" \| "off" \| "not_installed" \| "no_plan", upgradeUrl }`: whether the web editor opens for the signed-in person. |
+| `GET /api/v1/web-editor` | `{ state: "ready" \| "off" \| "not_installed" \| "no_plan", scope: "full" \| "shared", upgradeUrl }`: whether the web editor opens for the signed-in person, and for everything or only what's shared with them (a free account with notes shared with it; guests don't pay). |
 
 ## Keys and devices (phase 2)
 
@@ -28,7 +28,7 @@ Browsers are devices with platform `web`. Registering one, and every request fro
 
 | | |
 | --- | --- |
-| `GET /api/v1/keys` | `{ account: { signPk, encPk } \| null, hasRecovery, devices: [{ id, name, platform, signPk, encPk, certificate, certifiedAtMs, createdAt, lastSeenAt }], removedDevices: [{ id, name, signPk, encPk, certificate, certifiedAtMs, revokedAt }] }`. `certificate` is the 64-byte signature of crypto.md §1. Removed devices stay listed so their earlier writes can still be verified; the server refuses anything new from them. |
+| `GET /api/v1/keys` | `{ account: { signPk, encPk, generation, rotations: [{ statement, previous }] } \| null, hasRecovery, recoveryVersion, devices: [{ id, name, platform, signPk, encPk, certificate, certifiedAtMs, createdAt, lastSeenAt }], removedDevices: [{ id, name, signPk, encPk, certificate, certifiedAtMs, revokedAt }] }`. `certificate` is the 64-byte signature of crypto.md §1. Removed devices stay listed so their earlier writes can still be verified; the server refuses anything new from them. |
 | `POST /api/v1/keys` | First device sets up encryption: `{ signPk, encPk, recoveryWrap, device: { id, name, platform, signPk, encPk, certificate, certifiedAtMs }, personalSpace: { id, grant: { wrapped, signature } } }`. The grant is for epoch 0, role owner, signed by this device (crypto.md §4: `wrapped` is `enc ‖ ciphertext`, `signature` covers the granter device id). 409 `keys_exist` if already set up. Binds this session to the device. |
 | `POST /api/v1/devices/approvals` | A signed-in device without keys asks to join: `{ id, name, platform, signPk, encPk }` → `{ id, expiresAt }` (10 minutes). Show the pairing code (crypto.md §13). |
 | `GET /api/v1/devices/approvals/{id}/result` | The new device polls: `{ status: "pending" \| "denied" \| "expired" }`, or once `{ status: "approved", sealedAccountKeys, certificate, certifiedAtMs }` (the request is then gone). |
@@ -37,13 +37,54 @@ Browsers are devices with platform `web`. Registering one, and every request fro
 | `POST /api/v1/devices/approvals/{id}/deny` *(device)* | |
 | `GET /api/v1/keys/recovery` | `{ wrapped }` — the recovery wrap (§3), for a device that has the recovery key. |
 | `POST /api/v1/devices/recovered` | A device that unlocked with the recovery key registers itself with a self-made certificate: same body as `device` above. |
-| `PUT /api/v1/keys/recovery` *(device)* | `{ wrapped }` — replace the recovery wrap after making a new recovery key. |
+| `PUT /api/v1/keys/recovery` *(device)* | `{ wrapped, version? }` — replace the recovery wrap after making a new recovery key (`version: 2` for §3 v2; `POST /api/v1/keys` calls the same field `recoveryVersion`). |
 | `POST /api/v1/devices/{id}/challenge` | After signing in again on a registered device: `{ challenge }`. |
 | `POST /api/v1/devices/{id}/rebind` | `{ challenge, signature }` (crypto.md §12) — binds the new session to the device. |
-| `DELETE /api/v1/devices/{id}` *(device)* | Removes a device and ends its session. Then rotate the personal space key. |
+| `DELETE /api/v1/devices/{id}` *(device)* | Removes a device and ends its session. Then rotate the account keys. |
+| `POST /api/v1/keys/rotate` *(device)* | After removing a device, moves the account to new keys (crypto.md §15): `{ statement, devices: [{ id, certificate, certifiedAtMs }], handoffs: [{ deviceId, sealed }], recoveryWrap \| null, personalSpace: { epoch, grant: { wrapped, signature }, wrappedPrevious } }` → `{ generation }`. Every current device needs a certificate, every other one a handoff. 400 `bad_rotation`, 409 `rotation_conflict` or `epoch_conflict`. Marks every shared space the account is in for a new key. |
+| `GET /api/v1/keys/handoff` *(device)* | `{ handoff: { generation, sealed } \| null }`: the new bundle sealed to this device after a rotation. |
+| `DELETE /api/v1/keys/handoff/{generation}` *(device)* | The device stored it; drops what was sealed to it up to there. |
 | `GET /api/v1/spaces` *(device)* | Spaces the account belongs to with its newest grant: `{ spaces: [{ spaceId, epoch, role, wrapped, grantedBy, signature, kind, currentEpoch, ownerId }] }`. |
 | `GET /api/v1/spaces/{id}/chain` *(device)* | `{ chain: [{ epoch, wrappedPrevious }] }` (§5). |
-| `POST /api/v1/spaces/{id}/rotate` *(device, editor or owner)* | `{ epoch: current + 1, grants: [{ userId, role, wrapped, signature }], wrappedPrevious }`. 409 `epoch_conflict` if someone else rotated first. |
+| `POST /api/v1/spaces/{id}/rotate` *(device, owner)* | The personal space only: `{ epoch: current + 1, grants: [{ userId, role, wrapped, signature }], wrappedPrevious }`. 409 `epoch_conflict` if someone else rotated first. Shared spaces rotate through `/api/v1/shares`. |
+
+## Sharing (phase 8)
+
+A shared note is a space of its own (server plan §9, crypto.md §14–§17). Only its owner manages it; editors edit, viewers read. JSON, device required. Bytes are base64url; roles are 1 viewer, 2 editor, 3 owner. Sharing needs `features.sharing` on the server and in the owner's plan (402 `not_included`, 503 `sharing_unavailable`), links `features.linkSharing`, presence `features.collaboration`. Writing in a shared space needs the **owner's** plan to include sync; members' own plans don't matter.
+
+| | |
+| --- | --- |
+| `POST /api/v1/shares` | Starts sharing: `{ spaceId, grant: { wrapped, signature } }` (the owner's epoch-0 grant, signed by this device). Then delete the note's body in the personal space (`DELETE /api/v1/sync/docs/{note}`) and upload it into the new space under the same id, with its record. A body its owner deleted may move between their own spaces this way, and back when sharing stops. 409 `space_exists`. |
+| `GET /api/v1/shares` | `{ shared: [{ spaceId, role, epoch, ownerId, ownerName, hasKey, rotationNeeded, createdAt }], invites: [{ id, spaceId, role, ownerName, createdAt, expiresAt }] }`. `hasKey` false means waiting for the owner's computer; `invites` are ones the person can take up once they have keys. Invites to the person's verified email turn into memberships here once they have keys. |
+| `GET /api/v1/shares/pending` | For the owner's devices: `{ grants: [{ spaceId, userId, role, epoch, name, keys: { signPk, encPk, generation, rotations } }], rotations: [{ spaceId, epoch }] }`: members waiting for the key, and spaces that need a new one. |
+| `GET /api/v1/shares/{space}` | The roster (crypto.md §17): `{ space: { id, ownerId, epoch, rotationNeeded, createdAt }, role, people: [{ userId, name, email (owner only), member, role, addedAt, hasKey, keys, devices: [{ id, signPk, encPk, certificate, certifiedAtMs, generation, removed }] }], grants: [{ userId, epoch, role, grantedBy, wrapped, signature }], invites (owner only): [{ id, email, role, createdAt, expiresAt }], link: { id, role, certificate, sealedSecret, secretEpoch, wrapEpoch, createdAt } \| null, links: [{ id, on, certificates }], guests: [{ id, linkId, signPk, certificate }] }`. `people` includes anyone who ever held a grant, so what they wrote still verifies. |
+| `DELETE /api/v1/shares/{space}` *(owner)* | Stops sharing: the space and what's stored in it go, and every member and link loses access. The owner's device then uploads the note into their own space again. |
+| `POST /api/v1/shares/{space}/people` *(owner)* | `{ email, role }` → `{ member: { userId, name, email, role, epoch, keys } }` for a verified account with keys (then wrap the key: next row), or `{ invite: { id, email, role, expiresAt } }` (an email with no key in it; the invitee becomes a member once they have keys). 30 an hour, 200 a day (429). 409 `already_member`. |
+| `POST /api/v1/shares/{space}/people/{user}/grant` *(owner)* | `{ userId, role, epoch, wrapped, signature }`: the key for a member at the current epoch. |
+| `PUT /api/v1/shares/{space}/people/{user}` *(owner)* | `{ userId, role, epoch, wrapped, signature }`: a new role, with a grant signed for it. |
+| `DELETE /api/v1/shares/{space}/people/{user}` | The owner removes someone, or someone leaves. Their access ends at once and the space is marked for a new key. 400 `owner_leaving`. |
+| `DELETE /api/v1/shares/{space}/invites/{invite}` *(owner)* | Cancels an invite. Invites close by themselves after `sharing.inviteDays` (14). |
+| `POST /api/v1/shares/{space}/rotate` *(owner)* | `{ epoch: current + 1, grants: [{ userId, role, wrapped, signature }], wrappedPrevious, link?: { wrap, sealedSecret } }`: grants only for members, each for their role, the owner included; the link's key re-wrapped when it's on (400 `link_key_missing`). |
+| `POST /api/v1/shares/{space}/owner` *(owner)* | The same body plus `userId`: a rotation that makes them owner (grant role 3) and this person an editor. Their plan must include sharing (402). |
+| `POST /api/v1/shares/{space}/link` *(owner)* | `{ id, role, certificate, wrap, sealedSecret, epoch }`: turns the link on (crypto.md §6, §16). 409 `link_exists`. |
+| `PUT /api/v1/shares/{space}/link` *(owner)* | `{ role, certificate }`: what the link allows. |
+| `DELETE /api/v1/shares/{space}/link` *(owner)* | Turns it off: every session through it ends, and the space is marked for a new key. |
+
+Live: the account's devices get `SharesChanged` on the socket whenever any of this changes for them.
+
+### Links, without an account
+
+`<server>/shared/<link id>#<secret>` serves the web editor in its shared-link mode to anyone, even with the full web editor turned off (`webEditor.enabled` is about using Cilica in a browser; a link is its owner's choice). Without a build, or with links off, the account pages explain instead.
+
+| | |
+| --- | --- |
+| `GET /api/v1/links/{link}` | `{ id, spaceId, role: "viewer" \| "editor", ownerName }`, or 404 when it's off. `spaceId` is the salt the link's signing key derives with (crypto.md §16). |
+| `POST /api/v1/links/{link}/challenge` | `{ challenge }`, valid five minutes. |
+| `POST /api/v1/links/{link}/session` | `{ challenge, signature, guest?: { id, signPk, certificate } }` (crypto.md §16) → `{ token, role, spaceId, actorId, guest, expiresAt, wrap, wrapEpoch }`. A guest is only accepted on an editing link. 60 sessions per address per ten minutes, 50 new guests per link per hour. |
+| `GET /api/v1/links/{link}/roster`, `/chain` *(link session)* | The roster (as above, without emails or invites) and the epoch chain. |
+| `POST /api/v1/links/{link}/report` | `{ reason: "spam" \| "harassment" \| "illegal" \| "malware" \| "other", details?, secret? }`: "Report this link". `secret` (the fragment) only when the reporter agrees to send it; it's sealed at rest. 10 an hour per address. |
+
+A link session's token goes in `Authorization: Bearer cilica-link.…`, with `X-Cilica-Device` not needed, and works for `/api/v1/sync` (reads; writes only for a guest of an editing link, as that guest), `POST /api/v1/realtime/ticket`, and the routes above. Everything checks that the link is still on. A socket whose link is turned off closes with code 4403.
 
 ## Sync (phase 4)
 
@@ -64,8 +105,8 @@ Protobuf, device required. Envelope headers (crypto.md §7) must match the reque
 1. `POST /api/v1/realtime/ticket` *(device)* → `{ ticket }`, valid for one minute.
 2. Open a WebSocket at `wss://<server>/api/v1/realtime?ticket=…` (binary frames: `ClientFrame` up, `ServerFrame` down).
 3. `Subscribe { space_ids, doc_ids }` for open spaces and notes (only notes that exist on the server). Each frame's `ref` comes back in its `Ack` or `Error`.
-4. You receive `SpaceChanged` (pull changes), `DocUpdates` (apply; your own appends come back too, which is harmless for CRDT updates), `Presence` (encrypted awareness, never stored), `EntitlementsChanged` (fetch `/api/v1/me`), and `GoingAway { retry_after_ms }` before a server restart.
-5. `DocAppend` over the socket is acknowledged with `Ack { append }`, the same as an HTTP push. `Presence` needs a `presence` envelope (kind 4) for a note you follow.
+4. You receive `SpaceChanged` (pull changes), `DocUpdates` (apply; your own appends come back too, which is harmless for CRDT updates), `Presence` (encrypted awareness, never stored), `EntitlementsChanged` (fetch `/api/v1/me`), `SharesChanged` (fetch `/api/v1/shares`, and `/pending` on the owner's devices), and `GoingAway { retry_after_ms }` before a server restart.
+5. `DocAppend` over the socket is acknowledged with `Ack { append }`, the same as an HTTP push. `Presence` needs a `presence` envelope (kind 4) for a note you follow, written by you, in its space; it's refused (`collaboration_unavailable`) where the server or the owner's plan doesn't allow it, and for someone only viewing through a link.
 6. Rate limit: 50 frames a second. Reconnect with backoff and jitter, and pull on reconnect: the socket is a fast hint, the server's log is the source of truth.
 
 ## Remote tasks (phase 9)

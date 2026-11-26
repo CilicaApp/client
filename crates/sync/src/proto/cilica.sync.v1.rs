@@ -267,6 +267,10 @@ pub struct Error {
 /// The account's plan or features changed; fetch /api/v1/me again.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EntitlementsChanged {}
+/// What's shared with the account changed: a note was shared with it or its access changed, someone
+/// is waiting for a key from it, or one of its shared notes needs a new key. Fetch /api/v1/shares.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SharesChanged {}
 /// The server is about to close this connection (deploy, overload). Reconnect after `retry_after_ms`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GoingAway {
@@ -275,7 +279,7 @@ pub struct GoingAway {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ServerFrame {
-    #[prost(oneof = "server_frame::Message", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
+    #[prost(oneof = "server_frame::Message", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
     pub message: ::core::option::Option<server_frame::Message>,
 }
 /// Nested message and enum types in `ServerFrame`.
@@ -298,5 +302,7 @@ pub mod server_frame {
         GoingAway(super::GoingAway),
         #[prost(message, tag = "8")]
         Pong(super::Ping),
+        #[prost(message, tag = "9")]
+        SharesChanged(super::SharesChanged),
     }
 }

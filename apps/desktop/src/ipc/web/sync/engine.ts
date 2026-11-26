@@ -26,6 +26,7 @@ import {
   DocAppendSchema,
   type DocUpdate,
   PingSchema,
+  PresenceSchema,
   PushRequestSchema,
   type Record as RecordWire,
   type RecordWrite,
@@ -67,6 +68,27 @@ export interface SyncHooks {
   sessionEnded(): void;
 }
 
+/**
+ * What else follows the realtime socket: the shared notes (`ipc/web/sharing`), which have spaces
+ * of their own on the same connection.
+ */
+export interface RealtimeExtension {
+  /** Shared spaces to follow. */
+  spaceIds(): string[];
+  /** Of the notes open in the editor, the shared ones the server has. */
+  docIds(followed: string[]): string[];
+  /** A space changed; returns whether it was one of the extension's. */
+  spaceChanged(spaceId: string): boolean;
+  /** Updates for a note body; returns whether it was one of the extension's. */
+  updates(docId: string, updates: DocUpdate[]): boolean;
+  /** Someone's sealed presence in a note. */
+  presence(docId: string, envelope: Uint8Array): void;
+  /** What's shared with the account changed. */
+  sharesChanged(): void;
+  /** The socket (re)connected: catch up. */
+  connected(): void;
+}
+
 /** What the collection's records change in the UI. */
 const SCOPES: Record<string, DataScope[]> = {
   note: ["notes", "trash"],
@@ -92,6 +114,7 @@ export class SyncEngine {
   private ping: ReturnType<typeof setInterval> | null = null;
   private followed: string[] = [];
   private frameRef = 0;
+  private extension: RealtimeExtension | null = null;
   private readonly online = () => this.soon(0);
 
   constructor(
@@ -163,14 +186,27 @@ export class SyncEngine {
     this.subscribe();
   }
 
+  /** Shares the socket with the shared notes. */
+  extend(extension: RealtimeExtension): void {
+    this.extension = extension;
+    this.subscribe();
+  }
+
+  /** Follows again what's open and shared (after the shared spaces changed). */
+  resubscribe(): void {
+    this.subscribe();
+  }
+
+  /** Sends this browser's sealed presence in a note it follows. Returns whether the socket took it. */
+  sendPresence(docId: string, envelope: Uint8Array): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    this.send({ case: "presence", value: create(PresenceSchema, { docId, envelope }) });
+    return true;
+  }
+
   /** The server id of the record for a row (crypto.md §14). */
   recordId(collection: string, localId: string): string {
-    return this.core.recordId(
-      this.identity.accountSecret,
-      this.identity.accountId,
-      collection,
-      localId,
-    );
+    return this.core.recordIdKey(this.identity.recordKey, collection, localId);
   }
 
   /** A file's bytes: its blob fetched from the server and decrypted. */
@@ -578,6 +614,7 @@ export class SyncEngine {
       socket.onopen = () => {
         this.subscribe();
         this.soon(0);
+        this.extension?.connected();
         this.ping = setInterval(
           () => this.send({ case: "ping", value: create(PingSchema) }),
           PING_MS,
@@ -607,9 +644,13 @@ export class SyncEngine {
       (keys) => {
         // Only notes the server has: a new note's log starts with its first push
         const docs = this.followed.filter((id) => (this.store.docs.get(id)?.appliedSeq ?? 0) > 0);
+        const shared = this.extension;
         this.send({
           case: "subscribe",
-          value: create(SubscribeSchema, { spaceIds: [keys.spaceId], docIds: docs }),
+          value: create(SubscribeSchema, {
+            spaceIds: [keys.spaceId, ...(shared?.spaceIds() ?? [])],
+            docIds: [...docs, ...(shared?.docIds(this.followed) ?? [])],
+          }),
         });
       },
       () => {
@@ -639,11 +680,17 @@ export class SyncEngine {
     const message = frame.message;
     switch (message.case) {
       case "spaceChanged":
+        if (this.extension?.spaceChanged(message.value.spaceId)) return;
         return this.soon(0);
       case "updates":
+        if (this.extension?.updates(message.value.docId, message.value.updates)) return;
         return this.liveUpdates(message.value.docId, message.value.updates).catch(() =>
           this.soon(0),
         );
+      case "presence":
+        return this.extension?.presence(message.value.docId, message.value.envelope);
+      case "sharesChanged":
+        return this.extension?.sharesChanged();
       case "entitlementsChanged":
         return this.hooks.entitlementsChanged();
       case "goingAway":

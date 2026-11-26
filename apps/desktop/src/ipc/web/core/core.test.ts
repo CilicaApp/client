@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bytesUuid } from "../bytes";
+import { be32, bytesUuid, concat, uuidBytes } from "../bytes";
 import { CoreError, decodeReply, encodeRequest, Kind } from "./core";
 import { testCore } from "./testing";
 
@@ -80,8 +80,9 @@ describe("the web core against the crypto vectors", () => {
       certificate,
       certifiedAtMs: at,
       pinned,
+      generation: 0,
     };
-    expect(core.openApproval(input)).toEqual(hex(v.account_keys));
+    expect(core.bundleOpen(core.openApproval(input)).accountSecret).toEqual(hex(v.account_keys));
     const other = core.deviceNew();
     expect(() => core.openApproval({ ...input, pinned: other })).toThrow(CoreError);
   });
@@ -90,16 +91,17 @@ describe("the web core against the crypto vectors", () => {
     const v = vector("recovery");
     const pinned = core.publicKeys(hex(v.account_keys));
     const code = String(v.recovery_code);
-    expect(core.recoveryOpen(code, uuid(v.account_id), hex(v.wrap), pinned)).toEqual(
+    const secretOf = (bundle: Uint8Array) => core.bundleOpen(bundle).accountSecret;
+    expect(secretOf(core.recoveryOpen(code, uuid(v.account_id), hex(v.wrap), pinned, 0))).toEqual(
       hex(v.account_keys),
     );
     // Lower case and no hyphens read the same
     const loose = code.toLowerCase().replace(/-/g, " ");
-    expect(core.recoveryOpen(loose, uuid(v.account_id), hex(v.wrap), pinned)).toEqual(
+    expect(secretOf(core.recoveryOpen(loose, uuid(v.account_id), hex(v.wrap), pinned, 0))).toEqual(
       hex(v.account_keys),
     );
     const typo = `${code.slice(0, -1)}${code.endsWith("1") ? "2" : "1"}`;
-    expect(() => core.recoveryOpen(typo, uuid(v.account_id), hex(v.wrap), pinned)).toThrow(
+    expect(() => core.recoveryOpen(typo, uuid(v.account_id), hex(v.wrap), pinned, 0)).toThrow(
       expect.objectContaining({ code: "recovery_typo" }),
     );
   });
@@ -179,6 +181,222 @@ describe("the web core against the crypto vectors", () => {
     }
   });
 });
+
+describe("the web core against the sharing and rotation vectors", () => {
+  it("opens a bundle sealed to a device, for its generation only", () => {
+    const v = vector("account_bundle");
+    const bundle = core.bundleOpen(hex(v.bundle));
+    const input = {
+      deviceSecret: hex(v.device_keys),
+      accountId: uuid(v.account_id),
+      deviceId: uuid(v.device_id),
+      sealed: hex(v.sealed),
+      expected: core.publicKeys(bundle.accountSecret),
+      generation: bundle.generation,
+    };
+    expect(core.openBundle(input)).toEqual(hex(v.bundle));
+    expect(() => core.openBundle({ ...input, generation: bundle.generation + 1 })).toThrow(
+      expect.objectContaining({ code: "account_keys" }),
+    );
+  });
+
+  it("follows a rotation statement from the previous keys and refuses anyone else's", () => {
+    const v = vector("account_rotation");
+    const previous = core.publicKeys(hex(v.previous_keys));
+    const next = core.bundleOpen(hex(v.next_bundle));
+    const followed = core.followRotations(uuid(v.account_id), previous, 0, [hex(v.statement)]);
+    expect(followed).toEqual({ keys: core.publicKeys(next.accountSecret), generation: 1 });
+    const history = core.accountHistory(uuid(v.account_id), followed.keys, 1, [
+      { statement: hex(v.statement), previous: concatPair(previous) },
+    ]);
+    expect(history).toEqual([previous, followed.keys]);
+    const stranger = core.deviceNew();
+    expect(() => core.followRotations(uuid(v.account_id), stranger, 0, [hex(v.statement)])).toThrow(
+      expect.objectContaining({ code: "account_rotation" }),
+    );
+  });
+
+  it("opens a v2 recovery wrap after a rotation", () => {
+    const v = vector("recovery_v2");
+    const bundle = core.bundleOpen(hex(v.bundle));
+    const opened = core.recoveryOpen(
+      String(v.recovery_code),
+      uuid(v.account_id),
+      hex(v.wrap),
+      core.publicKeys(bundle.accountSecret),
+      bundle.generation,
+    );
+    expect(opened).toEqual(hex(v.bundle));
+    expect(core.bundleOpen(opened).knowsRecovery).toBe(true);
+  });
+
+  it("derives shared space record ids like the native build", () => {
+    const v = vector("space_record_id");
+    expect(
+      core.spaceRecordId(
+        hex(v.epoch_zero_key),
+        uuid(v.space_id),
+        String(v.collection),
+        String(v.local_id),
+      ),
+    ).toBe(uuid(v.record_id));
+  });
+
+  it("proves links, certifies guests and opens the secret kept for members", () => {
+    const v = vector("link_identity");
+    const fragment = String(v.link_secret_fragment);
+    const [space, link] = [uuid(v.space_id), uuid(v.link_id)];
+    expect(core.linkSignPk(fragment, space)).toEqual(hex(v.link_sign_pk));
+    expect(core.linkSession(fragment, space, link, hex(v.challenge))).toEqual(
+      hex(v.session_signature),
+    );
+    expect(
+      core.linkCertify({
+        deviceSecret: hex(v.owner_device_keys),
+        deviceId: uuid(v.owner_device_id),
+        spaceId: space,
+        linkId: link,
+        role: 2,
+        fragment,
+      }),
+    ).toEqual(hex(v.link_certificate));
+    const guest = core.publicKeys(hex(v.guest_keys));
+    expect(
+      core.linkCertifyGuest({
+        fragment,
+        spaceId: space,
+        linkId: link,
+        guestId: uuid(v.guest_id),
+        guestSignPk: guest.signPk,
+        createdAtMs: 1_700_000_000_000,
+      }),
+    ).toEqual(hex(v.guest_certificate));
+    expect(
+      core.linkOpenSecret(hex(v.space_key), space, Number(v.epoch), link, hex(v.sealed_secret)),
+    ).toBe(fragment);
+    expect(() => core.linkSignPk(fragment.slice(1), space)).toThrow(
+      expect.objectContaining({ code: "link_secret" }),
+    );
+  });
+
+  it("checks envelopes against a roster it verified itself", () => {
+    const space = "019a0000-0000-7000-8000-0000000000a1";
+    const note = "019a0000-0000-7000-8000-0000000000a2";
+    const owner = { id: "019a0000-0000-7000-8000-0000000000a3", keys: core.deviceNew() };
+    const ownerDevice = { id: "019a0000-0000-7000-8000-0000000000a4", keys: core.deviceNew() };
+    const viewer = { id: "019a0000-0000-7000-8000-0000000000a5", keys: core.deviceNew() };
+    const viewerDevice = { id: "019a0000-0000-7000-8000-0000000000a6", keys: core.deviceNew() };
+    const key = core.spaceKeyNew();
+    const grantFor = (member: typeof owner, role: number) => {
+      const made = core.grant({
+        deviceSecret: ownerDevice.keys.secret,
+        deviceId: ownerDevice.id,
+        key,
+        spaceId: space,
+        epoch: 0,
+        memberAccountId: member.id,
+        member: member.keys,
+        role,
+      });
+      return concat(
+        uuidBytes(space),
+        be32(0),
+        uuidBytes(member.id),
+        Uint8Array.of(role),
+        uuidBytes(ownerDevice.id),
+        made.wrapped,
+        made.signature,
+      );
+    };
+    const person = (account: typeof owner, device: typeof owner) => ({
+      accountId: account.id,
+      keys: { ...account.keys, generation: 0, rotations: [] },
+      devices: [
+        {
+          id: device.id,
+          ...device.keys,
+          certifiedAtMs: 5,
+          certificate: core.certify(account.keys.secret, account.id, device.id, device.keys, 5),
+          generation: 0,
+        },
+      ],
+    });
+    // A link the owner certified, and a guest it vouches for
+    const fragment = core.linkNew();
+    const linkId = "019a0000-0000-7000-8000-0000000000a7";
+    const guest = { id: "019a0000-0000-7000-8000-0000000000a8", keys: core.deviceNew() };
+    const roster = core.roster({
+      spaceId: space,
+      people: [person(owner, ownerDevice), person(viewer, viewerDevice)],
+      grants: [grantFor(owner, 3), grantFor(viewer, 1)],
+      links: [
+        {
+          id: linkId,
+          certificates: [
+            core.linkCertify({
+              deviceSecret: ownerDevice.keys.secret,
+              deviceId: ownerDevice.id,
+              spaceId: space,
+              linkId,
+              role: 2,
+              fragment,
+            }),
+          ],
+        },
+      ],
+      guests: [
+        core.linkCertifyGuest({
+          fragment,
+          spaceId: space,
+          linkId,
+          guestId: guest.id,
+          guestSignPk: guest.keys.signPk,
+          createdAtMs: 1,
+        }),
+      ],
+    });
+    expect(roster.owner(0)).toBe(owner.id);
+    expect(roster.role(viewer.id, 0)).toBe(1);
+    expect(roster.writer(ownerDevice.id, 0)).toEqual(ownerDevice.keys.signPk);
+    expect(roster.writer(viewerDevice.id, 0)).toBeNull();
+    expect(roster.present(viewerDevice.id)?.accountId).toBe(viewer.id);
+    expect(roster.writer(guest.id, 0)).toEqual(guest.keys.signPk);
+
+    // The guest's update opens under the key the roster gives; anyone else's doesn't
+    const envelope = core.seal({
+      deviceSecret: guest.keys.secret,
+      kind: Kind.DocumentUpdate,
+      spaceId: space,
+      epoch: 0,
+      objectId: note,
+      authorDeviceId: guest.id,
+      key,
+      content: Uint8Array.of(1, 2, 3),
+    });
+    const open = {
+      envelope,
+      kind: Kind.DocumentUpdate,
+      spaceId: space,
+      objectId: note,
+      signPk: roster.writer(guest.id, 0) ?? new Uint8Array(32),
+      key,
+    };
+    expect(core.openSigned(open)).toEqual(Uint8Array.of(1, 2, 3));
+    expect(() => core.openSigned({ ...open, signPk: ownerDevice.keys.signPk })).toThrow(
+      expect.objectContaining({ code: "envelope" }),
+    );
+
+    // Safety codes are the same from both sides
+    expect(core.safetyCode(owner.id, owner.keys, viewer.id, viewer.keys)).toBe(
+      core.safetyCode(viewer.id, viewer.keys, owner.id, owner.keys),
+    );
+  });
+});
+
+/** `sign_pk || enc_pk`. */
+function concatPair(keys: { signPk: Uint8Array; encPk: Uint8Array }): Uint8Array {
+  return concat(keys.signPk, keys.encPk);
+}
 
 describe("the web core's own round trips", () => {
   it("seals framed content that opens again, and only for its author", () => {

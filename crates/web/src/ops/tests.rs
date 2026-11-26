@@ -1,6 +1,8 @@
 //! The operations through the same framing the browser uses.
 
-use cilica_crypto::{AccountKeys, DeviceKeys, Id, RecoverySecret, Role, SpaceEpoch, SpaceKey};
+use cilica_crypto::{
+    AccountBundle, AccountHistory, AccountKeys, DeviceKeys, Id, LinkSecret, RecoverySecret, Role, RosterPerson, SpaceEpoch, SpaceKey,
+};
 use cilica_notedoc::NoteDoc;
 
 use super::call;
@@ -57,17 +59,25 @@ fn a_new_device_is_approved_and_opens_the_account_keys() {
     // An existing device approves it; the browser opens what it was sent
     let at = 1_700_000_000_000u64.to_be_bytes();
     let secret_bytes = account.to_bytes();
-    let approved = run("seal_account_keys", &[secret_bytes.as_slice(), &ACCOUNT, &DEVICE, sign_pk, enc_pk, &at]).unwrap();
-    let opened = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &pin_sign, &pin_enc]).unwrap();
-    assert_eq!(opened[0], secret_bytes.to_vec());
+    let bundle = run("bundle_first", &[&ACCOUNT, secret_bytes.as_slice()]).unwrap().remove(0);
+    let gen0 = 0u32.to_be_bytes();
+    let approved = run("seal_account_keys", &[&bundle, &ACCOUNT, &DEVICE, sign_pk, enc_pk, &at]).unwrap();
+    let opened = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &pin_sign, &pin_enc, &gen0]).unwrap();
+    assert_eq!(opened[0], bundle);
+    let parts = run("bundle_open", &[&opened[0]]).unwrap();
+    assert_eq!(parts[0], gen0.to_vec());
+    assert_eq!(parts[1], secret_bytes.to_vec());
+    assert!(parts[3].is_empty(), "doesn't know the recovery key");
     run("verify_certificate", &[&ACCOUNT, &DEVICE, sign_pk, enc_pk, &at, &approved[1], &pin_sign, &pin_enc]).unwrap();
 
     // Keys that aren't the pinned ones, or a certificate for another time, are refused
     let other = AccountKeys::generate().public_keys();
-    let refused = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &other.sign.to_bytes(), &other.enc.to_bytes()]);
+    let refused = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &other.sign.to_bytes(), &other.enc.to_bytes(), &gen0]);
     assert_eq!(refused.unwrap_err(), "account_keys");
     let later = 1_700_000_000_001u64.to_be_bytes();
-    assert_eq!(run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &later, &pin_sign, &pin_enc]).unwrap_err(), "certificate");
+    assert_eq!(run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &later, &pin_sign, &pin_enc, &gen0]).unwrap_err(), "certificate");
+    let gen1 = 1u32.to_be_bytes();
+    assert_eq!(run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &pin_sign, &pin_enc, &gen1]).unwrap_err(), "account_keys");
 }
 
 #[test]
@@ -79,12 +89,15 @@ fn the_recovery_key_unlocks_and_a_typo_is_caught_first() {
     let (sign, enc) = (published.sign.to_bytes(), published.enc.to_bytes());
     let code = recovery.to_code();
 
-    let opened = run("recovery_open", &[code.as_bytes(), &ACCOUNT, &wrap, &sign, &enc]).unwrap();
-    assert_eq!(opened[0], account.to_bytes().to_vec());
+    let gen0 = 0u32.to_be_bytes();
+    let opened = run("recovery_open", &[code.as_bytes(), &ACCOUNT, &wrap, &sign, &enc, &gen0]).unwrap();
+    let parts = run("bundle_open", &[&opened[0]]).unwrap();
+    assert_eq!(parts[1], account.to_bytes().to_vec());
+    assert_eq!(parts[3], recovery.public_key(Id::from_bytes(ACCOUNT)).to_bytes().to_vec(), "learns the recovery key");
     let typo = code.replacen(&code[..1], if code.starts_with('0') { "1" } else { "0" }, 1);
-    assert_eq!(run("recovery_open", &[typo.as_bytes(), &ACCOUNT, &wrap, &sign, &enc]).unwrap_err(), "recovery_typo");
+    assert_eq!(run("recovery_open", &[typo.as_bytes(), &ACCOUNT, &wrap, &sign, &enc, &gen0]).unwrap_err(), "recovery_typo");
     let other = RecoverySecret::generate().to_code();
-    assert_eq!(run("recovery_open", &[other.as_bytes(), &ACCOUNT, &wrap, &sign, &enc]).unwrap_err(), "account_keys");
+    assert_eq!(run("recovery_open", &[other.as_bytes(), &ACCOUNT, &wrap, &sign, &enc, &gen0]).unwrap_err(), "account_keys");
 }
 
 #[test]
@@ -173,11 +186,14 @@ fn bad_requests_are_refused_without_panicking() {
 fn a_first_device_sets_up_keys_that_open_everywhere() {
     let at = 1_700_000_000_000u64.to_be_bytes();
     let made = run("set_up", &[&ACCOUNT, &DEVICE, &at, &SPACE]).unwrap();
-    let [account, sign, enc, device, device_sign, device_enc, certificate, code, wrap, space_key, wrapped, signature] = made.as_slice() else { panic!("twelve values") };
+    let [bundle, sign, enc, device, device_sign, device_enc, certificate, code, wrap, space_key, wrapped, signature] = made.as_slice() else { panic!("twelve values") };
+    let gen0 = 0u32.to_be_bytes();
+    let account = &run("bundle_open", &[bundle]).unwrap()[1];
 
-    // The certificate verifies under the published keys, and the recovery key opens the wrap
+    // The certificate verifies under the published keys, and the recovery key opens the v2 wrap
     run("verify_certificate", &[&ACCOUNT, &DEVICE, device_sign, device_enc, &at, certificate, sign, enc]).unwrap();
-    assert_eq!(&run("recovery_open", &[code, &ACCOUNT, wrap, sign, enc]).unwrap()[0], account);
+    assert_ne!(wrap.len(), 104, "a v2 wrap");
+    assert_eq!(&run("recovery_open", &[code, &ACCOUNT, wrap, sign, enc, &gen0]).unwrap()[0], bundle);
     assert_eq!(run("public_keys", &[device]).unwrap(), vec![device_sign.clone(), device_enc.clone()]);
 
     // The grant opens as the account's owner key for epoch 0
@@ -187,7 +203,116 @@ fn a_first_device_sets_up_keys_that_open_everywhere() {
     assert_eq!(opened[1], vec![Role::Owner as u8]);
 
     // A new recovery key replaces the old one
-    let renewed = run("new_recovery", &[account, &ACCOUNT]).unwrap();
+    let renewed = run("new_recovery", &[bundle, &ACCOUNT]).unwrap();
     assert_ne!(&renewed[0], code);
-    assert_eq!(&run("recovery_open", &[&renewed[0], &ACCOUNT, &renewed[1], sign, enc]).unwrap()[0], account);
+    assert_eq!(&run("recovery_open", &[&renewed[0], &ACCOUNT, &renewed[1], sign, enc, &gen0]).unwrap()[0], &renewed[2]);
+}
+
+#[test]
+fn rotations_are_followed_and_handoffs_open_for_the_generation_reached() {
+    let account = Id::from_bytes(ACCOUNT);
+    let first = AccountBundle::first(account, AccountKeys::generate(), None);
+    let (second, statement) = first.rotate(account);
+    let (old, new) = (first.keys.public_keys(), second.keys.public_keys());
+    let one = 1u32.to_be_bytes();
+
+    // From the pin, through the statement, to the new keys
+    let followed = run("follow_rotations", &[&ACCOUNT, &old.sign.to_bytes(), &old.enc.to_bytes(), &0u32.to_be_bytes(), &statement.to_bytes()]).unwrap();
+    assert_eq!(followed, vec![new.sign.to_bytes().to_vec(), new.enc.to_bytes().to_vec(), one.to_vec()]);
+    let stranger = AccountKeys::generate().public_keys();
+    let refused = run("follow_rotations", &[&ACCOUNT, &stranger.sign.to_bytes(), &stranger.enc.to_bytes(), &0u32.to_be_bytes(), &statement.to_bytes()]);
+    assert_eq!(refused.unwrap_err(), "account_rotation");
+
+    // Every generation's keys, for certificates that name them
+    let previous = [old.sign.to_bytes(), old.enc.to_bytes()].concat();
+    let history = run("account_history", &[&ACCOUNT, &new.sign.to_bytes(), &new.enc.to_bytes(), &one, &statement.to_bytes(), &previous]).unwrap();
+    assert_eq!(history, vec![previous.clone(), [new.sign.to_bytes(), new.enc.to_bytes()].concat()]);
+
+    // The handoff opens as generation 1 only, and record ids carry on
+    let device = DeviceKeys::generate();
+    let cert = second.keys.certify_device(account, Id::from_bytes(DEVICE), &device.public_keys(), 5);
+    let sealed = second.seal_to_device(&cert).unwrap();
+    let opened = run("open_bundle", &[device.to_bytes().as_slice(), &ACCOUNT, &DEVICE, &sealed, &new.sign.to_bytes(), &new.enc.to_bytes(), &one]).unwrap();
+    assert_eq!(opened[0], second.to_bytes().to_vec());
+    let zero = 0u32.to_be_bytes();
+    assert!(run("open_bundle", &[device.to_bytes().as_slice(), &ACCOUNT, &DEVICE, &sealed, &new.sign.to_bytes(), &new.enc.to_bytes(), &zero]).is_err());
+    let record_key = run("bundle_open", &[&opened[0]]).unwrap().remove(2);
+    let id = run("record_id_key", &[&record_key, b"note", b"019a"]).unwrap();
+    assert_eq!(id[0], first.keys.record_id(account, "note", "019a").as_bytes().to_vec());
+}
+
+/// Encodes one person for the `roster` operation, with one device certified at generation 0.
+fn roster_person(account: [u8; 16], keys: &AccountKeys, device: [u8; 16], device_keys: &DeviceKeys) -> Vec<Vec<u8>> {
+    let cert = keys.certify_device(Id::from_bytes(account), Id::from_bytes(device), &device_keys.public_keys(), 9);
+    let (public, own) = (keys.public_keys(), device_keys.public_keys());
+    vec![
+        account.to_vec(),
+        public.sign.to_bytes().to_vec(),
+        public.enc.to_bytes().to_vec(),
+        0u32.to_be_bytes().to_vec(),
+        0u32.to_be_bytes().to_vec(),
+        1u32.to_be_bytes().to_vec(),
+        device.to_vec(),
+        own.sign.to_bytes().to_vec(),
+        own.enc.to_bytes().to_vec(),
+        9u64.to_be_bytes().to_vec(),
+        cert.signature().to_vec(),
+        0u32.to_be_bytes().to_vec(),
+    ]
+}
+
+#[test]
+fn the_roster_says_who_may_write_and_links_open_for_guests() {
+    let space = Id::from_bytes(SPACE);
+    let (owner, owner_device) = (AccountKeys::generate(), DeviceKeys::generate());
+    let (viewer, viewer_device) = (AccountKeys::generate(), DeviceKeys::generate());
+    let (owner_id, viewer_id, viewer_dev) = ([5u8; 16], [6u8; 16], [7u8; 16]);
+    let key = SpaceKey::generate();
+    let at = SpaceEpoch::new(space, 0);
+    let grants = [
+        owner_device.grant_space_key(Id::from_bytes(DEVICE), &key, at, Id::from_bytes(owner_id), &owner.public_keys(), Role::Owner).to_bytes(),
+        owner_device.grant_space_key(Id::from_bytes(DEVICE), &key, at, Id::from_bytes(viewer_id), &viewer.public_keys(), Role::Viewer).to_bytes(),
+    ];
+
+    // A link the owner's device certified, and a guest it vouched for
+    let fragment = run("link_new", &[]).unwrap().remove(0);
+    let link = [8u8; 16];
+    let cert = run("link_certify", &[owner_device.to_bytes().as_slice(), &DEVICE, &SPACE, &link, &[2], &fragment]).unwrap().remove(0);
+    let guest = DeviceKeys::generate();
+    let guest_id = [9u8; 16];
+    let guest_cert = run("link_certify_guest", &[&fragment, &SPACE, &link, &guest_id, &guest.public_keys().sign.to_bytes(), &1u64.to_be_bytes()]).unwrap().remove(0);
+
+    // The roster: two people, two grants, one link, one guest
+    let mut args: Vec<Vec<u8>> = vec![SPACE.to_vec(), 2u32.to_be_bytes().to_vec()];
+    args.extend(roster_person(owner_id, &owner, DEVICE, &owner_device));
+    args.extend(roster_person(viewer_id, &viewer, viewer_dev, &viewer_device));
+    args.push(2u32.to_be_bytes().to_vec());
+    args.extend(grants.iter().cloned());
+    args.extend([1u32.to_be_bytes().to_vec(), link.to_vec(), 1u32.to_be_bytes().to_vec(), cert, guest_cert]);
+    let refs: Vec<&[u8]> = args.iter().map(Vec::as_slice).collect();
+    let reply = run("roster", &refs).unwrap();
+    assert_eq!(reply[0], [0u32.to_be_bytes().as_slice(), &owner_id].concat(), "the owner at epoch 0");
+    assert_eq!(reply.len(), 2 + 3, "two devices and a guest");
+    let author = |who: [u8; 16]| reply[2..].iter().find(|value| value[..16] == who).cloned().unwrap();
+    assert_eq!(author(DEVICE)[16..48], owner_device.public_keys().sign.to_bytes());
+    assert_eq!(author(DEVICE)[66..], 0u32.to_be_bytes(), "the owner writes at epoch 0");
+    assert_eq!(author(viewer_dev).len(), 66, "a viewer writes nothing");
+    assert_eq!(author(guest_id)[48], 1);
+    assert_eq!(author(guest_id)[65], 1, "an editing link's guest writes");
+
+    // Without the owner's device, nobody vouches for anything
+    let history = AccountHistory::verify(Id::from_bytes(owner_id), &[], &owner.public_keys(), 0).unwrap();
+    let person = RosterPerson { account_id: Id::from_bytes(owner_id), history, devices: vec![] };
+    assert!(cilica_crypto::Roster::build(space, &[person], &grants, &[], &[]).owner(0).is_none());
+
+    // A guest's envelope opens under its roster key; the link opens the key it wraps
+    let envelope = run("seal", &[guest.to_bytes().as_slice(), &[1], &SPACE, &0u32.to_be_bytes(), &NOTE, &guest_id, key.to_bytes().as_slice(), b"hello", &[1]]).unwrap().remove(0);
+    let opened = run("open_signed", &[&envelope, &[1], &SPACE, &NOTE, &author(guest_id)[16..48], key.to_bytes().as_slice(), &[1]]).unwrap();
+    assert_eq!(opened[0], b"hello");
+    let wrap = run("link_wrap", &[&fragment, &SPACE, &0u32.to_be_bytes(), &link, key.to_bytes().as_slice()]).unwrap().remove(0);
+    assert_eq!(run("link_open", &[&fragment, &SPACE, &0u32.to_be_bytes(), &link, &wrap]).unwrap()[0], key.to_bytes().to_vec());
+    let sealed = run("link_seal_secret", &[&fragment, &SPACE, &0u32.to_be_bytes(), &link, key.to_bytes().as_slice()]).unwrap().remove(0);
+    assert_eq!(run("link_open_secret", &[key.to_bytes().as_slice(), &SPACE, &0u32.to_be_bytes(), &link, &sealed]).unwrap()[0], fragment);
+    assert_eq!(run("link_sign_pk", &[b"too short", &SPACE]).unwrap_err(), "link_secret");
+    let _ = LinkSecret::from_fragment(std::str::from_utf8(&fragment).unwrap()).unwrap();
 }

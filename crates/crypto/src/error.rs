@@ -55,6 +55,12 @@ pub enum Error {
     /// A blob is longer than STREAM's 32-bit chunk counter allows (256 TiB).
     #[error("The file is too large to encrypt.")]
     BlobTooLarge,
+    /// An account key rotation statement didn't verify or doesn't follow on.
+    #[error("The account's new keys couldn't be verified.")]
+    AccountRotation,
+    /// A link or guest certificate didn't verify.
+    #[error("The shared link couldn't be verified.")]
+    LinkCertificate,
     /// A task key couldn't be opened or its contents are invalid.
     #[error("The task key couldn't be opened.")]
     TaskKey,

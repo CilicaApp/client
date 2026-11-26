@@ -43,6 +43,7 @@ import type {
   Note_Serialize,
   NoteBodySaved_Serialize,
   NoteQuery_Deserialize,
+  NoteSharing_Serialize,
   NoteSummary_Serialize,
   NoteVersion_Serialize,
   OllamaStatus_Serialize,
@@ -66,6 +67,10 @@ import type {
   ServerInfo_Serialize,
   Settings_Deserialize,
   Settings_Serialize,
+  SharedNote_Serialize,
+  ShareInvite,
+  SharePerson_Serialize,
+  SharingOffer_Serialize,
   SignInCode_Serialize,
   Silence_Serialize,
   SoundSettings_Serialize,
@@ -127,6 +132,7 @@ export type {
   ImportPhase,
   ImportRunStatus,
   ImportSample,
+  LinkAccess,
   LinkReason,
   LinkSuggestion,
   LocalLlmModel,
@@ -156,6 +162,7 @@ export type {
   ServerAccount,
   ServerConnection,
   ServerFeature,
+  ShareRole,
   SignInMethods,
   SignUpPolicy,
   SpeakerCount,
@@ -282,6 +289,12 @@ export type { SyncProblem };
 export type GatewayModel = GatewayModel_Serialize;
 export type AiChoice = AiChoice_Serialize;
 export type { AccountUsage };
+
+export type NoteSharing = NoteSharing_Serialize;
+export type SharePerson = SharePerson_Serialize;
+export type SharingOffer = SharingOffer_Serialize;
+export type SharedNote = SharedNote_Serialize;
+export type { ShareInvite };
 
 export type ToastRequest = ToastRequest_Serialize;
 export type ToastAction = ToastAction_Serialize;

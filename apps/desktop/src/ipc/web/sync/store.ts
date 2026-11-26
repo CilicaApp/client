@@ -5,6 +5,9 @@
  * Records are kept merged (fields with their clocks) with the server change each is based on and
  * whether it has local edits to send. Note bodies are kept as one merged Yjs v2 update, the log
  * position applied, and the local updates not sent yet. Writes to the vault are batched.
+ *
+ * The personal space has one store; each shared space has its own under a prefix of its own, and
+ * the share page keeps its one in memory only (`MemoryVault`).
  */
 import * as Y from "yjs";
 import { fromBase64Url, toBase64Url } from "../bytes";
@@ -55,6 +58,32 @@ interface SerialDoc {
   pending: string[];
 }
 
+/** Where a store keeps what it holds: the vault, or memory on the share page. */
+export type StoreVault = Pick<Vault, "get" | "entries" | "write">;
+
+/** A vault that keeps everything in memory, gone with the page (the share page keeps nothing). */
+export class MemoryVault implements StoreVault {
+  private readonly values = new Map<string, unknown>();
+
+  /** A value, or `undefined`. */
+  async get<T>(name: string): Promise<T | undefined> {
+    return this.values.get(name) as T | undefined;
+  }
+
+  /** Every value whose name starts with `prefix`, by name. */
+  async entries<T>(prefix: string): Promise<Map<string, T>> {
+    return new Map([...this.values].filter(([name]) => name.startsWith(prefix)) as [string, T][]);
+  }
+
+  /** Writes values; `null` deletes. */
+  async write(changes: [string, unknown][]): Promise<void> {
+    for (const [name, value] of changes) {
+      if (value === null) this.values.delete(name);
+      else this.values.set(name, value);
+    }
+  }
+}
+
 /** An empty Yjs document's state (v2), what a new note body starts from. */
 const EMPTY = Y.encodeStateAsUpdateV2(new Y.Doc());
 
@@ -74,23 +103,25 @@ export class SyncStore {
   private flushing: Promise<void> = Promise.resolve();
 
   private constructor(
-    private readonly vault: Vault,
+    private readonly vault: StoreVault,
     deviceId: string,
     lastClock: string,
+    /** Put before every name this store keeps: empty for the personal space. */
+    private readonly prefix: string,
   ) {
     this.clock = new Clock(deviceId, lastClock);
   }
 
-  /** Loads what the vault holds for this browser's device. */
-  static async load(vault: Vault, deviceId: string): Promise<SyncStore> {
+  /** Loads what the vault holds for this browser's device (under `prefix`, for a shared space). */
+  static async load(vault: StoreVault, deviceId: string, prefix = ""): Promise<SyncStore> {
     const [meta, records, docs] = await Promise.all([
-      vault.get<{ cursor: number; clock: string; deviceId: string }>("sync:meta"),
-      vault.entries<StoredRecord>("record:"),
-      vault.entries<SerialDoc>("doc:"),
+      vault.get<{ cursor: number; clock: string; deviceId: string }>(`${prefix}sync:meta`),
+      vault.entries<StoredRecord>(`${prefix}record:`),
+      vault.entries<SerialDoc>(`${prefix}doc:`),
     ]);
     // A copy made for another device id starts over
     const same = meta?.deviceId === deviceId;
-    const store = new SyncStore(vault, deviceId, same ? meta.clock : "");
+    const store = new SyncStore(vault, deviceId, same ? meta.clock : "", prefix);
     if (!same) return store;
     store.cursor = meta.cursor;
     for (const record of records.values()) store.putRecord(record, false);
@@ -268,8 +299,27 @@ export class SyncStore {
     return this.flushing;
   }
 
+  /** Forgets everything this store keeps (a shared note left or stopped). */
+  async clear(): Promise<void> {
+    const names = [
+      `${this.prefix}sync:meta`,
+      ...[...this.records.keys()].map((id) => `${this.prefix}record:${id}`),
+      ...[...this.docs.keys()].map((id) => `${this.prefix}doc:${id}`),
+    ];
+    for (const ydoc of this.ydocs.values()) ydoc.destroy();
+    this.records.clear();
+    this.docs.clear();
+    this.ydocs.clear();
+    this.byLocal.clear();
+    this.unsaved.clear();
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    await this.vault.write(names.map((name) => [name, null] as [string, unknown]));
+  }
+
   /** Queues a write for the next batch. */
   private queue(name: string, value: unknown): void {
+    name = `${this.prefix}${name}`;
     this.unsaved.set(name, value);
     this.timer ??= setTimeout(() => void this.flush(), FLUSH_MS);
   }

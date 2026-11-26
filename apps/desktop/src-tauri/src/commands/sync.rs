@@ -74,10 +74,12 @@ pub async fn sync_now(engine: Svc<'_>) -> AppResult<()> {
     Ok(())
 }
 
-/// The notes open in the editor, so changes to them from other devices arrive live.
+/// The notes open in the editor, so changes to them from other devices (and, for shared notes,
+/// other people) arrive live.
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_follow_notes(engine: Svc<'_>, note_ids: Vec<Id>) -> AppResult<()> {
+pub async fn sync_follow_notes(engine: Svc<'_>, sharing: State<'_, Arc<cilica_sync::Sharing>>, note_ids: Vec<Id>) -> AppResult<()> {
+    sharing.follow_notes(note_ids.clone());
     engine.follow_notes(note_ids);
     Ok(())
 }

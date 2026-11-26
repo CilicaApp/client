@@ -30,6 +30,11 @@ impl SigningPublicKey {
         self.0.to_bytes()
     }
 
+    /// Wraps a key derived in this crate, which is never weak.
+    pub(crate) fn from_dalek(key: VerifyingKey) -> Self {
+        Self(key)
+    }
+
     /// Whether `signature` is a valid strict Ed25519 signature over `message`.
     pub(crate) fn verifies(&self, message: &[u8], signature: &[u8; 64]) -> bool {
         self.0
@@ -69,7 +74,7 @@ impl EncryptionPublicKey {
     }
 
     /// The public key for an X25519 secret, which is never low order.
-    fn for_secret(secret: &[u8; 32]) -> Self {
+    pub(crate) fn for_secret(secret: &[u8; 32]) -> Self {
         Self(x25519_public(secret))
     }
 }

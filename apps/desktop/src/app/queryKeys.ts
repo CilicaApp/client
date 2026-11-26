@@ -71,6 +71,10 @@ export const qk = {
     ["links", "graph", focus ?? "all", depth] as const,
   backlinks: (noteId: string) => ["links", "backlinks", noteId] as const,
   linkSuggestions: (noteId: string) => ["links", "suggestions", noteId] as const,
+  /** Everything about sharing: one note's share dialog, and Shared with me. */
+  sharingPrefix: ["sharing"] as const,
+  sharing: (noteId: string) => ["sharing", "note", noteId] as const,
+  sharedWithMe: ["sharing", "shared_with_me"] as const,
   imports: ["imports"] as const,
   importDetect: (provider: string) => ["imports", "detect", provider] as const,
   importDetectAll: ["imports", "detect_all"] as const,

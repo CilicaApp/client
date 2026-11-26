@@ -48,7 +48,7 @@ impl TrustRecord {
         // A record this app wrote always parses; anything else is treated as a changed key
         let parsed = (pinned.len() == 64).then(|| {
             let (sign, enc) = pinned.split_at(32);
-            public_keys(&AccountKeysWire { sign_pk: Bytes(sign.to_vec()), enc_pk: Bytes(enc.to_vec()) }).ok()
+            public_keys(&AccountKeysWire { sign_pk: Bytes(sign.to_vec()), enc_pk: Bytes(enc.to_vec()), generation: 0, rotations: Vec::new() }).ok()
         });
         parsed.flatten().map(Some).ok_or_else(|| SyncError::KeysChanged { server: connection.server_name.clone() })
     }

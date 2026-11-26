@@ -7,9 +7,10 @@ import { isTauri } from "@/ipc/client";
 import { IconButton, SearchButton, TitleBand, TrafficLightsSpace } from "@/ui";
 import { BottomSection } from "./BottomSection";
 import { NoteTree } from "./NoteTree";
+import { SharedWithMe } from "./SharedWithMe";
 import { useSidebarUi } from "./store";
 
-/** The left sidebar: new note, search (opens the palette), notes and categories, bottom items. */
+/** The left sidebar: new note, search (opens the palette), notes and categories, Shared with me, bottom items. */
 export function Sidebar() {
   const toggleSidebar = usePanels((s) => s.toggleSidebar);
   const startNewCategory = useSidebarUi((s) => s.startNewCategory);
@@ -52,6 +53,7 @@ export function Sidebar() {
         <SearchButton keys={keys.search} onClick={() => runAction("palette.open")} />
         <nav className="nt-sidebar-scroll" aria-label="Notes">
           <NoteTree />
+          <SharedWithMe />
         </nav>
         <BottomSection />
       </div>

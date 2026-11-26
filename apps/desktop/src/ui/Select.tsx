@@ -4,7 +4,7 @@
  */
 import { Check, ChevronsUpDown } from "lucide-react";
 import { DropdownMenu as DM } from "radix-ui";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cn } from "./cn";
 import { Icon } from "./Icon";
 
@@ -22,6 +22,9 @@ export function SelectMenu<V extends string>({
   label,
   disabled,
   className,
+  variant = "secondary",
+  align = "end",
+  children,
 }: {
   value: V;
   options: readonly SelectOption<V>[];
@@ -30,6 +33,12 @@ export function SelectMenu<V extends string>({
   label: string;
   disabled?: boolean;
   className?: string;
+  /** `ghost` for a choice inside a row (a person's role in the share dialog). */
+  variant?: "secondary" | "ghost";
+  /** Which edge of the trigger the menu lines up with. */
+  align?: "start" | "end";
+  /** Actions after the options, below a separator (`MenuItem`s): "Make owner", "Remove". */
+  children?: ReactNode;
 }) {
   const current = options.find((o) => o.value === value);
   return (
@@ -37,7 +46,7 @@ export function SelectMenu<V extends string>({
       <DM.Trigger asChild disabled={disabled}>
         <button
           type="button"
-          className={cn("nt-btn nt-btn-secondary nt-btn-sm nt-select", className)}
+          className={cn("nt-btn nt-btn-sm nt-select", `nt-btn-${variant}`, className)}
           aria-label={`${label}: ${current?.label ?? ""}`}
         >
           <span className="nt-select-label">{current?.label ?? "Choose"}</span>
@@ -46,7 +55,7 @@ export function SelectMenu<V extends string>({
       </DM.Trigger>
       <DM.Portal>
         <DM.Content
-          align="end"
+          align={align}
           sideOffset={6}
           collisionPadding={8}
           loop
@@ -70,6 +79,12 @@ export function SelectMenu<V extends string>({
               </DM.RadioItem>
             ))}
           </DM.RadioGroup>
+          {children && (
+            <>
+              <DM.Separator className="nt-menu-sep" />
+              {children}
+            </>
+          )}
         </DM.Content>
       </DM.Portal>
     </DM.Root>

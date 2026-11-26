@@ -67,12 +67,32 @@ pub(crate) struct KeyStatusWire {
     pub removed_devices: Vec<RemovedDeviceWire>,
 }
 
-/// The account's published public keys.
+/// The account's published public keys, with their generation and the rotations that led there
+/// (crypto.md §15).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AccountKeysWire {
     pub sign_pk: Bytes,
     pub enc_pk: Bytes,
+    #[serde(default)]
+    pub generation: u32,
+    #[serde(default)]
+    pub rotations: Vec<RotationWire>,
+}
+
+/// One rotation statement and the keys it moved from (`sign_pk || enc_pk`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RotationWire {
+    pub statement: Bytes,
+    pub previous: Bytes,
+}
+
+impl AccountKeysWire {
+    /// The rotations as `(statement, previous)` byte pairs, oldest first.
+    pub fn rotation_pairs(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        self.rotations.iter().map(|rotation| (rotation.statement.0.clone(), rotation.previous.0.clone())).collect()
+    }
 }
 
 /// A registered device in the key directory. `certificate` is the account's 64-byte signature.
@@ -86,6 +106,9 @@ pub(crate) struct DeviceRecordWire {
     pub enc_pk: Bytes,
     pub certificate: Bytes,
     pub certified_at_ms: u64,
+    /// The account key generation that signed the certificate.
+    #[serde(default)]
+    pub generation: u32,
     pub created_at: Timestamp,
     pub last_seen_at: Timestamp,
 }
@@ -102,6 +125,8 @@ pub(crate) struct RemovedDeviceWire {
     pub enc_pk: Bytes,
     pub certificate: Bytes,
     pub certified_at_ms: u64,
+    #[serde(default)]
+    pub generation: u32,
 }
 
 /// What a listed device's certificate covers, current or removed.
@@ -111,19 +136,20 @@ pub(crate) struct ListedKeys<'a> {
     pub enc_pk: &'a Bytes,
     pub certificate: &'a Bytes,
     pub certified_at_ms: u64,
+    pub generation: u32,
 }
 
 impl DeviceRecordWire {
     /// The keys and certificate to verify.
     pub fn listed(&self) -> ListedKeys<'_> {
-        ListedKeys { id: self.id, sign_pk: &self.sign_pk, enc_pk: &self.enc_pk, certificate: &self.certificate, certified_at_ms: self.certified_at_ms }
+        ListedKeys { id: self.id, sign_pk: &self.sign_pk, enc_pk: &self.enc_pk, certificate: &self.certificate, certified_at_ms: self.certified_at_ms, generation: self.generation }
     }
 }
 
 impl RemovedDeviceWire {
     /// The keys and certificate to verify.
     pub fn listed(&self) -> ListedKeys<'_> {
-        ListedKeys { id: self.id, sign_pk: &self.sign_pk, enc_pk: &self.enc_pk, certificate: &self.certificate, certified_at_ms: self.certified_at_ms }
+        ListedKeys { id: self.id, sign_pk: &self.sign_pk, enc_pk: &self.enc_pk, certificate: &self.certificate, certified_at_ms: self.certified_at_ms, generation: self.generation }
     }
 }
 
@@ -155,6 +181,7 @@ pub(crate) struct InitializeWire {
     pub sign_pk: Bytes,
     pub enc_pk: Bytes,
     pub recovery_wrap: Bytes,
+    pub recovery_version: u8,
     pub device: CertifiedDeviceWire,
     pub personal_space: PersonalSpaceWire,
 }
@@ -221,10 +248,62 @@ pub(crate) struct ApproveWire {
     pub certified_at_ms: u64,
 }
 
-/// `{ wrapped }`: the recovery wrap.
+/// `{ wrapped }`: the recovery wrap, with its version when sent.
 #[derive(Debug, Serialize, Deserialize)]
 struct WrappedWire {
     wrapped: Bytes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<u8>,
+}
+
+/// A new certificate for a device in an account rotation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecertifiedWire {
+    pub id: Uuid,
+    pub certificate: Bytes,
+    pub certified_at_ms: u64,
+}
+
+/// The new bundle sealed to one device.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HandoffOutWire {
+    pub device_id: Uuid,
+    pub sealed: Bytes,
+}
+
+/// The personal space's next epoch in an account rotation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NextEpochWire {
+    pub epoch: u32,
+    pub grant: SealedGrantWire,
+    pub wrapped_previous: Bytes,
+}
+
+/// `POST /api/v1/keys/rotate` (crypto.md §15).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RotateAccountWire {
+    pub statement: Bytes,
+    pub devices: Vec<RecertifiedWire>,
+    pub handoffs: Vec<HandoffOutWire>,
+    pub recovery_wrap: Option<Bytes>,
+    pub personal_space: NextEpochWire,
+}
+
+/// New keys sealed to this device, waiting.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct HandoffWire {
+    pub generation: u32,
+    pub sealed: Bytes,
+}
+
+/// `GET /api/v1/keys/handoff`.
+#[derive(Debug, Deserialize)]
+struct HandoffEnvelopeWire {
+    handoff: Option<HandoffWire>,
 }
 
 /// `{ challenge }` from `POST /api/v1/devices/{id}/challenge`.
@@ -283,15 +362,6 @@ pub(crate) struct MemberGrantWire {
     pub role: u8,
     pub wrapped: Bytes,
     pub signature: Bytes,
-}
-
-/// `POST /api/v1/spaces/{id}/rotate`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RotateWire {
-    pub epoch: u32,
-    pub grants: Vec<MemberGrantWire>,
-    pub wrapped_previous: Bytes,
 }
 
 // ---------- Caller ---------- //
@@ -362,7 +432,7 @@ impl ServerClient {
 
     /// Replaces the recovery wrap after a new recovery key is made.
     pub(crate) async fn replace_recovery_wrap(&self, caller: Caller<'_>, wrapped: &[u8]) -> SyncResult<()> {
-        let body = WrappedWire { wrapped: wrapped.into() };
+        let body = WrappedWire { wrapped: wrapped.into(), version: Some(2) };
         self.call::<IgnoredAny>(Method::PUT, "/api/v1/keys/recovery", caller, Some(&body)).await.map(drop)
     }
 
@@ -413,13 +483,37 @@ impl ServerClient {
         Err(self.failure(response).await)
     }
 
-    /// Moves a space to its next key epoch.
-    pub(crate) async fn rotate(&self, caller: Caller<'_>, space: Uuid, body: &RotateWire) -> SyncResult<()> {
-        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/spaces/{space}/rotate"), caller, Some(body)).await.map(drop)
+    /// Moves the account to new keys after a device was removed.
+    pub(crate) async fn rotate_account(&self, caller: Caller<'_>, body: &RotateAccountWire) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::POST, "/api/v1/keys/rotate", caller, Some(body)).await.map(drop)
+    }
+
+    /// New keys sealed to this device after a rotation, if any wait.
+    pub(crate) async fn handoff(&self, caller: Caller<'_>) -> SyncResult<Option<HandoffWire>> {
+        let wire: HandoffEnvelopeWire = self.call(Method::GET, "/api/v1/keys/handoff", caller, None::<&()>).await?;
+        Ok(wire.handoff)
+    }
+
+    /// This device stored the keys of `generation`.
+    pub(crate) async fn collected_handoff(&self, caller: Caller<'_>, generation: u32) -> SyncResult<()> {
+        self.call_empty(Method::DELETE, &format!("/api/v1/keys/handoff/{generation}"), caller).await
+    }
+
+    /// Sends a request with no body whose answer has none either (204).
+    pub(crate) async fn call_empty(&self, method: Method, path: &str, caller: Caller<'_>) -> SyncResult<()> {
+        let mut request = self.http.request(method, self.address().endpoint(path)).bearer_auth(caller.token.expose());
+        if let Some(device) = caller.device {
+            request = request.header("x-cilica-device", device.to_string());
+        }
+        let response = self.send(request).await?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        Err(self.failure(response).await)
     }
 
     /// Sends one JSON request as `caller` and reads the JSON answer.
-    pub(super) async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, caller: Caller<'_>, body: Option<&impl Serialize>) -> SyncResult<T> {
+    pub(crate) async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, caller: Caller<'_>, body: Option<&impl Serialize>) -> SyncResult<T> {
         let mut request: RequestBuilder = self.http.request(method, self.address().endpoint(path)).bearer_auth(caller.token.expose());
         if let Some(device) = caller.device {
             request = request.header("x-cilica-device", device.to_string());

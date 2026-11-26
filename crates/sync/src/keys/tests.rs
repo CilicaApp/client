@@ -31,6 +31,7 @@ struct FakeDevice {
     certified_at_ms: u64,
     session: Option<String>,
     revoked: bool,
+    generation: u32,
 }
 
 /// A request to join.
@@ -72,6 +73,11 @@ struct State {
     approvals: Vec<FakeApproval>,
     space: Option<FakeSpace>,
     challenges: Vec<(Uuid, String, Vec<u8>)>,
+    /// Rotation statements with the keys each moved from, and the generation now.
+    rotations: Vec<(Vec<u8>, Vec<u8>)>,
+    generation: u32,
+    /// New keys sealed to each device: (device, generation, sealed).
+    handoffs: Vec<(Uuid, u32, Vec<u8>)>,
 }
 
 /// The fake server and its state.
@@ -217,6 +223,16 @@ impl State {
             }
             ("GET", ["api", "v1", "spaces"]) if bound.is_some() => Reply::json(200, self.spaces()),
             ("POST", ["api", "v1", "spaces", _, "rotate"]) if bound.is_some() => self.rotate(&body, bound.unwrap_or_default()),
+            ("POST", ["api", "v1", "keys", "rotate"]) if bound.is_some() => self.rotate_account(&body, bound.unwrap_or_default()),
+            ("GET", ["api", "v1", "keys", "handoff"]) if bound.is_some() => {
+                let handoff = self.handoffs.iter().filter(|(d, _, _)| Some(*d) == bound).max_by_key(|(_, g, _)| *g);
+                Reply::json(200, json!({ "handoff": handoff.map(|(_, g, sealed)| json!({ "generation": g, "sealed": b64(sealed) })) }))
+            }
+            ("DELETE", ["api", "v1", "keys", "handoff", generation]) if bound.is_some() => {
+                let generation: u32 = generation.parse().unwrap();
+                self.handoffs.retain(|(d, g, _)| !(Some(*d) == bound && *g <= generation));
+                Reply::with_header(204, "x-done", "1")
+            }
             _ if device.is_some() && bound.is_none() => error(403, "forbidden", "This device isn't set up for this account, or was removed. Sign in again on it."),
             _ => error(404, "not_found", "Not found."),
         }
@@ -232,7 +248,7 @@ impl State {
                 json!({
                     "id": d.id, "name": d.name, "platform": "macos",
                     "signPk": b64(&d.keys.sign.to_bytes()), "encPk": b64(&d.keys.enc.to_bytes()),
-                    "certificate": b64(&d.signature), "certifiedAtMs": d.certified_at_ms,
+                    "certificate": b64(&d.signature), "certifiedAtMs": d.certified_at_ms, "generation": d.generation,
                     "createdAt": "2026-11-26T00:00:00.000Z", "lastSeenAt": "2026-11-26T00:00:00.000Z",
                 })
             })
@@ -245,13 +261,16 @@ impl State {
                 json!({
                     "id": d.id, "name": d.name,
                     "signPk": b64(&d.keys.sign.to_bytes()), "encPk": b64(&d.keys.enc.to_bytes()),
-                    "certificate": b64(&d.signature), "certifiedAtMs": d.certified_at_ms,
+                    "certificate": b64(&d.signature), "certifiedAtMs": d.certified_at_ms, "generation": d.generation,
                     "revokedAt": "2026-11-26T00:00:00.000Z",
                 })
             })
             .collect();
         json!({
-            "account": self.account.map(|a| json!({ "signPk": b64(&a.sign.to_bytes()), "encPk": b64(&a.enc.to_bytes()) })),
+            "account": self.account.map(|a| json!({
+                "signPk": b64(&a.sign.to_bytes()), "encPk": b64(&a.enc.to_bytes()), "generation": self.generation,
+                "rotations": self.rotations.iter().map(|(statement, previous)| json!({ "statement": b64(statement), "previous": b64(previous) })).collect::<Vec<_>>(),
+            })),
             "hasRecovery": self.recovery.is_some(),
             "devices": devices,
             "removedDevices": removed,
@@ -297,7 +316,7 @@ impl State {
         }
         approval.status = "approved";
         approval.answer = Some(json!({ "status": "approved", "sealedAccountKeys": body["sealedAccountKeys"], "certificate": body["certificate"], "certifiedAtMs": certified_at_ms }));
-        let device = FakeDevice { id: approval.device_id, name: approval.name.clone(), keys: approval.keys, signature, certified_at_ms, session: Some(approval.session.clone()), revoked: false };
+        let device = FakeDevice { id: approval.device_id, name: approval.name.clone(), keys: approval.keys, signature, certified_at_ms, session: Some(approval.session.clone()), revoked: false, generation: self.generation };
         self.devices.push(device);
         ok()
     }
@@ -345,6 +364,51 @@ impl State {
         ok()
     }
 
+    /// `POST /api/v1/keys/rotate`: the statement signed by the current and new keys, a new
+    /// certificate for every current device, keys for every other one, and the personal space's
+    /// next epoch, as the real server checks them.
+    fn rotate_account(&mut self, body: &Value, actor: Uuid) -> Reply {
+        let current = self.account.unwrap();
+        let aid = crypto_id(Uuid::parse_str(ACCOUNT).unwrap());
+        let Ok(statement) = cilica_crypto::AccountRotation::from_bytes(&unb64(&body["statement"])) else { return error(400, "bad_rotation", "Malformed.") };
+        let Ok(next) = statement.verify(aid, &current, self.generation) else { return error(400, "bad_rotation", "The account's new keys aren't signed by its current keys.") };
+        let live: Vec<Uuid> = self.devices.iter().filter(|d| !d.revoked).map(|d| d.id).collect();
+        let certificates = body["devices"].as_array().unwrap();
+        let handoffs = body["handoffs"].as_array().unwrap();
+        if certificates.len() != live.len() || handoffs.len() != live.len() - 1 {
+            return error(400, "bad_rotation", "Every device on the account needs the new keys.");
+        }
+        for certificate in certificates {
+            let id = uuid(&certificate["id"]);
+            let device = self.devices.iter().find(|d| d.id == id && !d.revoked).unwrap();
+            if !certificate_verifies(&next, id, &device.keys, certificate["certifiedAtMs"].as_u64().unwrap(), &unb64(&certificate["certificate"])) {
+                return error(400, "bad_certificate", "A certificate isn't signed by the new key.");
+            }
+        }
+        // Accept: keys, certificates, handoffs, recovery, the personal space
+        self.rotations.push((unb64(&body["statement"]), [current.sign.to_bytes(), current.enc.to_bytes()].concat()));
+        self.generation = statement.generation();
+        self.account = Some(next);
+        for certificate in certificates {
+            let device = self.devices.iter_mut().find(|d| d.id == uuid(&certificate["id"])).unwrap();
+            device.signature = unb64(&certificate["certificate"]);
+            device.certified_at_ms = certificate["certifiedAtMs"].as_u64().unwrap();
+            device.generation = self.generation;
+        }
+        for handoff in handoffs {
+            self.handoffs.push((uuid(&handoff["deviceId"]), self.generation, unb64(&handoff["sealed"])));
+        }
+        self.recovery = body["recoveryWrap"].as_str().map(|_| unb64(&body["recoveryWrap"]));
+        let personal = &body["personalSpace"];
+        let space = self.space.as_mut().unwrap();
+        let epoch = u32::try_from(personal["epoch"].as_u64().unwrap()).unwrap();
+        assert_eq!(epoch, space.epoch + 1);
+        space.epoch = epoch;
+        space.grants.push(FakeGrant { epoch, wrapped: unb64(&personal["grant"]["wrapped"]), granted_by: actor, signature: unb64(&personal["grant"]["signature"]) });
+        space.chain.push((epoch, unb64(&personal["wrappedPrevious"])));
+        Reply::json(200, json!({ "generation": self.generation }))
+    }
+
     /// A device from a request body with its certificate, when that verifies under the
     /// account's key.
     fn certified(&self, body: &Value) -> Option<FakeDevice> {
@@ -356,6 +420,7 @@ impl State {
             certified_at_ms: body["certifiedAtMs"].as_u64()?,
             session: None,
             revoked: false,
+            generation: self.generation,
         };
         certificate_verifies(&self.account?, device.id, &device.keys, device.certified_at_ms, &device.signature).then_some(device)
     }
@@ -477,7 +542,7 @@ async fn first_device(server: &FakeServer) -> (Device, String) {
 
 /// The account's private keys as the first device keeps them.
 fn account_keys(device: &Device, server: &FakeServer) -> AccountKeys {
-    AccountKeys::from_bytes(&device.kept(server).unwrap().0.account.to_bytes())
+    AccountKeys::from_bytes(&device.kept(server).unwrap().0.bundle.keys.to_bytes())
 }
 
 // ---------- First device ---------- //
@@ -491,7 +556,7 @@ async fn the_first_device_publishes_keys_the_server_accepts() {
     // The server registered the device: its certificate verified under the account key
     let (identity, spaces) = device.kept(&server).unwrap();
     let state = server.state();
-    assert_eq!(state.account, Some(identity.account.public_keys()));
+    assert_eq!(state.account, Some(identity.bundle.keys.public_keys()));
     assert_eq!(state.devices.len(), 1);
     assert_eq!(state.devices[0].id, identity.device_id);
     assert_eq!(state.devices[0].name, "Studio");
@@ -500,16 +565,16 @@ async fn the_first_device_publishes_keys_the_server_accepts() {
     let space = state.space.as_ref().unwrap();
     let grant = &space.grants[0];
     let encoded = [crypto_id(space.id).as_bytes().as_slice(), &0u32.to_be_bytes(), crypto_id(identity.account_id).as_bytes(), &[3], crypto_id(grant.granted_by).as_bytes(), &grant.wrapped, &grant.signature].concat();
-    let (key, role) = SpaceKeyGrant::from_bytes(&encoded).unwrap().open(SpaceEpoch::new(crypto_id(space.id), 0), identity.account(), &identity.account, &identity.device.public_keys()).unwrap();
+    let (key, role) = SpaceKeyGrant::from_bytes(&encoded).unwrap().open(SpaceEpoch::new(crypto_id(space.id), 0), identity.account(), &identity.bundle.keys, &identity.device.public_keys()).unwrap();
     assert_eq!(role, cilica_crypto::Role::Owner);
     assert_eq!(*key.to_bytes(), *spaces[&space.id].key.to_bytes());
 
     // The recovery key shown opens the recovery wrap to the same account keys
-    let opened = RecoverySecret::from_code(&code).unwrap().open_account_keys(identity.account(), state.recovery.as_ref().unwrap(), &identity.account.public_keys()).unwrap();
-    assert_eq!(*opened.to_bytes(), *identity.account.to_bytes());
+    let opened = RecoverySecret::from_code(&code).unwrap().open_bundle(identity.account(), state.recovery.as_ref().unwrap(), &identity.bundle.keys.public_keys(), 0).unwrap();
+    assert_eq!(*opened.to_bytes(), *identity.bundle.to_bytes());
 
     // Nothing secret went out in an event
-    let secret = Base64UrlUnpadded::encode_string(identity.account.to_bytes().as_ref());
+    let secret = Base64UrlUnpadded::encode_string(identity.bundle.keys.to_bytes().as_ref());
     assert!(device.events().iter().all(|e| !format!("{e:?}").contains(&secret) && !format!("{e:?}").contains(&code)));
 }
 
@@ -526,7 +591,7 @@ async fn confirming_the_recovery_key_marks_it_saved() {
     assert_eq!(device.keys.status(), EncryptionStatus::Ready { recovery_key_saved: false });
     let account = account_keys(&device, &server);
     let aid = crypto_id(Uuid::parse_str(ACCOUNT).unwrap());
-    assert!(RecoverySecret::from_code(&code).unwrap().open_account_keys(aid, server.state().recovery.as_ref().unwrap(), &account.public_keys()).is_ok());
+    assert!(RecoverySecret::from_code(&code).unwrap().open_bundle(aid, server.state().recovery.as_ref().unwrap(), &account.public_keys(), 0).is_ok());
     assert!(device.keys.recovery_key_file(&code).await.unwrap().contains(&code));
 }
 
@@ -707,32 +772,73 @@ async fn signing_in_again_rebinds_the_device() {
 // ---------- Removing a device ---------- //
 
 #[tokio::test]
-async fn removing_a_device_rotates_the_personal_key() {
+async fn removing_a_device_rotates_the_account_keys_and_the_others_follow() {
     let server = FakeServer::start().await;
     let (first, code) = first_device(&server).await;
     let spare = Device::signed_in(&server, "Spare").await;
     spare.keys.refresh().await.unwrap();
     spare.keys.recover(&code).await.unwrap();
-    let spare_id = spare.kept(&server).unwrap().0.device_id;
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    laptop.keys.refresh().await.unwrap();
+    laptop.keys.recover(&code).await.unwrap();
+    let spare_identity = spare.kept(&server).unwrap().0;
     let old_key = first.kept(&server).unwrap().1.values().next().unwrap().key.clone();
+    let old_keys = first.kept(&server).unwrap().0.bundle.keys.public_keys();
+    let record_id = first.kept(&server).unwrap().0.bundle.record_key.record_id("note", "a");
 
     // The first device can't remove itself, but can remove the spare
     let own = first.kept(&server).unwrap().0.device_id.to_string();
     assert!(matches!(first.keys.remove_device(&own).await, Err(SyncError::ThisDevice)));
-    let devices = first.keys.remove_device(&spare_id.to_string()).await.unwrap();
-    assert_eq!(devices.len(), 1);
+    let devices = first.keys.remove_device(&spare_identity.device_id.to_string()).await.unwrap();
+    assert_eq!(devices.len(), 2);
 
-    // The personal space moved to epoch 1, chained to epoch 0
-    let (space_id, new_key, link) = {
+    // The account moved to generation 1, signed by its old keys, and record ids carry on
+    let (first_identity, cached) = first.kept(&server).unwrap();
+    let new_keys = first_identity.bundle.keys.public_keys();
+    assert_eq!(first_identity.bundle.generation, 1);
+    assert_ne!(new_keys, old_keys);
+    assert_eq!(first_identity.bundle.record_key.record_id("note", "a"), record_id);
+    let (published, generation) = {
+        let state = server.state();
+        assert!(state.devices.iter().filter(|d| !d.revoked).all(|d| d.generation == 1));
+        (state.account.unwrap(), state.generation)
+    };
+    assert_eq!((published, generation), (new_keys, 1));
+
+    // The personal space moved to epoch 1, granted to the new keys and chained to epoch 0
+    let (space_id, link) = {
         let state = server.state();
         let space = state.space.as_ref().unwrap();
         assert_eq!(space.epoch, 1);
-        let cached = first.kept(&server).unwrap().1;
-        (space.id, cached[&space.id].key.clone(), space.chain[0].1.clone())
+        (space.id, space.chain[0].1.clone())
     };
-    assert_eq!(first.kept(&server).unwrap().1[&space_id].epoch, 1);
-    let previous = new_key.open_previous(SpaceEpoch::new(crypto_id(space_id), 1), &link).unwrap();
+    let previous = cached[&space_id].key.open_previous(SpaceEpoch::new(crypto_id(space_id), 1), &link).unwrap();
     assert_eq!(*previous.to_bytes(), *old_key.to_bytes());
+
+    // The recovery key still works: the wrap was made again for the new keys
+    let wrap = server.state().recovery.clone().unwrap();
+    let opened = RecoverySecret::from_code(&code).unwrap().open_bundle(first_identity.account(), &wrap, &new_keys, 1).unwrap();
+    assert_eq!(*opened.to_bytes(), *first_identity.bundle.to_bytes());
+
+    // The laptop collects the new keys sealed to it and opens the new epoch
+    assert!(matches!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::Ready { .. }));
+    let (laptop_identity, laptop_spaces) = laptop.kept(&server).unwrap();
+    assert_eq!(laptop_identity.bundle.keys.public_keys(), new_keys);
+    assert_eq!(laptop_spaces[&space_id].epoch, 1);
+    assert!(server.state().handoffs.is_empty(), "collected once");
+
+    // The removed device holds only the old keys: they open nothing new and certify nothing
+    // anyone accepts
+    let session = laptop.account.session().await.unwrap();
+    let state_grant = server.state().space.as_ref().unwrap().grants.iter().find(|g| g.epoch == 1).map(|g| (g.wrapped.clone(), g.signature.clone(), g.granted_by)).unwrap();
+    let encoded = [crypto_id(space_id).as_bytes().as_slice(), &1u32.to_be_bytes(), crypto_id(first_identity.account_id).as_bytes(), &[3], crypto_id(state_grant.2).as_bytes(), &state_grant.0, &state_grant.1].concat();
+    let grant = SpaceKeyGrant::from_bytes(&encoded).unwrap();
+    assert!(grant.open(SpaceEpoch::new(crypto_id(space_id), 1), spare_identity.account(), &spare_identity.bundle.keys, &first_identity.device.public_keys()).is_err());
+    let forged = spare_identity.bundle.keys.certify_device(spare_identity.account(), crypto_id(Uuid::now_v7()), &cilica_crypto::DeviceKeys::generate().public_keys(), 1);
+    assert!(DeviceCertificate::verify(&forged.to_bytes(), spare_identity.account(), &new_keys).is_err());
+    let (_, rotation) = spare_identity.bundle.rotate(spare_identity.account());
+    assert!(rotation.verify(spare_identity.account(), &new_keys, 1).is_err(), "a removed device can't rotate the account");
+    drop(session);
 
     // The spare's session ended: it signs out, and signing in again finds it removed
     spare.keys.refresh().await.unwrap();
@@ -773,7 +879,7 @@ async fn a_removed_device_still_verifies_but_is_not_listed_or_trusted_to_grant()
         let space = state.space.as_mut().unwrap();
         let epoch = space.epoch + 1;
         let at = SpaceEpoch::new(crypto_id(space.id), epoch);
-        let account = &spare_identity.account;
+        let account = &spare_identity.bundle.keys;
         let grant = spare_identity.device.grant_space_key(spare_identity.device(), &cilica_crypto::SpaceKey::generate(), at, spare_identity.account(), &account.public_keys(), cilica_crypto::Role::Owner);
         space.epoch = epoch;
         space.grants.push(FakeGrant { epoch, wrapped: grant.wrapped().to_vec(), granted_by: spare_identity.device_id, signature: grant.signature().to_vec() });
@@ -794,7 +900,7 @@ async fn keys_for_another_account_are_not_used() {
     let device = Device::signed_in(&server, "Studio").await;
 
     // Keys left by another account on this computer are cleared, not used
-    let other = Identity { server: server.server.url.clone(), account_id: Uuid::now_v7(), device_id: Uuid::now_v7(), device: cilica_crypto::DeviceKeys::generate(), account: AccountKeys::generate() };
+    let other = Identity { server: server.server.url.clone(), account_id: Uuid::now_v7(), device_id: Uuid::now_v7(), device: cilica_crypto::DeviceKeys::generate(), bundle: cilica_crypto::AccountBundle::first(cilica_crypto::Id::from_bytes([0; 16]), AccountKeys::generate(), None) };
     KeyStore::new(device.vault.clone()).save(&other, &SpaceKeys::new()).unwrap();
     assert_eq!(device.keys.refresh().await.unwrap(), EncryptionStatus::NeedsSetUp);
     assert!(device.vault.0.lock().unwrap().is_empty());

@@ -1,10 +1,13 @@
 /**
  * The web editor's connection to the server it is served from (docs/sync/server-api.md).
  *
- * Every request goes to the same origin with the browser's own session cookie; nothing else
- * authenticates it and no token is ever held in script. Requests made as this browser's device
- * carry `X-Cilica-Device`, which also makes them non-simple, so another site can't forge one.
- * Redirects are never followed, and nothing is cached by the browser.
+ * Every request goes to the same origin with the browser's own session cookie; no account token
+ * is ever held in script. Requests made as this browser's device carry `X-Cilica-Device`, which
+ * also makes them non-simple, so another site can't forge one. Redirects are never followed, and
+ * nothing is cached by the browser.
+ *
+ * The share page has no account: it proves a link and then sends that link session's token
+ * (`Authorization: Bearer cilica-link.…`, held in memory only) instead of a cookie.
  */
 import { type DescMessage, fromBinary, type MessageShape, toBinary } from "@bufbuild/protobuf";
 import {
@@ -92,15 +95,32 @@ export interface ListedDeviceWire {
   encPk: string;
   certificate: string;
   certifiedAtMs: number;
+  /** The account key generation that certified it; 0 when not listed. */
+  generation?: number;
   createdAt?: string;
   lastSeenAt?: string;
   revokedAt?: string;
 }
 
+/** A rotation statement with the `sign_pk || enc_pk` it moved from (crypto.md §15). */
+export interface RotationWire {
+  statement: string;
+  previous: string;
+}
+
+/** An account's published keys and how they got there. */
+export interface AccountKeysWire {
+  signPk: string;
+  encPk: string;
+  generation?: number;
+  rotations?: RotationWire[];
+}
+
 /** `GET /api/v1/keys`. */
 export interface KeyStatusWire {
-  account: { signPk: string; encPk: string } | null;
+  account: AccountKeysWire | null;
   hasRecovery: boolean;
+  recoveryVersion?: number;
   devices: ListedDeviceWire[];
   removedDevices: ListedDeviceWire[];
 }
@@ -147,12 +167,139 @@ export interface SpaceWire {
   ownerId: string;
 }
 
+/** A shared note as `GET /api/v1/shares` lists it. */
+export interface ShareWire {
+  spaceId: string;
+  role: number;
+  epoch: number;
+  ownerId: string;
+  ownerName: string;
+  hasKey: boolean;
+  rotationNeeded: boolean;
+  createdAt: string;
+}
+
+/** An invite waiting for the person to have keys. */
+export interface ShareInviteWire {
+  id: string;
+  spaceId: string;
+  role: number;
+  ownerName: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** A person in a shared space's roster. */
+export interface RosterPersonWire {
+  userId: string;
+  name: string;
+  email: string | null;
+  member: boolean;
+  role: number | null;
+  addedAt: string | null;
+  hasKey: boolean;
+  keys: AccountKeysWire | null;
+  devices: {
+    id: string;
+    signPk: string;
+    encPk: string;
+    certificate: string;
+    certifiedAtMs: number;
+    generation: number;
+    removed: boolean;
+  }[];
+}
+
+/** A grant as the roster lists it. */
+export interface GrantWire {
+  userId: string;
+  epoch: number;
+  role: number;
+  grantedBy: string;
+  wrapped: string;
+  signature: string;
+}
+
+/** `GET /api/v1/shares/{space}` and `GET /api/v1/links/{link}/roster`. */
+export interface RosterWire {
+  space: { id: string; ownerId: string; epoch: number; rotationNeeded: boolean; createdAt: string };
+  role: number;
+  people: RosterPersonWire[];
+  grants: GrantWire[];
+  invites: { id: string; email: string; role: number; createdAt: string; expiresAt: string }[];
+  link: {
+    id: string;
+    role: number;
+    certificate: string;
+    sealedSecret: string;
+    secretEpoch: number;
+    wrapEpoch: number;
+    createdAt: string;
+  } | null;
+  links: { id: string; on: boolean; certificates: string[] }[];
+  guests: { id: string; linkId: string; signPk: string; certificate: string }[];
+}
+
+/** `GET /api/v1/shares/pending`. */
+export interface PendingWire {
+  grants: {
+    spaceId: string;
+    userId: string;
+    role: number;
+    epoch: number;
+    name: string;
+    keys: AccountKeysWire | null;
+  }[];
+  rotations: { spaceId: string; epoch: number }[];
+}
+
+/** A grant to send: the key for a member at an epoch. */
+export interface GrantBody {
+  userId: string;
+  role: number;
+  wrapped: string;
+  signature: string;
+}
+
+/** A shared space's next epoch. */
+export interface RotationBody {
+  epoch: number;
+  grants: GrantBody[];
+  wrappedPrevious: string;
+  link?: { wrap: string; sealedSecret: string };
+}
+
+/** `GET /api/v1/links/{link}`. `spaceId` is what the link's keys derive from. */
+export interface LinkInfoWire {
+  id: string;
+  role: "viewer" | "editor";
+  ownerName: string;
+  spaceId?: string;
+}
+
+/** `POST /api/v1/links/{link}/session`. */
+export interface LinkSessionWire {
+  token: string;
+  role: number;
+  spaceId: string;
+  actorId: string;
+  guest: boolean;
+  expiresAt: string;
+  wrap: string;
+  wrapEpoch: number;
+}
+
+/** Why someone reports a link. */
+export type ReportReason = "spam" | "harassment" | "illegal" | "malware" | "other";
+
 // ---------- Client ---------- //
 
 /** Options for one request. */
 interface RequestOptions {
-  /** Send as this browser's device. */
+  /** Send as this browser's device (or, on the share page, its link session). */
   device?: boolean;
+  /** Send with no cookie and no session at all (the share page's public link routes). */
+  anonymous?: boolean;
   /** JSON body. */
   json?: unknown;
   /** Binary (protobuf) body. */
@@ -163,6 +310,8 @@ interface RequestOptions {
 export class ServerClient {
   /** This browser's device id once it is registered for the session. */
   deviceId: string | null = null;
+  /** A link session's token on the share page, which then stands in for the cookie and device. */
+  linkToken: string | null = null;
 
   constructor(
     /** The server's origin. Empty means the page's own origin. */
@@ -201,13 +350,27 @@ export class ServerClient {
     recoveryWrap: string;
     device: DeviceWire & { certificate: string; certifiedAtMs: number };
     personalSpace: { id: string; grant: { wrapped: string; signature: string } };
+    recoveryVersion?: number;
   }): Promise<void> {
     await this.json("POST", "/api/v1/keys", { json: body });
   }
 
-  /** Replaces the recovery wrap after making a new recovery key. */
+  /** Replaces the recovery wrap (v2) after making a new recovery key. */
   async replaceRecovery(wrapped: string): Promise<void> {
-    await this.json("PUT", "/api/v1/keys/recovery", { device: true, json: { wrapped } });
+    await this.json("PUT", "/api/v1/keys/recovery", {
+      device: true,
+      json: { wrapped, version: 2 },
+    });
+  }
+
+  /** The bundle another device sealed to this one after the account's keys rotated. */
+  handoff(): Promise<{ handoff: { generation: number; sealed: string } | null }> {
+    return this.json("GET", "/api/v1/keys/handoff", { device: true });
+  }
+
+  /** This device kept the bundle of `generation`: the server drops what was sealed to it. */
+  async collectedHandoff(generation: number): Promise<void> {
+    await this.json("DELETE", `/api/v1/keys/handoff/${generation}`, { device: true });
   }
 
   /** Asks the account's devices to approve this one. */
@@ -289,6 +452,188 @@ export class ServerClient {
   chain(spaceId: string): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
     return this.json("GET", `/api/v1/spaces/${encodeURIComponent(spaceId)}/chain`, {
       device: true,
+    });
+  }
+
+  // ---------- Sharing ---------- //
+
+  /** Notes shared with the account, and invites waiting for it. */
+  shares(): Promise<{ shared: ShareWire[]; invites: ShareInviteWire[] }> {
+    return this.json("GET", "/api/v1/shares", { device: true });
+  }
+
+  /** What the owner's devices owe: keys for members waiting, spaces needing a new key. */
+  sharesPending(): Promise<PendingWire> {
+    return this.json("GET", "/api/v1/shares/pending", { device: true });
+  }
+
+  /** A shared space's roster. */
+  roster(spaceId: string): Promise<RosterWire> {
+    return this.json("GET", `/api/v1/shares/${encodeURIComponent(spaceId)}`, { device: true });
+  }
+
+  /** Stops sharing (the owner). */
+  async stopSharing(spaceId: string): Promise<void> {
+    await this.json("DELETE", `/api/v1/shares/${encodeURIComponent(spaceId)}`, { device: true });
+  }
+
+  /** Adds someone by email: a member to wrap the key for, or an invite. */
+  addPerson(
+    spaceId: string,
+    email: string,
+    role: number,
+  ): Promise<{
+    member?: { userId: string; role: number; epoch: number };
+    invite?: { id: string };
+  }> {
+    return this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/people`, {
+      device: true,
+      json: { email, role },
+    });
+  }
+
+  /** The key for a member at the current epoch. */
+  async grantPerson(spaceId: string, body: GrantBody & { epoch: number }): Promise<void> {
+    await this.json(
+      "POST",
+      `/api/v1/shares/${encodeURIComponent(spaceId)}/people/${encodeURIComponent(body.userId)}/grant`,
+      { device: true, json: body },
+    );
+  }
+
+  /** A new role for a member, with a grant signed for it. */
+  async setPersonRole(spaceId: string, body: GrantBody & { epoch: number }): Promise<void> {
+    await this.json(
+      "PUT",
+      `/api/v1/shares/${encodeURIComponent(spaceId)}/people/${encodeURIComponent(body.userId)}`,
+      { device: true, json: body },
+    );
+  }
+
+  /** Removes someone (the owner), or leaves (anyone else, naming themselves). */
+  async removePerson(spaceId: string, userId: string): Promise<void> {
+    await this.json(
+      "DELETE",
+      `/api/v1/shares/${encodeURIComponent(spaceId)}/people/${encodeURIComponent(userId)}`,
+      { device: true },
+    );
+  }
+
+  /** Cancels an invite. */
+  async cancelInvite(spaceId: string, inviteId: string): Promise<void> {
+    await this.json(
+      "DELETE",
+      `/api/v1/shares/${encodeURIComponent(spaceId)}/invites/${encodeURIComponent(inviteId)}`,
+      { device: true },
+    );
+  }
+
+  /** Moves a shared space to its next key. */
+  async rotateShare(spaceId: string, body: RotationBody): Promise<void> {
+    await this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/rotate`, {
+      device: true,
+      json: body,
+    });
+  }
+
+  /** A rotation that makes `userId` the owner. */
+  async transferShare(spaceId: string, body: RotationBody & { userId: string }): Promise<void> {
+    await this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/owner`, {
+      device: true,
+      json: body,
+    });
+  }
+
+  /** Turns the link on. */
+  async createLink(
+    spaceId: string,
+    body: {
+      id: string;
+      role: number;
+      certificate: string;
+      wrap: string;
+      sealedSecret: string;
+      epoch: number;
+    },
+  ): Promise<void> {
+    await this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/link`, {
+      device: true,
+      json: body,
+    });
+  }
+
+  /** Changes what the link allows. */
+  async setLinkRole(spaceId: string, role: number, certificate: string): Promise<void> {
+    await this.json("PUT", `/api/v1/shares/${encodeURIComponent(spaceId)}/link`, {
+      device: true,
+      json: { role, certificate },
+    });
+  }
+
+  /** Turns the link off. */
+  async deleteLink(spaceId: string): Promise<void> {
+    await this.json("DELETE", `/api/v1/shares/${encodeURIComponent(spaceId)}/link`, {
+      device: true,
+    });
+  }
+
+  /** Whether the web editor opens for this person, and for what. */
+  webEditor(): Promise<{ state: string; scope?: "full" | "shared"; upgradeUrl?: string | null }> {
+    return this.json("GET", "/api/v1/web-editor");
+  }
+
+  // ---------- Links, without an account ---------- //
+
+  /** What a link is, or a 404 when it was turned off. */
+  linkInfo(linkId: string): Promise<LinkInfoWire> {
+    return this.json("GET", `/api/v1/links/${encodeURIComponent(linkId)}`, { anonymous: true });
+  }
+
+  /** A challenge to sign with the link's key. */
+  linkChallenge(linkId: string): Promise<{ challenge: string }> {
+    return this.json("POST", `/api/v1/links/${encodeURIComponent(linkId)}/challenge`, {
+      anonymous: true,
+      json: {},
+    });
+  }
+
+  /** Opens a link session, with a guest key for someone editing. */
+  linkSession(
+    linkId: string,
+    body: {
+      challenge: string;
+      signature: string;
+      guest?: { id: string; signPk: string; certificate: string };
+    },
+  ): Promise<LinkSessionWire> {
+    return this.json("POST", `/api/v1/links/${encodeURIComponent(linkId)}/session`, {
+      anonymous: true,
+      json: body,
+    });
+  }
+
+  /** The roster, through the link session. */
+  linkRoster(linkId: string): Promise<RosterWire> {
+    return this.json("GET", `/api/v1/links/${encodeURIComponent(linkId)}/roster`, {
+      device: true,
+    });
+  }
+
+  /** The epoch chain, through the link session. */
+  linkChain(linkId: string): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
+    return this.json("GET", `/api/v1/links/${encodeURIComponent(linkId)}/chain`, {
+      device: true,
+    });
+  }
+
+  /** Reports a link. `secret` only when the person agreed to send it. */
+  async reportLink(
+    linkId: string,
+    body: { reason: ReportReason; details?: string; secret?: string },
+  ): Promise<void> {
+    await this.json("POST", `/api/v1/links/${encodeURIComponent(linkId)}/report`, {
+      anonymous: true,
+      json: body,
     });
   }
 
@@ -406,7 +751,9 @@ export class ServerClient {
       headers.set("content-type", "application/x-protobuf");
       body = options.binary as Uint8Array<ArrayBuffer>;
     }
-    if (options.device) {
+    if (this.linkToken && !options.anonymous) {
+      headers.set("authorization", `Bearer ${this.linkToken}`);
+    } else if (options.device) {
       if (!this.deviceId) {
         throw new ServerError(403, "no_device", "This browser isn't set up for this account yet.");
       }
@@ -419,7 +766,8 @@ export class ServerClient {
         method,
         headers,
         body,
-        credentials: "same-origin",
+        // The share page never sends the account's cookie: a link is all it has
+        credentials: this.linkToken || options.anonymous ? "omit" : "same-origin",
         redirect: "error",
         cache: "no-store",
       });

@@ -437,7 +437,10 @@ export const commands = {
 	syncOverview: () => __TAURI_INVOKE<SyncOverview_Serialize>("sync_overview"),
 	/**  Sync now instead of at the next look (Settings, or the indicator's Try again). */
 	syncNow: () => __TAURI_INVOKE<null>("sync_now"),
-	/**  The notes open in the editor, so changes to them from other devices arrive live. */
+	/**
+	 *  The notes open in the editor, so changes to them from other devices (and, for shared notes,
+	 *  other people) arrive live.
+	 */
 	syncFollowNotes: (noteIds: string[]) => __TAURI_INVOKE<null>("sync_follow_notes", { noteIds }),
 	/**
 	 *  Fetch an image this computer doesn't have yet from the account (`name` as in
@@ -446,6 +449,39 @@ export const commands = {
 	syncFetchAttachment: (name: string) => __TAURI_INVOKE<boolean>("sync_fetch_attachment", { name }),
 	/**  Turn "Back up recordings" on or off for this computer. */
 	syncSetBackUpRecordings: (on: boolean) => __TAURI_INVOKE<SyncOverview_Serialize>("sync_set_back_up_recordings", { on }),
+	/**  What the share dialog shows for a note: people, invites, the link, this person's role. */
+	sharingGet: (noteId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_get", { noteId }),
+	/**
+	 *  Adds someone by email with a role. A note that isn't shared yet moves into its own space
+	 *  first. Someone without an account gets an invite email with no key in it.
+	 */
+	sharingAddPerson: (noteId: string, email: string, role: ShareRole) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_add_person", { noteId, email, role }),
+	/**  Changes someone's role (viewer or editor). */
+	sharingSetRole: (noteId: string, userId: string, role: ShareRole) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_set_role", { noteId, userId, role }),
+	/**  Removes someone: they keep what they had and get nothing new. */
+	sharingRemovePerson: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_remove_person", { noteId, userId }),
+	/**  Cancels an invite nobody has taken up. */
+	sharingCancelInvite: (noteId: string, inviteId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_cancel_invite", { noteId, inviteId }),
+	/**  General access: only people added, or anyone with the link who can view or edit. */
+	sharingSetLink: (noteId: string, access: LinkAccess) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_set_link", { noteId, access }),
+	/**  Makes another person the owner; this person becomes an editor. */
+	sharingTransfer: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_transfer", { noteId, userId }),
+	/**  After comparing safety codes, accepts someone's new keys so sharing with them can go on. */
+	sharingTrustNewKeys: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_trust_new_keys", { noteId, userId }),
+	/**
+	 *  Stops sharing (the owner): the note moves back to this person's own notes and everyone else
+	 *  loses access to anything new.
+	 */
+	sharingStop: (noteId: string) => __TAURI_INVOKE<null>("sharing_stop", { noteId }),
+	/**  Leaves a note someone else shared. The copy here is removed. */
+	sharingLeave: (noteId: string) => __TAURI_INVOKE<null>("sharing_leave", { noteId }),
+	/**  Notes other people shared with this person, including ones still waiting for a key. */
+	sharingSharedWithMe: () => __TAURI_INVOKE<SharedNote_Serialize[]>("sharing_shared_with_me"),
+	/**
+	 *  This person's presence in a shared note (a Yjs awareness update, base64): sealed and sent to
+	 *  the others in the note, never stored. Ignored for notes that aren't shared.
+	 */
+	sharingPresence: (noteId: string, update: string) => __TAURI_INVOKE<null>("sharing_presence", { noteId, update }),
 	/**
 	 *  Use Cilica's own models for the assistant (the person chose it), with `model` if given. The
 	 *  provider in use before is remembered and comes back on sign-out.
@@ -695,7 +731,17 @@ export type AppEvent_Deserialize =
 /**  The new devices waiting for this one to approve them changed. Empty when none are. */
 { type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
 /**  Where sync stands changed (the quiet indicator follows it). */
-{ type: "sync_changed"; status: SyncStatus_Deserialize };
+{ type: "sync_changed"; status: SyncStatus_Deserialize } | 
+/**
+ *  What's shared with the person, or who's in a shared note, changed: refetch the share
+ *  dialog (for `note_id`, or every note) and Shared with me.
+ */
+{ type: "sharing_changed"; note_id?: string | null } | 
+/**
+ *  Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
+ *  `author` is their device or guest id. Never stored.
+ */
+{ type: "presence"; note_id: string; author: string; update: string };
 
 /**
  *  Everything the backend tells the UI. Crates emit these through an [`EventSink`];
@@ -734,7 +780,17 @@ export type AppEvent_Serialize =
 /**  The new devices waiting for this one to approve them changed. Empty when none are. */
 { type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
 /**  Where sync stands changed (the quiet indicator follows it). */
-{ type: "sync_changed"; status: SyncStatus_Serialize };
+{ type: "sync_changed"; status: SyncStatus_Serialize } | 
+/**
+ *  What's shared with the person, or who's in a shared note, changed: refetch the share
+ *  dialog (for `note_id`, or every note) and Shared with me.
+ */
+{ type: "sharing_changed"; note_id: string | null } | 
+/**
+ *  Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
+ *  `author` is their device or guest id. Never stored.
+ */
+{ type: "presence"; note_id: string; author: string; update: string };
 
 /**  Facts about this build and machine that the UI needs to pick its chrome. */
 export type AppInfo = {
@@ -1584,6 +1640,15 @@ export type ImportSample_Serialize = {
 	excerpt: string,
 };
 
+/**  General access: only the people added, or anyone with the link. */
+export type LinkAccess = 
+/**  Only people added. */
+"off" | 
+/**  Anyone with the link can view. */
+"view" | 
+/**  Anyone with the link can edit. */
+"edit";
+
 export type LinkGraph = LinkGraph_Serialize | LinkGraph_Deserialize;
 
 export type LinkGraph_Deserialize = {
@@ -2013,6 +2078,45 @@ export type NoteQuery_Serialize = {
 export type NoteRef = {
 	id: string,
 	title: string,
+};
+
+/**  Everything the share dialog shows for one note. */
+export type NoteSharing = NoteSharing_Serialize | NoteSharing_Deserialize;
+
+/**  Everything the share dialog shows for one note. */
+export type NoteSharing_Deserialize = {
+	note_id: string,
+	/**  The note is in a shared space of its own. */
+	shared: boolean,
+	/**  This person's role: `Owner` for a note that isn't shared yet. */
+	role: ShareRole,
+	owner_name: string,
+	people: SharePerson_Deserialize[],
+	invites: ShareInvite[],
+	link: LinkAccess,
+	/**  The link to copy, when one is on. */
+	link_url?: string | null,
+	/**  This person was added but doesn't have the key yet. */
+	waiting_for_key: boolean,
+	offer: SharingOffer_Deserialize,
+};
+
+/**  Everything the share dialog shows for one note. */
+export type NoteSharing_Serialize = {
+	note_id: string,
+	/**  The note is in a shared space of its own. */
+	shared: boolean,
+	/**  This person's role: `Owner` for a note that isn't shared yet. */
+	role: ShareRole,
+	owner_name: string,
+	people: SharePerson_Serialize[],
+	invites: ShareInvite[],
+	link: LinkAccess,
+	/**  The link to copy, when one is on. */
+	link_url: string | null,
+	/**  This person was added but doesn't have the key yet. */
+	waiting_for_key: boolean,
+	offer: SharingOffer_Serialize,
 };
 
 /**  A note without its body, for lists. */
@@ -2910,6 +3014,118 @@ export type Settings_Serialize = {
 	onboarding_done: boolean,
 	updates: UpdateSettings_Serialize,
 	sync: SyncSettings_Serialize,
+};
+
+/**  Someone invited by email who doesn't have an account with keys yet. */
+export type ShareInvite = {
+	id: string,
+	email: string,
+	role: ShareRole,
+	expires_at: string,
+};
+
+/**  A person in the share dialog. */
+export type SharePerson = SharePerson_Serialize | SharePerson_Deserialize;
+
+/**  A person in the share dialog. */
+export type SharePerson_Deserialize = {
+	user_id: string,
+	name: string,
+	/**  Only the owner sees emails. */
+	email?: string | null,
+	role: ShareRole,
+	is_you: boolean,
+	/**  Added, but the owner's computer hasn't shared the key with them yet. */
+	waiting_for_key: boolean,
+	/**  Twelve groups of five digits to compare in person (crypto.md §10), when their keys are known. */
+	safety_code?: string | null,
+	/**
+	 *  Their keys changed since this computer first saw them and the change couldn't be verified.
+	 *  Nothing more is shared with them until the person checks the safety code and confirms.
+	 */
+	key_changed: boolean,
+};
+
+/**  A person in the share dialog. */
+export type SharePerson_Serialize = {
+	user_id: string,
+	name: string,
+	/**  Only the owner sees emails. */
+	email: string | null,
+	role: ShareRole,
+	is_you: boolean,
+	/**  Added, but the owner's computer hasn't shared the key with them yet. */
+	waiting_for_key: boolean,
+	/**  Twelve groups of five digits to compare in person (crypto.md §10), when their keys are known. */
+	safety_code: string | null,
+	/**
+	 *  Their keys changed since this computer first saw them and the change couldn't be verified.
+	 *  Nothing more is shared with them until the person checks the safety code and confirms.
+	 */
+	key_changed: boolean,
+};
+
+/**  What someone may do in a shared note. */
+export type ShareRole = 
+/**  Reads. */
+"viewer" | 
+/**  Reads and edits. */
+"editor" | 
+/**  Edits and decides who has access. */
+"owner";
+
+/**  A note someone else shared with this person, for the sidebar's Shared with me. */
+export type SharedNote = SharedNote_Serialize | SharedNote_Deserialize;
+
+/**  A note someone else shared with this person, for the sidebar's Shared with me. */
+export type SharedNote_Deserialize = {
+	/**  The note here, once its key and first sync arrived. */
+	note_id?: string | null,
+	space_id: string,
+	/**  Empty until the note has arrived. */
+	title: string,
+	owner_name: string,
+	role: ShareRole,
+	/**  Waiting for the owner's computer to share the key. */
+	waiting_for_key: boolean,
+	shared_at: string,
+};
+
+/**  A note someone else shared with this person, for the sidebar's Shared with me. */
+export type SharedNote_Serialize = {
+	/**  The note here, once its key and first sync arrived. */
+	note_id: string | null,
+	space_id: string,
+	/**  Empty until the note has arrived. */
+	title: string,
+	owner_name: string,
+	role: ShareRole,
+	/**  Waiting for the owner's computer to share the key. */
+	waiting_for_key: boolean,
+	shared_at: string,
+};
+
+/**  Whether this server and the person's plan let them share. */
+export type SharingOffer = SharingOffer_Serialize | SharingOffer_Deserialize;
+
+/**  Whether this server and the person's plan let them share. */
+export type SharingOffer_Deserialize = {
+	/**  Adding people is possible. */
+	people: boolean,
+	/**  Turning on a link is possible. */
+	links: boolean,
+	/**  Why not, in words, when one of them isn't. */
+	reason?: string | null,
+};
+
+/**  Whether this server and the person's plan let them share. */
+export type SharingOffer_Serialize = {
+	/**  Adding people is possible. */
+	people: boolean,
+	/**  Turning on a link is possible. */
+	links: boolean,
+	/**  Why not, in words, when one of them isn't. */
+	reason: string | null,
 };
 
 /**  A sign-in waiting for the person to approve it in their browser. */

@@ -7,9 +7,9 @@
 
 use cilica_crypto::plaintext::{frame, unframe};
 use cilica_crypto::{
-    AccountKeys, AccountPublicKeys, BlobKey, DeviceCertificate, DeviceKeys, DevicePublicKeys,
-    EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind, PairingCode, RecoverySecret, Role,
-    SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant,
+    AccountBundle, AccountKeys, AccountPublicKeys, BlobKey, DeviceCertificate, DeviceKeys,
+    DevicePublicKeys, EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind, PairingCode,
+    RecoverySecret, Role, SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant,
 };
 use cilica_notedoc::NoteDoc;
 use zeroize::Zeroizing;
@@ -39,9 +39,35 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "seal_account_keys" => seal_account_keys(args),
         "rebind" => rebind(args),
 
+        // The account bundle and its generations (§15)
+        "bundle_first" => bundle::bundle_first(args),
+        "bundle_open" => bundle::bundle_open(args),
+        "open_bundle" => bundle::open_bundle(args),
+        "follow_rotations" => bundle::follow_rotations(args),
+        "account_history" => bundle::account_history(args),
+        "record_id_key" => bundle::record_id_key(args),
+
         // Space keys
         "open_grant" => open_grant(args),
         "open_chain" => open_chain(args),
+
+        // Shared spaces, links and guests (§4–§6, §10, §14 v2, §16, §17)
+        "space_key_new" => shared::space_key_new(),
+        "grant" => shared::grant(args),
+        "chain_previous" => shared::chain_previous(args),
+        "space_record_id" => shared::space_record_id(args),
+        "link_new" => shared::link_new(),
+        "link_sign_pk" => shared::link_sign_pk(args),
+        "link_session" => shared::link_session(args),
+        "link_wrap" => shared::link_wrap(args),
+        "link_open" => shared::link_open(args),
+        "link_certify" => shared::link_certify(args),
+        "link_certify_guest" => shared::link_certify_guest(args),
+        "link_seal_secret" => shared::link_seal_secret(args),
+        "link_open_secret" => shared::link_open_secret(args),
+        "roster" => shared::roster(args),
+        "open_signed" => shared::open_signed(args),
+        "safety_code" => shared::safety_code(args),
 
         // Content
         "record_id" => record_id(args),
@@ -67,10 +93,11 @@ fn device_new() -> OpResult {
 }
 
 /// `(account_id, device_id, certified_at_ms, space_id)` → everything an account's first device
-/// makes (crypto.md §1, §3, §4): `[account_secret, account_sign_pk, account_enc_pk,
+/// makes (crypto.md §1, §3 v2, §4, §15): `[bundle, account_sign_pk, account_enc_pk,
 /// device_secret, device_sign_pk, device_enc_pk, certificate, recovery_code, recovery_wrap,
-/// space_key, grant_wrapped, grant_signature]`. The personal space's epoch-0 key is granted to
-/// the account as owner and signed by the new device.
+/// space_key, grant_wrapped, grant_signature]`. The bundle is generation 0 and knows the recovery
+/// key, and the recovery wrap is v2. The personal space's epoch-0 key is granted to the account as
+/// owner and signed by the new device.
 fn set_up(args: &mut Args) -> OpResult {
     let (account_id, device_id) = (id(args)?, id(args)?);
     let certified_at_ms = args.u64()?;
@@ -87,9 +114,12 @@ fn set_up(args: &mut Args) -> OpResult {
     let at = SpaceEpoch::new(space_id, 0);
     let grant = device.grant_space_key(device_id, &space_key, at, account_id, &account.public_keys(), Role::Owner);
 
+    // The bundle every device of the account holds, wrapped for recovery
     let (published, own) = (account.public_keys(), device.public_keys());
+    let bundle = AccountBundle::first(account_id, account, Some(recovery.public_key(account_id)));
+    let wrap = bundle.wrap_for_recovery(account_id).ok_or(BAD_REQUEST)?;
     Ok(vec![
-        account.to_bytes().to_vec(),
+        bundle.to_bytes().to_vec(),
         published.sign.to_bytes().to_vec(),
         published.enc.to_bytes().to_vec(),
         device.to_bytes().to_vec(),
@@ -97,20 +127,23 @@ fn set_up(args: &mut Args) -> OpResult {
         own.enc.to_bytes().to_vec(),
         certificate.signature().to_vec(),
         recovery.to_code().as_bytes().to_vec(),
-        account.wrap_for_recovery(account_id, &recovery),
+        wrap,
         space_key.to_bytes().to_vec(),
         grant.wrapped().to_vec(),
         grant.signature().to_vec(),
     ])
 }
 
-/// `(account_secret, account_id)` → `[recovery_code, recovery_wrap]`: a new recovery key and the
-/// account keys wrapped by it (§3), replacing the old one.
+/// `(bundle, account_id)` → `[recovery_code, recovery_wrap, bundle]`: a new recovery key, the
+/// bundle wrapped by it (§3 v2), and the bundle that now knows the new recovery key's public half,
+/// replacing the old one.
 fn new_recovery(args: &mut Args) -> OpResult {
-    let account = account_keys(args)?;
+    let mut bundle = bundle::bundle(args)?;
     let account_id = id(args)?;
     let recovery = RecoverySecret::generate();
-    Ok(vec![recovery.to_code().as_bytes().to_vec(), account.wrap_for_recovery(account_id, &recovery)])
+    bundle.recovery = Some(recovery.public_key(account_id));
+    let wrap = bundle.wrap_for_recovery(account_id).ok_or(BAD_REQUEST)?;
+    Ok(vec![recovery.to_code().as_bytes().to_vec(), wrap, bundle.to_bytes().to_vec()])
 }
 
 /// `(secret)` → `[sign_pk, enc_pk]` of a 64-byte device or account secret.
@@ -128,9 +161,10 @@ fn pairing_code(args: &mut Args) -> OpResult {
 }
 
 /// `(device_secret, account_id, device_id, sealed, certificate, certified_at_ms, pinned_sign,
-/// pinned_enc)` → the account secret. Opens the account keys another device sealed to this one
-/// (§2), checks they are the pinned account keys and that the certificate it was given verifies
-/// under them (§1).
+/// pinned_enc, generation)` → the bundle. Opens the bundle (or v1 account keys) another device
+/// sealed to this one (§2), checks they are the account's keys at `generation` (pinned, or
+/// followed through verified rotations) and that the certificate it was given verifies under them
+/// (§1).
 fn open_approval(args: &mut Args) -> OpResult {
     let device = device_keys(args)?;
     let (account, device_id) = (id(args)?, id(args)?);
@@ -138,23 +172,26 @@ fn open_approval(args: &mut Args) -> OpResult {
     let signature = args.array::<64>()?;
     let certified_at_ms = args.u64()?;
     let pinned = account_public_keys(args)?;
+    let generation = args.u32()?;
 
-    // HPKE doesn't say who sealed it: the opened keys must be the pinned ones
-    let keys = device.open_account_keys(account, device_id, &sealed, &pinned)?;
+    // HPKE doesn't say who sealed it: the opened keys must be the expected ones
+    let bundle = device.open_account_bundle(account, device_id, &sealed, &pinned, generation)?;
     let certificate = certificate_bytes(account, device_id, &device.public_keys(), certified_at_ms, &signature);
     DeviceCertificate::verify(&certificate, account, &pinned)?;
-    Ok(vec![keys.to_bytes().to_vec()])
+    Ok(vec![bundle.to_bytes().to_vec()])
 }
 
-/// `(recovery_code, account_id, wrap, pinned_sign, pinned_enc)` → the account secret (§3). A
-/// typo fails with `recovery_typo` before anything is opened; the wrong key with `account_keys`.
+/// `(recovery_code, account_id, wrap, pinned_sign, pinned_enc, generation)` → the bundle (§3, v1
+/// or v2), knowing the recovery key. A typo fails with `recovery_typo` before anything is opened;
+/// the wrong key, or keys of another generation, with `account_keys`.
 fn recovery_open(args: &mut Args) -> OpResult {
     let secret = RecoverySecret::from_code(args.str()?)?;
     let account = id(args)?;
     let wrap = args.bytes()?.to_vec();
     let pinned = account_public_keys(args)?;
-    let keys = secret.open_account_keys(account, &wrap, &pinned)?;
-    Ok(vec![keys.to_bytes().to_vec()])
+    let generation = args.u32()?;
+    let bundle = secret.open_bundle(account, &wrap, &pinned, generation)?;
+    Ok(vec![bundle.to_bytes().to_vec()])
 }
 
 /// `(account_secret, account_id, device_id, sign_pk, enc_pk, certified_at_ms)` → the
@@ -179,16 +216,16 @@ fn verify_certificate(args: &mut Args) -> OpResult {
     Ok(Vec::new())
 }
 
-/// `(account_secret, account_id, device_id, sign_pk, enc_pk, certified_at_ms)` →
-/// `[sealed, certificate]`: approving a new device after the person compared pairing codes. The
-/// account keys are sealed to the device (§2) and its certificate signed (§1).
+/// `(bundle, account_id, device_id, sign_pk, enc_pk, certified_at_ms)` → `[sealed,
+/// certificate]`: approving a new device after the person compared pairing codes. The bundle is
+/// sealed to the device (§2 v2) and its certificate signed by the current account keys (§1).
 fn seal_account_keys(args: &mut Args) -> OpResult {
-    let account = account_keys(args)?;
+    let bundle = bundle::bundle(args)?;
     let (account_id, device_id) = (id(args)?, id(args)?);
     let keys = device_public_keys(args)?;
     let at = args.u64()?;
-    let certificate = account.certify_device(account_id, device_id, &keys, at);
-    let sealed = account.seal_to_device(&certificate)?;
+    let certificate = bundle.keys.certify_device(account_id, device_id, &keys, at);
+    let sealed = bundle.seal_to_device(&certificate)?;
     Ok(vec![sealed, certificate.signature().to_vec()])
 }
 
@@ -370,6 +407,9 @@ fn account_public_keys(args: &mut Args) -> Result<AccountPublicKeys, Failure> {
 fn certificate_bytes(account: Id, device: Id, keys: &DevicePublicKeys, at: u64, signature: &[u8; 64]) -> Vec<u8> {
     [account.as_bytes().as_slice(), device.as_bytes(), &keys.sign.to_bytes(), &keys.enc.to_bytes(), &at.to_be_bytes(), signature].concat()
 }
+
+mod bundle;
+mod shared;
 
 #[cfg(test)]
 mod tests;

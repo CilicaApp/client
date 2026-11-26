@@ -108,7 +108,7 @@ impl Computer {
         let device = DeviceKeys::generate();
         let device_id = Uuid::now_v7();
         account.devices.lock().unwrap().current.insert(device_id, KnownDevice { name: name.into(), keys: device.public_keys() });
-        let identity = Identity { server: server.server.url.clone(), account_id: Uuid::parse_str(ACCOUNT).unwrap(), device_id, device, account: AccountKeys::from_bytes(&account.account) };
+        let identity = Identity { server: server.server.url.clone(), account_id: Uuid::parse_str(ACCOUNT).unwrap(), device_id, device, bundle: cilica_crypto::AccountBundle::first(cilica_crypto::Id::from_bytes(*Uuid::parse_str(ACCOUNT).unwrap().as_bytes()), AccountKeys::from_bytes(&account.account), None) };
         let keys = FakeKeys { identity: Arc::new(identity), space: account.space, space_key: account.space_key, devices: Arc::clone(&account.devices) };
 
         let folder = tempfile::tempdir().unwrap();

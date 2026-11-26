@@ -128,8 +128,18 @@ impl Worker {
             return Ok(());
         }
         let states: Vec<RecordState> = pending.iter().map(|record| RecordState::parse(&record.state)).collect();
-        let rows: Vec<RemoteRow> =
+        let mut rows: Vec<RemoteRow> =
             pending.iter().zip(&states).map(|(record, state)| RemoteRow { collection: record.collection.clone(), local_id: record.local_id.clone(), fields: state.values() }).collect();
+
+        // A shared note's own fields come from its shared space; the personal record only places it
+        for row in &mut rows {
+            if row.collection == "note"
+                && let Ok(note) = Id::parse_str(&row.local_id)
+                && self.shared.db.share_for_note(note).await?.is_some()
+            {
+                row.fields = row.fields.as_ref().map(cilica_store::sync::personal_note_fields);
+            }
+        }
         let report = self.shared.db.sync_apply(&rows).await?;
 
         // Settle each record

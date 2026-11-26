@@ -14,6 +14,7 @@
 
 mod apply;
 mod collections;
+mod shared;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ use sqlx::{Row, Sqlite, Transaction};
 
 pub use self::apply::{Applied, ApplyReport, RemoteDoc, RemoteRow};
 pub use self::collections::{Collection, Fields, LocalRow, PERSONAL_SETTINGS};
+pub use self::shared::{NoteShare, SharedDoc, SharedRecord, TranscriptLine, personal_note_fields, shared_note_fields};
 
 use self::collections::{Source, read_row, read_settings};
 use crate::{Db, StoreResult, codec};
@@ -129,7 +131,16 @@ impl SyncBacklog {
 }
 
 /// Every sync table, emptied together.
-const TABLES: &[&str] = &["sync_changes", "sync_doc_outbox", "sync_records", "sync_docs", "sync_cursors", "sync_applying"];
+const TABLES: &[&str] = &["sync_changes", "sync_doc_outbox", "sync_records", "sync_docs", "sync_cursors", "sync_applying", "note_shares", "shared_docs", "shared_records"];
+
+/// SQL that is true for a note (`column`) held in a shared space, which the personal space's
+/// queries leave to the shared rounds.
+const SHARED_NOTE: &str = "EXISTS (SELECT 1 FROM note_shares ns WHERE ns.note_id = {})";
+
+/// `SHARED_NOTE` for a column.
+fn shared_note(column: &str) -> String {
+    SHARED_NOTE.replace("{}", column)
+}
 
 // ---------- State ---------- //
 
@@ -219,7 +230,8 @@ impl Db {
     pub async fn sync_backlog(&self) -> StoreResult<SyncBacklog> {
         let row = sqlx::query(
             "SELECT (SELECT count(*) FROM sync_changes), (SELECT count(*) FROM sync_records WHERE dirty = 1), (SELECT count(*) FROM sync_doc_outbox), \
-             (SELECT count(*) FROM note_docs d WHERE NOT EXISTS (SELECT 1 FROM sync_docs s WHERE s.note_id = d.note_id AND (s.uploaded = 1 OR s.deleted = 1)))",
+             (SELECT count(*) FROM note_docs d WHERE NOT EXISTS (SELECT 1 FROM sync_docs s WHERE s.note_id = d.note_id AND (s.uploaded = 1 OR s.deleted = 1)) \
+             AND NOT EXISTS (SELECT 1 FROM note_shares ns WHERE ns.note_id = d.note_id))",
         )
         .fetch_one(self.pool())
         .await?;
@@ -384,10 +396,11 @@ impl Db {
     /// Notes whose bodies the server has newer updates for than this device applied (bodies that
     /// arrived before their note, or whose download was interrupted).
     pub async fn sync_docs_behind(&self) -> StoreResult<Vec<DocState>> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(safe(format!(
             "SELECT s.note_id, s.applied_seq, s.head_seq, s.snapshot_seq, s.uploaded, s.deleted FROM sync_docs s \
-             WHERE s.deleted = 0 AND s.head_seq > s.applied_seq AND EXISTS (SELECT 1 FROM notes n WHERE n.id = s.note_id) ORDER BY s.rowid",
-        )
+             WHERE s.deleted = 0 AND s.head_seq > s.applied_seq AND EXISTS (SELECT 1 FROM notes n WHERE n.id = s.note_id) AND NOT {} ORDER BY s.rowid",
+            shared_note("s.note_id")
+        )))
         .fetch_all(self.pool())
         .await?;
         rows.iter().map(doc_from_row).collect()
@@ -396,10 +409,11 @@ impl Db {
     /// Notes whose server logs have grown `threshold` updates past their snapshot and that this
     /// computer has applied in full: ready to fold into a new snapshot.
     pub async fn sync_docs_to_compact(&self, threshold: i64) -> StoreResult<Vec<DocState>> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(safe(format!(
             "SELECT note_id, applied_seq, head_seq, snapshot_seq, uploaded, deleted FROM sync_docs \
-             WHERE deleted = 0 AND uploaded = 1 AND applied_seq = head_seq AND head_seq - snapshot_seq >= ? ORDER BY rowid LIMIT 50",
-        )
+             WHERE deleted = 0 AND uploaded = 1 AND applied_seq = head_seq AND head_seq - snapshot_seq >= ? AND NOT {} ORDER BY rowid LIMIT 50",
+            shared_note("note_id")
+        )))
         .bind(threshold)
         .fetch_all(self.pool())
         .await?;
@@ -408,19 +422,21 @@ impl Db {
 
     /// Up to `limit` notes whose bodies this device hasn't uploaded in full yet.
     pub async fn sync_docs_to_upload(&self, limit: u32) -> StoreResult<Vec<Id>> {
-        let ids: Vec<String> = sqlx::query_scalar(
+        let ids: Vec<String> = sqlx::query_scalar(safe(format!(
             "SELECT d.note_id FROM note_docs d WHERE NOT EXISTS (SELECT 1 FROM sync_docs s WHERE s.note_id = d.note_id AND (s.uploaded = 1 OR s.deleted = 1)) \
-             ORDER BY d.rowid LIMIT ?",
-        )
+             AND NOT {} ORDER BY d.rowid LIMIT ?",
+            shared_note("d.note_id")
+        )))
         .bind(i64::from(limit))
         .fetch_all(self.pool())
         .await?;
         ids.iter().map(|id| codec::parse_id(id)).collect()
     }
 
-    /// Up to `limit` queued note-body updates, oldest first.
+    /// Up to `limit` queued note-body updates of personal notes, oldest first.
     pub async fn sync_outbox(&self, limit: u32) -> StoreResult<Vec<OutboxUpdate>> {
-        let rows = sqlx::query("SELECT seq, note_id, update_v2 FROM sync_doc_outbox ORDER BY seq LIMIT ?").bind(i64::from(limit)).fetch_all(self.pool()).await?;
+        let sql = format!("SELECT seq, note_id, update_v2 FROM sync_doc_outbox o WHERE NOT {} ORDER BY seq LIMIT ?", shared_note("o.note_id"));
+        let rows = sqlx::query(safe(sql)).bind(i64::from(limit)).fetch_all(self.pool()).await?;
         rows.iter().map(|row| Ok(OutboxUpdate { seq: row.try_get(0)?, note_id: codec::parse_id(&row.try_get::<String, _>(1)?)?, update: row.try_get(2)? })).collect()
     }
 

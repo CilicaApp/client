@@ -122,7 +122,7 @@ pub enum Role {
 
 impl Role {
     /// The role for its wire byte.
-    fn from_byte(byte: u8) -> Option<Self> {
+    pub fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             1 => Some(Self::Viewer),
             2 => Some(Self::Editor),
@@ -193,6 +193,17 @@ impl SpaceKeyGrant {
     /// The account the grant claims to be for.
     pub fn member_account_id(&self) -> Id {
         self.member_account_id
+    }
+
+    /// The role it claims, trusted only once [`Self::verify`] or [`Self::open`] succeeds.
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// Whether `granter` signed this grant, without opening it: how members check each other's
+    /// grants (and so their roles) in a shared space's roster (§17).
+    pub fn verify(&self, granter: &DevicePublicKeys) -> bool {
+        granter.sign.verifies(&self.signed_message(), &self.signature)
     }
 
     /// The device that claims to have made the grant, whose certificate the caller looks up.

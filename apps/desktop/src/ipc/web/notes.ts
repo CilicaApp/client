@@ -6,6 +6,10 @@
  * the web core, so it reads exactly as it does on the desktop) with its properties on top.
  *
  * Lists, search and links run on the shared in-memory implementations in `ipc/local/`.
+ *
+ * A shared note lives in a space of its own (`ipc/web/sharing`): its own fields (title, kind,
+ * meeting times, properties…) and body come from that space's store, while its category, order
+ * and Trash state stay this person's own, in the personal space, as on the desktop.
  */
 import * as Y from "yjs";
 import { fromBase64, toBase64 } from "@/features/note/noteDoc";
@@ -39,6 +43,38 @@ export class NotesError extends Error {
 }
 
 const NOTE_GONE = "That note no longer exists. It may have been deleted.";
+const VIEW_ONLY =
+  "You can view this note but not change it. Ask whoever shared it to make you an editor.";
+
+/** The note fields that are the note's own and go to everyone in it (`crates/store/src/sync/shared.rs`). */
+export const SHARED_NOTE_FIELDS = new Set([
+  "title",
+  "kind",
+  "meeting_app",
+  "started_at",
+  "ended_at",
+  "duration_ms",
+  "created_at",
+  "updated_at",
+  "quotes_json",
+  "transcript_timed",
+  "speaker_detection",
+  "snippet",
+  "properties",
+]);
+
+/** A shared note this browser holds. */
+export interface SharedNoteSource {
+  noteId: string;
+  /** The space's store: the note's own record and its body. */
+  store: SyncStore;
+  /** The server id of the note's record in its space. */
+  recordId: string;
+  canEdit: boolean;
+}
+
+/** The shared notes this browser holds, by note id. */
+export type SharedNotesSource = () => Map<string, SharedNoteSource>;
 const CATEGORY_GONE = "That category no longer exists. It may have been deleted.";
 
 /** What a note made here starts with, for the columns the browser never edits. */
@@ -78,6 +114,10 @@ export class WebNotes implements NoteIndex, LinkIndex {
     private readonly collapsed: Set<string>,
     /** Called after every local write, to send it. */
     private readonly wrote: (scopes: { collapsed?: boolean }) => void,
+    /** The shared notes, each in its own space. */
+    private readonly shared: SharedNotesSource = () => new Map(),
+    /** Only notes shared with this person show and can be made (a plan with the web editor for shared notes only). */
+    private readonly onlyShared = false,
   ) {
     this.rebuild();
   }
@@ -97,8 +137,15 @@ export class WebNotes implements NoteIndex, LinkIndex {
       });
     }
     this.notes.clear();
-    for (const record of this.store.live("note"))
+    const shared = this.shared();
+    for (const record of this.store.live("note")) {
+      if (this.onlyShared && !shared.has(record.localId)) continue;
       this.notes.set(record.localId, this.noteFrom(record));
+    }
+    for (const source of shared.values()) {
+      const note = this.sharedNoteFrom(source);
+      if (note) this.notes.set(source.noteId, note);
+    }
   }
 
   /** Live notes in sidebar order: Notes first, then by category, by position, newest first. */
@@ -152,6 +199,12 @@ export class WebNotes implements NoteIndex, LinkIndex {
 
   /** A new empty note at the top of its category (or of Notes). */
   create(categoryId: string | null): Note {
+    if (this.onlyShared) {
+      throw new NotesError(
+        "invalid",
+        "Your plan opens notes shared with you in the browser. Write your own notes in Cilica on your computer.",
+      );
+    }
     if (categoryId !== null) this.category(categoryId);
     const now = stamp();
     const id = newId();
@@ -260,6 +313,12 @@ export class WebNotes implements NoteIndex, LinkIndex {
     for (const id of noteIds) {
       const note = this.notes.get(id);
       if (!note || (onlyTrash && !note.deleted_at)) continue;
+      if (this.shared().has(id)) {
+        throw new NotesError(
+          "invalid",
+          "That note is shared. Stop sharing it, or leave it, before deleting it for good.",
+        );
+      }
       this.store.remove("note", id);
       this.notes.delete(id);
       removed += 1;
@@ -281,7 +340,7 @@ export class WebNotes implements NoteIndex, LinkIndex {
   /** What an editor replica with `stateVector` lacks of a note's body (base64 v1). */
   docUpdate(noteId: string, stateVector: string | null): string {
     this.note(noteId);
-    const state = this.store.doc(noteId).state;
+    const state = this.bodyStore(noteId).doc(noteId).state;
     const diff = stateVector ? Y.diffUpdateV2(state, fromBase64(stateVector)) : state;
     return toBase64(Y.convertUpdateFormatV2ToV1(diff));
   }
@@ -289,7 +348,8 @@ export class WebNotes implements NoteIndex, LinkIndex {
   /** Takes in the editor's changes (base64 v1) and returns the Markdown they derive. */
   applyDocUpdate(noteId: string, update: string): NoteBodySaved {
     const note = this.live(noteId);
-    const changed = this.store.applyDoc(
+    this.requireEditable(noteId);
+    const changed = this.bodyStore(noteId).applyDoc(
       noteId,
       [Y.convertUpdateFormatV1ToV2(fromBase64(update))],
       true,
@@ -305,12 +365,13 @@ export class WebNotes implements NoteIndex, LinkIndex {
     const note = this.live(noteId);
     const next = withKeptProperties(note.body_md, markdown);
     if (next === note.body_md) return summaryOf(note);
+    this.requireEditable(noteId);
     const { yaml, body } = splitProperties(next);
-    const updates = this.core.applyMarkdown(this.store.doc(noteId).state, body, this.clientId);
-    if (updates.length) this.store.applyDoc(noteId, updates, true);
+    const store = this.bodyStore(noteId);
+    const updates = this.core.applyMarkdown(store.doc(noteId).state, body, this.clientId);
+    if (updates.length) store.applyDoc(noteId, updates, true);
     const properties = yaml?.trim() ? yaml : null;
-    if (properties !== this.propertiesOf(noteId))
-      this.store.edit("note", noteId, () => this.recordId("note", noteId), { properties });
+    if (properties !== this.propertiesOf(noteId)) this.writeNote(noteId, { properties });
     return summaryOf(this.bodyChanged(note));
   }
 
@@ -318,10 +379,7 @@ export class WebNotes implements NoteIndex, LinkIndex {
   setProperties(noteId: string, edit: (yaml: string) => string): NoteSummary {
     const note = this.live(noteId);
     const next = edit(this.propertiesOf(noteId) ?? "").trim();
-    this.store.edit("note", noteId, () => this.recordId("note", noteId), {
-      properties: next || null,
-      updated_at: stamp(),
-    });
+    this.writeNote(noteId, { properties: next || null, updated_at: stamp() });
     return summaryOf(this.refreshNote(note.id));
   }
 
@@ -407,9 +465,62 @@ export class WebNotes implements NoteIndex, LinkIndex {
 
   /** Writes changed columns of a note to its record and returns the note as it now reads. */
   private edit(note: Note, values: Record<string, FieldValue>): Note {
-    this.store.edit("note", note.id, () => this.recordId("note", note.id), values);
+    this.writeNote(note.id, values);
     this.wrote({});
     return this.refreshNote(note.id);
+  }
+
+  /**
+   * Writes a note's columns: for a shared note, its own fields to its space (only for someone who
+   * may edit it) and the rest (category, order, Trash) to this person's own space.
+   */
+  private writeNote(noteId: string, values: Record<string, FieldValue>): void {
+    const shared = this.shared().get(noteId);
+    if (!shared) {
+      this.store.edit("note", noteId, () => this.recordId("note", noteId), values);
+      return;
+    }
+    const own = Object.entries(values).filter(([name]) => SHARED_NOTE_FIELDS.has(name));
+    const personal = Object.entries(values).filter(([name]) => !SHARED_NOTE_FIELDS.has(name));
+    if (own.length) {
+      // Moving `updated_at` alone along with a personal change isn't an edit of the note
+      const edits = own.filter(([name]) => name !== "updated_at" || personal.length === 0);
+      if (edits.length && !shared.canEdit) throw new NotesError("invalid", VIEW_ONLY);
+      if (edits.length)
+        shared.store.edit("note", noteId, () => shared.recordId, Object.fromEntries(own));
+    }
+    if (personal.length)
+      this.store.edit(
+        "note",
+        noteId,
+        () => this.recordId("note", noteId),
+        Object.fromEntries(personal),
+      );
+  }
+
+  /** Throws when the note is shared with this person to view only. */
+  private requireEditable(noteId: string): void {
+    const shared = this.shared().get(noteId);
+    if (shared && !shared.canEdit) throw new NotesError("invalid", VIEW_ONLY);
+  }
+
+  /** The store that holds a note's body: its space's for a shared note. */
+  private bodyStore(noteId: string): SyncStore {
+    return this.shared().get(noteId)?.store ?? this.store;
+  }
+
+  /** A shared note from its own record in its space and this person's own fields here. */
+  private sharedNoteFrom(source: SharedNoteSource): Note | null {
+    const own = source.store.recordFor("note", source.noteId);
+    const ownValues = own ? (recordValues(own.state) ?? null) : {};
+    if (ownValues === null) return null;
+    const personal = this.store.recordFor("note", source.noteId);
+    const personalValues = personal ? (recordValues(personal.state) ?? {}) : {};
+    const merged: Record<string, FieldValue> = {};
+    for (const [name, value] of Object.entries(personalValues))
+      if (!SHARED_NOTE_FIELDS.has(name)) merged[name] = value;
+    Object.assign(merged, ownValues);
+    return this.noteFromValues(source.noteId, merged);
   }
 
   /** The body changed: move `updated_at` and, for notes Cilica didn't summarise, the snippet. */
@@ -422,6 +533,13 @@ export class WebNotes implements NoteIndex, LinkIndex {
 
   /** Reads one note again from its record and body. */
   private refreshNote(noteId: string): Note {
+    const shared = this.shared().get(noteId);
+    if (shared) {
+      const note = this.sharedNoteFrom(shared);
+      if (!note) throw new NotesError("not_found", NOTE_GONE);
+      this.notes.set(noteId, note);
+      return note;
+    }
     const record = this.store.recordFor("note", noteId);
     if (!record || record.state.deleted) {
       this.notes.delete(noteId);
@@ -434,16 +552,20 @@ export class WebNotes implements NoteIndex, LinkIndex {
 
   /** A note as the UI shows it, from its record and body. */
   private noteFrom(record: StoredRecord): Note {
-    const values = recordValues(record.state) ?? {};
+    return this.noteFromValues(record.localId, recordValues(record.state) ?? {});
+  }
+
+  /** A note as the UI shows it, from its columns and body. */
+  private noteFromValues(noteId: string, values: Record<string, FieldValue>): Note {
     const category =
       typeof values.category_id === "string" && this.categories.has(values.category_id)
         ? values.category_id
         : null;
     const properties =
       typeof values.properties === "string" && values.properties.trim() ? values.properties : null;
-    const markdown = this.markdownOf(record.localId);
+    const markdown = this.markdownOf(noteId);
     return {
-      id: record.localId,
+      id: noteId,
       title: text(values.title),
       body_md: properties ? joinProperties(properties, markdown) : markdown,
       snippet: text(values.snippet),
@@ -461,14 +583,14 @@ export class WebNotes implements NoteIndex, LinkIndex {
 
   /** A note's properties as its record holds them. */
   private propertiesOf(noteId: string): string | null {
-    const record = this.store.recordFor("note", noteId);
+    const record = this.bodyStore(noteId).recordFor("note", noteId);
     const value = record ? recordValues(record.state)?.properties : null;
     return typeof value === "string" && value.trim() ? value : null;
   }
 
   /** The Markdown of a note's body, derived by the web core and kept until the body changes. */
   private markdownOf(noteId: string): string {
-    const doc = this.store.docs.get(noteId);
+    const doc = this.bodyStore(noteId).docs.get(noteId);
     if (!doc) return "";
     const cached = this.markdownCache.get(noteId);
     if (cached?.state === doc.state) return cached.markdown;

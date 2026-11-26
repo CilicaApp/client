@@ -123,8 +123,8 @@ impl Keys {
 
         // Certify exactly the keys the pairing code was shown for, then seal to them
         let certified_at_ms = now_ms();
-        let certificate = identity.account.certify_device(identity.account(), crypto_id(incoming.device_id), &incoming.keys, certified_at_ms);
-        let sealed = identity.account.seal_to_device(&certificate).map_err(|_| unverified(&session))?;
+        let certificate = identity.bundle.keys.certify_device(identity.account(), crypto_id(incoming.device_id), &incoming.keys, certified_at_ms);
+        let sealed = identity.bundle.seal_to_device(&certificate).map_err(|_| unverified(&session))?;
         let body = ApproveWire { sealed_account_keys: sealed.as_slice().into(), certificate: certificate.signature().as_slice().into(), certified_at_ms };
         let caller = Caller::device(&session.token, identity.device_id);
         self.settle(session.client.approve(caller, incoming.id, &body).await).await?;

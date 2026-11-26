@@ -78,6 +78,23 @@ pub(crate) fn hkdf(ikm: &[u8], salt: &[u8], info: &[u8]) -> Zeroizing<[u8; 32]> 
     okm
 }
 
+/// HKDF-SHA256's extract step alone: the 32-byte pseudorandom key for `ikm` under `salt`.
+pub(crate) fn hkdf_extract(ikm: &[u8], salt: &[u8]) -> Zeroizing<[u8; 32]> {
+    let (prk, _) = Hkdf::<Sha256>::extract(Some(salt), ikm);
+    Zeroizing::new(prk.into())
+}
+
+/// HKDF-SHA256's expand step from a pseudorandom key made by [`hkdf_extract`], to 32 bytes.
+/// `hkdf_expand(&hkdf_extract(ikm, salt), info)` equals `hkdf(ikm, salt, info)`.
+pub(crate) fn hkdf_expand(prk: &[u8; 32], info: &[u8]) -> Zeroizing<[u8; 32]> {
+    let mut okm = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::from_prk(prk)
+        .expect("a 32-byte PRK is long enough")
+        .expand(info, okm.as_mut())
+        .expect("32 bytes is within HKDF-SHA256's output limit");
+    okm
+}
+
 // ---------- XChaCha20-Poly1305 ---------- //
 
 /// Encrypts with a random nonce. Returns `nonce(24) || ciphertext`.

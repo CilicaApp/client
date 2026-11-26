@@ -9,7 +9,7 @@ use cilica_crypto::{AccountPublicKeys, DevicePublicKeys, SpaceEpoch, SpaceKey};
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
-use super::devices::certified_keys;
+use super::history::{account_history, certified_keys, on_path};
 use super::store::{Identity, crypto_id};
 use super::{Keys, account_id, unverified};
 use crate::account::Session;
@@ -105,8 +105,11 @@ impl KeySource for Keys {
 impl AccountDevices {
     /// The devices in a key directory whose certificates verify under `pinned`, the account's
     /// signing key. A device listed both ways counts as removed.
+    /// Certificates verify under the generation they name, on the account's verified path through
+    /// its rotations, which must pass through `pinned`; otherwise none count.
     pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys) -> Self {
-        let known = |id: Uuid, name: &str, listed| certified_keys(account, listed, pinned).map(|keys| (id, KnownDevice { name: name.to_string(), keys }));
+        let Some(history) = directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, pinned)) else { return Self::default() };
+        let known = |id: Uuid, name: &str, listed| certified_keys(account, listed, &history).map(|keys| (id, KnownDevice { name: name.to_string(), keys }));
         let removed: HashMap<Uuid, KnownDevice> = directory.removed_devices.iter().filter_map(|device| known(device.id, &device.name, device.listed())).collect();
         let current = directory.devices.iter().filter(|device| !removed.contains_key(&device.id)).filter_map(|device| known(device.id, &device.name, device.listed())).collect();
         Self { current, removed }

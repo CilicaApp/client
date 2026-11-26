@@ -42,6 +42,128 @@ export interface EnvelopeHeader {
   authorDeviceId: string;
 }
 
+/** What an account bundle holds (crypto.md §15). */
+export interface Bundle {
+  generation: number;
+  /** The account keys of this generation, `sign_seed || enc_secret`. */
+  accountSecret: Uint8Array;
+  /** The key record ids derive from, the same at every generation. */
+  recordKey: Uint8Array;
+  /** The bundle knows the recovery key's public half, so it can wrap for recovery again. */
+  knowsRecovery: boolean;
+}
+
+/** What the server lists about a shared space, for the core to verify (crypto.md §17). */
+export interface RosterInput {
+  spaceId: string;
+  people: {
+    accountId: string;
+    keys: {
+      signPk: Uint8Array;
+      encPk: Uint8Array;
+      generation: number;
+      rotations: { statement: Uint8Array; previous: Uint8Array }[];
+    };
+    devices: {
+      id: string;
+      signPk: Uint8Array;
+      encPk: Uint8Array;
+      certifiedAtMs: number;
+      /** The certificate's 64-byte signature. */
+      certificate: Uint8Array;
+      generation: number;
+    }[];
+  }[];
+  /** Encoded grants (crypto.md §4). */
+  grants: Uint8Array[];
+  links: { id: string; certificates: Uint8Array[] }[];
+  /** Encoded guest certificates. */
+  guests: Uint8Array[];
+}
+
+/** Someone the roster vouched for. */
+export interface RosterAuthor {
+  signPk: Uint8Array;
+  /** The account a device belongs to, `null` for a link's guest. */
+  accountId: string | null;
+  /** The link a guest came through. */
+  linkId: string | null;
+  /** Epochs a device may write content at. */
+  epochs: Set<number>;
+  /** A guest whose link lets it edit. */
+  guestWrites: boolean;
+}
+
+/**
+ * A shared space's roster as the core verified it: who owned each epoch, each account's role at
+ * each epoch, and who may sign content or presence. Answers the questions `cilica_crypto::Roster`
+ * answers, from the core's own answers.
+ */
+export class VerifiedRoster {
+  constructor(
+    readonly owners: Map<number, string>,
+    private readonly roles: Map<string, number>,
+    readonly authors: Map<string, RosterAuthor>,
+  ) {}
+
+  /** Reads the core's reply: owners, roles, then one value per author. */
+  static decode(values: Uint8Array[]): VerifiedRoster {
+    const [owners, roles, ...authors] = values;
+    if (!owners || !roles) throw new CoreError("empty_reply");
+    const byEpoch = new Map<number, string>();
+    for (let at = 0; at + 20 <= owners.length; at += 20) {
+      byEpoch.set(readBe32(owners.slice(at, at + 4)), bytesUuid(owners.slice(at + 4, at + 20)));
+    }
+    const roleMap = new Map<string, number>();
+    for (let at = 0; at + 21 <= roles.length; at += 21) {
+      const account = bytesUuid(roles.slice(at, at + 16));
+      roleMap.set(`${account}/${readBe32(roles.slice(at + 16, at + 20))}`, roles[at + 20] ?? 0);
+    }
+    const authorMap = new Map<string, RosterAuthor>();
+    for (const value of authors) {
+      const id = bytesUuid(value.slice(0, 16));
+      const guest = value[48] === 1;
+      const other = bytesUuid(value.slice(49, 65));
+      const epochs = new Set<number>();
+      if (!guest) {
+        for (let at = 66; at + 4 <= value.length; at += 4)
+          epochs.add(readBe32(value.slice(at, at + 4)));
+      }
+      authorMap.set(id, {
+        signPk: value.slice(16, 48),
+        accountId: guest ? null : other,
+        linkId: guest ? other : null,
+        epochs,
+        guestWrites: guest && value[65] === 1,
+      });
+    }
+    return new VerifiedRoster(byEpoch, roleMap, authorMap);
+  }
+
+  /** The owner at an epoch. */
+  owner(epoch: number): string | null {
+    return this.owners.get(epoch) ?? null;
+  }
+
+  /** An account's verified role at an epoch (1 viewer, 2 editor, 3 owner). */
+  role(accountId: string, epoch: number): number | null {
+    return this.roles.get(`${accountId}/${epoch}`) ?? null;
+  }
+
+  /** The key to check content (kinds 1–3) at `epoch` against, when `author` may write it. */
+  writer(author: string, epoch: number): Uint8Array | null {
+    const entry = this.authors.get(author);
+    if (!entry) return null;
+    const allowed = entry.accountId ? entry.epochs.has(epoch) : entry.guestWrites;
+    return allowed ? entry.signPk : null;
+  }
+
+  /** The key to check presence against: anyone in the roster. */
+  present(author: string): RosterAuthor | null {
+    return this.authors.get(author) ?? null;
+  }
+}
+
 // ---------- Framing ---------- //
 
 /** `op_len(u8) || op || count(u16) || count × (len(u32) || bytes)`. */
@@ -104,9 +226,9 @@ export class WebCore {
   }
 
   /**
-   * Everything an account's first device makes: the account's and this device's keys, the
-   * device's certificate, the recovery key and its wrap, and the personal space's epoch-0 key
-   * granted to the account as owner.
+   * Everything an account's first device makes: the account's bundle (generation 0, knowing the
+   * recovery key) and public keys, this device's keys and certificate, the recovery key and its v2
+   * wrap, and the personal space's epoch-0 key granted to the account as owner.
    */
   setUp(input: { accountId: string; deviceId: string; certifiedAtMs: number; spaceId: string }) {
     const values = this.run(
@@ -117,7 +239,7 @@ export class WebCore {
       uuidBytes(input.spaceId),
     );
     const [
-      account,
+      bundle,
       signPk,
       encPk,
       device,
@@ -131,7 +253,7 @@ export class WebCore {
       signature,
     ] = values;
     if (
-      !account ||
+      !bundle ||
       !signPk ||
       !encPk ||
       !device ||
@@ -147,7 +269,7 @@ export class WebCore {
       throw new CoreError("empty_reply");
     }
     return {
-      accountSecret: account,
+      bundle,
       account: { signPk, encPk },
       deviceSecret: device,
       device: { signPk: deviceSign, encPk: deviceEnc },
@@ -159,11 +281,14 @@ export class WebCore {
     };
   }
 
-  /** A new recovery key and the account keys wrapped by it. */
-  newRecovery(accountSecret: Uint8Array, accountId: string): { code: string; wrap: Uint8Array } {
-    const [code, wrap] = this.run("new_recovery", accountSecret, uuidBytes(accountId));
-    if (!code || !wrap) throw new CoreError("empty_reply");
-    return { code: fromUtf8(code), wrap };
+  /** A new recovery key, the bundle wrapped by it (v2), and the bundle that now knows it. */
+  newRecovery(
+    bundle: Uint8Array,
+    accountId: string,
+  ): { code: string; wrap: Uint8Array; bundle: Uint8Array } {
+    const [code, wrap, next] = this.run("new_recovery", bundle, uuidBytes(accountId));
+    if (!code || !wrap || !next) throw new CoreError("empty_reply");
+    return { code: fromUtf8(code), wrap, bundle: next };
   }
 
   /** The public keys of a 64-byte device or account secret. */
@@ -180,7 +305,10 @@ export class WebCore {
     );
   }
 
-  /** Opens the account keys another device sealed to this one and checks its certificate. */
+  /**
+   * Opens the bundle another device sealed to this one (or v1 account keys), checks it holds the
+   * account's keys at `generation`, and checks this device's certificate. Returns the bundle.
+   */
   openApproval(input: {
     deviceSecret: Uint8Array;
     accountId: string;
@@ -189,6 +317,7 @@ export class WebCore {
     certificate: Uint8Array;
     certifiedAtMs: number;
     pinned: PublicKeys;
+    generation: number;
   }): Uint8Array {
     return this.one(
       "open_approval",
@@ -200,11 +329,21 @@ export class WebCore {
       be64(input.certifiedAtMs),
       input.pinned.signPk,
       input.pinned.encPk,
+      be32(input.generation),
     );
   }
 
-  /** Opens the account keys with the recovery key. Fails with `recovery_typo` or `account_keys`. */
-  recoveryOpen(code: string, accountId: string, wrap: Uint8Array, pinned: PublicKeys): Uint8Array {
+  /**
+   * Opens the recovery wrap (v1 or v2) and returns the bundle, which knows the recovery key. Fails
+   * with `recovery_typo` or `account_keys`.
+   */
+  recoveryOpen(
+    code: string,
+    accountId: string,
+    wrap: Uint8Array,
+    pinned: PublicKeys,
+    generation: number,
+  ): Uint8Array {
     return this.one(
       "recovery_open",
       utf8(code),
@@ -212,7 +351,96 @@ export class WebCore {
       wrap,
       pinned.signPk,
       pinned.encPk,
+      be32(generation),
     );
+  }
+
+  // The account bundle and its generations
+
+  /** The generation-0 bundle for account keys kept before bundles existed. */
+  bundleFirst(accountId: string, accountSecret: Uint8Array): Uint8Array {
+    return this.one("bundle_first", uuidBytes(accountId), accountSecret);
+  }
+
+  /** What a bundle holds: its generation, the account secret, the record-id key, the recovery key. */
+  bundleOpen(bundle: Uint8Array): Bundle {
+    const [generation, accountSecret, recordKey, recovery] = this.run("bundle_open", bundle);
+    if (!generation || !accountSecret || !recordKey || !recovery)
+      throw new CoreError("empty_reply");
+    return {
+      generation: readBe32(generation),
+      accountSecret,
+      recordKey,
+      knowsRecovery: recovery.length > 0,
+    };
+  }
+
+  /** Opens a bundle sealed to this device (a rotation's handoff) for the generation followed. */
+  openBundle(input: {
+    deviceSecret: Uint8Array;
+    accountId: string;
+    deviceId: string;
+    sealed: Uint8Array;
+    expected: PublicKeys;
+    generation: number;
+  }): Uint8Array {
+    return this.one(
+      "open_bundle",
+      input.deviceSecret,
+      uuidBytes(input.accountId),
+      uuidBytes(input.deviceId),
+      input.sealed,
+      input.expected.signPk,
+      input.expected.encPk,
+      be32(input.generation),
+    );
+  }
+
+  /**
+   * Follows rotation statements from the keys pinned at `from` (crypto.md §15). Fails with
+   * `account_rotation` when one doesn't verify.
+   */
+  followRotations(
+    accountId: string,
+    pinned: PublicKeys,
+    from: number,
+    statements: Uint8Array[],
+  ): { keys: PublicKeys; generation: number } {
+    const [signPk, encPk, generation] = this.run(
+      "follow_rotations",
+      uuidBytes(accountId),
+      pinned.signPk,
+      pinned.encPk,
+      be32(from),
+      ...statements,
+    );
+    if (!signPk || !encPk || !generation) throw new CoreError("empty_reply");
+    return { keys: { signPk, encPk }, generation: readBe32(generation) };
+  }
+
+  /**
+   * An account's keys at every generation, verified through its rotations to the published keys
+   * (crypto.md §15, §17). Fails with `account_rotation`.
+   */
+  accountHistory(
+    accountId: string,
+    published: PublicKeys,
+    generation: number,
+    rotations: { statement: Uint8Array; previous: Uint8Array }[],
+  ): PublicKeys[] {
+    return this.run(
+      "account_history",
+      uuidBytes(accountId),
+      published.signPk,
+      published.encPk,
+      be32(generation),
+      ...rotations.flatMap((rotation) => [rotation.statement, rotation.previous]),
+    ).map((pair) => ({ signPk: pair.slice(0, 32), encPk: pair.slice(32, 64) }));
+  }
+
+  /** The server id of a record from the bundle's record-id key (crypto.md §14). */
+  recordIdKey(recordKey: Uint8Array, collection: string, localId: string): string {
+    return bytesUuid(this.one("record_id_key", recordKey, utf8(collection), utf8(localId)));
   }
 
   /** The account's signature certifying a device's keys (crypto.md §1). */
@@ -262,9 +490,9 @@ export class WebCore {
     }
   }
 
-  /** Approves a new device: the account keys sealed to it and its certificate. */
+  /** Approves a new device: the bundle sealed to it and its certificate. */
   sealAccountKeys(
-    accountSecret: Uint8Array,
+    bundle: Uint8Array,
     accountId: string,
     deviceId: string,
     keys: PublicKeys,
@@ -272,7 +500,7 @@ export class WebCore {
   ): { sealed: Uint8Array; certificate: Uint8Array } {
     const [sealed, certificate] = this.run(
       "seal_account_keys",
-      accountSecret,
+      bundle,
       uuidBytes(accountId),
       uuidBytes(deviceId),
       keys.signPk,
@@ -316,6 +544,233 @@ export class WebCore {
   /** The key of the epoch before `epoch`, from its chain link (crypto.md §5). */
   openChain(key: Uint8Array, spaceId: string, epoch: number, link: Uint8Array): Uint8Array {
     return this.one("open_chain", key, uuidBytes(spaceId), be32(epoch), link);
+  }
+
+  // Shared spaces
+
+  /** A new random space key, for a new epoch. */
+  spaceKeyNew(): Uint8Array {
+    return this.one("space_key_new");
+  }
+
+  /** The space key sealed to a member's account key and signed by this device (crypto.md §4). */
+  grant(input: {
+    deviceSecret: Uint8Array;
+    deviceId: string;
+    key: Uint8Array;
+    spaceId: string;
+    epoch: number;
+    memberAccountId: string;
+    member: PublicKeys;
+    role: number;
+  }): { wrapped: Uint8Array; signature: Uint8Array } {
+    const [wrapped, signature] = this.run(
+      "grant",
+      input.deviceSecret,
+      uuidBytes(input.deviceId),
+      input.key,
+      uuidBytes(input.spaceId),
+      be32(input.epoch),
+      uuidBytes(input.memberAccountId),
+      input.member.signPk,
+      input.member.encPk,
+      Uint8Array.of(input.role),
+    );
+    if (!wrapped || !signature) throw new CoreError("empty_reply");
+    return { wrapped, signature };
+  }
+
+  /** The previous epoch's key sealed under the new one, `epoch` being the new key's (§5). */
+  chainPrevious(key: Uint8Array, spaceId: string, epoch: number, previous: Uint8Array) {
+    return this.one("chain_previous", key, uuidBytes(spaceId), be32(epoch), previous);
+  }
+
+  /** A shared space's record id, from its epoch-0 key (crypto.md §14 v2). */
+  spaceRecordId(epochZero: Uint8Array, spaceId: string, collection: string, localId: string) {
+    return bytesUuid(
+      this.one("space_record_id", epochZero, uuidBytes(spaceId), utf8(collection), utf8(localId)),
+    );
+  }
+
+  // Links and guests (crypto.md §6, §16). A link secret travels as its fragment only.
+
+  /** A new link secret, as the URL fragment. */
+  linkNew(): string {
+    return fromUtf8(this.one("link_new"));
+  }
+
+  /** The link signing key's public half. Fails with `link_secret` for a fragment that isn't one. */
+  linkSignPk(fragment: string, spaceId: string): Uint8Array {
+    return this.one("link_sign_pk", utf8(fragment), uuidBytes(spaceId));
+  }
+
+  /** The signature over the server's challenge that proves the link without showing it. */
+  linkSession(fragment: string, spaceId: string, linkId: string, challenge: Uint8Array) {
+    return this.one(
+      "link_session",
+      utf8(fragment),
+      uuidBytes(spaceId),
+      uuidBytes(linkId),
+      challenge,
+    );
+  }
+
+  /** The space key wrapped by the link. */
+  linkWrap(fragment: string, spaceId: string, epoch: number, linkId: string, key: Uint8Array) {
+    return this.one(
+      "link_wrap",
+      utf8(fragment),
+      uuidBytes(spaceId),
+      be32(epoch),
+      uuidBytes(linkId),
+      key,
+    );
+  }
+
+  /** The space key the link wraps. Fails with `link_wrap`. */
+  linkOpen(fragment: string, spaceId: string, epoch: number, linkId: string, wrap: Uint8Array) {
+    return this.one(
+      "link_open",
+      utf8(fragment),
+      uuidBytes(spaceId),
+      be32(epoch),
+      uuidBytes(linkId),
+      wrap,
+    );
+  }
+
+  /** This owner's device certifying a link's key with a role (1 view, 2 edit). */
+  linkCertify(input: {
+    deviceSecret: Uint8Array;
+    deviceId: string;
+    spaceId: string;
+    linkId: string;
+    role: number;
+    fragment: string;
+  }): Uint8Array {
+    return this.one(
+      "link_certify",
+      input.deviceSecret,
+      uuidBytes(input.deviceId),
+      uuidBytes(input.spaceId),
+      uuidBytes(input.linkId),
+      Uint8Array.of(input.role),
+      utf8(input.fragment),
+    );
+  }
+
+  /** The link vouching for a guest's signing key. */
+  linkCertifyGuest(input: {
+    fragment: string;
+    spaceId: string;
+    linkId: string;
+    guestId: string;
+    guestSignPk: Uint8Array;
+    createdAtMs: number;
+  }): Uint8Array {
+    return this.one(
+      "link_certify_guest",
+      utf8(input.fragment),
+      uuidBytes(input.spaceId),
+      uuidBytes(input.linkId),
+      uuidBytes(input.guestId),
+      input.guestSignPk,
+      be64(input.createdAtMs),
+    );
+  }
+
+  /** The link secret sealed for members under the space key. */
+  linkSealSecret(
+    fragment: string,
+    spaceId: string,
+    epoch: number,
+    linkId: string,
+    key: Uint8Array,
+  ) {
+    return this.one(
+      "link_seal_secret",
+      utf8(fragment),
+      uuidBytes(spaceId),
+      be32(epoch),
+      uuidBytes(linkId),
+      key,
+    );
+  }
+
+  /** A member opening the link secret, as its fragment. Fails with `link_wrap`. */
+  linkOpenSecret(
+    key: Uint8Array,
+    spaceId: string,
+    epoch: number,
+    linkId: string,
+    sealed: Uint8Array,
+  ): string {
+    return fromUtf8(
+      this.one("link_open_secret", key, uuidBytes(spaceId), be32(epoch), uuidBytes(linkId), sealed),
+    );
+  }
+
+  // Rosters
+
+  /** A shared space's roster, verified from the signatures alone (crypto.md §17). */
+  roster(input: RosterInput): VerifiedRoster {
+    const args: Uint8Array[] = [uuidBytes(input.spaceId), be32(input.people.length)];
+    for (const person of input.people) {
+      args.push(
+        uuidBytes(person.accountId),
+        person.keys.signPk,
+        person.keys.encPk,
+        be32(person.keys.generation),
+        be32(person.keys.rotations.length),
+        ...person.keys.rotations.flatMap((rotation) => [rotation.statement, rotation.previous]),
+        be32(person.devices.length),
+      );
+      for (const device of person.devices) {
+        args.push(
+          uuidBytes(device.id),
+          device.signPk,
+          device.encPk,
+          be64(device.certifiedAtMs),
+          device.certificate,
+          be32(device.generation),
+        );
+      }
+    }
+    args.push(be32(input.grants.length), ...input.grants, be32(input.links.length));
+    for (const link of input.links) {
+      args.push(uuidBytes(link.id), be32(link.certificates.length), ...link.certificates);
+    }
+    args.push(...input.guests);
+    return VerifiedRoster.decode(this.run("roster", ...args));
+  }
+
+  /** Opens an envelope whose author's signing key the roster vouched for (crypto.md §7). */
+  openSigned(input: {
+    envelope: Uint8Array;
+    kind: Kind;
+    spaceId: string;
+    objectId: string;
+    signPk: Uint8Array;
+    key: Uint8Array;
+    framed?: boolean;
+  }): Uint8Array {
+    return this.one(
+      "open_signed",
+      input.envelope,
+      Uint8Array.of(input.kind),
+      uuidBytes(input.spaceId),
+      uuidBytes(input.objectId),
+      input.signPk,
+      input.key,
+      Uint8Array.of(input.framed === false ? 0 : 1),
+    );
+  }
+
+  /** The twelve groups of five digits two people compare in person (crypto.md §10). */
+  safetyCode(aId: string, a: PublicKeys, bId: string, b: PublicKeys): string {
+    return fromUtf8(
+      this.one("safety_code", uuidBytes(aId), a.signPk, a.encPk, uuidBytes(bId), b.signPk, b.encPk),
+    );
   }
 
   // Content

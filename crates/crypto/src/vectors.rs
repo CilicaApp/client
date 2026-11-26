@@ -9,6 +9,7 @@ use rand_core::{Rng, SeedableRng, TryCryptoRng, TryRng};
 use serde_json::{Value, json};
 
 use crate::{
+    AccountBundle, AccountRotation, GuestCertificate, LinkCertificate, SpaceRecordKey, link_session_message,
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
     EnvelopeHeader, Id, Kind, LinkSecret, PairingCode, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
     RunnerIdentity, RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
@@ -111,6 +112,11 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../tests/vectors/pairing_code.json"),
     ),
     ("record_id", include_str!("../tests/vectors/record_id.json")),
+    ("account_bundle", include_str!("../tests/vectors/account_bundle.json")),
+    ("account_rotation", include_str!("../tests/vectors/account_rotation.json")),
+    ("recovery_v2", include_str!("../tests/vectors/recovery_v2.json")),
+    ("space_record_id", include_str!("../tests/vectors/space_record_id.json")),
+    ("link_identity", include_str!("../tests/vectors/link_identity.json")),
 ];
 
 /// Regenerating every vector with the same seeds gives the committed bytes, and every
@@ -435,6 +441,76 @@ fn generate(name: &str) -> Value {
                 "record_id": hex(account.record_id(id(1), "note", "019a7c3e-5b1d-7c2a-9f00-1234567890ab").as_bytes()),
             })
         }
+        "account_bundle" => {
+            let secret = RecoverySecret::generate();
+            let bundle = AccountBundle::first(id(1), AccountKeys::generate(), Some(secret.public_key(id(1))));
+            let device = DeviceKeys::generate();
+            let cert = bundle.keys.certify_device(id(1), id(2), &device.public_keys(), 1_700_000_000_000);
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "device_id": hex(id(2).as_bytes()),
+                "device_keys": hex(*device.to_bytes()),
+                "bundle": hex(&*bundle.to_bytes()),
+                "certificate": hex(cert.to_bytes()),
+                "sealed": hex(bundle.seal_to_device(&cert).expect("certified")),
+            })
+        }
+        "account_rotation" => {
+            let first = AccountBundle::first(id(1), AccountKeys::generate(), None);
+            let (next, statement) = first.rotate(id(1));
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "previous_keys": hex(*first.keys.to_bytes()),
+                "next_bundle": hex(&*next.to_bytes()),
+                "statement": hex(statement.to_bytes()),
+            })
+        }
+        "recovery_v2" => {
+            let secret = RecoverySecret::generate();
+            let first = AccountBundle::first(id(1), AccountKeys::generate(), Some(secret.public_key(id(1))));
+            let (next, _) = first.rotate(id(1));
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "recovery_code": secret.to_code().as_str(),
+                "recovery_pk": hex(secret.public_key(id(1)).to_bytes()),
+                "bundle": hex(&*next.to_bytes()),
+                "wrap": hex(next.wrap_for_recovery(id(1)).expect("knows the recovery key")),
+            })
+        }
+        "space_record_id" => {
+            let key = SpaceKey::generate();
+            json!({
+                "space_id": hex(id(3).as_bytes()),
+                "epoch_zero_key": hex(*key.to_bytes()),
+                "collection": "note",
+                "local_id": "019a7c3e-5b1d-7c2a-9f00-1234567890ab",
+                "record_id": hex(SpaceRecordKey::derive(id(3), &key).record_id(id(3), "note", "019a7c3e-5b1d-7c2a-9f00-1234567890ab").as_bytes()),
+            })
+        }
+        "link_identity" => {
+            let owner = DeviceKeys::generate();
+            let secret = LinkSecret::generate();
+            let key = SpaceKey::generate();
+            let link = secret.signing_key(id(3));
+            let guest = DeviceKeys::generate();
+            json!({
+                "space_id": hex(id(3).as_bytes()),
+                "link_id": hex(id(4).as_bytes()),
+                "epoch": 2,
+                "link_secret_fragment": secret.to_fragment().as_str(),
+                "owner_device_id": hex(id(2).as_bytes()),
+                "owner_device_keys": hex(*owner.to_bytes()),
+                "link_sign_pk": hex(link.public_key().to_bytes()),
+                "link_certificate": hex(owner.certify_link(id(2), id(3), id(4), Role::Editor, &link.public_key()).to_bytes()),
+                "guest_id": hex(id(7).as_bytes()),
+                "guest_keys": hex(*guest.to_bytes()),
+                "guest_certificate": hex(link.certify_guest(id(3), id(4), id(7), &guest.public_keys().sign, 1_700_000_000_000).to_bytes()),
+                "challenge": hex([9u8; 40]),
+                "session_signature": hex(link.sign_session(id(4), &[9u8; 40])),
+                "space_key": hex(*key.to_bytes()),
+                "sealed_secret": hex(secret.seal_for_members(SpaceEpoch::new(id(3), 2), id(4), &key)),
+            })
+        }
         other => panic!("no generator for {other}"),
     };
     unseed();
@@ -642,6 +718,51 @@ fn check(name: &str, v: &Value) {
                 v["local_id"].as_str().unwrap(),
             );
             assert_eq!(hex(id.as_bytes()), v["record_id"].as_str().unwrap());
+        }
+        "account_bundle" => {
+            let bundle = AccountBundle::from_bytes(&bytes(v, "bundle")).expect("bundle parses");
+            let device = DeviceKeys::from_bytes(&array(v, "device_keys"));
+            let opened = device
+                .open_account_bundle(id_field(v, "account_id"), id_field(v, "device_id"), &bytes(v, "sealed"), &bundle.keys.public_keys(), 0)
+                .expect("bundle opens");
+            assert_eq!(hex(&*opened.to_bytes()), v["bundle"].as_str().unwrap());
+            DeviceCertificate::verify(&bytes(v, "certificate"), id_field(v, "account_id"), &bundle.keys.public_keys()).expect("certificate verifies");
+        }
+        "account_rotation" => {
+            let previous = account_keys(v, "previous_keys").public_keys();
+            let next = AccountBundle::from_bytes(&bytes(v, "next_bundle")).expect("bundle parses");
+            let statement = AccountRotation::from_bytes(&bytes(v, "statement")).expect("statement parses");
+            assert_eq!(statement.verify(id_field(v, "account_id"), &previous, 0).expect("statement verifies"), next.keys.public_keys());
+            assert_eq!(statement.generation(), 1);
+        }
+        "recovery_v2" => {
+            let secret = RecoverySecret::from_code(v["recovery_code"].as_str().unwrap()).expect("code parses");
+            let account = id_field(v, "account_id");
+            assert_eq!(hex(secret.public_key(account).to_bytes()), v["recovery_pk"].as_str().unwrap());
+            let bundle = AccountBundle::from_bytes(&bytes(v, "bundle")).expect("bundle parses");
+            let opened = secret.open_bundle(account, &bytes(v, "wrap"), &bundle.keys.public_keys(), bundle.generation).expect("wrap opens");
+            assert_eq!(hex(&*opened.to_bytes()), v["bundle"].as_str().unwrap());
+        }
+        "space_record_id" => {
+            let key = SpaceRecordKey::derive(id_field(v, "space_id"), &SpaceKey::from_bytes(&array(v, "epoch_zero_key")));
+            let record = key.record_id(id_field(v, "space_id"), v["collection"].as_str().unwrap(), v["local_id"].as_str().unwrap());
+            assert_eq!(hex(record.as_bytes()), v["record_id"].as_str().unwrap());
+        }
+        "link_identity" => {
+            let (space, link_id) = (id_field(v, "space_id"), id_field(v, "link_id"));
+            let secret = LinkSecret::from_fragment(v["link_secret_fragment"].as_str().unwrap()).expect("fragment parses");
+            assert_eq!(hex(secret.signing_key(space).public_key().to_bytes()), v["link_sign_pk"].as_str().unwrap());
+            let owner = DeviceKeys::from_bytes(&array(v, "owner_device_keys")).public_keys();
+            let cert = LinkCertificate::from_bytes(&bytes(v, "link_certificate")).expect("link certificate parses");
+            let (role, link_key) = cert.verify(space, &owner).expect("link certificate verifies");
+            assert_eq!(role, Role::Editor);
+            let guest = GuestCertificate::from_bytes(&bytes(v, "guest_certificate")).expect("guest certificate parses");
+            let guest_key = guest.verify(space, link_id, &link_key).expect("guest certificate verifies");
+            assert_eq!(guest_key, DeviceKeys::from_bytes(&array(v, "guest_keys")).public_keys().sign);
+            assert!(link_key.verifies(&link_session_message(link_id, &bytes(v, "challenge")), &array(v, "session_signature")));
+            let at = SpaceEpoch::new(space, u32_field(v, "epoch"));
+            let opened = LinkSecret::open_for_member(at, link_id, &SpaceKey::from_bytes(&array(v, "space_key")), &bytes(v, "sealed_secret")).expect("sealed secret opens");
+            assert_eq!(*opened.to_fragment(), *secret.to_fragment());
         }
         other => panic!("no checker for {other}"),
     }

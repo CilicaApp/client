@@ -40,6 +40,16 @@ impl LinkSecret {
         Ok(Self(secret))
     }
 
+    /// The raw secret, for the derivations in `shared`.
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// Wraps a secret recovered by a member.
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
     /// Wraps the space key for `at` under this link, for the server to keep. Returns
     /// `nonce(24) || ciphertext`.
     pub fn wrap_space_key(&self, at: SpaceEpoch, link_id: Id, key: &SpaceKey) -> Vec<u8> {
