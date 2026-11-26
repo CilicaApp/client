@@ -294,6 +294,20 @@ Signed in to a server, with this computer unlocked (Settings › Account and syn
 - **Status** lives in one quiet place: a small cloud at the end of the sidebar's Settings row (synced, syncing, offline, or a problem), with its meaning on hover. Offline or a problem, the row opens Settings › Account and sync, where Sync shows the status in words with **Sync now**, when this computer last synced, storage used against the plan's limit and **Back up recordings**. Never a popup.
 - **The plan.** Without sync in the plan, nothing new goes up and everything already on the server still comes down, said plainly. With the account's storage full, new images and recordings wait (said plainly); text keeps syncing.
 - **Signing out** stops sync and forgets the account's sync state on this computer; the notes stay. Signing in again merges them with the account's.
+- **Removing a device** (Settings › Account and sync) ends its session and moves the account to new keys at once: the other devices collect theirs on their own, the recovery key keeps working, and the removed one can't read anything written from then on or act as the account. Accounts whose recovery key was made before this asks for a new one afterwards.
+
+## Sharing
+
+Signed in to a server whose plan includes it, a note can be shared from the **Share** button in its title band. People someone shares with don't need a plan of their own: a free account can open, edit and keep what's shared with it, in the app or the web editor, and the owner's plan covers its storage and sync.
+
+- **The share dialog.** *General access*: **Only people added**, or **Anyone with the link** who **can view** or **can edit**, with **Copy link**. *People*: add by email with **Can view** or **Can edit**; each person has a role menu (Can view, Can edit, **Make owner**, **Remove**) and their **safety code** (twelve groups of five digits) to compare in person. Invites still waiting show with when they expire and **Cancel invite**. Only the owner changes who has access; everyone else sees who has it, and can **Leave**. The owner can **Stop sharing**.
+- **Moving into its own space.** Sharing a note gives it a key of its own, separate from the rest of the person's notes, and moves its body, title and details, and for a meeting its summary and transcript (speaker names as plain text) into it. Saved people, voices and links to people are never shared, and neither are its category, order or Trash state: those are each person's own. Recordings and images in notes stay with their owner for now. Links from a shared note to notes that aren't shared show as unavailable to others.
+- **Inviting someone without an account.** The email only says the note was shared and where to sign up or sign in; it carries no key. Once they have an account with keys, the owner's next computer (or browser) online shares the key with them; until then the note shows in their **Shared with me** as waiting for the owner's computer. Invites expire after 14 days.
+- **Shared with me** sits in the sidebar, newest first, on every device of the account.
+- **Editing together.** Everyone in a note sees the others' cursors and selections in their colours, their faces in the title band, and a quiet "Sam is editing" while someone types. Presence is encrypted like everything else and never stored. Viewers can't edit, in the app as on the server.
+- **Links.** `<server>/shared/<id>#<key>` opens the note in a browser without an account, read-only for a view link; an edit link asks for a name to show others first. The page offers **Open in Cilica** and **Report this link** (the link's key goes with the report only if the reporter ticks the box). The key in the link never reaches the server.
+- **Removing someone, or turning the link off**, moves the note to a new key: they keep what they already had and get nothing new. While the link is on, anyone who has it can still open the note, so the dialog says so when removing someone. When someone loses access, their copy stays with them as a note of their own; leaving removes it.
+- **Trust.** The first time Cilica shares with someone it remembers their keys. If they change in a way their own devices didn't sign, Cilica stops sharing anything new with them and asks the person to compare safety codes before confirming.
 
 ## Keybinds
 
@@ -409,6 +423,6 @@ crates/
 ## Still open
 
 - **Design system**: palette, glass treatment, motion presets, type and components. Coming next as its own document.
-- **Out of v1 unless you say otherwise**: calendar integration, sharing, mobile, custom summary templates.
+- **Out of v1 unless you say otherwise**: calendar integration, mobile, custom summary templates.
 
 Sources: [fastrepl/anarlog](https://github.com/fastrepl/anarlog) (MIT; crates `audio-actual`, `detect`, `claude`, `agent-access`, `pyannote-local`) · [Sileo docs](https://sileo.aaryan.design/docs) · [WinBuzzer on the Feb 2026 terms](https://winbuzzer.com/2026/02/19/anthropic-bans-claude-subscription-oauth-in-third-party-apps-xcxwbn/) · [Hongkiat on the April 2026 enforcement](https://www.hongkiat.com/blog/anthropic-closed-openclaw-loophole/)
