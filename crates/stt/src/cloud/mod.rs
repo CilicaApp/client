@@ -5,10 +5,13 @@
 //!   interim results ([`SttEvent::Partial`]) and finals.
 //! - OpenAI and any OpenAI-compatible service take utterances cut at pauses ([`openai_compat`]).
 //!
+//! - Cilica Cloud relays to whichever of these the signed-in server's admin set up ([`cilica`]).
+//!
 //! Keys come from the OS keychain through a [`KeyLoader`] the shell passes in; this crate never
 //! stores, logs or returns them, and every provider error is scrubbed of the key.
 
 mod assemblyai;
+pub mod cilica;
 mod deepgram;
 mod link;
 mod openai_compat;
@@ -19,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cilica_domain::SttEngine;
+use cilica_domain::{RelayTransport, SttEngine};
 
 use crate::vad::{EnergyVad, SileroVad, Vad};
 use crate::{StreamOptions, SttError, SttResult, Transcriber, TranscriptStream};
@@ -39,6 +42,8 @@ pub struct CloudConfig {
     pub model: Option<String>,
     /// Ask the provider to label speakers on each channel's stream (where it can).
     pub speaker_labels: bool,
+    /// Cilica Cloud: the signed-in server's relay. `None` when signed out or not offered.
+    pub relay: Option<cilica::RelayConfig>,
 }
 
 /// The provider's name, for messages.
@@ -49,6 +54,7 @@ pub fn display_name(engine: SttEngine) -> &'static str {
         SttEngine::AssemblyAi => "AssemblyAI",
         SttEngine::OpenAi => "OpenAI",
         SttEngine::OpenAiCompatible => "The transcription service",
+        SttEngine::CilicaCloud => cilica::NAME,
         SttEngine::WhisperLocal => "Local Whisper",
     }
 }
@@ -91,6 +97,13 @@ impl Transcriber for CloudTranscriber {
             SttEngine::Soniox => streaming(&self.config, "soniox", move |key| soniox::Soniox::new(key, language, speakers)),
             SttEngine::Deepgram => streaming(&self.config, "deepgram", move |key| deepgram::Deepgram::new(key, language, speakers)),
             SttEngine::AssemblyAi => streaming(&self.config, "assemblyai", move |key| assemblyai::AssemblyAi::new(key, language, speakers)),
+            SttEngine::CilicaCloud => {
+                let relay = self.config.relay.clone().ok_or_else(|| SttError::Refused(cilica::SIGNED_OUT.into()))?;
+                match relay.service.transport {
+                    RelayTransport::File => Ok(Box::new(openai_compat::open_relay(relay, language, self.make_vad())?)),
+                    RelayTransport::Stream => relayed(relay, language, speakers),
+                }
+            }
             SttEngine::WhisperLocal => Err(SttError::EngineUnavailable("Local Whisper through the cloud engine".into())),
         }
     }
@@ -110,8 +123,27 @@ where
     Ok(Box::new(stream))
 }
 
+/// Cilica Cloud with a streaming provider: a ticket first, which says which provider's engine
+/// to run, then that engine against the relay. Each reconnect gets a fresh ticket.
+fn relayed(relay: cilica::RelayConfig, language: Option<String>, speakers: bool) -> SttResult<Box<dyn TranscriptStream>> {
+    let stream = link::LinkStream::spawn("cilica", move |audio, emitter| async move {
+        let server = cilica::RelayServer::new(relay);
+        let ticket = server.ticket().await?;
+        match ticket.protocol.as_str() {
+            "soniox" => ws::run(cilica::Relayed::new(soniox::Soniox::new(String::new(), language, speakers), server, ticket), audio, emitter).await,
+            "deepgram" => ws::run(cilica::Relayed::new(deepgram::Deepgram::new(String::new(), language, speakers), server, ticket), audio, emitter).await,
+            "assemblyai" => ws::run(cilica::Relayed::new(assemblyai::AssemblyAi::new(String::new(), language, speakers), server, ticket), audio, emitter).await,
+            _ => Err(SttError::Refused("The server's transcription service needs a newer version of Cilica. Update Cilica, or choose another engine in Settings › Transcription.".into())),
+        }
+    })?;
+    Ok(Box::new(stream))
+}
+
 /// Fail fast before recording: the key is there and the provider has what it needs.
 pub fn check(config: &CloudConfig) -> SttResult<()> {
+    if config.engine == SttEngine::CilicaCloud {
+        return config.relay.as_ref().map(|_| ()).ok_or_else(|| SttError::Refused(cilica::SIGNED_OUT.into()));
+    }
     if matches!(config.engine, SttEngine::OpenAi | SttEngine::OpenAiCompatible) {
         let target = openai_compat::Target::from_config(config)?;
         key_or_missing(&config.key, &target.name)?;
@@ -131,6 +163,7 @@ pub async fn verify_key(engine: SttEngine, key: &str, base_url: Option<&str>) ->
                 base_url: base_url.map(str::to_owned),
                 model: Some("check".into()),
                 speaker_labels: false,
+                relay: None,
             };
             openai_compat::verify(&openai_compat::Target::from_config(&config)?, key).await
         }
@@ -141,7 +174,7 @@ pub async fn verify_key(engine: SttEngine, key: &str, base_url: Option<&str>) ->
         },
         SttEngine::Deepgram => verify_get(deepgram::VERIFY_URL, ("Authorization", format!("Token {key}")), "Deepgram").await,
         SttEngine::AssemblyAi => verify_get(assemblyai::VERIFY_URL, ("Authorization", key.to_string()), "AssemblyAI").await,
-        SttEngine::WhisperLocal => Ok(()),
+        SttEngine::WhisperLocal | SttEngine::CilicaCloud => Ok(()),
     };
     result.map_err(|e| scrub(e, key))
 }

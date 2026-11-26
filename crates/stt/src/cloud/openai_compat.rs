@@ -6,12 +6,16 @@
 //! speaker pauses. Results are finals only: sending the same audio again for partials would
 //! cost the person money for nothing. The stream's recent text goes with each request as the
 //! `prompt`, so names and context carry over.
+//!
+//! Cilica Cloud's file providers come through here too, with each utterance sent to the signed-in
+//! server's `/api/v1/transcribe/file` instead ([`open_relay`]).
 
 use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::cilica::{self, RelayConfig, RelayServer};
 use super::link::{Audio, Emitter, LinkStream};
 use super::{CloudConfig, http_client, key_or_missing};
 use crate::guards;
@@ -54,16 +58,62 @@ fn host_of(url: &str) -> String {
     url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or(url).to_string()
 }
 
+/// Where each utterance goes, how the request is signed, and how errors are read.
+pub(crate) struct Endpoint {
+    /// The full transcription address.
+    url: String,
+    headers: Vec<(&'static str, String)>,
+    /// The model to ask for (the relay picks its own and ignores this).
+    model: String,
+    /// The service's name in messages.
+    name: String,
+    /// Cilica Cloud's server, whose refusals and usage warnings are read first.
+    relay: Option<RelayServer>,
+}
+
+impl Endpoint {
+    /// The service's `/audio/transcriptions`, with the person's key.
+    fn service(target: Target, key: &str) -> Self {
+        Self {
+            url: format!("{}/audio/transcriptions", target.base_url),
+            headers: vec![("authorization", format!("Bearer {key}"))],
+            model: target.model,
+            name: target.name,
+            relay: None,
+        }
+    }
+
+    /// The error for a failed request, reading the relay's own refusals first.
+    fn status_error(&self, status: reqwest::StatusCode, body: String) -> SttError {
+        if let Some(relay) = &self.relay
+            && let Some(error) = relay.refusal(status.as_u16(), body.as_bytes())
+        {
+            return error;
+        }
+        status_error(&self.name, status, body)
+    }
+}
+
 pub(crate) fn open(config: &CloudConfig, language: Option<String>, vad: Box<dyn Vad>) -> SttResult<LinkStream> {
     let target = Target::from_config(config)?;
     let key = config.key.clone();
     LinkStream::spawn("openai", move |audio, emitter| async move {
         let key = key_or_missing(&key, &target.name)?;
-        run(audio, emitter, target, key, language, vad).await
+        run(audio, emitter, Endpoint::service(target, &key), language, vad).await
     })
 }
 
-async fn run(mut audio: UnboundedReceiver<Audio>, emitter: Emitter, target: Target, key: String, language: Option<String>, vad: Box<dyn Vad>) -> SttResult<()> {
+/// Cilica Cloud with a file provider: utterances go to the signed-in server.
+pub(crate) fn open_relay(config: RelayConfig, language: Option<String>, vad: Box<dyn Vad>) -> SttResult<LinkStream> {
+    LinkStream::spawn("cilica-file", move |audio, emitter| async move {
+        let server = RelayServer::new(config);
+        let file = cilica::file_endpoint(server).await?;
+        let endpoint = Endpoint { url: file.url, headers: file.headers, model: "default".into(), name: cilica::NAME.into(), relay: Some(file.server) };
+        run(audio, emitter, endpoint, language, vad).await
+    })
+}
+
+async fn run(mut audio: UnboundedReceiver<Audio>, emitter: Emitter, endpoint: Endpoint, language: Option<String>, vad: Box<dyn Vad>) -> SttResult<()> {
     let client = http_client(Duration::from_secs(60));
     let mut seg = Segmenter::new(vad, SegmenterConfig::default());
     let mut pos = 0u64;
@@ -85,9 +135,9 @@ async fn run(mut audio: UnboundedReceiver<Audio>, emitter: Emitter, target: Targ
             }
             let start_ms = (chunk.start_sample * 1000 / SAMPLE_RATE as u64) as u32;
             let end_ms = ((chunk.start_sample + chunk.samples.len() as u64) * 1000 / SAMPLE_RATE as u64) as u32;
-            let text = match transcribe(&client, &target, &key, &chunk.samples, language.as_deref(), &context).await {
+            let text = match transcribe(&client, &endpoint, &chunk.samples, language.as_deref(), &context).await {
                 Ok(t) => t,
-                Err(e @ (SttError::Auth(_) | SttError::NotAllowed(_) | SttError::MissingKey(_))) => return Err(e),
+                Err(e @ (SttError::Auth(_) | SttError::NotAllowed(_) | SttError::MissingKey(_) | SttError::Refused(_))) => return Err(e),
                 Err(error) => {
                     tracing::warn!(%error, "an utterance could not be transcribed; skipping it");
                     continue;
@@ -131,9 +181,9 @@ struct ErrorDetail {
 }
 
 /// One utterance, retried once on a network error, rate limit or server error.
-async fn transcribe(client: &reqwest::Client, target: &Target, key: &str, samples: &[f32], language: Option<&str>, prompt: &str) -> SttResult<String> {
+async fn transcribe(client: &reqwest::Client, endpoint: &Endpoint, samples: &[f32], language: Option<&str>, prompt: &str) -> SttResult<String> {
     let wav = wav_bytes(samples);
-    let mut last = SttError::Network(target.name.clone());
+    let mut last = SttError::Network(endpoint.name.clone());
     for attempt in 0..2 {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(800)).await;
@@ -146,28 +196,34 @@ async fn transcribe(client: &reqwest::Client, target: &Target, key: &str, sample
                     .mime_str("audio/wav")
                     .map_err(|e| SttError::Provider(e.to_string()))?,
             )
-            .text("model", target.model.clone())
+            .text("model", endpoint.model.clone())
             .text("response_format", "json");
         // `gpt-transcribe` takes `languages` instead of `language` and detects well without it;
         // everything else (Whisper-style services) takes `language`.
         if let Some(l) = language.filter(|l| !l.is_empty() && *l != "auto")
-            && !target.model.starts_with("gpt-transcribe")
+            && !endpoint.model.starts_with("gpt-transcribe")
         {
             form = form.text("language", l.to_string());
         }
         if !prompt.trim().is_empty() {
             form = form.text("prompt", prompt.trim().to_string());
         }
-        let response = client.post(format!("{}/audio/transcriptions", target.base_url)).bearer_auth(key).multipart(form).send().await;
-        match response {
-            Err(_) => last = SttError::Network(target.name.clone()),
+        let mut request = client.post(&endpoint.url).multipart(form);
+        for (name, value) in &endpoint.headers {
+            request = request.header(*name, value);
+        }
+        match request.send().await {
+            Err(_) => last = SttError::Network(endpoint.name.clone()),
             Ok(r) if r.status().is_success() => {
-                let body: Transcription = r.json().await.map_err(|_| SttError::Provider(format!("{} sent a reply Cilica could not read.", target.name)))?;
+                if let Some(relay) = &endpoint.relay {
+                    relay.read_headers(r.headers());
+                }
+                let body: Transcription = r.json().await.map_err(|_| SttError::Provider(format!("{} sent a reply Cilica could not read.", endpoint.name)))?;
                 return Ok(body.text);
             }
             Ok(r) => {
                 let status = r.status();
-                let error = status_error(&target.name, status, r.text().await.unwrap_or_default());
+                let error = endpoint.status_error(status, r.text().await.unwrap_or_default());
                 if !(status.as_u16() == 429 || status.is_server_error()) {
                     return Err(error);
                 }

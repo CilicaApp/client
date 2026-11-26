@@ -9,13 +9,15 @@
 //!   block is kept (as [`ContentBlock::Opaque`]) and the blocks before it are pruned per the API's
 //!   echo rules.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::http::{self, RetryPolicy, SseEvent};
+use crate::cilica::Gateway;
+use crate::http::{self, Auth, RetryPolicy, SseEvent, Target};
 use crate::{
     CancellationToken, ChatRequest, ChatRole, ChatStream, Completion, ContentBlock, Effort, KeyLoader, LlmError,
     Provider, StopReason, StreamEvent, ToolCall, Usage,
@@ -35,22 +37,33 @@ fn supports_server_fallback(model: &str) -> bool {
 pub struct AnthropicProvider {
     http: reqwest::Client,
     base_url: String,
-    key: KeyLoader,
+    auth: Auth,
     retry: RetryPolicy,
     refusal_fallback: bool,
+    /// Models that turned server-side fallbacks down, so they aren't offered again. Gateway model
+    /// ids are the server's own names, so fallbacks are tried once for each and remembered.
+    no_fallback: Arc<Mutex<HashSet<String>>>,
 }
 
 impl AnthropicProvider {
     pub fn new(key: KeyLoader) -> Self {
+        Self::with_auth(Auth::Key(key), true)
+    }
+
+    /// Through the Cilica server's gateway, signed with the session instead of a key.
+    pub(crate) fn via_gateway(gateway: Gateway) -> Self {
+        Self::with_auth(Auth::Gateway(gateway), false)
+    }
+
+    /// A client signing its requests with `auth`.
+    fn with_auth(auth: Auth, follow_redirects: bool) -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(15))
-                .build()
-                .unwrap_or_default(),
+            http: http::client(follow_redirects),
             base_url: DEFAULT_BASE_URL.into(),
-            key,
+            auth,
             retry: RetryPolicy::default(),
             refusal_fallback: true,
+            no_fallback: Arc::default(),
         }
     }
 
@@ -64,10 +77,59 @@ impl AnthropicProvider {
         self
     }
 
+    /// The retry policy in use.
+    pub(crate) fn retry(&self) -> RetryPolicy {
+        self.retry
+    }
+
     /// Turn off server-side refusal fallbacks.
     pub fn with_refusal_fallback(mut self, on: bool) -> Self {
         self.refusal_fallback = on;
         self
+    }
+
+    /// Whether to offer server-side fallbacks for `model`: by name for Anthropic's own models,
+    /// and for gateway models until one turns them down.
+    fn wants_fallback(&self, model: &str) -> bool {
+        if !self.refusal_fallback || self.no_fallback.lock().unwrap_or_else(|e| e.into_inner()).contains(model) {
+            return false;
+        }
+        matches!(self.auth, Auth::Gateway(_)) || supports_server_fallback(model)
+    }
+
+    /// Where requests go and how they are signed: the key, or the gateway's session.
+    async fn target(&self) -> Result<Target, LlmError> {
+        match &self.auth {
+            Auth::Gateway(gateway) => gateway.target().await,
+            Auth::Key(key) => {
+                let key = key().filter(|k| !k.trim().is_empty()).ok_or(LlmError::MissingKey { provider: NAME.into() })?;
+                Ok(Target { base_url: self.base_url.clone(), headers: vec![("x-api-key", key)] })
+            }
+            Auth::None => Ok(Target { base_url: self.base_url.clone(), headers: Vec::new() }),
+        }
+    }
+
+    /// The name in messages: Anthropic, or Cilica through the gateway.
+    fn name(&self) -> &'static str {
+        match self.auth {
+            Auth::Gateway(_) => crate::cilica::NAME,
+            _ => NAME,
+        }
+    }
+
+    /// The error for a failed reply, reading the gateway's own refusals when through it.
+    fn status_error(&self, model: &str, status: u16, body: &str) -> LlmError {
+        match &self.auth {
+            Auth::Gateway(gateway) => gateway.status_error(status, body, model),
+            _ => http::status_error(NAME, model, status, body),
+        }
+    }
+
+    /// Reads the reply's headers for the gateway's usage warning.
+    fn read_headers(&self, headers: &reqwest::header::HeaderMap) {
+        if let Auth::Gateway(gateway) = &self.auth {
+            gateway.read_headers(headers);
+        }
     }
 
     /// The request body. Public for tests and debugging; contains no key.
@@ -118,18 +180,16 @@ impl AnthropicProvider {
         cancel: &CancellationToken,
         tx: &mpsc::Sender<Result<StreamEvent, LlmError>>,
     ) -> Result<(), LlmError> {
-        let key = (self.key)().filter(|k| !k.trim().is_empty()).ok_or(LlmError::MissingKey { provider: NAME.into() })?;
-        let mut with_fallback = self.refusal_fallback && supports_server_fallback(&req.model);
+        let mut with_fallback = self.wants_fallback(&req.model);
         let mut attempt = 0u32;
         loop {
             if cancel.is_cancelled() {
                 return Err(LlmError::Cancelled);
             }
+            let target = self.target().await?;
             let body = self.build_body(req, with_fallback);
-            let mut builder = self
-                .http
-                .post(format!("{}/v1/messages", self.base_url))
-                .header("x-api-key", &key)
+            let mut builder = target
+                .sign(self.http.post(format!("{}/v1/messages", target.base_url)))
                 .header("anthropic-version", API_VERSION)
                 .header("content-type", "application/json")
                 .header("accept", "text/event-stream")
@@ -142,8 +202,9 @@ impl AnthropicProvider {
                 _ = cancel.cancelled() => return Err(LlmError::Cancelled),
             };
             let (error, hint) = match sent {
-                Err(e) => (http::transport_error(NAME, &e), None),
+                Err(e) => (http::transport_error(self.name(), &e), None),
                 Ok(resp) if resp.status().is_success() => {
+                    self.read_headers(resp.headers());
                     let events = http::sse_events(resp.bytes_stream());
                     match parse_stream(events, cancel, tx).await {
                         Ok(()) => return Ok(()),
@@ -156,22 +217,35 @@ impl AnthropicProvider {
                     let status = resp.status().as_u16();
                     let hint = http::retry_after(resp.headers());
                     let text = resp.text().await.unwrap_or_default();
-                    // A model or account without server-side fallbacks: drop them and go again.
+                    // A model or account without server-side fallbacks: drop them, remember, and go again.
                     if with_fallback && status == 400 && text.contains("fallback") {
                         with_fallback = false;
+                        self.no_fallback.lock().unwrap_or_else(|e| e.into_inner()).insert(req.model.clone());
                         continue;
                     }
-                    (http::status_error(NAME, &req.model, status, &text), hint)
+                    (self.status_error(&req.model, status, &text), hint)
                 }
             };
             if !error.is_retryable() || attempt >= self.retry.max_retries {
                 return Err(error);
             }
-            tracing::info!(attempt, "retrying Anthropic request after a temporary failure");
+            tracing::info!(attempt, provider = self.name(), "retrying a model request after a temporary failure");
             if !http::sleep_or_cancel(self.retry.delay(attempt, hint), cancel).await {
                 return Err(LlmError::Cancelled);
             }
             attempt += 1;
+        }
+    }
+
+    /// A handle sharing this client's connections and settings, for a spawned request.
+    fn handle(&self) -> Self {
+        Self {
+            http: self.http.clone(),
+            base_url: self.base_url.clone(),
+            auth: self.auth.clone(),
+            retry: self.retry,
+            refusal_fallback: self.refusal_fallback,
+            no_fallback: self.no_fallback.clone(),
         }
     }
 }
@@ -179,18 +253,12 @@ impl AnthropicProvider {
 #[async_trait::async_trait]
 impl Provider for AnthropicProvider {
     fn display_name(&self) -> &str {
-        NAME
+        self.name()
     }
 
     fn stream(&self, request: ChatRequest, cancel: CancellationToken) -> ChatStream {
         let (tx, rx) = mpsc::channel(64);
-        let this = Self {
-            http: self.http.clone(),
-            base_url: self.base_url.clone(),
-            key: self.key.clone(),
-            retry: self.retry,
-            refusal_fallback: self.refusal_fallback,
-        };
+        let this = self.handle();
         tokio::spawn(async move { this.run(request, cancel, tx).await });
         crate::receiver_stream(rx)
     }
@@ -202,21 +270,19 @@ impl Provider for AnthropicProvider {
 
     /// Lists one model: free, and fails with 401 on a bad key.
     async fn verify(&self) -> Result<(), LlmError> {
-        let key = (self.key)().filter(|k| !k.trim().is_empty()).ok_or(LlmError::MissingKey { provider: NAME.into() })?;
-        let resp = self
-            .http
-            .get(format!("{}/v1/models?limit=1", self.base_url))
-            .header("x-api-key", key)
+        let target = self.target().await?;
+        let resp = target
+            .sign(self.http.get(format!("{}/v1/models?limit=1", target.base_url)))
             .header("anthropic-version", API_VERSION)
             .send()
             .await
-            .map_err(|e| http::transport_error(NAME, &e))?;
+            .map_err(|e| http::transport_error(self.name(), &e))?;
         if resp.status().is_success() {
             return Ok(());
         }
         let status = resp.status().as_u16();
         let text = resp.text().await.unwrap_or_default();
-        Err(http::status_error(NAME, "", status, &text))
+        Err(self.status_error("", status, &text))
     }
 }
 

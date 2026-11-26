@@ -6,7 +6,48 @@ use bytes::Bytes;
 use eventsource_stream::Eventsource;
 use futures::{Stream, StreamExt};
 
-use crate::{CancellationToken, LlmError};
+use crate::cilica::Gateway;
+use crate::{CancellationToken, KeyLoader, LlmError};
+
+// ---------- Auth ---------- //
+
+/// How a provider client signs its requests.
+#[derive(Clone)]
+pub(crate) enum Auth {
+    /// No key: local servers (Ollama, LM Studio).
+    None,
+    /// The person's own API key, read per request.
+    Key(KeyLoader),
+    /// The signed-in Cilica server's gateway: the session and this device, sent to that server
+    /// only, at the address the access names.
+    Gateway(Gateway),
+}
+
+/// Where one request goes and the headers that sign it. Never logged.
+pub(crate) struct Target {
+    pub base_url: String,
+    pub headers: Vec<(&'static str, String)>,
+}
+
+impl Target {
+    /// Adds the signing headers to a request.
+    pub fn sign(&self, mut builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        for (name, value) in &self.headers {
+            builder = builder.header(*name, value);
+        }
+        builder
+    }
+}
+
+/// An HTTP client for providers. The gateway's never follows a redirect, so the session can't be
+/// sent to another address.
+pub(crate) fn client(follow_redirects: bool) -> reqwest::Client {
+    let builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(15));
+    let builder = if follow_redirects { builder } else { builder.redirect(reqwest::redirect::Policy::none()) };
+    builder.build().unwrap_or_default()
+}
+
+// ---------- Retries ---------- //
 
 /// How many times and how long to retry 429 / 5xx / overloaded responses.
 #[derive(Debug, Clone, Copy)]

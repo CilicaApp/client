@@ -336,3 +336,178 @@ async fn assemblyai_turns_carry_their_speaker() {
     assert_eq!(speakers_of(&events), vec![("Hello there.".into(), Some("A".into())), ("Yes.".into(), None)]);
     assert!(seen.lock().unwrap().uri.contains("speaker_labels=true"));
 }
+
+// ---------- Cilica Cloud ---------- //
+
+mod cilica_cloud {
+    use std::sync::{Arc, Mutex};
+
+    use cilica_domain::{RelayTransport, SttEngine, TranscriptionService};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
+    use super::{Seen, finals, replay};
+    use crate::cloud::cilica::{RelayAccess, RelayAccessLoader, RelayConfig};
+    use crate::cloud::{CloudConfig, CloudTranscriber, KeyLoader};
+    use crate::{StreamOptions, SttError, SttEvent, Transcriber, Utterance};
+
+    /// The session token the fake server expects on its HTTP routes, and never on the socket.
+    const SESSION: &str = "session-token";
+
+    /// What the fake server's HTTP side saw.
+    #[derive(Default, Debug)]
+    struct Http {
+        requests: Vec<String>,
+    }
+
+    /// A fake Cilica server: answers each HTTP request with the next of `answers` and hands a
+    /// WebSocket upgrade to the fake provider, which replays `replies` once the audio ends.
+    async fn serve(answers: Vec<(u16, String)>, replies: Vec<String>) -> (String, Arc<Mutex<Http>>, Arc<Mutex<Seen>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (http, seen) = (Arc::new(Mutex::new(Http::default())), Arc::new(Mutex::new(Seen::default())));
+        let (record_http, record_ws) = (http.clone(), seen.clone());
+        tokio::spawn(async move {
+            let mut answers = answers.into_iter();
+            loop {
+                let Ok((socket, _)) = listener.accept().await else { return };
+                let head = peek_head(&socket).await;
+                if head.starts_with("GET /api/v1/transcribe/stream") {
+                    let replies = replies.clone();
+                    let record = record_ws.clone();
+                    tokio::spawn(async move { replay(socket, replies, |t| t.is_empty(), None, record).await });
+                } else {
+                    let Some((status, body)) = answers.next() else { return };
+                    answer(socket, status, &body, &record_http).await;
+                }
+            }
+        });
+        (url, http, seen)
+    }
+
+    /// The request's head, without taking it off the socket.
+    async fn peek_head(socket: &TcpStream) -> String {
+        let mut buf = vec![0u8; 8192];
+        loop {
+            let n = socket.peek(&mut buf).await.unwrap_or(0);
+            let text = String::from_utf8_lossy(&buf[..n]).to_string();
+            if text.contains("\r\n\r\n") || n == 0 {
+                return text;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    }
+
+    /// Reads one HTTP request, records it, and answers with `status` and `body`.
+    async fn answer(mut socket: TcpStream, status: u16, body: &str, record: &Mutex<Http>) {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = socket.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&buf).to_lowercase();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                if buf.len() >= end + 4 + length {
+                    break;
+                }
+            }
+        }
+        record.lock().unwrap().requests.push(String::from_utf8_lossy(&buf).to_string());
+        let response = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let _ = socket.write_all(response.as_bytes()).await;
+        let _ = socket.shutdown().await;
+    }
+
+    /// Cilica Cloud at `url` with a streaming provider, telling `warned` about usage.
+    fn transcriber(url: &str, warned: Arc<Mutex<Vec<u8>>>) -> CloudTranscriber {
+        let url = url.to_string();
+        let access: RelayAccessLoader = Arc::new(move || {
+            let access = RelayAccess { server_url: url.clone(), token: SESSION.into(), device_id: "device-1".into() };
+            Box::pin(async move { Ok(access) })
+        });
+        let service = TranscriptionService { provider: "Soniox".into(), protocol: "soniox".into(), transport: RelayTransport::Stream, live_speakers: true };
+        let relay = RelayConfig { access, service, upgrade_url: None, on_usage_warning: Some(Arc::new(move |p| warned.lock().unwrap().push(p))) };
+        let no_key: KeyLoader = Arc::new(|| None);
+        CloudTranscriber::new(CloudConfig { engine: SttEngine::CilicaCloud, key: no_key, base_url: None, model: None, speaker_labels: true, relay: Some(relay) }, None)
+    }
+
+    /// One second of audio, 1 s into the recording, through `engine`.
+    fn run(engine: CloudTranscriber) -> Result<Vec<SttEvent>, SttError> {
+        let mut stream = engine.open_stream(StreamOptions { channel: Some(cilica_domain::AudioChannel::System), language: None })?;
+        let mut events = stream.push(16_000, &[0.1; 16_000])?;
+        events.extend(stream.finish()?);
+        Ok(events)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn streams_through_the_relay_with_a_ticket_in_place_of_the_key() {
+        let ticket = r#"{"ticket":"t-123","expiresInSeconds":60,"protocol":"soniox","provider":{"name":"Soniox","model":null},"usageWarningPercent":85}"#;
+        let replies = vec![
+            r#"{"tokens":[{"text":"Hello.","start_ms":0,"end_ms":500,"is_final":true,"speaker":"1"},{"text":"<end>","is_final":true}]}"#.into(),
+            r#"{"tokens":[],"finished":true}"#.into(),
+        ];
+        let (url, http, seen) = serve(vec![(200, ticket.into())], replies).await;
+        let warned = Arc::new(Mutex::new(Vec::new()));
+        let engine = transcriber(&url, warned.clone());
+        let events = tokio::task::spawn_blocking(move || run(engine)).await.unwrap().unwrap();
+
+        assert_eq!(finals(&events), vec![Utterance { id: 1, start_ms: 1_000, end_ms: 1_500, text: "Hello.".into(), speaker: Some("1".into()) }]);
+        // The ticket was asked for with the session and this device
+        let http = http.lock().unwrap();
+        let asked = http.requests[0].to_lowercase();
+        assert!(asked.starts_with("post /api/v1/transcribe/ticket"));
+        assert!(asked.contains(&format!("authorization: bearer {SESSION}")));
+        assert!(asked.contains("x-cilica-device: device-1"));
+        // The socket carried the ticket the provider's way, never the session
+        let seen = seen.lock().unwrap();
+        assert!(seen.uri.starts_with("/api/v1/transcribe/stream"));
+        assert_eq!(seen.auth, "Bearer t-123");
+        let config: serde_json::Value = serde_json::from_str(&seen.texts[0]).unwrap();
+        assert_eq!(config["enable_speaker_diarization"], true, "live speakers follow the provider");
+        assert!(seen.texts.iter().all(|t| !t.contains(SESSION)));
+        assert_eq!(*warned.lock().unwrap(), vec![85]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_used_up_allowance_stops_with_what_to_do() {
+        let refused = r#"{"error":{"code":"quota_exceeded","message":"You've used this month's allowance."}}"#;
+        let (url, _, seen) = serve(vec![(402, refused.into())], Vec::new()).await;
+        let engine = transcriber(&url, Arc::default());
+        let error = tokio::task::spawn_blocking(move || run(engine)).await.unwrap().unwrap_err();
+        assert!(matches!(error, SttError::Refused(_)));
+        assert!(error.to_string().starts_with("You've used this month's Cilica Cloud transcription. It renews on 1 "));
+        assert!(seen.lock().unwrap().uri.is_empty(), "no stream is opened without a ticket");
+    }
+
+    /// Against a real Cilica server with a streaming provider: `CILICA_E2E='{"url":…,"token":…,"device":…}'`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a running Cilica server"]
+    async fn live_relay() {
+        let e2e: serde_json::Value = serde_json::from_str(&std::env::var("CILICA_E2E").unwrap()).unwrap();
+        let access = RelayAccess { server_url: e2e["url"].as_str().unwrap().into(), token: e2e["token"].as_str().unwrap().into(), device_id: e2e["device"].as_str().unwrap().into() };
+        let loader: RelayAccessLoader = Arc::new(move || {
+            let access = access.clone();
+            Box::pin(async move { Ok(access) })
+        });
+        let service = TranscriptionService { provider: "Soniox".into(), protocol: "soniox".into(), transport: RelayTransport::Stream, live_speakers: true };
+        let relay = RelayConfig { access: loader, service, upgrade_url: None, on_usage_warning: None };
+        let no_key: KeyLoader = Arc::new(|| None);
+        let engine = CloudTranscriber::new(CloudConfig { engine: SttEngine::CilicaCloud, key: no_key, base_url: None, model: None, speaker_labels: false, relay: Some(relay) }, None);
+        let events = tokio::task::spawn_blocking(move || run(engine)).await.unwrap().unwrap();
+        println!("{events:?}");
+        assert!(finals(&events).iter().any(|u| u.text.contains("hello from the relay")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn signed_out_fails_before_any_audio_is_sent() {
+        let no_key: KeyLoader = Arc::new(|| None);
+        let config = CloudConfig { engine: SttEngine::CilicaCloud, key: no_key, base_url: None, model: None, speaker_labels: false, relay: None };
+        assert!(matches!(crate::cloud::check(&config), Err(SttError::Refused(_))));
+        let engine = CloudTranscriber::new(config, None);
+        assert!(engine.open_stream(StreamOptions::default()).is_err());
+    }
+}

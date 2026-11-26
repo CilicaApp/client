@@ -3,8 +3,9 @@
 //! - [`Provider`] streams one model response: text deltas, tool calls and a final [`Completion`]
 //!   (stop reason, usage and the full assistant content to store and replay).
 //! - [`anthropic::AnthropicProvider`] (default), [`openai::OpenAiCompatProvider`] (OpenAI, OpenRouter,
-//!   Groq, LM Studio and Ollama's OpenAI-compatible endpoint), [`claude_code`] (experimental bridge to
-//!   the user's `claude` CLI) and [`mock::MockProvider`] for tests.
+//!   Groq, LM Studio and Ollama's OpenAI-compatible endpoint), [`cilica::CilicaProvider`] (the
+//!   signed-in server's AI gateway), [`claude_code`] (experimental bridge to the user's `claude` CLI)
+//!   and [`mock::MockProvider`] for tests.
 //!
 //! API keys are never stored here: providers take a [`KeyLoader`] closure and call it per request.
 //! Keys never appear in errors, logs or the returned data.
@@ -20,6 +21,7 @@ use serde_json::Value;
 pub use tokio_util::sync::CancellationToken;
 
 pub mod anthropic;
+pub mod cilica;
 pub mod claude_code;
 mod http;
 pub mod mock;
@@ -309,12 +311,18 @@ pub enum LlmError {
     Protocol(String),
     #[error("{0}")]
     Unavailable(String),
+    /// The Cilica server's AI gateway turned the request down.
+    #[error(transparent)]
+    Cilica(#[from] cilica::GatewayRefusal),
 }
 
 impl LlmError {
     /// Worth retrying after a pause.
     pub fn is_retryable(&self) -> bool {
-        matches!(self, Self::RateLimited { .. } | Self::Overloaded { .. } | Self::Server { .. } | Self::Network { .. })
+        match self {
+            Self::Cilica(refusal) => refusal.is_retryable(),
+            _ => matches!(self, Self::RateLimited { .. } | Self::Overloaded { .. } | Self::Server { .. } | Self::Network { .. }),
+        }
     }
 }
 
@@ -322,6 +330,7 @@ impl From<LlmError> for AppError {
     fn from(e: LlmError) -> Self {
         let code = match &e {
             LlmError::MissingKey { .. } | LlmError::Unavailable(_) => ErrorCode::Unavailable,
+            LlmError::Cilica(refusal) if refusal.needs_action() => ErrorCode::Unavailable,
             LlmError::Cancelled => ErrorCode::Cancelled,
             LlmError::Auth { .. } => ErrorCode::PermissionDenied,
             _ => ErrorCode::Upstream,
