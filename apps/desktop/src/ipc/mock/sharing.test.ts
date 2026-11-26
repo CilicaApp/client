@@ -54,35 +54,54 @@ describe("the share dialog", () => {
     expect(sam?.safety_code).toBe(mockSafetyCode("user_sam"));
   });
 
-  it("adds people with an account and invites everyone else", async () => {
-    let s = await api().sharingAddPerson("note_release", "Lena@Example.com", "viewer");
-    expect(s.shared).toBe(true);
-    expect(s.people.find((p) => p.name === "Lena Fischer")?.role).toBe("viewer");
-    s = await api().sharingAddPerson("note_release", "kim@elsewhere.example", "editor");
-    expect(s.invites.map((i) => i.email)).toEqual(["kim@elsewhere.example"]);
-    const days = (Date.parse(s.invites[0]?.expires_at ?? "") - Date.now()) / 86_400_000;
+  it("adds people with keys, invites accounts still setting up, and creates nothing for nobody", async () => {
+    let added = await api().sharingAddPerson("note_release", "Lena@Example.com", "viewer", false);
+    expect(added.sharing.shared).toBe(true);
+    expect(added.no_account).toBeNull();
+    expect(added.sharing.people.find((p) => p.name === "Lena Fischer")?.role).toBe("viewer");
+    added = await api().sharingAddPerson("note_release", "kim@elsewhere.example", "editor", false);
+    expect(added.sharing.invites.map((i) => i.email)).toEqual(["kim@elsewhere.example"]);
+    const days = (Date.parse(added.sharing.invites[0]?.expires_at ?? "") - Date.now()) / 86_400_000;
     expect(Math.round(days)).toBe(7);
+
+    // Nobody with that email: the answer says so, and only an explicit invite creates one
+    added = await api().sharingAddPerson("note_release", "new@nowhere.example", "viewer", false);
+    expect(added.no_account).toEqual({ email: "new@nowhere.example", can_sign_up: true });
+    expect(added.sharing.invites).toHaveLength(1);
+    added = await api().sharingAddPerson("note_release", "new@nowhere.example", "viewer", true);
+    expect(added.sharing.invites).toHaveLength(2);
     expect(ofType("sharing_changed").map((e) => e.note_id)).toEqual([
+      "note_release",
+      "note_release",
       "note_release",
       "note_release",
     ]);
   });
 
+  it("suggests people in your organisation by name or email", async () => {
+    expect((await api().sharingSearchPeople("pri")).map((p) => p.name)).toEqual(["Priya Shah"]);
+    expect((await api().sharingSearchPeople("EXAMPLE.COM")).length).toBe(4);
+    expect(await api().sharingSearchPeople("nobody")).toEqual([]);
+    expect((await rejection(api().sharingSearchPeople("p"))).code).toBe("invalid");
+  });
+
   it("refuses bad, repeated and owner adds", async () => {
-    expect((await rejection(api().sharingAddPerson("note_q3", "nope", "editor"))).code).toBe(
+    expect((await rejection(api().sharingAddPerson("note_q3", "nope", "editor", false))).code).toBe(
       "invalid",
     );
     expect(
-      (await rejection(api().sharingAddPerson("note_q3", "sam@example.com", "editor"))).code,
+      (await rejection(api().sharingAddPerson("note_q3", "sam@example.com", "editor", false))).code,
     ).toBe("conflict");
     expect(
-      (await rejection(api().sharingAddPerson("note_q3", "jo@studio.example", "editor"))).code,
+      (await rejection(api().sharingAddPerson("note_q3", "jo@studio.example", "editor", false)))
+        .code,
     ).toBe("conflict");
     expect(
-      (await rejection(api().sharingAddPerson("note_q3", "lena@example.com", "owner"))).code,
+      (await rejection(api().sharingAddPerson("note_q3", "lena@example.com", "owner", false))).code,
     ).toBe("invalid");
     expect(
-      (await rejection(api().sharingAddPerson("note_q3", "neo@example.com", "viewer"))).message,
+      (await rejection(api().sharingAddPerson("note_q3", "neo@example.com", "viewer", false)))
+        .message,
     ).toMatch(/That's you/);
   });
 
@@ -115,7 +134,9 @@ describe("the share dialog", () => {
     expect(s.owner_name).toBe("Sam Lee");
     // Only the owner sees emails
     expect(s.people.find((p) => p.user_id === "user_priya")?.email).toBeNull();
-    const error = await rejection(api().sharingAddPerson("note_q3", "lena@example.com", "editor"));
+    const error = await rejection(
+      api().sharingAddPerson("note_q3", "lena@example.com", "editor", false),
+    );
     expect(error.code).toBe("permission_denied");
     expect(error.message).toMatch(/Only Sam Lee can change who has access/);
   });

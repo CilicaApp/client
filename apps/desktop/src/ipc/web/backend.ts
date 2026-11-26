@@ -555,7 +555,9 @@ class WebBackendService {
         notes().note(noteId);
         return this.need().sharing.get(noteId);
       },
-      sharingAddPerson: (noteId, email, role) => this.need().sharing.addPerson(noteId, email, role),
+      sharingAddPerson: (noteId, email, role, invite) =>
+        this.need().sharing.addPerson(noteId, email, role, invite),
+      sharingSearchPeople: (query) => this.need().sharing.searchPeople(query),
       sharingSetRole: (noteId, userId, role) => this.need().sharing.setRole(noteId, userId, role),
       sharingRemovePerson: (noteId, userId) => this.need().sharing.removePerson(noteId, userId),
       sharingCancelInvite: (noteId, inviteId) => this.need().sharing.cancelInvite(noteId, inviteId),

@@ -477,18 +477,32 @@ export class ServerClient {
     await this.json("DELETE", `/api/v1/shares/${encodeURIComponent(spaceId)}`, { device: true });
   }
 
-  /** Adds someone by email: a member to wrap the key for, or an invite. */
+  /**
+   * Adds someone by email: a member to wrap the key for, an invite, or nobody with that email
+   * (nothing created). `invite` asks to invite them to sign up, where the server allows it.
+   */
   addPerson(
     spaceId: string,
     email: string,
     role: number,
+    invite: boolean,
   ): Promise<{
     member?: { userId: string; role: number; epoch: number };
     invite?: { id: string };
+    noAccount?: { email: string; canSignUp: boolean };
   }> {
     return this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/people`, {
       device: true,
-      json: { email, role },
+      json: { email, role, invite },
+    });
+  }
+
+  /** People in the account's organisations whose name or email has `query` in it. */
+  searchPeople(
+    query: string,
+  ): Promise<{ people: Array<{ userId: string; name: string; email: string }> }> {
+    return this.json("GET", `/api/v1/shares/people?q=${encodeURIComponent(query)}`, {
+      device: true,
     });
   }
 

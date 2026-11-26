@@ -574,6 +574,30 @@ export type AccountUsage = {
 	storage_bytes: number | null,
 };
 
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson = AddedPerson_Serialize | AddedPerson_Deserialize;
+
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson_Deserialize = {
+	sharing: NoteSharing_Deserialize,
+	no_account?: NoAccount | null,
+};
+
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson_Serialize = {
+	sharing: NoteSharing_Serialize,
+	no_account: NoAccount | null,
+};
+
 /**  One tool call by the assistant: the audit-log row. */
 export type AiAction = AiAction_Serialize | AiAction_Deserialize;
 
@@ -1919,6 +1943,13 @@ export type NearWord_Serialize = {
 	at_ms: number,
 };
 
+/**  Nobody on the server has the email someone tried to add. */
+export type NoAccount = {
+	email: string,
+	/**  The server's sign-up policy would let them make an account, so an invite could help. */
+	can_sign_up: boolean,
+};
+
 /**
  *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
  *  see `crates/store/src/docs.rs`), with the note's properties on top.
@@ -2381,6 +2412,13 @@ export type PersonMeeting_Serialize = {
 	/**  How many lines are theirs. */
 	lines: number,
 	named_by: NamedBy,
+};
+
+/**  Someone in one of the person's organisations who can be shared with, suggested as they type. */
+export type PersonSuggestion = {
+	user_id: string,
+	name: string,
+	email: string,
 };
 
 /**  What Cilica knows about a Saved person's voice, for the Saved people page. */

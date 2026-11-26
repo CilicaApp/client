@@ -75,6 +75,8 @@ export const qk = {
   sharingPrefix: ["sharing"] as const,
   sharing: (noteId: string) => ["sharing", "note", noteId] as const,
   sharedWithMe: ["sharing", "shared_with_me"] as const,
+  /** People in your organisations matching what's typed in the share dialog. */
+  peopleSearch: (query: string) => ["sharing", "people", query] as const,
   imports: ["imports"] as const,
   importDetect: (provider: string) => ["imports", "detect", provider] as const,
   importDetectAll: ["imports", "detect_all"] as const,

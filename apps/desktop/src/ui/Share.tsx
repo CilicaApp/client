@@ -1,7 +1,8 @@
 /**
  * The share dialog's parts: sections with a small heading, rows for each person or invite (an
  * avatar, a name, a line under it, a control at the end, and room below for their safety code),
- * the safety code itself, and the general access line with its icon.
+ * the safety code itself, the general access line with its icon, people suggested while typing,
+ * and the offer shown when someone has no account.
  */
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -114,5 +115,89 @@ export function ShareGlyph({ icon }: { icon: LucideIcon }) {
     <span className="nt-share-glyph" aria-hidden>
       <Icon icon={icon} size="sm" />
     </span>
+  );
+}
+
+export interface ShareSuggestion {
+  key: string;
+  leading: ReactNode;
+  name: string;
+  meta: string;
+}
+
+/**
+ * People suggested under the add field, as the listbox of a combobox: the field keeps focus and
+ * moves `active` with the arrow keys (its `aria-activedescendant` is `${id}-${active}`). Picking
+ * with the pointer keeps focus in the field too.
+ */
+export function ShareSuggestions({
+  id,
+  label,
+  items,
+  active,
+  onActive,
+  onPick,
+}: {
+  id: string;
+  label: string;
+  items: readonly ShareSuggestion[];
+  active: number;
+  onActive: (index: number) => void;
+  onPick: (index: number) => void;
+}) {
+  return (
+    <div
+      id={id}
+      role="listbox"
+      aria-label={label}
+      className="nt-share-suggest"
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      {items.map((item, i) => (
+        <div
+          key={item.key}
+          id={`${id}-${i}`}
+          role="option"
+          aria-selected={i === active}
+          tabIndex={-1}
+          className="nt-share-suggest-item"
+          data-highlighted={i === active ? "" : undefined}
+          onMouseEnter={() => onActive(i)}
+          onClick={() => onPick(i)}
+          // The field handles the keys; options never take focus
+          onKeyDown={() => undefined}
+        >
+          {item.leading}
+          <span className="nt-share-who">
+            <span className="nt-share-name">{item.name}</span>
+            <span className="nt-share-meta">{item.meta}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A short offer in the dialog: what happened, what can be done instead, and the buttons for it. */
+export function ShareOffer({
+  icon,
+  title,
+  children,
+  actions,
+}: {
+  icon: LucideIcon;
+  title: string;
+  children: ReactNode;
+  actions: ReactNode;
+}) {
+  return (
+    <div className="nt-share-offer" role="status">
+      <Icon icon={icon} size="sm" />
+      <div className="nt-share-offer-body">
+        <p className="nt-share-offer-title">{title}</p>
+        <p className="nt-share-offer-text">{children}</p>
+        <div className="nt-share-offer-actions">{actions}</div>
+      </div>
+    </div>
   );
 }

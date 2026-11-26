@@ -15,7 +15,17 @@
  * Sharing a note that isn't shared yet (moving it into a space of its own) starts in the desktop
  * app; once shared, the owner can manage it here.
  */
-import type { LinkAccess, NoteSharing, SharedNote, SharePerson, ShareRole } from "@/ipc/types";
+import type {
+  AddedPerson,
+  LinkAccess,
+  NoteSharing,
+  PersonSuggestion,
+  SharedNote,
+  SharePerson,
+  ShareRole,
+  ToastRequest,
+} from "@/ipc/types";
+import { displayTitle } from "@/lib/format";
 import { fromBase64Url, newId, toBase64Url } from "../bytes";
 import type { PublicKeys, WebCore } from "../core/core";
 import type { Identity, Keys } from "../keys";
@@ -547,16 +557,38 @@ export class WebSharing implements RealtimeExtension {
 
   // ---------- Managing (the owner) ---------- //
 
-  /** Adds someone by email; a member with keys gets the key at once, anyone else an invite. */
-  async addPerson(noteId: string, email: string, role: ShareRole): Promise<NoteSharing> {
+  /**
+   * Adds someone by email; a member with keys gets the key at once, an account still setting up an
+   * invite. Nobody with that email comes back as `no_account`, with nothing created; `invite`
+   * then invites them to sign up, where the server allows it.
+   */
+  async addPerson(
+    noteId: string,
+    email: string,
+    role: ShareRole,
+    invite: boolean,
+  ): Promise<AddedPerson> {
     const space = this.ownedSpace(noteId);
-    const added = await this.client.addPerson(space.spaceId, email.trim(), roleByte(role));
+    const added = await this.client.addPerson(space.spaceId, email.trim(), roleByte(role), invite);
     if (added.member) {
       await space.loadRoster(true);
       await this.grantWaiting(space.spaceId);
     }
     this.hooks.sharingChanged(noteId);
-    return this.get(noteId);
+    const noAccount = added.noAccount
+      ? { email: added.noAccount.email, can_sign_up: added.noAccount.canSignUp }
+      : null;
+    return { sharing: await this.get(noteId), no_account: noAccount };
+  }
+
+  /** People in this person's organisations whose name or email has `query` in it, to add. */
+  async searchPeople(query: string): Promise<PersonSuggestion[]> {
+    const { people } = await this.client.searchPeople(query.trim());
+    return people.map((person) => ({
+      user_id: person.userId,
+      name: person.name,
+      email: person.email,
+    }));
   }
 
   /** Changes someone's role, with a grant signed for it at the current epoch. */

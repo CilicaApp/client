@@ -318,7 +318,8 @@ async fn main() {
             "share" => match find_note(&db, parts[0]).await {
                 Some(note) => {
                     let role = if parts.get(2) == Some(&"viewer") { ShareRole::Viewer } else { ShareRole::Editor };
-                    match sharing.add_person(note.id, parts.get(1).copied().unwrap_or(""), role).await {
+                    match sharing.add_person(note.id, parts.get(1).copied().unwrap_or(""), role, false).await {
+                        Ok(added) if added.no_account.is_some() => println!("ERROR no account with that email"),
                         Ok(_) => println!("SHARED"),
                         Err(error) => println!("ERROR {error}"),
                     }

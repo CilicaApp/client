@@ -157,10 +157,35 @@ pub(crate) struct GuestWire {
 
 // ---------- Changes ---------- //
 
-/// `POST /api/v1/shares/{space}/people`.
+/// `POST /api/v1/shares/{space}/people`: a member, an invite, or nobody with that email.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct AddedWire {
     pub member: Option<AddedMemberWire>,
+    pub no_account: Option<NoAccountWire>,
+}
+
+/// Nobody has the email, and whether the server would let them sign up.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NoAccountWire {
+    pub email: String,
+    pub can_sign_up: bool,
+}
+
+/// `GET /api/v1/shares/people`.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct PeopleWire {
+    pub people: Vec<PersonSuggestionWire>,
+}
+
+/// Someone in one of the account's organisations.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersonSuggestionWire {
+    pub user_id: String,
+    pub name: String,
+    pub email: String,
 }
 
 /// Someone added who has keys.
@@ -241,9 +266,15 @@ impl ServerClient {
         self.call_empty(Method::DELETE, &format!("/api/v1/shares/{space}"), caller).await
     }
 
-    /// Adds someone by email.
-    pub(crate) async fn add_person(&self, caller: Caller<'_>, space: Uuid, email: &str, role: u8) -> SyncResult<AddedWire> {
-        self.call(Method::POST, &format!("/api/v1/shares/{space}/people"), caller, Some(&serde_json::json!({ "email": email, "role": role }))).await
+    /// Adds someone by email; `invite` asks for an invite to sign up when they have no account.
+    pub(crate) async fn add_person(&self, caller: Caller<'_>, space: Uuid, email: &str, role: u8, invite: bool) -> SyncResult<AddedWire> {
+        self.call(Method::POST, &format!("/api/v1/shares/{space}/people"), caller, Some(&serde_json::json!({ "email": email, "role": role, "invite": invite }))).await
+    }
+
+    /// People in the account's organisations whose name or email has `query` in it.
+    pub(crate) async fn search_people(&self, caller: Caller<'_>, query: &str) -> SyncResult<PeopleWire> {
+        let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        self.call(Method::GET, &format!("/api/v1/shares/people?q={query}"), caller, None::<&()>).await
     }
 
     /// Wraps the key for a member at an epoch.
