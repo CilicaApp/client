@@ -26,6 +26,13 @@
 //! - `follow <title>`: follows a note live, as the editor does when it's open
 //! - `presence <title>|<base64>`: sends presence in a shared note; others' arrive as `PRESENCE <note> <author> <base64>`
 //! - `devices`: prints `DEVICES <the account's devices as JSON>`; `removedevice <name>` removes one
+//! - `people <query>`: prints `PEOPLE <people in this person's organisations matching it, as JSON>`
+//! - `servertask <name>|<prompt>|<HH:MM>`: creates a daily task over all notes and hands it to the
+//!   server to run; prints `SERVER_TASK <id>`
+//! - `runnow <name>`: asks the server to run the task now; prints `RUN <run id>`
+//! - `collect <seconds>`: collects the server's runs until one is new here; prints `COLLECTED <count>` or `TIMEOUT`
+//! - `runs <name>`: prints `RUNS <the task's latest run and its proposals, as JSON>`
+//! - `remotetasks`: prints `REMOTE_TASKS <what the server holds, as JSON>`
 //!
 //! Toasts the app would show print as `TOAST <title> | <description>`.
 //!
@@ -35,10 +42,10 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use cilica_domain::{AppEvent, EncryptionStatus, EventSink, LinkAccess, NoteKind, ShareRole, now};
+use cilica_domain::{AppEvent, EncryptionStatus, EventSink, LinkAccess, NoteKind, SERVER_RUNNER, SERVER_RUNNER_NAME, ShareRole, TaskDraft, TaskSchedule, TaskScope, now};
 use cilica_store::Db;
 use cilica_store::notes::NewNote;
-use cilica_sync::{Account, KeyEntry, KeyVault, Keys, SessionToken, SessionVault, Sharing, SyncEngine, ThisDevice, VaultError};
+use cilica_sync::{Account, KeyEntry, KeyVault, Keys, RemoteTasks, SessionToken, SessionVault, Sharing, SyncEngine, ThisDevice, VaultError};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use zeroize::Zeroizing;
 
@@ -186,6 +193,7 @@ async fn main() {
     let _ = wiring.engine.set(Arc::clone(&engine));
     let sharing = Sharing::new(Arc::clone(&account), Arc::clone(&keys), db.clone(), wiring.clone());
     let _ = wiring.sharing.set(Arc::clone(&sharing));
+    let remote = RemoteTasks::new(Arc::clone(&account), Arc::clone(&keys), db.clone(), wiring.clone());
 
     // Sign in through device authorization
     let code = account.start_sign_in(server).await.expect("start sign-in");
@@ -394,11 +402,80 @@ async fn main() {
                     None => println!("ERROR no device called {}", rest.trim()),
                 }
             }
+            "people" => match sharing.search_people(rest.trim()).await {
+                Ok(people) => println!("PEOPLE {}", serde_json::to_string(&people).unwrap_or_default()),
+                Err(error) => println!("ERROR {error}"),
+            },
+            "servertask" => {
+                let (hour, minute) = parts.get(2).and_then(|at| at.split_once(':')).and_then(|(h, m)| Some((h.parse().ok()?, m.parse().ok()?))).unwrap_or((9, 0));
+                let draft = TaskDraft {
+                    name: parts[0].into(),
+                    prompt: parts.get(1).copied().unwrap_or("").into(),
+                    scope: TaskScope::AllNotes,
+                    schedule: TaskSchedule::Daily { hour, minute },
+                    enabled: true,
+                };
+                let _ = account.refresh().await;
+                // Hand it over, then sync the task so the server's runner reads it
+                let handed = async {
+                    let task = db.insert_task(&draft, false, None).await.map_err(|e| e.to_string())?;
+                    remote.authorize(&task, false).await.map_err(|e| e.to_string())?;
+                    db.set_task_runner(task.id, SERVER_RUNNER, SERVER_RUNNER_NAME).await.map_err(|e| e.to_string())?;
+                    engine.sync_now();
+                    Ok::<_, String>(task.id)
+                };
+                match handed.await {
+                    Ok(id) => println!("SERVER_TASK {id}"),
+                    Err(error) => println!("ERROR {error}"),
+                }
+            }
+            "runnow" => match find_task(&db, parts[0]).await {
+                Some(task) => match remote.run_now(task.id).await {
+                    Ok(run) => println!("RUN {run}"),
+                    Err(error) => println!("ERROR {error}"),
+                },
+                None => println!("ERROR no task called {}", parts[0]),
+            },
+            "collect" => {
+                let seconds: u64 = rest.trim().parse().unwrap_or(120);
+                let until = now() + chrono_seconds(seconds);
+                let mut collected = 0;
+                while collected == 0 && now() < until {
+                    match remote.poll().await {
+                        Ok(n) => collected = n,
+                        Err(error) => println!("COLLECT_ERROR {error}"),
+                    }
+                    if collected == 0 {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
+                }
+                println!("{}", if collected > 0 { format!("COLLECTED {collected}") } else { "TIMEOUT".into() });
+            }
+            "runs" => match find_task(&db, parts[0]).await {
+                Some(task) => {
+                    let run = db.latest_task_run(task.id).await.ok().flatten();
+                    let proposals = match &run {
+                        Some(run) => db.list_proposals_for_run(run.id).await.unwrap_or_default(),
+                        None => Vec::new(),
+                    };
+                    println!("RUNS {}", serde_json::json!({ "run": run, "proposals": proposals }));
+                }
+                None => println!("ERROR no task called {}", parts[0]),
+            },
+            "remotetasks" => match remote.info().await {
+                Ok(info) => println!("REMOTE_TASKS {}", serde_json::to_string(&info).unwrap_or_default()),
+                Err(error) => println!("ERROR {error}"),
+            },
             "" => {}
             other => println!("ERROR unknown command {other}"),
         }
     }
     engine.stop();
+}
+
+/// The task with this name.
+async fn find_task(db: &Db, name: &str) -> Option<cilica_domain::Task> {
+    db.list_tasks().await.ok()?.into_iter().find(|task| task.name == name)
 }
 
 /// `seconds` as a time span.
