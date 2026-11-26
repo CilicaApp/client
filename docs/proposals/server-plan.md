@@ -64,7 +64,7 @@ The server uses what Bun ships with before reaching for a package. Fewer depende
 | Blob storage | **S3-compatible** through `Bun.s3` (Cloudflare R2 or similar for Cloud), or **local disk** for self-host | One storage interface, two drivers |
 | Email | SMTP, or an HTTP provider (Resend, Postmark) through `fetch` | Bun has no SMTP client, so SMTP is the one place a small mail package is allowed |
 | Wire protocol | **Protobuf** (Buf, `@bufbuild/protobuf`) over HTTPS and binary WebSocket frames | One schema generates TypeScript types for the server and web client and Rust types for the desktop app. Ciphertext is binary, so binary framing saves base64 overhead. The management API is plain JSON with an OpenAPI document instead, since other services call it |
-| Client crypto | libsodium primitives, implemented in the Rust core | X25519 for key exchange and sealed boxes, Ed25519 for signatures, XChaCha20-Poly1305 for content, Argon2id for passphrases, BLAKE2b for hashes |
+| Client crypto | libsodium primitives, implemented in the Rust core | X25519 for key exchange and sealed boxes, Ed25519 for signatures, XChaCha20-Poly1305 for content, BLAKE2b for hashes |
 | CRDT | **Yjs** (Rust: `yrs`) | The editor is TipTap, and TipTap's collaboration support is built on Yjs. `yrs` lets the Rust side (assistant, Markdown, import) read and write the same documents |
 | Admin dashboard | **React**, bundled by Bun and embedded in the server | §13 |
 | Observability | OpenTelemetry traces and metrics, structured logs | Content, keys and tokens are never logged. That rule gets a test |
@@ -167,9 +167,9 @@ Keys are **always created on people's devices**. Nothing on the server side, inc
 
 - **Adding a device:** the new device shows a short code. An existing device shows "Allow Neo's iPad?" with the same code, and when approved it sends the account keys over the server, encrypted to the new device's key. The server only relays.
 - **Recovery key:** created at encryption setup and shown once ("Save this somewhere safe. Without it and without your devices, your notes can't be recovered."). The server stores the account keys wrapped by it. Entering it on a new device unlocks the account.
-- **Optional vault passphrase:** lets the web editor unlock without another device. The account keys are wrapped with an Argon2id-derived key and stored on the server. Settings warns that it should be long, because the server holds something that could be guessed offline.
+- **Passkeys:** a passkey unlocks the account on a new browser or computer without another device. The account keys are sealed to a key the passkey's PRF output derives, which never leaves the browser, so the server holds nothing it can open or guess at (crypto.md §11, §18). The same passkey signs in, so a new browser signs in and unlocks with one touch.
 - **Removing a device** revokes its session, deletes its wrapped keys and rotates the personal space key. Old content stays readable to remaining devices. A device that is gone can no longer get new updates.
-- **Losing everything** (every device, the recovery key and the passphrase) means the encrypted data can't be read. The server can still delete the account. Onboarding says this plainly, and so does the admin dashboard when support looks at an account.
+- **Losing everything** (every device, every passkey and the recovery key) means the encrypted data can't be read. The server can still delete the account. Onboarding says this plainly, and so does the admin dashboard when support looks at an account.
 
 ### Trust
 
@@ -495,7 +495,7 @@ Each phase ends in something usable and tested. **Every phase ships its own admi
 - Exit: a meeting transcribes through Cilica Cloud, the assistant runs on Cilica's AI, and both show usage in the app, the dashboard and the API.
 
 **Phase 7: web editor**
-- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening. Every server serves it at `/app` (Cilica Cloud routes cilica.si/app to its server); the admin can turn it off. Unlocking is by device approval or the recovery key; the vault passphrase comes later.
+- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening. Every server serves it at `/app` (Cilica Cloud routes cilica.si/app to its server); the admin can turn it off. Unlocking is by a passkey, device approval or the recovery key.
 - Exit: a plan holder signs in, unlocks, and edits notes that show up on their desktop.
 
 **Phase 8: sharing and realtime collaboration**
@@ -515,7 +515,7 @@ Each phase ends in something usable and tested. **Every phase ships its own admi
 1. **AI pricing:** prepaid credits, a monthly add-on with a cap, or pure usage.
 2. **Transcription allowance** in the base plan (hours per month) and the price beyond it.
 3. **Storage quota** per plan, and whether recordings count fully.
-4. **Vault passphrase:** offer it at launch, or require device approval or the recovery key for the web editor at first.
+4. ~~**Vault passphrase**~~ Decided: no passphrase. Passkeys unlock new browsers and computers (crypto.md §11), with device approval and the recovery key as the other ways in.
 5. **Comments** on shared notes: a new feature, and needed before *can comment* exists.
 6. **Shared categories** (sharing a whole folder as one space) at launch or after.
 7. **Hosting provider and region** for Cilica Cloud.

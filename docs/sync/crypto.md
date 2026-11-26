@@ -13,7 +13,6 @@ The goals and key hierarchy are in the server plan, §6. This document fixes the
 | Public-key encryption (key wrapping) | HPKE base mode, RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 | `hpke` |
 | Signatures | Ed25519, verified with `verify_strict` | `ed25519-dalek` |
 | Key derivation from high-entropy secrets | HKDF-SHA256 | `hkdf`, `sha2` |
-| Key derivation from passphrases | Argon2id (m = 64 MiB, t = 3, p = 1), 16-byte salt | `argon2` |
 | Randomness | OS CSPRNG (`getrandom` 0.4; its `wasm_js` feature on `wasm32-unknown-unknown`) | `rand_core` / `getrandom` |
 
 These are the primitives libsodium offers, used through audited pure-Rust crates so the same code builds natively and for `wasm32-unknown-unknown`. Secret key material is held in types that zeroize on drop and never implement `Debug` with their bytes.
@@ -159,15 +158,18 @@ A task key gives the server's task runner the keys of the personal space, every 
 
 To compare identities in person, both sides compute `SHA-512("cilica/safety/v1" || min(a, b) || max(a, b))` over the two accounts' `account_id || sign_pk || enc_pk` strings (ordered bytewise), take the first 30 bytes as twelve 5-digit groups: each 5 bytes, read as a big-endian 40-bit integer, give two groups, its high 20 bits and its low 20 bits, each modulo 100000. The code is shown as the twelve groups, zero-padded to five digits.
 
-### 11. Vault passphrase
+### 11. Passkey unlock
 
-The optional vault passphrase (server plan, §6) wraps the account keys so the web editor can unlock without another device:
+A passkey can unlock the account on a new browser or computer without another device or the recovery key. It uses the WebAuthn PRF extension: the browser asks the passkey to evaluate a fixed input, and the passkey returns 32 bytes only it can compute. Those bytes stay in the browser that asked; the server never sees them (clients drop `clientExtensionResults` before sending an assertion to Better Auth).
 
-- `wrap_key = Argon2id(password = NFC-normalized UTF-8 passphrase, salt, m = 64 MiB, t = 3, p = 1, 32-byte output)`, version 0x13, with a random 16-byte salt
-- XChaCha20-Poly1305 over the same 64-byte plaintext as §2, `aad = "cilica/vault/v1" || account_id`
-- output: `salt(16) || nonce(24) || ciphertext`
+- PRF input (`prf.eval.first`) = `SHA-256("cilica/passkey-prf/v1")`, the same for every passkey and client
+- `passkey_kem_secret = HKDF-SHA256(ikm = prf_output, salt = account_id, info = "cilica/passkey-kem/v1")`; its X25519 public key is the **passkey key**
+- **Passkey certificate**, signed by the account signing key: `account_id(16) || credential_hash(32) || passkey_pk(32) || created_at_ms(u64) || signature(64)`, 152 bytes, the signature over `"cilica/passkey-cert/v1" ||` the fields before it. `credential_hash` = SHA-256 of the WebAuthn credential id as unpadded base64url text (the form Better Auth stores).
+- **Wrap**: the account bundle (§15) HPKE-sealed to the passkey key, `info = "cilica/passkey/v1" || account_id`
 
-Normalizing to NFC means the same passphrase typed on different systems gives the same key. The server can guess passphrases against this wrap offline, so the app insists on a long one.
+A device only seals the account's keys to a passkey whose certificate verifies under the account's current signing key, so a server can't substitute a key of its own. Opening checks the bundle holds the account's keys and generation as the opener knows them, as for §2 and §3. A rotation (§15) re-certifies every passkey that unlocks under the new key and seals the new bundle to it. Removing a passkey moves the account to new keys, as removing a device does; when the removal happens where keys can't be rotated (the web editor), the server marks the account and the next desktop device online rotates.
+
+A synced passkey (iCloud Keychain, Google Password Manager) carries its PRF secret with it, so it unlocks wherever it syncs.
 
 ### 12. Device rebind
 
@@ -257,6 +259,16 @@ Clients check every envelope in a shared space against a roster they verify them
 The owner's device rotates a shared space when someone leaves or is removed, when the link is turned off, and when a member's account keys rotate: a new key, a grant to each member's current published key (members still waiting for a key stay waiting), the previous key chained under the new one (§5), and the link re-wrapped (§6, §16) when it's on. Members verify grants they receive as in §4, with the owner rule above.
 
 **Pinned contacts.** The first time a computer wraps a key for someone or checks their grant, it pins their account keys and generation (settings key `server_contact_keys`). Later keys must be reached from the pin through verified rotations; then the pin moves on quietly. A change that doesn't verify marks the person `key_changed`: nothing new is wrapped for them until the person compares the safety code (§10) and confirms.
+
+### 18. Key relay
+
+The key relay hands an account bundle between the desktop app and a browser on the same person's computer, through the server, for two moments: a new computer unlocking with a passkey (the browser touches the passkey and sends the bundle to the app), and the app adding a passkey (the app sends the bundle to the browser, which registers the passkey and seals the bundle to it). The device that starts the relay makes a 32-byte **relay secret** and opens the browser at `<server>/unlock#<mode>=<relay_id>.<base64url secret>`; the fragment never reaches the server.
+
+- `relay_key = HKDF-SHA256(ikm = relay_secret, salt = relay_id, info = "cilica/relay/v1")`
+- XChaCha20-Poly1305 over the bundle (§15), `aad = "cilica/relay/v1" || account_id || relay_id || purpose(u8)`, purpose `1` to unlock a new device and `2` to add a passkey
+- output: `nonce(24) || ciphertext`
+
+The opener checks the bundle holds the account's keys and generation as it knows them, as for §2. A relay lives on the server for ten minutes; whoever reads the bundle ends it right after (`DELETE`), and the server sweeps any left behind.
 
 ## Plaintexts
 

@@ -17,7 +17,14 @@ First-run setup is its own small window (560 × 700, fixed size), not a dialog. 
 - `SetupChoice` in `SetupChoices`: radio cards (providers, typefaces); the chosen one gets a 1.5px `accent` ring. `font` sets the preview in that note typeface.
 - `SetupApp` in `SetupApps`: an app found on this computer, its logo and count, with a check that springs in when picked.
 - `SetupField` and `SetupFieldRow`: a label above every field, and a field with its button beside it (Save key, Connect).
+- `SetupOption`: the permission button's shape for a way forward the person picks (Approve from another device, Use your recovery key), with an optional tag ("Quickest"). The one to suggest takes the accent; the rest are glass.
+- `SetupLabel`: a 12.5px heading in `ink-2` over a group ("How do you want to unlock?").
+- `SetupHowTo` and `SetupHowToStep`: numbered things to do, each number in a 22px `fill-press` circle, with a line under each and room for a code to compare.
+- `SetupHero`: one 56px icon in a soft circle above a browser page's step, springing in on `--spring-bouncy`: `accent` for what to do (a fingerprint to touch), `success` once done, `danger` for a problem.
+- `SetupKeyPath`: where the keys are, as a raised card: your devices, the server and here, linked by hairlines broken by a padlock, each with a chip saying what it holds. The stop the page is about gets a dashed `accent` ring. Under 520px it stacks into rows, the links upright under the icons.
 
 **Background work** (`SetupTask`): pills along the bottom edge for downloads and imports that keep going while you move on, with a ring that fills (spinning while the size is unknown). They spring in on `--spring-bouncy` and leave when the work finishes; the finished toast says so.
 
 **Glass** in the window follows Materials: `glass-fill-strong` with a 12px blur and the 0.5px `glass-edge`, opaque `bg-raised` under Reduce transparency. No inner highlight.
+
+**In the browser** (`SetupScene`): the web editor's gate, a shared link and the passkey page (`/unlock`) use the same scene and band with one column of steps, centred at 640px.
