@@ -64,12 +64,25 @@ export interface SharingHooks {
   presence(noteId: string, author: string, update: Uint8Array): void;
   /** This person's own fields of a note moved back to the personal space (stopping sharing). */
   personalChanged(): void;
+  /** Someone else's note went from this browser because they stopped sharing it: say so once. */
+  removed(ownerName: string, title: string): void;
 }
 
 /** What the account may do with sharing on this server, from `/me`. */
 export interface SharingFeatures {
   sharing: boolean;
   links: boolean;
+}
+
+/** "Sam Lee stopped sharing “Launch plan” with you", and what that did in this browser. */
+export function removedNotice(ownerName: string, title: string): ToastRequest {
+  return {
+    kind: "info",
+    title: `${ownerName.trim() || "The owner"} stopped sharing “${displayTitle(title)}” with you`,
+    description: "It's been removed from this browser.",
+    action_label: null,
+    action: null,
+  };
 }
 
 /** Refused, with a message for people. */
@@ -202,10 +215,16 @@ export class WebSharing implements RealtimeExtension {
     const { shared } = await this.client.shares();
     const before = new Set(this.spaces.keys());
 
-    // Spaces gone (left, removed, stopped) are forgotten here
+    // Spaces without a key here are forgotten; one gone from the list entirely is someone
+    // else's note they stopped sharing with this person (or removed them from), so it goes
     for (const spaceId of before) {
-      if (!shared.some((share) => share.spaceId === spaceId && share.hasKey))
-        await this.forget(spaceId);
+      if (shared.some((share) => share.spaceId === spaceId && share.hasKey)) continue;
+      const kept = this.shares.find((share) => share.spaceId === spaceId);
+      const lost =
+        kept && kept.ownerId !== this.me.id && !shared.some((s) => s.spaceId === spaceId);
+      const removed = lost ? this.removeCopy(spaceId) : null;
+      await this.forget(spaceId);
+      if (removed !== null && kept) this.hooks.removed(kept.ownerName, removed);
     }
 
     // New or rotated keys, then each space's changes
@@ -307,7 +326,22 @@ export class WebSharing implements RealtimeExtension {
     await this.vault.write([[`sharing:keys:${space.spaceId}`, keys]]);
   }
 
-  /** Forgets a space this account is no longer in. */
+  /**
+   * Drops this person's own fields of a shared note they lost access to, as leaving does, and
+   * returns its title for the notice, or `null` when the note never arrived here.
+   */
+  private removeCopy(spaceId: string): string | null {
+    const space = this.spaces.get(spaceId);
+    const noteId = space?.noteId;
+    if (!space || !noteId) return null;
+    const record = space.store.recordFor("note", noteId);
+    const title = (record ? recordValues(record.state) : null)?.title;
+    if (this.personal.recordFor("note", noteId)) this.personal.remove("note", noteId);
+    this.hooks.personalChanged();
+    return typeof title === "string" ? title : "";
+  }
+
+  /** Forgets a space this account is no longer in, with everything this browser kept for it. */
   private async forget(spaceId: string): Promise<void> {
     const space = this.spaces.get(spaceId);
     this.spaces.delete(spaceId);

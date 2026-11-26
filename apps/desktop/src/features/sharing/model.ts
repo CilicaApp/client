@@ -4,8 +4,10 @@
  *
  * Rules (from the product owner): only the owner manages sharing (people, roles, the link,
  * ownership); editors edit; viewers read. Removing someone or turning the link off moves the note
- * to a new key: they keep what they had and get nothing new. Removing someone while anyone with
- * the link can open the note doesn't keep them out if they have the link.
+ * to a new key, so they get nothing new, and their devices remove their copy (they could have
+ * copied the text before). Removing someone while anyone with the link can open the note doesn't
+ * keep them out if they have the link. Someone without an account gets the link: anyone with it
+ * can open the note.
  */
 import { colorIndexFor, firstName } from "@/features/collab";
 import type {
@@ -125,7 +127,7 @@ export function personMeta(person: SharePerson, sharing: NoteSharing): PersonMet
 /** What removing someone does, said plainly. */
 export function removeBody(person: SharePerson, link: LinkAccess): string {
   const name = firstName(person.name);
-  const base = `${name} keeps what they already have and gets nothing new from now on.`;
+  const base = `${name} gets nothing new, and the note is removed from their devices the next time they're online. They could have copied its text before then.`;
   return link === "off"
     ? base
     : `${base} Anyone with the link can still open this note, so if ${name} has the link, turn it off too.`;
@@ -139,7 +141,7 @@ export function transferBody(person: SharePerson): string {
 
 /** What stopping sharing does. */
 export const STOP_BODY =
-  "Everyone else keeps what they already have and gets nothing new. The note goes back to being only yours.";
+  "The note goes back to being only yours. It's removed from everyone else's devices the next time they're online, and the link stops working. They could have copied its text before then.";
 
 /** What leaving does. */
 export function leaveBody(sharing: NoteSharing): string {
@@ -148,7 +150,7 @@ export function leaveBody(sharing: NoteSharing): string {
 
 /** What turning the link off does. */
 export const LINK_OFF_LINE =
-  "People who opened the link keep what they already have and get nothing new.";
+  "The link stops working, and pages open with it stop showing the note. Anyone could have copied its text before then.";
 
 // ───────── Adding people ─────────
 

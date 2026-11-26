@@ -502,7 +502,7 @@ impl Db {
     }
 
     /// Hard-delete notes in one transaction, then remove their recordings from disk.
-    async fn delete_notes(&self, ids: &[Id]) -> StoreResult<u32> {
+    pub(crate) async fn delete_notes(&self, ids: &[Id]) -> StoreResult<u32> {
         if ids.is_empty() {
             return Ok(0);
         }

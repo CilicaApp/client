@@ -135,11 +135,14 @@ describe("people", () => {
     expect(waitingForKeyLine("James Wood")).toBe("Waiting for James' computer to share the key");
   });
 
-  it("says removing someone keeps what they had, and warns about the link", () => {
+  it("says removing someone takes the note off their devices, honestly, and warns about the link", () => {
     expect(removeBody(person(), "off")).toBe(
-      "Sam keeps what they already have and gets nothing new from now on.",
+      "Sam gets nothing new, and the note is removed from their devices the next time they're online. They could have copied its text before then.",
     );
     expect(removeBody(person(), "view")).toMatch(/Anyone with the link can still open this note/);
+    expect(STOP_BODY).toMatch(/removed from everyone else's devices/);
+    expect(STOP_BODY).toMatch(/could have copied/);
+    expect(LINK_OFF_LINE).toMatch(/stops working/);
   });
 
   it("says leaving removes the copy here", () => {

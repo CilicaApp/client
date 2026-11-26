@@ -69,7 +69,7 @@ pub async fn sharing_set_role(sharing: Svc<'_>, note_id: Id, user_id: String, ro
     Ok(sharing.set_role(note_id, &user_id, role).await?)
 }
 
-/// Removes someone: they keep what they had and get nothing new.
+/// Removes someone: they get nothing new, and their devices remove their copy.
 #[tauri::command]
 #[specta::specta]
 pub async fn sharing_remove_person(sharing: Svc<'_>, note_id: Id, user_id: String) -> AppResult<NoteSharing> {
@@ -104,8 +104,8 @@ pub async fn sharing_trust_new_keys(sharing: Svc<'_>, note_id: Id, user_id: Stri
     Ok(sharing.trust_new_keys(note_id, &user_id).await?)
 }
 
-/// Stops sharing (the owner): the note moves back to this person's own notes and everyone else
-/// loses access to anything new.
+/// Stops sharing (the owner): the note moves back to this person's own notes, and everyone
+/// else's devices remove their copy.
 #[tauri::command]
 #[specta::specta]
 pub async fn sharing_stop(sharing: Svc<'_>, note_id: Id) -> AppResult<()> {

@@ -55,11 +55,12 @@ async function sharingFor(space: TestSpace, who: TestPerson) {
       notesChanged: (ids) => events.push(`notes:${ids.join(",")}`),
       presence: () => {},
       personalChanged: () => {},
+      removed: (owner, title) => events.push(`removed:${owner}:${title}`),
     },
   );
   await sharing.start({ sendPresence: () => true, resubscribe: () => {} });
   await sharing.settled();
-  return { sharing, events, vault };
+  return { sharing, events, vault, personal };
 }
 
 /** A space owned by Ada with a note in it. */
@@ -104,6 +105,35 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     expect(dialog.offer.people).toBe(false);
     const ada = dialog.people.find((p) => p.name === "Ada");
     expect(ada?.safety_code).toMatch(/^\d{5}( \d{5}){11}$/);
+    sharing.close();
+  });
+
+  it("removes the note from this browser once the owner removes the person, and says so once", async () => {
+    const { space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { sharing, events, vault } = await sharingFor(space, mia);
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+
+    // Ada removes Mia: the next look takes the note, its store and its keys off this browser
+    space.members.splice(
+      space.members.findIndex((m) => m.person.id === mia.id),
+      1,
+    );
+    sharing.refresh();
+    await sharing.settled();
+    expect(sharing.notes().size).toBe(0);
+    expect(sharing.sharedWithMe()).toEqual([]);
+    expect(await vault.get(`sharing:keys:${space.spaceId}`)).toBeUndefined();
+    const kept = await SyncStore.load(vault, mia.deviceId, `shared/${space.spaceId}/`);
+    expect(kept.recordFor("note", space.noteId)).toBeUndefined();
+    expect(events.filter((e) => e.startsWith("removed:"))).toEqual(["removed:Ada:Launch plan"]);
+
+    // Once: looking again has nothing more to say
+    sharing.refresh();
+    await sharing.settled();
+    expect(events.filter((e) => e.startsWith("removed:"))).toHaveLength(1);
     sharing.close();
   });
 
@@ -198,6 +228,7 @@ describe("WebSharing", { timeout: 10_000 }, () => {
         notesChanged: () => {},
         presence: () => {},
         personalChanged: () => {},
+        removed: () => {},
       },
     );
     await again.start({ sendPresence: () => true, resubscribe: () => {} });

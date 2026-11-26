@@ -339,8 +339,8 @@ impl Sharing {
         self.get(note).await
     }
 
-    /// Stops sharing a note this person owns: the space goes, everyone else loses access to
-    /// anything new, and the note goes back into this person's own space.
+    /// Stops sharing a note this person owns: the space goes, everyone else's devices remove their
+    /// copy, and the note goes back into this person's own space.
     pub async fn stop(&self, note: Id) -> SyncResult<()> {
         let _op = self.op.lock().await;
         let (session, identity, space) = self.owned(note).await?;
@@ -362,7 +362,7 @@ impl Sharing {
         }
         let space = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
         session.client.remove_person(Caller::device(&session.token, identity.device_id), space, &identity.account_id.to_string()).await?;
-        self.forget(space, Some(note), false).await?;
+        self.forget(&share, false).await?;
         self.changed(None);
         Ok(())
     }

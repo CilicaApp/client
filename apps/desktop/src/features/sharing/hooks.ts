@@ -162,7 +162,7 @@ export function useEndSharing(noteId: string, title: string) {
     onSuccess: () => {
       refresh();
       toast(`Stopped sharing ${displayTitle(title)}`, {
-        description: "It's only yours again. Nobody else gets anything new.",
+        description: "It's only yours again, and it's removed from everyone else's devices.",
       });
     },
     onError: (error) => toast.error("Sharing did not stop", { description: errorMessage(error) }),

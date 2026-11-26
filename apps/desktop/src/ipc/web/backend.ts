@@ -37,7 +37,7 @@ import { Keys, KeysError } from "./keys";
 import { NotesError, WebNotes } from "./notes";
 import { type CapabilitiesWire, type MeWire, ServerClient, ServerError } from "./server/client";
 import { WebSettings } from "./settings";
-import { SharingError, WebSharing } from "./sharing/sharing";
+import { removedNotice, SharingError, WebSharing } from "./sharing/sharing";
 import { SyncEngine } from "./sync/engine";
 import { recordValues } from "./sync/record";
 import { SyncStore } from "./sync/store";
@@ -214,6 +214,8 @@ class WebBackendService {
         presence: (noteId, author, update) =>
           this.emit({ type: "presence", note_id: noteId, author, update: toBase64(update) }),
         personalChanged: () => engine?.poke(),
+        removed: (ownerName, title) =>
+          this.emit({ type: "toast", toast: removedNotice(ownerName, title) }),
       },
     );
     this.unlocked = { store, notes, settings, engine, sharing };

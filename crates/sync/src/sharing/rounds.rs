@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use cilica_crypto::Kind;
-use cilica_domain::{AppEvent, DataScope, Id, ShareRole};
-use cilica_store::notes::NewNote;
+use cilica_domain::{AppEvent, DataScope, Events, Id, ShareRole, ToastKind, ToastRequest};
+use cilica_store::Db;
 use cilica_store::sync::{DocState, NoteShare, RemoteDoc, RemoteRow, SharedDoc, SharedRecord, TranscriptLine, shared_note_fields};
 use serde_json::Value;
 use uuid::Uuid;
@@ -43,7 +43,8 @@ impl Sharing {
                 match share.note_id {
                     // This account stopped sharing it (on another computer): it's an own note again
                     Some(note) if share.owner_id == me => self.back_to_personal(space, note).await?,
-                    _ => self.forget(space, share.note_id, true).await?,
+                    // Someone else's note: removed, or they stopped sharing it, so the copy here goes
+                    _ => self.forget(share, true).await?,
                 }
                 self.changed(share.note_id);
             }
@@ -427,24 +428,105 @@ impl Sharing {
         Ok(())
     }
 
-    /// Access to a shared space ended (left, removed, or sharing stopped). When it wasn't this
-    /// person's choice (`keep`), the note stays as a copy of their own under a new id; otherwise
-    /// it goes.
-    pub(super) async fn forget(&self, space: Uuid, note: Option<Id>, keep: bool) -> SyncResult<()> {
-        if let Some(note) = note
-            && let Ok(existing) = self.db.get_note(note).await
-        {
-            if keep {
-                let copy = NewNote { title: existing.title.clone(), body_md: existing.body_md.clone(), ..NewNote::default() };
-                self.db.create_note(copy).await?;
-                tracing::info!("kept a copy of a note that's no longer shared");
-            }
-            self.db.delete_note_forever(note).await?;
-            self.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Notes], note_id: None });
+    /// Access to someone else's shared note ended (left, removed, or they stopped sharing): the
+    /// copy on this computer goes, with its key. When it wasn't this person's choice (`tell`),
+    /// they're told once.
+    pub(super) async fn forget(&self, share: &NoteShare, tell: bool) -> SyncResult<()> {
+        remove_copy(&self.db, &self.events, share, tell).await?;
+        if let Ok(space) = Uuid::parse_str(&share.space_id) {
+            let _ = self.keys.forget_space(space);
+            self.state().spaces.remove(&space);
         }
-        self.db.forget_share(&space.to_string()).await?;
-        let _ = self.keys.forget_space(space);
-        self.state().spaces.remove(&space);
         Ok(())
+    }
+}
+
+// ---------- Losing access ---------- //
+
+/// Takes a shared note this person lost access to off this computer, and tells them once when it
+/// wasn't their choice (`tell`). The owner's own note never comes here: stopping sharing moves it
+/// back into their space instead.
+pub(super) async fn remove_copy(db: &Db, events: &Events, share: &NoteShare, tell: bool) -> SyncResult<()> {
+    let Some(title) = db.remove_shared_note(&share.space_id, share.note_id).await? else { return Ok(()) };
+    tracing::info!("removed a shared note this account no longer has access to");
+    events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Notes, DataScope::Trash], note_id: share.note_id });
+    if tell {
+        events.emit(AppEvent::Toast { toast: removed_notice(&share.owner_name, &title) });
+    }
+    Ok(())
+}
+
+/// "Sam Lee stopped sharing “Launch plan” with you", and what that did here.
+fn removed_notice(owner: &str, title: &str) -> ToastRequest {
+    let owner = if owner.trim().is_empty() { "The owner" } else { owner.trim() };
+    let title = if title.trim().is_empty() { "Untitled" } else { title.trim() };
+    ToastRequest {
+        kind: ToastKind::Info,
+        title: format!("{owner} stopped sharing “{title}” with you"),
+        description: Some("It's been removed from this computer.".into()),
+        action_label: None,
+        action: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use cilica_domain::RecordingSink;
+    use cilica_store::NewNote;
+
+    use super::*;
+
+    /// A note shared by Sam Lee, here on this computer.
+    async fn shared_note(db: &Db, title: &str) -> NoteShare {
+        let note = db.create_note(NewNote { title: title.into(), body_md: "Ship it on Friday".into(), ..NewNote::default() }).await.unwrap();
+        let share = NoteShare { space_id: Uuid::now_v7().to_string(), note_id: Some(note.id), role: 2, owner_id: "owner".into(), owner_name: "Sam Lee".into(), waiting: false, shared_at: cilica_domain::now() };
+        db.save_share(&share).await.unwrap();
+        share
+    }
+
+    /// The toasts raised so far.
+    fn toasts(sink: &RecordingSink) -> Vec<ToastRequest> {
+        sink.0.lock().unwrap().iter().filter_map(|event| if let AppEvent::Toast { toast } = event { Some(toast.clone()) } else { None }).collect()
+    }
+
+    #[tokio::test]
+    async fn losing_access_removes_the_copy_and_says_so_once() {
+        let db = Db::open_in_memory().await.unwrap();
+        let sink = Arc::new(RecordingSink::default());
+        let events: Events = sink.clone();
+        let share = shared_note(&db, "Launch plan").await;
+
+        // The copy goes, and the person is told who stopped sharing what
+        remove_copy(&db, &events, &share, true).await.unwrap();
+        assert!(db.get_note(share.note_id.unwrap()).await.is_err());
+        assert!(db.list_notes().await.unwrap().is_empty());
+        assert!(db.shared_spaces().await.unwrap().is_empty());
+        let told = toasts(&sink);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].title, "Sam Lee stopped sharing “Launch plan” with you");
+        assert_eq!(told[0].description.as_deref(), Some("It's been removed from this computer."));
+
+        // Once: nothing more to remove, nothing more to say
+        remove_copy(&db, &events, &share, true).await.unwrap();
+        assert_eq!(toasts(&sink).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn leaving_on_purpose_removes_the_copy_quietly() {
+        let db = Db::open_in_memory().await.unwrap();
+        let sink = Arc::new(RecordingSink::default());
+        let events: Events = sink.clone();
+        let share = shared_note(&db, "Launch plan").await;
+        remove_copy(&db, &events, &share, false).await.unwrap();
+        assert!(db.get_note(share.note_id.unwrap()).await.is_err());
+        assert!(toasts(&sink).is_empty());
+        assert!(sink.0.lock().unwrap().iter().any(|event| matches!(event, AppEvent::DataChanged { .. })));
+    }
+
+    #[test]
+    fn the_notice_names_the_owner_and_the_note_even_when_either_is_blank() {
+        assert_eq!(removed_notice(" ", "").title, "The owner stopped sharing “Untitled” with you");
     }
 }
