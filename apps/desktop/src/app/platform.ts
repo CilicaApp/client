@@ -21,8 +21,22 @@ const WEB_EDITOR = import.meta.env.MODE === "web";
  */
 export const isWeb: boolean = WEB_EDITOR;
 
+/**
+ * What the server opens the web editor for (`GET /api/v1/web-editor`): everything, or only the
+ * notes shared with this person, when their plan doesn't include the web editor (guests don't
+ * pay). Set once before the editor renders.
+ */
+export const webScope: { onlyShared: boolean; upgradeUrl: string | null } = {
+  onlyShared: false,
+  upgradeUrl: null,
+};
+
 /** What this build can do, for the parts of the UI that depend on the computer it runs on. */
 export const can = {
+  /** Write and keep this person's own notes (not in a web editor opened for shared notes only). */
+  get ownNotes(): boolean {
+    return !webScope.onlyShared;
+  },
   /** Draw window chrome (traffic lights, window controls) and use window shortcuts. */
   windowChrome: !isWeb,
   /** Record meetings and work with transcripts, speakers and voices. */

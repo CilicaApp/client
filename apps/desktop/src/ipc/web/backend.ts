@@ -11,6 +11,7 @@
  * plainly that it isn't available here, and the UI hides it (`app/platform.ts`).
  */
 
+import { fromBase64, toBase64 } from "@/features/note/noteDoc";
 import { backlinks, buildGraph, neighbourhood } from "@/ipc/local/links";
 import { summaryOf } from "@/ipc/local/notes";
 import { findNotes, searchFacets, searchNotes } from "@/ipc/local/search";
@@ -36,6 +37,7 @@ import { Keys, KeysError } from "./keys";
 import { NotesError, WebNotes } from "./notes";
 import { type CapabilitiesWire, type MeWire, ServerClient, ServerError } from "./server/client";
 import { WebSettings } from "./settings";
+import { SharingError, WebSharing } from "./sharing/sharing";
 import { SyncEngine } from "./sync/engine";
 import { recordValues } from "./sync/record";
 import { SyncStore } from "./sync/store";
@@ -61,6 +63,7 @@ interface Unlocked {
   notes: WebNotes;
   settings: WebSettings;
   engine: SyncEngine;
+  sharing: WebSharing;
 }
 
 /** Choices kept in this browser only. */
@@ -95,6 +98,8 @@ class WebBackendService {
     private readonly capabilities: CapabilitiesWire,
     private readonly keys: Keys,
     private checkedAt: string,
+    /** The web editor opens only what's shared with this person (their plan doesn't include it). */
+    private readonly onlyShared: boolean,
   ) {}
 
   /** Signs in from the page's session, opens this browser's vault and checks its keys. */
@@ -109,6 +114,10 @@ class WebBackendService {
       throw error;
     }
     const capabilities = await client.capabilities();
+    const scope = await client.webEditor().then(
+      (editor) => editor.scope ?? "full",
+      () => "full" as const,
+    );
 
     // A vault left by another account is no use to this one
     let vault = await Vault.open();
@@ -129,6 +138,7 @@ class WebBackendService {
       capabilities,
       keys,
       new Date().toISOString(),
+      scope === "shared",
     );
     keys.onChange((status) => service.encryptionChanged(status));
     await keys.check();
@@ -165,8 +175,9 @@ class WebBackendService {
     const store = await SyncStore.load(this.vault, identity.deviceId);
     const prefs = (await this.vault.get<LocalPrefs>("prefs")) ?? { collapsed: [], settings: {} };
     let engine: SyncEngine | null = null;
+    let sharing: WebSharing | null = null;
     const recordId = (collection: string, localId: string) =>
-      this.core.recordId(identity.accountSecret, identity.accountId, collection, localId);
+      this.core.recordIdKey(identity.recordKey, collection, localId);
     const notes = new WebNotes(
       store,
       this.core,
@@ -174,8 +185,11 @@ class WebBackendService {
       new Set(prefs.collapsed),
       ({ collapsed }) => {
         engine?.poke();
+        sharing?.poke();
         if (collapsed) void this.savePrefs();
       },
+      () => sharing?.notes() ?? new Map(),
+      this.onlyShared,
     );
     const settings = new WebSettings(store, () => recordId("setting", "settings"), prefs.settings);
     engine = new SyncEngine(this.core, this.client, this.keys, store, identity, {
@@ -184,9 +198,29 @@ class WebBackendService {
       entitlementsChanged: () => void this.refreshAccount(),
       sessionEnded: goSignIn,
     });
-    this.unlocked = { store, notes, settings, engine };
+    sharing = new WebSharing(
+      this.core,
+      this.client,
+      this.keys,
+      this.vault,
+      identity,
+      { id: identity.accountId, name: this.me.account.name ?? "" },
+      store,
+      recordId,
+      () => this.sharingFeatures(),
+      {
+        sharingChanged: (noteId) => this.emit({ type: "sharing_changed", note_id: noteId }),
+        notesChanged: (noteIds) => this.dataArrived(["notes"], noteIds),
+        presence: (noteId, author, update) =>
+          this.emit({ type: "presence", note_id: noteId, author, update: toBase64(update) }),
+        personalChanged: () => engine?.poke(),
+      },
+    );
+    this.unlocked = { store, notes, settings, engine, sharing };
     this.lastSettings = JSON.stringify(settings.current());
+    engine.extend(sharing);
     engine.start();
+    void sharing.start(engine);
     this.watchApprovals();
     this.emit({ type: "data_changed", scopes: ["notes", "categories", "trash"], note_id: null });
     this.emit({ type: "settings_changed", settings: settings.current() });
@@ -211,6 +245,13 @@ class WebBackendService {
       this.lastSettings = text;
       this.emit({ type: "settings_changed", settings });
     }
+  }
+
+  /** What this account may do with sharing here: the server's features and the plan's. */
+  private sharingFeatures() {
+    const has = (name: string) =>
+      !!this.capabilities.features[name] && !!this.me.entitlements.features?.[name];
+    return { sharing: has("sharing"), links: has("sharing") && has("linkSharing") };
   }
 
   /** Looks for devices waiting for approval while the page is visible. */
@@ -300,8 +341,12 @@ class WebBackendService {
   async signOut(): Promise<AccountStatus> {
     const unlocked = this.unlocked;
     if (unlocked) {
-      await Promise.race([unlocked.engine.drain(), sleep(DRAIN_MS)]);
+      await Promise.race([
+        Promise.all([unlocked.engine.drain(), unlocked.sharing.pushAll()]),
+        sleep(DRAIN_MS),
+      ]);
       unlocked.engine.stop();
+      unlocked.sharing.close();
     }
     if (this.approvalsTimer) clearInterval(this.approvalsTimer);
     try {
@@ -502,6 +547,32 @@ class WebBackendService {
         await this.attachment(name);
         return true;
       },
+
+      // Sharing
+      sharingGet: (noteId) => {
+        notes().note(noteId);
+        return this.need().sharing.get(noteId);
+      },
+      sharingAddPerson: (noteId, email, role) => this.need().sharing.addPerson(noteId, email, role),
+      sharingSetRole: (noteId, userId, role) => this.need().sharing.setRole(noteId, userId, role),
+      sharingRemovePerson: (noteId, userId) => this.need().sharing.removePerson(noteId, userId),
+      sharingCancelInvite: (noteId, inviteId) => this.need().sharing.cancelInvite(noteId, inviteId),
+      sharingSetLink: (noteId, access) => this.need().sharing.setLink(noteId, access),
+      sharingTransfer: (noteId, userId) => this.need().sharing.transfer(noteId, userId),
+      sharingTrustNewKeys: (noteId, userId) => this.need().sharing.trustNewKeys(noteId, userId),
+      sharingStop: async (noteId) => {
+        await this.need().sharing.stop(noteId);
+        return null;
+      },
+      sharingLeave: async (noteId) => {
+        await this.need().sharing.leave(noteId);
+        return null;
+      },
+      sharingSharedWithMe: () => (this.unlocked ? this.unlocked.sharing.sharedWithMe() : []),
+      sharingPresence: (noteId, update) => {
+        this.unlocked?.sharing.sendOwnPresence(noteId, fromBase64(update));
+        return null;
+      },
     };
   }
 
@@ -632,7 +703,7 @@ function appError(code: AppError["code"], message: string): AppError {
 
 /** Any error from the web backend as an `AppError` with a message for people. */
 export function webAppError(error: unknown): AppError {
-  if (error instanceof NotesError || error instanceof KeysError)
+  if (error instanceof NotesError || error instanceof KeysError || error instanceof SharingError)
     return appError(error.code, error.message);
   if (error instanceof ServerError) {
     const code =

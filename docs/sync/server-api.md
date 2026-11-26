@@ -37,7 +37,7 @@ Browsers are devices with platform `web`. Registering one, and every request fro
 | `POST /api/v1/devices/approvals/{id}/deny` *(device)* | |
 | `GET /api/v1/keys/recovery` | `{ wrapped }` — the recovery wrap (§3), for a device that has the recovery key. |
 | `POST /api/v1/devices/recovered` | A device that unlocked with the recovery key registers itself with a self-made certificate: same body as `device` above. |
-| `PUT /api/v1/keys/recovery` *(device)* | `{ wrapped }` — replace the recovery wrap after making a new recovery key. |
+| `PUT /api/v1/keys/recovery` *(device)* | `{ wrapped, version? }` — replace the recovery wrap after making a new recovery key (`version: 2` for §3 v2; `POST /api/v1/keys` calls the same field `recoveryVersion`). |
 | `POST /api/v1/devices/{id}/challenge` | After signing in again on a registered device: `{ challenge }`. |
 | `POST /api/v1/devices/{id}/rebind` | `{ challenge, signature }` (crypto.md §12) — binds the new session to the device. |
 | `DELETE /api/v1/devices/{id}` *(device)* | Removes a device and ends its session. Then rotate the account keys. |
@@ -78,7 +78,7 @@ Live: the account's devices get `SharesChanged` on the socket whenever any of th
 
 | | |
 | --- | --- |
-| `GET /api/v1/links/{link}` | `{ id, role: "viewer" \| "editor", ownerName }`, or 404 when it's off. |
+| `GET /api/v1/links/{link}` | `{ id, spaceId, role: "viewer" \| "editor", ownerName }`, or 404 when it's off. `spaceId` is the salt the link's signing key derives with (crypto.md §16). |
 | `POST /api/v1/links/{link}/challenge` | `{ challenge }`, valid five minutes. |
 | `POST /api/v1/links/{link}/session` | `{ challenge, signature, guest?: { id, signPk, certificate } }` (crypto.md §16) → `{ token, role, spaceId, actorId, guest, expiresAt, wrap, wrapEpoch }`. A guest is only accepted on an editing link. 60 sessions per address per ten minutes, 50 new guests per link per hour. |
 | `GET /api/v1/links/{link}/roster`, `/chain` *(link session)* | The roster (as above, without emails or invites) and the epoch chain. |

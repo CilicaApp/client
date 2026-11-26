@@ -1,0 +1,967 @@
+/**
+ * Shared notes in the signed-in web editor (docs/proposals/server-plan.md §9; docs/sync/crypto.md
+ * §4–§6, §10, §14–§17; docs/sync/server-api.md › Sharing): the web counterpart of
+ * `cilica_sync::Sharing`.
+ *
+ * Each shared note is a space of its own, synced beside the personal space: this browser opens its
+ * key from the grant made for the account (checked against the roster the web core verifies), reads
+ * the note's record and body, sends edits when the roster says this person may write, and follows
+ * open notes and presence on the engine's socket. As the owner's device it hands the key to members
+ * waiting for it and moves spaces to a new key when someone left, was removed, the link was turned
+ * off or a member's keys rotated. Everyone it wraps a key for has their account keys pinned on first
+ * sight (`sharing:contacts` in the vault); a later change that doesn't follow from the pin through
+ * verified rotations stops sharing with them until the person compares safety codes.
+ *
+ * Sharing a note that isn't shared yet (moving it into a space of its own) starts in the desktop
+ * app; once shared, the owner can manage it here.
+ */
+import type { LinkAccess, NoteSharing, SharedNote, SharePerson, ShareRole } from "@/ipc/types";
+import { fromBase64Url, newId, toBase64Url } from "../bytes";
+import type { PublicKeys, WebCore } from "../core/core";
+import type { Identity, Keys } from "../keys";
+import { SHARED_NOTE_FIELDS, type SharedNoteSource } from "../notes";
+import {
+  type AccountKeysWire,
+  type RosterWire,
+  type ServerClient,
+  ServerError,
+  type ShareWire,
+} from "../server/client";
+import type { DocUpdate } from "../server/proto/cilica/sync/v1/sync_pb";
+import type { RealtimeExtension } from "../sync/engine";
+import { type FieldValue, recordValues } from "../sync/record";
+import { SyncStore } from "../sync/store";
+import type { Vault } from "../vault/vault";
+import { grantBytes, SharedSpace } from "./space";
+
+/** Role bytes (crypto.md §4). */
+const VIEWER = 1;
+const EDITOR = 2;
+const OWNER = 3;
+/** Wait after an edit before sending it. */
+const PUSH_DELAY_MS = 800;
+/** Look at what's shared again this often, in case the socket missed something. */
+const REFRESH_MS = 5 * 60_000;
+
+/** Sharing a note that isn't shared yet. */
+export const SHARE_FROM_APP =
+  "Sharing a note starts in Cilica on your computer. Once it's shared, you can manage who has it here too.";
+
+/** A contact's account keys as this browser pinned them (crypto.md §17, Pinned contacts). */
+interface StoredContact {
+  signPk: string;
+  encPk: string;
+  generation: number;
+}
+
+/** What the sharing service tells the rest of the backend. */
+export interface SharingHooks {
+  /** What's shared changed: refetch the share dialog (for a note, or all) and Shared with me. */
+  sharingChanged(noteId: string | null): void;
+  /** Shared notes' records or bodies changed: rebuild and refetch them. */
+  notesChanged(noteIds: string[]): void;
+  /** Someone's presence in a note, opened and checked. */
+  presence(noteId: string, author: string, update: Uint8Array): void;
+  /** This person's own fields of a note moved back to the personal space (stopping sharing). */
+  personalChanged(): void;
+}
+
+/** What the account may do with sharing on this server, from `/me`. */
+export interface SharingFeatures {
+  sharing: boolean;
+  links: boolean;
+}
+
+/** Refused, with a message for people. */
+export class SharingError extends Error {
+  constructor(
+    readonly code: "invalid" | "permission_denied" | "not_found" | "unavailable",
+    message: string,
+  ) {
+    super(message);
+    this.name = "SharingError";
+  }
+}
+
+/** A contact's keys checked against the pin. */
+interface Contact {
+  keys: PublicKeys;
+  /** Their keys changed in a way that didn't verify from the pin. */
+  changed: boolean;
+}
+
+// ---------- The service ---------- //
+
+/** Shared notes for one unlocked account. */
+export class WebSharing implements RealtimeExtension {
+  private readonly spaces = new Map<string, SharedSpace>();
+  private shares: ShareWire[] = [];
+  private contacts: Record<string, StoredContact> = {};
+  private loaded = false;
+  private refreshing: Promise<void> | null = null;
+  private again = false;
+  private pushTimer: ReturnType<typeof setTimeout> | null = null;
+  private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private sendPresence: (docId: string, envelope: Uint8Array) => boolean = () => false;
+  private resubscribe: () => void = () => {};
+
+  constructor(
+    private readonly core: WebCore,
+    private readonly client: ServerClient,
+    private readonly keys: Keys,
+    private readonly vault: Vault,
+    private readonly identity: Identity,
+    private readonly me: { id: string; name: string },
+    private readonly personal: SyncStore,
+    private readonly personalRecordId: (collection: string, localId: string) => string,
+    private readonly features: () => SharingFeatures,
+    private readonly hooks: SharingHooks,
+  ) {}
+
+  // ---------- Lifecycle ---------- //
+
+  /** Opens what's kept, then looks at what's shared now and every few minutes. */
+  async start(socket: {
+    sendPresence(docId: string, envelope: Uint8Array): boolean;
+    resubscribe(): void;
+  }): Promise<void> {
+    this.sendPresence = (docId, envelope) => socket.sendPresence(docId, envelope);
+    this.resubscribe = () => socket.resubscribe();
+    this.contacts = (await this.vault.get<Record<string, StoredContact>>("sharing:contacts")) ?? {};
+    const kept = (await this.vault.get<ShareWire[]>("sharing:shares")) ?? [];
+    for (const share of kept) if (share.hasKey) await this.openKept(share);
+    this.shares = kept;
+    this.loaded = true;
+    // What's kept shows at once, before the network answers
+    if (this.spaces.size) this.hooks.notesChanged([]);
+    this.refresh();
+    this.refreshTimer = setInterval(() => this.refresh(), REFRESH_MS);
+  }
+
+  /** Stops timers. What's kept stays. */
+  close(): void {
+    if (this.pushTimer) clearTimeout(this.pushTimer);
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
+  }
+
+  /** The shared notes this browser holds, for `WebNotes`. */
+  notes(): Map<string, SharedNoteSource> {
+    const out = new Map<string, SharedNoteSource>();
+    for (const space of this.spaces.values()) {
+      const noteId = space.noteId;
+      const recordId = this.recordIds.get(space.spaceId);
+      if (!noteId || !recordId) continue;
+      out.set(noteId, {
+        noteId,
+        store: space.store,
+        recordId,
+        canEdit: space.canWrite(),
+      });
+    }
+    return out;
+  }
+
+  /** The note ids this browser holds that are shared. */
+  sharedNoteIds(): Set<string> {
+    return new Set(this.notes().keys());
+  }
+
+  /** Each space's note record id, worked out once its epoch-0 key is known. */
+  private readonly recordIds = new Map<string, string>();
+
+  // ---------- Refreshing ---------- //
+
+  /** Looks at what's shared with the account, opens new keys, does the owner's work, pulls. */
+  refresh(): void {
+    if (!this.loaded) return;
+    if (this.refreshing) {
+      this.again = true;
+      return;
+    }
+    this.refreshing = this.round()
+      .catch((error) => {
+        if (!(error instanceof ServerError && error.transient))
+          console.warn("Shared notes couldn't be brought up to date.", messageOf(error));
+      })
+      .finally(() => {
+        this.refreshing = null;
+        if (this.again) {
+          this.again = false;
+          this.refresh();
+        }
+      });
+  }
+
+  /** Waits for a refresh in progress (tests, and commands that need the latest). */
+  async settled(): Promise<void> {
+    while (this.refreshing) await this.refreshing;
+  }
+
+  /** One look at everything shared. */
+  private async round(): Promise<void> {
+    const { shared } = await this.client.shares();
+    const before = new Set(this.spaces.keys());
+
+    // Spaces gone (left, removed, stopped) are forgotten here
+    for (const spaceId of before) {
+      if (!shared.some((share) => share.spaceId === spaceId && share.hasKey))
+        await this.forget(spaceId);
+    }
+
+    // New or rotated keys, then each space's changes
+    const changedNotes: string[] = [];
+    for (const share of shared) {
+      if (!share.hasKey) continue;
+      const space = await this.openShare(share);
+      if (!space) continue;
+      const change = await space.pull();
+      if ((change.record || change.body) && space.noteId) changedNotes.push(space.noteId);
+      await this.ensureRecordId(space);
+    }
+    this.shares = shared;
+    await this.vault.write([["sharing:shares", shared]]);
+
+    // The owner's device: keys for members waiting, new keys where needed
+    if (shared.some((share) => share.ownerId === this.me.id)) await this.ownerDuties();
+
+    const now = new Set(this.spaces.keys());
+    const membership = before.size !== now.size || [...now].some((id) => !before.has(id));
+    if (membership) this.resubscribe();
+    if (changedNotes.length || membership) this.hooks.notesChanged(changedNotes);
+    this.hooks.sharingChanged(null);
+  }
+
+  /** Opens a kept space from the vault without the network (its key from the store's last grant). */
+  private async openKept(share: ShareWire): Promise<void> {
+    const kept = await this.vault.get<Record<string, string>>(`sharing:keys:${share.spaceId}`);
+    if (!kept) return;
+    const space = await this.makeSpace(share.spaceId);
+    for (const [epoch, key] of Object.entries(kept))
+      space.setKey(Number(epoch), fromBase64Url(key));
+    this.spaces.set(share.spaceId, space);
+    const recordId = await this.vault.get<string>(`sharing:record:${share.spaceId}`);
+    if (recordId) this.recordIds.set(share.spaceId, recordId);
+  }
+
+  /** The space for a share, with its current key opened from the account's grant. */
+  private async openShare(share: ShareWire): Promise<SharedSpace | null> {
+    let space = this.spaces.get(share.spaceId);
+    if (space?.currentKey() && space.epoch === share.epoch) return space;
+    space ??= await this.makeSpace(share.spaceId);
+    const roster = await space.loadRoster(true);
+    const wire = space.rosterWire;
+    const grant = wire?.grants.find((g) => g.userId === this.me.id && g.epoch === share.epoch);
+    // The roster only lists a role for a grant an owner's device signed
+    if (!wire || !grant || roster.role(this.me.id, share.epoch) === null) return null;
+    const granter = wire.people
+      .flatMap((person) => person.devices)
+      .find((device) => device.id === grant.grantedBy);
+    if (!granter || !roster.present(granter.id)) return null;
+    try {
+      const opened = this.core.openGrant({
+        accountSecret: this.identity.accountSecret,
+        memberAccountId: this.me.id,
+        grant: grantBytes(share.spaceId, grant),
+        granter: { signPk: fromBase64Url(granter.signPk), encPk: fromBase64Url(granter.encPk) },
+        spaceId: share.spaceId,
+        epoch: share.epoch,
+      });
+      space.setKey(share.epoch, opened.key);
+    } catch {
+      // Sealed to keys this browser doesn't hold (before a rotation): the owner's computer re-shares
+      return null;
+    }
+    this.spaces.set(share.spaceId, space);
+    await this.saveKeys(space);
+    return space;
+  }
+
+  /** A space object with its store, reading its roster and chain as this account. */
+  private async makeSpace(spaceId: string): Promise<SharedSpace> {
+    const store = await SyncStore.load(this.vault, this.identity.deviceId, `shared/${spaceId}/`);
+    return new SharedSpace(
+      this.core,
+      this.client,
+      spaceId,
+      store,
+      { roster: () => this.client.roster(spaceId), chain: () => this.client.chain(spaceId) },
+      { id: this.identity.deviceId, secret: this.identity.deviceSecret },
+    );
+  }
+
+  /** Works out the note's record id once the epoch-0 key is reachable. */
+  private async ensureRecordId(space: SharedSpace): Promise<void> {
+    if (this.recordIds.has(space.spaceId) || !space.noteId) return;
+    const recordId = await space.recordId("note", space.noteId);
+    this.recordIds.set(space.spaceId, recordId);
+    await this.vault.write([[`sharing:record:${space.spaceId}`, recordId]]);
+  }
+
+  /** Keeps a space's keys in the vault. */
+  private async saveKeys(space: SharedSpace): Promise<void> {
+    const keys: Record<string, string> = {};
+    for (let epoch = 0; epoch <= space.epoch; epoch += 1) {
+      const key = await space.keyAt(epoch).catch(() => null);
+      if (key) keys[String(epoch)] = toBase64Url(key);
+    }
+    await this.vault.write([[`sharing:keys:${space.spaceId}`, keys]]);
+  }
+
+  /** Forgets a space this account is no longer in. */
+  private async forget(spaceId: string): Promise<void> {
+    const space = this.spaces.get(spaceId);
+    this.spaces.delete(spaceId);
+    this.recordIds.delete(spaceId);
+    space?.wipe();
+    await space?.store.clear();
+    await this.vault.write([
+      [`sharing:keys:${spaceId}`, null],
+      [`sharing:record:${spaceId}`, null],
+    ]);
+  }
+
+  // ---------- Pushing ---------- //
+
+  /** Local edits were made: send them shortly. */
+  poke(): void {
+    if (this.pushTimer) clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => void this.pushAll(), PUSH_DELAY_MS);
+  }
+
+  /** Sends every shared space's edits now. */
+  async pushAll(): Promise<void> {
+    for (const space of this.spaces.values()) {
+      try {
+        const change = await space.push();
+        if (change.record && space.noteId) this.hooks.notesChanged([space.noteId]);
+      } catch (error) {
+        if (error instanceof ServerError && error.transient) this.poke();
+        else console.warn("A shared note's changes couldn't be sent.", messageOf(error));
+      }
+    }
+  }
+
+  // ---------- Realtime ---------- //
+
+  /** Shared spaces to follow on the socket. */
+  spaceIds(): string[] {
+    return [...this.spaces.keys()];
+  }
+
+  /** Of the notes open, the shared ones the server has. */
+  docIds(followed: string[]): string[] {
+    const shared = this.notes();
+    return followed.filter((id) => (shared.get(id)?.store.docs.get(id)?.appliedSeq ?? 0) > 0);
+  }
+
+  /** A shared space changed: pull it. */
+  spaceChanged(spaceId: string): boolean {
+    const space = this.spaces.get(spaceId);
+    if (!space) return false;
+    void space.pull().then(
+      (change) => {
+        if ((change.record || change.body) && space.noteId) this.hooks.notesChanged([space.noteId]);
+      },
+      () => this.refresh(),
+    );
+    return true;
+  }
+
+  /** Updates for a shared note's body: applied when they follow on. */
+  updates(docId: string, updates: DocUpdate[]): boolean {
+    const space = this.spaceOfNote(docId);
+    if (!space) return false;
+    void space.liveUpdates(docId, updates).then(
+      (changed) => changed && this.hooks.notesChanged([docId]),
+      () => this.refresh(),
+    );
+    return true;
+  }
+
+  /** Someone's presence in a shared note, checked against the roster. */
+  presence(docId: string, envelope: Uint8Array): void {
+    const space = this.spaceOfNote(docId);
+    if (!space) return;
+    void space.openPresence(docId, envelope).then((opened) => {
+      if (opened) this.hooks.presence(docId, opened.author, opened.update);
+    });
+  }
+
+  /** What's shared changed: look again. */
+  sharesChanged(): void {
+    this.refresh();
+  }
+
+  /** The socket came back: catch up. */
+  connected(): void {
+    this.refresh();
+  }
+
+  /** This person's presence in a note: sealed and sent; ignored for notes that aren't shared. */
+  sendOwnPresence(noteId: string, update: Uint8Array): void {
+    const space = this.spaceOfNote(noteId);
+    if (!space?.currentKey()) return;
+    this.sendPresence(noteId, space.presence(noteId, update));
+  }
+
+  // ---------- Reading ---------- //
+
+  /** Notes others shared with this person, including ones still waiting for a key. */
+  sharedWithMe(): SharedNote[] {
+    return this.shares
+      .filter((share) => share.ownerId !== this.me.id)
+      .map((share) => {
+        const space = this.spaces.get(share.spaceId);
+        const record = space?.noteId ? space.store.recordFor("note", space.noteId) : undefined;
+        const values = record ? recordValues(record.state) : null;
+        return {
+          note_id: space?.noteId && values ? space.noteId : null,
+          space_id: share.spaceId,
+          title: typeof values?.title === "string" ? values.title : "",
+          owner_name: share.ownerName,
+          role: roleName(share.role),
+          waiting_for_key: !share.hasKey || !space?.currentKey(),
+          shared_at: share.createdAt,
+        };
+      });
+  }
+
+  /** What the share dialog shows for a note. */
+  async get(noteId: string): Promise<NoteSharing> {
+    const space = this.spaceOfNote(noteId);
+    if (!space) return this.unshared(noteId);
+    await space.loadRoster(true);
+    const wire = space.rosterWire as RosterWire;
+    const isOwner = wire.space.ownerId === this.me.id;
+    const owner = wire.people.find((person) => person.userId === wire.space.ownerId);
+    const myKeys = this.myKeys();
+
+    // People, the owner first, each with a safety code to compare
+    const people: SharePerson[] = wire.people
+      .filter((person) => person.member && person.role !== null)
+      .sort((a, b) => (b.role ?? 0) - (a.role ?? 0) || a.name.localeCompare(b.name))
+      .map((person) => {
+        const you = person.userId === this.me.id;
+        const contact = !you && person.keys ? this.contact(person.userId, person.keys, true) : null;
+        return {
+          user_id: person.userId,
+          name: person.name,
+          email: isOwner ? person.email : null,
+          role: roleName(person.role ?? VIEWER),
+          is_you: you,
+          waiting_for_key: !person.hasKey,
+          safety_code:
+            contact && myKeys
+              ? this.core.safetyCode(this.me.id, myKeys, person.userId, contact.keys)
+              : null,
+          key_changed: contact?.changed ?? false,
+        };
+      });
+
+    // The link to copy, when it's on
+    let linkUrl: string | null = null;
+    if (wire.link) {
+      const fragment = await this.linkFragment(space, wire).catch(() => null);
+      if (fragment)
+        linkUrl = `${globalThis.location?.origin ?? ""}/shared/${wire.link.id}#${fragment}`;
+    }
+    const features = this.features();
+    return {
+      note_id: noteId,
+      shared: true,
+      role: roleName(wire.role || OWNER),
+      owner_name: owner?.name ?? "",
+      people,
+      invites: wire.invites.map((invite) => ({
+        id: invite.id,
+        email: invite.email,
+        role: roleName(invite.role),
+        expires_at: invite.expiresAt,
+      })),
+      link: wire.link ? (wire.link.role >= EDITOR ? "edit" : "view") : "off",
+      link_url: linkUrl,
+      waiting_for_key: false,
+      offer: {
+        people: isOwner && features.sharing,
+        links: isOwner && features.links,
+        reason: !isOwner
+          ? `Only ${owner?.name || "the owner"} can change who has this note.`
+          : !features.sharing
+            ? "Your plan doesn't include sharing. Upgrade to add people."
+            : !features.links
+              ? "Your plan doesn't include sharing by link."
+              : null,
+      },
+    };
+  }
+
+  /** The share dialog for a note that isn't shared: sharing it starts on a computer. */
+  private unshared(noteId: string): NoteSharing {
+    return {
+      note_id: noteId,
+      shared: false,
+      role: "owner",
+      owner_name: this.me.name,
+      people: [],
+      invites: [],
+      link: "off",
+      link_url: null,
+      waiting_for_key: false,
+      offer: { people: false, links: false, reason: SHARE_FROM_APP },
+    };
+  }
+
+  // ---------- Managing (the owner) ---------- //
+
+  /** Adds someone by email; a member with keys gets the key at once, anyone else an invite. */
+  async addPerson(noteId: string, email: string, role: ShareRole): Promise<NoteSharing> {
+    const space = this.ownedSpace(noteId);
+    const added = await this.client.addPerson(space.spaceId, email.trim(), roleByte(role));
+    if (added.member) {
+      await space.loadRoster(true);
+      await this.grantWaiting(space.spaceId);
+    }
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /** Changes someone's role, with a grant signed for it at the current epoch. */
+  async setRole(noteId: string, userId: string, role: ShareRole): Promise<NoteSharing> {
+    const space = this.ownedSpace(noteId);
+    if (role === "owner") return this.transfer(noteId, userId);
+    await space.loadRoster(true);
+    const wire = space.rosterWire as RosterWire;
+    const person = wire.people.find((p) => p.userId === userId && p.member);
+    if (!person) throw new SharingError("not_found", "That person no longer has this note.");
+    const key = space.currentKey();
+    if (!person.hasKey || !person.keys || !key) {
+      throw new SharingError(
+        "invalid",
+        `${person.name || "They"} doesn't have the note yet. Change their role once it has reached them.`,
+      );
+    }
+    const contact = this.contact(userId, person.keys, true);
+    if (contact.changed) throw new SharingError("invalid", keyChanged(person.name));
+    const grant = this.grantFor(space, key, userId, contact.keys, roleByte(role));
+    await this.client.setPersonRole(space.spaceId, { ...grant, epoch: space.epoch });
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /** Removes someone, then moves the note to a new key they never get. */
+  async removePerson(noteId: string, userId: string): Promise<NoteSharing> {
+    const space = this.ownedSpace(noteId);
+    await this.client.removePerson(space.spaceId, userId);
+    await this.rotate(space);
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /** Cancels an invite nobody took up. */
+  async cancelInvite(noteId: string, inviteId: string): Promise<NoteSharing> {
+    const space = this.ownedSpace(noteId);
+    await this.client.cancelInvite(space.spaceId, inviteId);
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /** General access: only people added, or anyone with the link who can view or edit. */
+  async setLink(noteId: string, access: LinkAccess): Promise<NoteSharing> {
+    const space = this.ownedSpace(noteId);
+    await space.loadRoster(true);
+    const wire = space.rosterWire as RosterWire;
+    const key = space.currentKey();
+    if (!key) throw new SharingError("unavailable", MISSING_KEY);
+    if (access === "off") {
+      if (wire.link) {
+        await this.client.deleteLink(space.spaceId);
+        // Its holders can't read anything new
+        await this.rotate(space);
+      }
+    } else {
+      const role = access === "edit" ? EDITOR : VIEWER;
+      if (wire.link) {
+        const fragment = await this.linkFragment(space, wire);
+        const certificate = this.linkCertificate(space, wire.link.id, role, fragment);
+        await this.client.setLinkRole(space.spaceId, role, toBase64Url(certificate));
+      } else {
+        const fragment = this.core.linkNew();
+        const id = newId();
+        await this.client.createLink(space.spaceId, {
+          id,
+          role,
+          certificate: toBase64Url(this.linkCertificate(space, id, role, fragment)),
+          wrap: toBase64Url(this.core.linkWrap(fragment, space.spaceId, space.epoch, id, key)),
+          sealedSecret: toBase64Url(
+            this.core.linkSealSecret(fragment, space.spaceId, space.epoch, id, key),
+          ),
+          epoch: space.epoch,
+        });
+      }
+    }
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /** Makes another member the owner; this person becomes an editor. */
+  async transfer(noteId: string, userId: string): Promise<NoteSharing> {
+    const space = this.ownedSpace(noteId);
+    await this.rotate(space, userId);
+    this.refresh();
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /** After the person compared safety codes: their current keys become the pin, and sharing goes on. */
+  async trustNewKeys(noteId: string, userId: string): Promise<NoteSharing> {
+    const space = this.spaceOfNote(noteId);
+    if (!space) throw new SharingError("not_found", NOT_SHARED);
+    await space.loadRoster(true);
+    const person = space.rosterWire?.people.find((p) => p.userId === userId);
+    if (!person?.keys) throw new SharingError("not_found", "That person has no keys to trust yet.");
+    const history = this.history(userId, person.keys);
+    const keys = history?.[history.length - 1];
+    if (!history || !keys) {
+      throw new SharingError(
+        "invalid",
+        `${person.name || "Their"} keys don't verify on their own. Ask them to check their devices in Cilica.`,
+      );
+    }
+    await this.pin(userId, keys, history.length - 1);
+    if (space.rosterWire?.space.ownerId === this.me.id) await this.grantWaiting(space.spaceId);
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /**
+   * Stops sharing a note this person owns: the space and everything in it go, and the note comes
+   * back into this person's own space with its body, from this browser's copy.
+   */
+  async stop(noteId: string): Promise<void> {
+    const space = this.ownedSpace(noteId);
+    const record = space.store.recordFor("note", noteId);
+    const values = (record ? recordValues(record.state) : null) ?? {};
+    const body = space.store.docs.get(noteId)?.state ?? null;
+    await this.client.stopSharing(space.spaceId);
+
+    // Back into the personal space: its own fields, then its whole body as one update to send
+    const own: Record<string, FieldValue> = {};
+    for (const [name, value] of Object.entries(values))
+      if (SHARED_NOTE_FIELDS.has(name)) own[name] = value;
+    this.personal.edit("note", noteId, () => this.personalRecordId("note", noteId), own);
+    if (body) this.personal.applyDoc(noteId, [body], true);
+    await this.forget(space.spaceId);
+    this.shares = this.shares.filter((share) => share.spaceId !== space.spaceId);
+    this.resubscribe();
+    this.hooks.personalChanged();
+    this.hooks.notesChanged([noteId]);
+    this.hooks.sharingChanged(noteId);
+  }
+
+  /** Leaves a note someone else shared; the copy here goes. */
+  async leave(noteId: string): Promise<void> {
+    const space = this.spaceOfNote(noteId);
+    if (!space) throw new SharingError("not_found", NOT_SHARED);
+    if (space.rosterWire?.space.ownerId === this.me.id) {
+      throw new SharingError(
+        "invalid",
+        "You own this note, so you can't leave it. Stop sharing it, or make someone else the owner first.",
+      );
+    }
+    await this.client.removePerson(space.spaceId, this.me.id);
+    if (this.personal.recordFor("note", noteId)) this.personal.remove("note", noteId);
+    await this.forget(space.spaceId);
+    this.shares = this.shares.filter((share) => share.spaceId !== space.spaceId);
+    this.resubscribe();
+    this.hooks.personalChanged();
+    this.hooks.notesChanged([noteId]);
+    this.hooks.sharingChanged(noteId);
+  }
+
+  // ---------- The owner's device ---------- //
+
+  /** Keys for members waiting for them, and new keys for spaces that need one. */
+  private async ownerDuties(): Promise<void> {
+    const pending = await this.client.sharesPending();
+    for (const spaceId of new Set(pending.grants.map((grant) => grant.spaceId)))
+      await this.grantWaiting(spaceId, pending);
+    for (const rotation of pending.rotations) {
+      const space = this.spaces.get(rotation.spaceId);
+      if (space) await this.rotate(space).catch((error) => this.rotationFailed(error));
+    }
+  }
+
+  /** Wraps the current key for every member of a space waiting for it whose keys check out. */
+  private async grantWaiting(
+    spaceId: string,
+    pending?: Awaited<ReturnType<ServerClient["sharesPending"]>>,
+  ): Promise<void> {
+    const space = this.spaces.get(spaceId);
+    const key = space?.currentKey();
+    if (!space || !key) return;
+    const list = pending ?? (await this.client.sharesPending());
+    for (const waiting of list.grants) {
+      if (waiting.spaceId !== spaceId || !waiting.keys || waiting.epoch !== space.epoch) continue;
+      const contact = this.contact(waiting.userId, waiting.keys, true);
+      // A key change that didn't verify: nothing new for them until the person confirms
+      if (contact.changed) continue;
+      const grant = this.grantFor(space, key, waiting.userId, contact.keys, waiting.role);
+      await this.client.grantPerson(spaceId, { ...grant, epoch: waiting.epoch });
+    }
+  }
+
+  /**
+   * Moves a space to its next key (crypto.md §17): a grant to each member who had the key, at
+   * their current published keys and role (the new owner's role 3 and this person's 2 for a
+   * transfer), the previous key chained under the new one, and the link re-wrapped when it's on.
+   */
+  private async rotate(space: SharedSpace, newOwner?: string): Promise<void> {
+    await space.loadRoster(true);
+    const wire = space.rosterWire as RosterWire;
+    const epoch = wire.space.epoch;
+    const current = await space.keyAt(epoch);
+    if (!current) throw new SharingError("unavailable", MISSING_KEY);
+    const next = this.core.spaceKeyNew();
+    const nextEpoch = epoch + 1;
+    const myKeys = this.myKeys();
+
+    // Grants for members, each at their current keys
+    const grants = [];
+    for (const person of wire.people) {
+      if (!person.member || !person.keys || person.role === null) continue;
+      const you = person.userId === this.me.id;
+      if (!you && !person.hasKey && person.userId !== newOwner) continue;
+      const role =
+        newOwner === undefined
+          ? person.role
+          : person.userId === newOwner
+            ? OWNER
+            : you
+              ? EDITOR
+              : Math.min(person.role, EDITOR);
+      const contact = you ? null : this.contact(person.userId, person.keys, true);
+      const memberKeys = you ? myKeys : contact && !contact.changed ? contact.keys : null;
+      if (!memberKeys) {
+        // Their keys changed without verifying: they wait until the person confirms
+        if (person.userId === newOwner) throw new SharingError("invalid", keyChanged(person.name));
+        continue;
+      }
+      const grant = this.core.grant({
+        deviceSecret: this.identity.deviceSecret,
+        deviceId: this.identity.deviceId,
+        key: next,
+        spaceId: space.spaceId,
+        epoch: nextEpoch,
+        memberAccountId: person.userId,
+        member: memberKeys,
+        role,
+      });
+      grants.push({
+        userId: person.userId,
+        role,
+        wrapped: toBase64Url(grant.wrapped),
+        signature: toBase64Url(grant.signature),
+      });
+    }
+
+    // The chain, and the link's key re-wrapped while it's on
+    const body = {
+      epoch: nextEpoch,
+      grants,
+      wrappedPrevious: toBase64Url(
+        this.core.chainPrevious(next, space.spaceId, nextEpoch, current),
+      ),
+      ...(wire.link
+        ? await (async () => {
+            const link = wire.link as NonNullable<RosterWire["link"]>;
+            const fragment = await this.linkFragment(space, wire);
+            return {
+              link: {
+                wrap: toBase64Url(
+                  this.core.linkWrap(fragment, space.spaceId, nextEpoch, link.id, next),
+                ),
+                sealedSecret: toBase64Url(
+                  this.core.linkSealSecret(fragment, space.spaceId, nextEpoch, link.id, next),
+                ),
+              },
+            };
+          })()
+        : {}),
+    };
+    if (newOwner) await this.client.transferShare(space.spaceId, { ...body, userId: newOwner });
+    else await this.client.rotateShare(space.spaceId, body);
+    space.setKey(nextEpoch, next);
+    await this.saveKeys(space);
+    await space.loadRoster(true);
+  }
+
+  /** A rotation that didn't go through is tried again on the next look. */
+  private rotationFailed(error: unknown): void {
+    console.warn("A shared note's new key couldn't be made yet.", messageOf(error));
+  }
+
+  // ---------- Contacts ---------- //
+
+  /**
+   * A contact's current keys, checked against the pin (crypto.md §17): pinned on first sight, the
+   * pin moving on quietly through verified rotations; anything else is a change that didn't verify.
+   * With `save`, a first sight or a move is kept.
+   */
+  private contact(userId: string, wire: AccountKeysWire, save: boolean): Contact {
+    const history = this.history(userId, wire);
+    const current = history?.[history.length - 1];
+    const pin = this.contacts[userId];
+    if (!history || !current) {
+      return {
+        keys: { signPk: fromBase64Url(wire.signPk), encPk: fromBase64Url(wire.encPk) },
+        changed: true,
+      };
+    }
+    const generation = history.length - 1;
+    if (pin) {
+      const pinned = history[pin.generation];
+      const onPath =
+        !!pinned &&
+        toBase64Url(pinned.signPk) === pin.signPk &&
+        toBase64Url(pinned.encPk) === pin.encPk;
+      if (!onPath) return { keys: current, changed: true };
+      if (pin.generation === generation) return { keys: current, changed: false };
+    }
+    if (save) void this.pin(userId, current, generation);
+    return { keys: current, changed: false };
+  }
+
+  /** Someone's keys at every generation, verified through their rotations, or `null`. */
+  private history(userId: string, wire: AccountKeysWire): PublicKeys[] | null {
+    try {
+      return this.core.accountHistory(
+        userId,
+        { signPk: fromBase64Url(wire.signPk), encPk: fromBase64Url(wire.encPk) },
+        wire.generation ?? 0,
+        (wire.rotations ?? []).map((rotation) => ({
+          statement: fromBase64Url(rotation.statement),
+          previous: fromBase64Url(rotation.previous),
+        })),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /** Pins a contact's keys. */
+  private async pin(userId: string, keys: PublicKeys, generation: number): Promise<void> {
+    this.contacts[userId] = {
+      signPk: toBase64Url(keys.signPk),
+      encPk: toBase64Url(keys.encPk),
+      generation,
+    };
+    await this.vault.write([["sharing:contacts", this.contacts]]);
+  }
+
+  // ---------- Helpers ---------- //
+
+  /** The space of a shared note this browser holds. */
+  private spaceOfNote(noteId: string): SharedSpace | null {
+    for (const space of this.spaces.values()) if (space.noteId === noteId) return space;
+    return null;
+  }
+
+  /** The space of a note this person owns, or a refusal saying why not. */
+  private ownedSpace(noteId: string): SharedSpace {
+    const space = this.spaceOfNote(noteId);
+    if (!space) throw new SharingError("unavailable", SHARE_FROM_APP);
+    const owner =
+      space.rosterWire?.space.ownerId ??
+      this.shares.find((s) => s.spaceId === space.spaceId)?.ownerId;
+    if (owner !== this.me.id) {
+      throw new SharingError("permission_denied", "Only the note's owner can change who has it.");
+    }
+    if (!space.currentKey()) throw new SharingError("unavailable", MISSING_KEY);
+    return space;
+  }
+
+  /** This account's current published keys, as this browser followed them. */
+  private myKeys(): PublicKeys | null {
+    const generations = this.keys.generations();
+    return generations[generations.length - 1] ?? null;
+  }
+
+  /** A grant of `key` at the space's current epoch, ready to send. */
+  private grantFor(
+    space: SharedSpace,
+    key: Uint8Array,
+    userId: string,
+    keys: PublicKeys,
+    role: number,
+  ) {
+    const grant = this.core.grant({
+      deviceSecret: this.identity.deviceSecret,
+      deviceId: this.identity.deviceId,
+      key,
+      spaceId: space.spaceId,
+      epoch: space.epoch,
+      memberAccountId: userId,
+      member: keys,
+      role,
+    });
+    return {
+      userId,
+      role,
+      wrapped: toBase64Url(grant.wrapped),
+      signature: toBase64Url(grant.signature),
+    };
+  }
+
+  /** The link's secret, opened from what's kept for members. */
+  private async linkFragment(space: SharedSpace, wire: RosterWire): Promise<string> {
+    const link = wire.link;
+    if (!link) throw new SharingError("not_found", "The link is off.");
+    const key = await space.keyAt(link.secretEpoch);
+    if (!key) throw new SharingError("unavailable", MISSING_KEY);
+    return this.core.linkOpenSecret(
+      key,
+      space.spaceId,
+      link.secretEpoch,
+      link.id,
+      fromBase64Url(link.sealedSecret),
+    );
+  }
+
+  /** This device certifying the link's key with a role. */
+  private linkCertificate(space: SharedSpace, linkId: string, role: number, fragment: string) {
+    return this.core.linkCertify({
+      deviceSecret: this.identity.deviceSecret,
+      deviceId: this.identity.deviceId,
+      spaceId: space.spaceId,
+      linkId,
+      role,
+      fragment,
+    });
+  }
+}
+
+// ---------- Values ---------- //
+
+const NOT_SHARED = "That note isn't shared.";
+const MISSING_KEY =
+  "This browser doesn't hold the note's key yet. Wait a moment for it to arrive, then try again.";
+
+/** What to say when someone's keys changed in a way that didn't verify. */
+function keyChanged(name: string): string {
+  return `${name || "Their"} keys changed. Compare safety codes with them, and confirm before sharing more.`;
+}
+
+/** A role's name for the UI. */
+export function roleName(byte: number): ShareRole {
+  return byte >= OWNER ? "owner" : byte === EDITOR ? "editor" : "viewer";
+}
+
+/** A role's byte (crypto.md §4). */
+export function roleByte(role: ShareRole): number {
+  return role === "owner" ? OWNER : role === "editor" ? EDITOR : VIEWER;
+}
+
+/** A message for a log line, without anything secret. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

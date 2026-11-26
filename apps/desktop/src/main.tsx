@@ -16,13 +16,35 @@ function showWhenRendered(show: () => Promise<unknown>, name: string) {
   }, 0);
 }
 
-if (import.meta.env.MODE === "web") {
+if (import.meta.env.MODE === "web" && window.location.pathname.startsWith("/shared/")) {
+  // A shared link, opened without an account (features/shared-link): same build, its own root
+  void import("@/app/trustedTypes")
+    .then(({ installTrustedTypes }) => {
+      installTrustedTypes();
+      return import("@/features/shared-link/SharedLinkApp");
+    })
+    .then(({ SharedLinkApp }) => {
+      root.render(
+        <React.StrictMode>
+          <SharedLinkApp />
+        </React.StrictMode>,
+      );
+    });
+} else if (import.meta.env.MODE === "web") {
   // The web editor, served by a Cilica server at /app (src/ipc/web). A literal at build time, so
   // its bundle leaves out the windows below
   void import("@/app/trustedTypes")
-    .then(({ installTrustedTypes }) => {
+    .then(async ({ installTrustedTypes }) => {
       // Before anything renders: every HTML string from here on goes through the policy
       installTrustedTypes();
+      // Everything, or only what's shared with this person (their plan decides)
+      const [{ ServerClient }, { webScope }] = await Promise.all([
+        import("@/ipc/web/server/client"),
+        import("@/app/platform"),
+      ]);
+      const editor = await new ServerClient().webEditor().catch(() => null);
+      webScope.onlyShared = editor?.scope === "shared";
+      webScope.upgradeUrl = editor?.upgradeUrl ?? null;
       return import("@/app/WebApp");
     })
     .then(({ WebApp }) => {

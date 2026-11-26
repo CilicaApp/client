@@ -4,7 +4,9 @@
  * set up from this browser as the account's first device (keys, recovery key, personal space),
  * or this browser unlocked by another device's approval (with the pairing code) or the recovery key,
  * the personal space's keys opened from grants by certified devices, approving new devices, and
- * removing this browser.
+ * removing this browser. The account's keys move to a new generation when a device is removed
+ * (crypto.md §15): this browser follows the signed statements from the keys it pinned, collects
+ * the new bundle sealed to it, and checks every device certificate under the generation it names.
  *
  * Signing in is not unlocking: the browser only ever gets the account's keys from a device that
  * already holds them, or from the recovery wrap. Secret keys live in the `Vault`, and in memory
@@ -51,14 +53,19 @@ interface StoredIdentity {
   accountId: string;
   deviceId: string;
   deviceSecret: string;
-  accountSecret: string;
+  /** Kept before bundles existed: the generation-0 account keys. */
+  accountSecret?: string;
+  /** The account bundle (crypto.md §15). */
+  bundle?: string;
 }
 
-/** The account's public keys as first seen. */
+/** The account's public keys as first seen, moved on through verified rotations. */
 interface StoredPin {
   accountId: string;
   signPk: string;
   encPk: string;
+  /** The generation those keys are; 0 when kept before generations existed. */
+  generation?: number;
 }
 
 /** The personal space's keys by epoch. */
@@ -73,7 +80,14 @@ export interface Identity {
   accountId: string;
   deviceId: string;
   deviceSecret: Uint8Array;
+  /** The account bundle this browser holds (crypto.md §15). */
+  bundle: Uint8Array;
+  /** The bundle's generation. */
+  generation: number;
+  /** The account keys of that generation, `sign_seed || enc_secret`. */
   accountSecret: Uint8Array;
+  /** The key record ids derive from, the same at every generation (crypto.md §14). */
+  recordKey: Uint8Array;
 }
 
 /** The personal space and its keys, current epoch first. */
@@ -124,6 +138,10 @@ export class Keys {
   private identity: Identity | null = null;
   private space: SpaceKeys | null = null;
   private pinned: PublicKeys | null = null;
+  /** The generation of the pinned keys. */
+  private pinnedGeneration = 0;
+  /** The account's keys at every generation, verified through its rotations. */
+  private history: PublicKeys[] = [];
   private joining: Joining | null = null;
   /** A recovery key made here hasn't been confirmed as saved yet. */
   private recoveryUnsaved = false;
@@ -184,21 +202,37 @@ export class Keys {
       return this.set({ type: "needs_set_up" });
     }
 
-    // The account's keys must be the ones seen before (pinned on first sight)
+    // The account's keys must be the ones seen before (pinned on first sight), or follow from
+    // them through rotations that verify (crypto.md §15)
     const published = {
       signPk: fromBase64Url(directory.account.signPk),
       encPk: fromBase64Url(directory.account.encPk),
     };
-    if (this.pinned && !samePair(this.pinned, published)) return this.keysChanged();
-    if (!this.pinned) {
-      if (
-        this.identity &&
-        !samePair(this.core.publicKeys(this.identity.accountSecret), published)
-      ) {
-        return this.keysChanged();
-      }
-      await this.pin(published);
+    const generation = directory.account.generation ?? 0;
+    const rotations = (directory.account.rotations ?? []).map((rotation) => ({
+      statement: fromBase64Url(rotation.statement),
+      previous: fromBase64Url(rotation.previous),
+    }));
+    try {
+      this.history = this.core.accountHistory(this.accountId, published, generation, rotations);
+    } catch {
+      return this.keysChanged();
     }
+    if (this.pinned) {
+      if (this.pinnedGeneration > generation) return this.keysChanged();
+      const reached = this.followFromPin(rotations);
+      if (!reached || reached.generation !== generation || !samePair(reached.keys, published))
+        return this.keysChanged();
+    } else if (
+      this.identity &&
+      !samePair(
+        this.core.publicKeys(this.identity.accountSecret),
+        this.history[this.identity.generation] ?? published,
+      )
+    ) {
+      return this.keysChanged();
+    }
+    if (!this.pinned || this.pinnedGeneration !== generation) await this.pin(published, generation);
 
     // Keys here: still on the account, and attached to this session
     if (!this.identity) {
@@ -218,6 +252,17 @@ export class Keys {
     }
     try {
       await this.bind(this.identity);
+      if (this.identity.generation < generation) {
+        const problem = await this.collectHandoff(this.identity, generation);
+        if (problem) {
+          await this.forgetIdentity();
+          return this.set({
+            type: "needs_unlock",
+            has_recovery_key: directory.hasRecovery,
+            problem,
+          });
+        }
+      }
       await this.personalKeys();
     } catch (error) {
       if (error instanceof ServerError && error.transient && this.space) {
@@ -246,12 +291,7 @@ export class Keys {
     const spaceId = newId();
     const certifiedAtMs = Date.now();
     const made = this.core.setUp({ accountId: this.accountId, deviceId, certifiedAtMs, spaceId });
-    const identity: Identity = {
-      accountId: this.accountId,
-      deviceId,
-      deviceSecret: made.deviceSecret,
-      accountSecret: made.accountSecret,
-    };
+    const identity = this.identityFrom(deviceId, made.deviceSecret, made.bundle);
 
     // Keep the keys before publishing them, so a lost answer can't leave the account with keys
     // no device holds; until the recovery key is confirmed, it counts as unsaved
@@ -267,6 +307,7 @@ export class Keys {
         signPk: toBase64Url(made.account.signPk),
         encPk: toBase64Url(made.account.encPk),
         recoveryWrap: toBase64Url(made.recoveryWrap),
+        recoveryVersion: 2,
         device: {
           ...this.introduce(deviceId, made.device),
           certificate: toBase64Url(made.certificate),
@@ -293,7 +334,8 @@ export class Keys {
       throw error;
     }
 
-    await this.pin(made.account);
+    await this.pin(made.account, 0);
+    this.history = [made.account];
     this.client.deviceId = deviceId;
     this.set(this.ready());
     return { code: made.recoveryCode };
@@ -302,10 +344,14 @@ export class Keys {
   /** Makes a new recovery key; the old one stops working. Returns the new key to show once. */
   async newRecoveryKey(): Promise<RecoveryKey> {
     const identity = this.requireUnlocked();
-    const { code, wrap } = this.core.newRecovery(identity.accountSecret, identity.accountId);
-    await this.client.replaceRecovery(toBase64Url(wrap));
+    const made = this.core.newRecovery(identity.bundle, identity.accountId);
+    await this.client.replaceRecovery(toBase64Url(made.wrap));
+    // The bundle now knows the new recovery key, so a rotation can wrap for it again
+    const next = this.identityFrom(identity.deviceId, identity.deviceSecret, made.bundle);
+    this.identity = next;
+    await this.saveIdentity(next, false);
     await this.setRecoveryUnsaved(true);
-    return { code };
+    return { code: made.code };
   }
 
   /** The person confirmed they saved the recovery key shown to them. */
@@ -404,9 +450,9 @@ export class Keys {
   ): Promise<void> {
     const pinned = this.pinned;
     if (!pinned) return this.endJoining(joining, UNVERIFIED);
-    let accountSecret: Uint8Array;
+    let bundle: Uint8Array;
     try {
-      accountSecret = this.core.openApproval({
+      bundle = this.core.openApproval({
         deviceSecret: joining.secret,
         accountId: this.accountId,
         deviceId: joining.deviceId,
@@ -414,17 +460,13 @@ export class Keys {
         certificate: fromBase64Url(answer.certificate),
         certifiedAtMs: answer.certifiedAtMs,
         pinned,
+        generation: this.pinnedGeneration,
       });
     } catch {
       return this.endJoining(joining, UNVERIFIED);
     }
     this.stopJoining(false);
-    await this.unlock({
-      accountId: this.accountId,
-      deviceId: joining.deviceId,
-      deviceSecret: joining.secret,
-      accountSecret,
-    });
+    await this.unlock(this.identityFrom(joining.deviceId, joining.secret, bundle));
   }
 
   /** The request ended without approval: back to locked, saying why. */
@@ -451,15 +493,16 @@ export class Keys {
     const pinned = this.pinned;
     if (!pinned) throw new KeysError("unavailable", UNVERIFIED);
 
-    // Open the account keys; a typo is caught before anything is sent
+    // Open the bundle (v1 or v2); a typo is caught before anything is sent
     const { wrapped } = await this.client.recoveryWrap();
-    let accountSecret: Uint8Array;
+    let bundle: Uint8Array;
     try {
-      accountSecret = this.core.recoveryOpen(
+      bundle = this.core.recoveryOpen(
         recoveryKey,
         this.accountId,
         fromBase64Url(wrapped),
         pinned,
+        this.pinnedGeneration,
       );
     } catch (error) {
       if (error instanceof CoreError && error.code === "recovery_typo") {
@@ -475,6 +518,7 @@ export class Keys {
     }
 
     // Certify new keys for this browser with the account key and register it
+    const { accountSecret } = this.core.bundleOpen(bundle);
     if (this.joining) await this.cancelApproval();
     const device = this.core.deviceNew();
     const deviceId = newId();
@@ -493,15 +537,11 @@ export class Keys {
         certifiedAtMs,
       });
     } catch (error) {
-      wipe(device.secret, accountSecret);
+      wipe(device.secret, accountSecret, bundle);
       throw error;
     }
-    await this.unlock({
-      accountId: this.accountId,
-      deviceId,
-      deviceSecret: device.secret,
-      accountSecret,
-    });
+    wipe(accountSecret);
+    await this.unlock(this.identityFrom(deviceId, device.secret, bundle));
     return this.status;
   }
 
@@ -521,6 +561,11 @@ export class Keys {
       verified: this.verifies(device),
     }));
     return devices.sort((a, b) => Number(b.this_device) - Number(a.this_device));
+  }
+
+  /** The account's public keys at every generation (oldest first), as last checked. */
+  generations(): PublicKeys[] {
+    return this.history;
   }
 
   /** The account's devices whose certificates verify, for checking who wrote what. */
@@ -560,7 +605,7 @@ export class Keys {
       throw new KeysError("invalid", "That request has ended. Ask the new device to try again.");
     const certifiedAtMs = Date.now();
     const { sealed, certificate } = this.core.sealAccountKeys(
-      identity.accountSecret,
+      identity.bundle,
       this.accountId,
       request.deviceId,
       listedKeys(request),
@@ -663,7 +708,7 @@ export class Keys {
   /** Forgets every key in memory (the caller wipes the vault). */
   lockDown(): void {
     this.stopJoining();
-    if (this.identity) wipe(this.identity.deviceSecret, this.identity.accountSecret);
+    if (this.identity) wipeIdentity(this.identity);
     for (const key of this.space?.keys.values() ?? []) wipe(key);
     this.identity = null;
     this.space = null;
@@ -707,19 +752,82 @@ export class Keys {
     if (this.status.type === "ready") this.set(this.ready());
   }
 
-  /** Keeps this browser's identity (and drops the space keys of an earlier one). */
-  private async saveIdentity(identity: Identity): Promise<void> {
+  /**
+   * Keeps this browser's identity, dropping the space keys of an earlier one unless `sameDevice`
+   * (a new bundle for the same browser keeps them).
+   */
+  private async saveIdentity(identity: Identity, fresh = true): Promise<void> {
     const stored: StoredIdentity = {
       accountId: identity.accountId,
       deviceId: identity.deviceId,
       deviceSecret: toBase64Url(identity.deviceSecret),
-      accountSecret: toBase64Url(identity.accountSecret),
+      bundle: toBase64Url(identity.bundle),
     };
     await this.vault.write([
       ["keys:identity", stored],
-      ["keys:space", null],
+      ...(fresh ? ([["keys:space", null]] as [string, unknown][]) : []),
       ["keys:recovery-unsaved", this.recoveryUnsaved],
     ]);
+  }
+
+  /** An identity from a device's keys and the bundle it holds. */
+  private identityFrom(deviceId: string, deviceSecret: Uint8Array, bundle: Uint8Array): Identity {
+    const parts = this.core.bundleOpen(bundle);
+    return {
+      accountId: this.accountId,
+      deviceId,
+      deviceSecret,
+      bundle,
+      generation: parts.generation,
+      accountSecret: parts.accountSecret,
+      recordKey: parts.recordKey,
+    };
+  }
+
+  /** Follows the account's rotation statements from the pinned keys, or `null` when they don't verify. */
+  private followFromPin(rotations: { statement: Uint8Array }[]) {
+    if (!this.pinned) return null;
+    try {
+      return this.core.followRotations(
+        this.accountId,
+        this.pinned,
+        this.pinnedGeneration,
+        rotations.map((rotation) => rotation.statement),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * After the account moved to new keys, collects the bundle another device sealed to this
+   * browser, checks it holds the keys this browser followed to, keeps it and tells the server.
+   * Returns what to tell the person when there's none for it (it was removed, or missed it).
+   */
+  private async collectHandoff(identity: Identity, generation: number): Promise<string | null> {
+    const { handoff } = await this.client.handoff();
+    const expected = handoff ? this.history[handoff.generation] : undefined;
+    if (!handoff || !expected || handoff.generation <= identity.generation) return MISSED_KEYS;
+    let bundle: Uint8Array;
+    try {
+      bundle = this.core.openBundle({
+        deviceSecret: identity.deviceSecret,
+        accountId: identity.accountId,
+        deviceId: identity.deviceId,
+        sealed: fromBase64Url(handoff.sealed),
+        expected,
+        generation: handoff.generation,
+      });
+    } catch {
+      throw new KeysError("unavailable", UNVERIFIED);
+    }
+    const next = this.identityFrom(identity.deviceId, identity.deviceSecret, bundle);
+    if (next.generation !== generation) return MISSED_KEYS;
+    wipe(identity.accountSecret, identity.bundle);
+    this.identity = next;
+    await this.saveIdentity(next, false);
+    await this.client.collectedHandoff(handoff.generation);
+    return null;
   }
 
   /** Reads the pin, identity and space keys kept for this account. Another account's are wiped. */
@@ -735,13 +843,19 @@ export class Keys {
       pin?.accountId === this.accountId
         ? { signPk: fromBase64Url(pin.signPk), encPk: fromBase64Url(pin.encPk) }
         : null;
-    if (stored && stored.accountId === this.accountId) {
-      this.identity = {
-        accountId: stored.accountId,
-        deviceId: stored.deviceId,
-        deviceSecret: fromBase64Url(stored.deviceSecret),
-        accountSecret: fromBase64Url(stored.accountSecret),
-      };
+    this.pinnedGeneration = pin?.accountId === this.accountId ? (pin.generation ?? 0) : 0;
+    const bundle =
+      stored?.bundle !== undefined
+        ? fromBase64Url(stored.bundle)
+        : stored?.accountSecret !== undefined
+          ? this.core.bundleFirst(this.accountId, fromBase64Url(stored.accountSecret))
+          : null;
+    if (stored && stored.accountId === this.accountId && bundle) {
+      this.identity = this.identityFrom(
+        stored.deviceId,
+        fromBase64Url(stored.deviceSecret),
+        bundle,
+      );
       this.space = space
         ? {
             spaceId: space.spaceId,
@@ -758,13 +872,15 @@ export class Keys {
     }
   }
 
-  /** Pins the account's public keys on first sight. */
-  private async pin(keys: PublicKeys): Promise<void> {
+  /** Pins the account's public keys on first sight, or moves the pin on after a verified rotation. */
+  private async pin(keys: PublicKeys, generation: number): Promise<void> {
     this.pinned = keys;
+    this.pinnedGeneration = generation;
     const stored: StoredPin = {
       accountId: this.accountId,
       signPk: toBase64Url(keys.signPk),
       encPk: toBase64Url(keys.encPk),
+      generation,
     };
     await this.vault.write([["keys:pin", stored]]);
   }
@@ -785,7 +901,7 @@ export class Keys {
 
   /** Forgets this browser's identity (it's no use any more), keeping the pin. */
   private async forgetIdentity(): Promise<void> {
-    if (this.identity) wipe(this.identity.deviceSecret, this.identity.accountSecret);
+    if (this.identity) wipeIdentity(this.identity);
     this.identity = null;
     this.space = null;
     this.client.deviceId = null;
@@ -815,9 +931,10 @@ export class Keys {
     await this.client.rebind(identity.deviceId, challenge, toBase64Url(signature));
   }
 
-  /** Whether a listed device's certificate verifies under the pinned account keys. */
+  /** Whether a listed device's certificate verifies under the account's keys of the generation it names. */
   private verifies(device: ListedDeviceWire): boolean {
-    if (!this.pinned) return false;
+    const keys = this.history[device.generation ?? 0] ?? (device.generation ? null : this.pinned);
+    if (!keys) return false;
     try {
       return this.core.verifyCertificate({
         accountId: this.accountId,
@@ -825,7 +942,7 @@ export class Keys {
         keys: listedKeys(device),
         certifiedAtMs: device.certifiedAtMs,
         certificate: fromBase64Url(device.certificate),
-        pinned: this.pinned,
+        pinned: keys,
       });
     } catch {
       return false;
@@ -858,6 +975,14 @@ export class Keys {
 }
 
 // ---------- Helpers ---------- //
+
+const MISSED_KEYS =
+  "Your account moved to new keys and none were left for this browser. Approve it again from another device, or use your recovery key.";
+
+/** Wipes an identity's secrets from memory. */
+function wipeIdentity(identity: Identity): void {
+  wipe(identity.deviceSecret, identity.accountSecret, identity.bundle, identity.recordKey);
+}
 
 const NOBODY_APPROVED =
   "Nobody approved this browser in time. Ask again, then approve it on your other device within 10 minutes.";
