@@ -3,7 +3,7 @@
  * device in the list is described. Pure, so it is tested without a window.
  */
 
-import type { AccountDevice, EncryptionStatus } from "@/ipc/types";
+import type { AccountDevice, AccountPasskey, EncryptionStatus } from "@/ipc/types";
 import { relativeDate } from "@/lib/format";
 import type { ChipTone } from "@/ui";
 
@@ -32,7 +32,15 @@ export function encryptionSummary(status: EncryptionStatus, here: string): Encry
       return {
         label: "Locked",
         tone: "warning",
-        description: `Your account is encrypted. Unlock it on ${here} with another of your devices or your recovery key.`,
+        description: status.has_passkey
+          ? `Your account is encrypted. Unlock it on ${here} with a passkey, another of your devices or your recovery key.`
+          : `Your account is encrypted. Unlock it on ${here} with another of your devices or your recovery key.`,
+      };
+    case "awaiting_passkey":
+      return {
+        label: "Waiting",
+        tone: "accent",
+        description: "Waiting for you to touch your passkey in your browser.",
       };
     case "awaiting_approval":
       return {
@@ -82,6 +90,13 @@ export function deviceLine(device: AccountDevice, now: Date = new Date()): strin
   const platform = platformName(device.platform);
   if (device.this_device) return `${platform}. You're using it now.`;
   return `${platform}. Last seen ${seenWhen(relativeDate(device.last_seen_at, now))}.`;
+}
+
+/** The line under a passkey's name: when it was added, and when it last unlocked a device. */
+export function passkeyLine(passkey: AccountPasskey, now: Date = new Date()): string {
+  const added = `Added ${seenWhen(relativeDate(passkey.added_at, now))}.`;
+  if (!passkey.last_used_at) return added;
+  return `${added} Last unlocked ${seenWhen(relativeDate(passkey.last_used_at, now))}.`;
 }
 
 /** A compact relative date ("5m", "Yesterday", "12 Oct") as the end of a sentence. */

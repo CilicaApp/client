@@ -2,7 +2,8 @@
  * End-to-end encryption in this browser (docs/sync/crypto.md, docs/proposals/server-plan.md §6),
  * the web counterpart of `crates/sync/src/keys`: the account's public keys pinned on first sight,
  * set up from this browser as the account's first device (keys, recovery key, personal space),
- * or this browser unlocked by another device's approval (with the pairing code) or the recovery key,
+ * or this browser unlocked by a passkey, another device's approval (with the pairing code) or the
+ * recovery key,
  * the personal space's keys opened from grants by certified devices, approving new devices, and
  * removing this browser. The account's keys move to a new generation when a device is removed
  * (crypto.md §15): this browser follows the signed statements from the keys it pinned, collects
@@ -14,6 +15,7 @@
  */
 import type {
   AccountDevice,
+  AccountPasskey,
   DeviceApprovalRequest,
   EncryptionStatus,
   RecoveryKey,
@@ -29,6 +31,7 @@ import {
   wipe,
 } from "./bytes";
 import { CoreError, type PublicKeys, type WebCore } from "./core/core";
+import { allowPasskey, Passkeys, takeSignInSecret } from "./passkeys";
 import {
   type ListedDeviceWire,
   type ServerClient,
@@ -111,7 +114,6 @@ interface Joining {
   keys: PublicKeys;
   pairingCode: string;
   expiresAt: string;
-  hasRecoveryKey: boolean;
 }
 
 /** Errors with messages for people, as `encryption_*` commands reject with them. */
@@ -148,6 +150,10 @@ export class Keys {
   private poll: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<(status: EncryptionStatus) => void>();
 
+  /** The ways in besides another device's approval, from the key directory. */
+  private ways = { recoveryKey: false, passkey: false };
+  private readonly passkeys: Passkeys;
+
   constructor(
     private readonly core: WebCore,
     private readonly client: ServerClient,
@@ -158,7 +164,9 @@ export class Keys {
     private readonly deviceName: string,
     /** The server's name, for messages. */
     private readonly serverName: string,
-  ) {}
+  ) {
+    this.passkeys = new Passkeys(client, core.passkeyPrfSalt());
+  }
 
   /** Calls `listener` whenever the status changes. Returns a function that stops it. */
   onChange(listener: (status: EncryptionStatus) => void): () => void {
@@ -233,22 +241,24 @@ export class Keys {
       return this.keysChanged();
     }
     if (!this.pinned || this.pinnedGeneration !== generation) await this.pin(published, generation);
+    this.ways = {
+      recoveryKey: directory.hasRecovery,
+      passkey: (directory.passkeys ?? 0) > 0 && Passkeys.supported(),
+    };
+
+    // No keys here: a passkey touched while signing in unlocks straight away
+    if (!this.identity) {
+      const touch = this.ways.passkey ? takeSignInSecret() : null;
+      if (!touch) return this.set(this.locked(null));
+      return this.unlockWithTouch(touch).catch((error: unknown) =>
+        this.set(this.locked(messageOf(error))),
+      );
+    }
 
     // Keys here: still on the account, and attached to this session
-    if (!this.identity) {
-      return this.set({
-        type: "needs_unlock",
-        has_recovery_key: directory.hasRecovery,
-        problem: null,
-      });
-    }
     if (!directory.devices.some((device) => device.id === this.identity?.deviceId)) {
       await this.forgetIdentity();
-      return this.set({
-        type: "needs_unlock",
-        has_recovery_key: directory.hasRecovery,
-        problem: REMOVED,
-      });
+      return this.set(this.locked(REMOVED));
     }
     try {
       await this.bind(this.identity);
@@ -256,11 +266,7 @@ export class Keys {
         const problem = await this.collectHandoff(this.identity, generation);
         if (problem) {
           await this.forgetIdentity();
-          return this.set({
-            type: "needs_unlock",
-            has_recovery_key: directory.hasRecovery,
-            problem,
-          });
+          return this.set(this.locked(problem));
         }
       }
       await this.personalKeys();
@@ -365,7 +371,6 @@ export class Keys {
   /** Asks the account's devices to approve this browser and waits in the background. */
   async requestApproval(): Promise<EncryptionStatus> {
     if (this.status.type !== "needs_unlock") return this.status;
-    const hasRecoveryKey = this.status.has_recovery_key;
     const device = this.core.deviceNew();
     const deviceId = newId();
     const ticket = await this.client.requestApproval(this.introduce(deviceId, device));
@@ -377,7 +382,6 @@ export class Keys {
       keys: device,
       pairingCode,
       expiresAt: ticket.expiresAt,
-      hasRecoveryKey,
     };
     this.schedulePoll();
     return this.set({
@@ -395,11 +399,7 @@ export class Keys {
     this.client.cancelApproval(joining.approvalId).catch(() => {
       // It expires by itself
     });
-    return this.set({
-      type: "needs_unlock",
-      has_recovery_key: joining.hasRecoveryKey,
-      problem: null,
-    });
+    return this.set(this.locked(null));
   }
 
   /** Looks for the answer every few seconds until it comes. */
@@ -421,23 +421,17 @@ export class Keys {
       if (this.joining !== joining) return;
       if (error instanceof ServerError && error.transient && !expired) return this.schedulePoll();
       const ended = error instanceof ServerError && error.status === 404;
-      return this.endJoining(
-        joining,
-        ended ? "That request has ended. Ask again." : messageOf(error),
-      );
+      return this.endJoining(ended ? "That request has ended. Ask again." : messageOf(error));
     }
     if (this.joining !== joining) return;
     switch (answer.status) {
       case "pending":
-        if (expired) return this.endJoining(joining, NOBODY_APPROVED);
+        if (expired) return this.endJoining(NOBODY_APPROVED);
         return this.schedulePoll();
       case "denied":
-        return this.endJoining(
-          joining,
-          "Your other device declined. If that was a mistake, ask again.",
-        );
+        return this.endJoining("Your other device declined. If that was a mistake, ask again.");
       case "expired":
-        return this.endJoining(joining, NOBODY_APPROVED);
+        return this.endJoining(NOBODY_APPROVED);
       case "approved":
         return this.finishApproval(joining, answer);
     }
@@ -449,7 +443,7 @@ export class Keys {
     answer: { sealedAccountKeys: string; certificate: string; certifiedAtMs: number },
   ): Promise<void> {
     const pinned = this.pinned;
-    if (!pinned) return this.endJoining(joining, UNVERIFIED);
+    if (!pinned) return this.endJoining(UNVERIFIED);
     let bundle: Uint8Array;
     try {
       bundle = this.core.openApproval({
@@ -463,16 +457,16 @@ export class Keys {
         generation: this.pinnedGeneration,
       });
     } catch {
-      return this.endJoining(joining, UNVERIFIED);
+      return this.endJoining(UNVERIFIED);
     }
     this.stopJoining(false);
     await this.unlock(this.identityFrom(joining.deviceId, joining.secret, bundle));
   }
 
   /** The request ended without approval: back to locked, saying why. */
-  private endJoining(joining: Joining, problem: string): void {
+  private endJoining(problem: string): void {
     this.stopJoining();
-    this.set({ type: "needs_unlock", has_recovery_key: joining.hasRecoveryKey, problem });
+    this.set(this.locked(problem));
   }
 
   /** Forgets the request; its new keys are wiped unless they were kept. */
@@ -517,7 +511,123 @@ export class Keys {
       );
     }
 
-    // Certify new keys for this browser with the account key and register it
+    await this.registerSelfCertified(bundle);
+    return this.status;
+  }
+
+  // ---------- Passkeys ---------- //
+
+  /** Unlocks this browser with one of the account's passkeys (crypto.md §11). */
+  async unlockWithPasskey(): Promise<EncryptionStatus> {
+    if (this.status.type === "ready") return this.status;
+    if (this.status.type === "keys_changed")
+      throw new KeysError("conflict", keysChangedMessage(this.status.server_name));
+    const { passkeys } = await this.client.passkeys();
+    const unlocking = passkeys
+      .filter((passkey) => passkey.unlock)
+      .map((passkey) => passkey.credentialId);
+    if (unlocking.length === 0) {
+      throw new KeysError(
+        "invalid",
+        "None of your passkeys can unlock your notes yet. Use another way, then add a passkey in Settings.",
+      );
+    }
+    return this.unlockWithTouch(await this.passkeys.touch(unlocking));
+  }
+
+  /** The account's passkeys, newest first; one that unlocks is `verified` only if the account certified it. */
+  async passkeyList(): Promise<AccountPasskey[]> {
+    const identity = this.requireUnlocked();
+    const published = this.core.publicKeys(identity.accountSecret);
+    const { passkeys } = await this.client.passkeys();
+    return passkeys
+      .map((passkey) => ({
+        id: passkey.id,
+        name: passkey.name?.trim() || null,
+        added_at: passkey.createdAt ?? new Date().toISOString(),
+        last_used_at: passkey.unlock?.lastUsedAt ?? null,
+        unlocks: passkey.unlock !== null,
+        verified:
+          !passkey.unlock ||
+          this.certifiedPasskey(passkey.unlock.certificate, passkey.credentialId, published),
+      }))
+      .sort((a, b) => b.added_at.localeCompare(a.added_at));
+  }
+
+  /** Adds a passkey that signs in and unlocks: registers it, then seals the bundle to its key. */
+  async addPasskey(): Promise<AccountPasskey[]> {
+    const identity = this.requireUnlocked();
+    const touch = await this.passkeys.register();
+    try {
+      await allowPasskey(this.core, this.client, {
+        accountId: this.accountId,
+        bundle: identity.bundle,
+        ...touch,
+      });
+    } finally {
+      wipe(touch.prf);
+    }
+    return this.passkeyList();
+  }
+
+  /** Removes a passkey. One that unlocked has the account's keys changed by a desktop device next. */
+  async removePasskey(id: string): Promise<AccountPasskey[]> {
+    await this.client.removePasskey(id);
+    return this.passkeyList();
+  }
+
+  /** Opens the bundle sealed to a touched passkey and registers this browser with it. */
+  private async unlockWithTouch(touch: {
+    credentialId: string;
+    prf: Uint8Array;
+  }): Promise<EncryptionStatus> {
+    const pinned = this.pinned;
+    if (!pinned) throw new KeysError("unavailable", UNVERIFIED);
+    let bundle: Uint8Array;
+    try {
+      const { wrap } = await this.client.passkeyWrap(touch.credentialId);
+      bundle = this.core.passkeyOpen(
+        touch.prf,
+        this.accountId,
+        fromBase64Url(wrap),
+        pinned,
+        this.pinnedGeneration,
+      );
+    } catch (error) {
+      if (error instanceof ServerError && error.status === 404) {
+        throw new KeysError(
+          "invalid",
+          "That passkey can't unlock your notes yet. Use another way, then add it in Settings.",
+        );
+      }
+      if (error instanceof CoreError) throw new KeysError("unavailable", UNVERIFIED);
+      throw error;
+    } finally {
+      wipe(touch.prf);
+    }
+    await this.registerSelfCertified(bundle);
+    return this.status;
+  }
+
+  /** Whether the account's key certified this passkey's key. */
+  private certifiedPasskey(
+    certificate: string,
+    credentialId: string,
+    published: PublicKeys,
+  ): boolean {
+    try {
+      this.core.passkeyVerify(fromBase64Url(certificate), this.accountId, credentialId, published);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Finishes unlocking with a bundle this browser opened itself (the recovery key, or a passkey):
+   * certifies new keys for it with the account key and registers it, then unlocks.
+   */
+  private async registerSelfCertified(bundle: Uint8Array): Promise<void> {
     const { accountSecret } = this.core.bundleOpen(bundle);
     if (this.joining) await this.cancelApproval();
     const device = this.core.deviceNew();
@@ -542,7 +652,6 @@ export class Keys {
     }
     wipe(accountSecret);
     await this.unlock(this.identityFrom(deviceId, device.secret, bundle));
-    return this.status;
   }
 
   // ---------- Devices ---------- //
@@ -738,6 +847,16 @@ export class Keys {
     } catch (error) {
       this.set({ type: "unavailable", problem: messageOf(error) });
     }
+  }
+
+  /** Locked, with the ways in this account has and why the last attempt didn't work. */
+  private locked(problem: string | null): EncryptionStatus {
+    return {
+      type: "needs_unlock",
+      has_recovery_key: this.ways.recoveryKey,
+      has_passkey: this.ways.passkey,
+      problem,
+    };
   }
 
   /** Ready, saying whether a recovery key made here still has to be confirmed as saved. */

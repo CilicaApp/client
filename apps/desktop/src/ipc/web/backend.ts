@@ -33,8 +33,10 @@ import { findUnlinked, linkKey } from "@/lib/links";
 import { linkTarget, listProperty, RELATED, setListProperty, UNRELATED } from "@/lib/properties";
 import { fromBase64Url } from "./bytes";
 import { CoreError, loadWebCore, type WebCore } from "./core/core";
+import { browserOs, deviceName } from "./device";
 import { Keys, KeysError } from "./keys";
 import { NotesError, WebNotes } from "./notes";
+import { PasskeyError } from "./passkeys";
 import { type CapabilitiesWire, type MeWire, ServerClient, ServerError } from "./server/client";
 import { WebSettings } from "./settings";
 import { removedNotice, SharingError, WebSharing } from "./sharing/sharing";
@@ -513,6 +515,16 @@ class WebBackendService {
       encryptionCancelApproval: () => this.keys.cancelApproval(),
       encryptionRecover: (recoveryKey) => this.keys.recover(recoveryKey),
       encryptionConfirmRecoveryKey: () => this.keys.confirmRecoveryKey(),
+      encryptionUnlockWithPasskey: () => this.keys.unlockWithPasskey(),
+      encryptionOpenPasskeyPage: () => {
+        throw appError(
+          "invalid",
+          "The passkey prompt opens right here. Choose Use your passkey again.",
+        );
+      },
+      passkeysList: () => this.keys.passkeyList(),
+      passkeysAdd: async () => ({ type: "added", passkeys: await this.keys.addPasskey() }),
+      passkeysRemove: (id) => this.keys.removePasskey(id),
       devicesList: () => this.keys.devices(),
       devicesRemove: async (id) => {
         if (id !== this.keys.unlocked()?.deviceId) {
@@ -709,6 +721,15 @@ function appError(code: AppError["code"], message: string): AppError {
 export function webAppError(error: unknown): AppError {
   if (error instanceof NotesError || error instanceof KeysError || error instanceof SharingError)
     return appError(error.code, error.message);
+  if (error instanceof PasskeyError)
+    return appError(
+      error.code === "cancelled"
+        ? "cancelled"
+        : error.code === "unsupported"
+          ? "unavailable"
+          : "invalid",
+      error.message,
+    );
   if (error instanceof ServerError) {
     const code =
       error.status === 0
@@ -738,30 +759,6 @@ export function webAppError(error: unknown): AppError {
 /** Sends the browser to the server's sign-in page, coming back here after. */
 export function goSignIn(): void {
   location.replace(SIGN_IN_PATH);
-}
-
-/** How this browser names itself on the account: "Firefox on macOS". */
-function deviceName(): string {
-  const ua = navigator.userAgent;
-  const browser = /Edg\//.test(ua)
-    ? "Edge"
-    : /Firefox\//.test(ua)
-      ? "Firefox"
-      : /Chrome\//.test(ua)
-        ? "Chrome"
-        : /Safari\//.test(ua)
-          ? "Safari"
-          : "A browser";
-  const os = { macos: "macOS", windows: "Windows", linux: "Linux" }[browserOs()];
-  return `${browser} on ${os}`;
-}
-
-/** The operating system the browser runs on, as the app names them. */
-function browserOs(): "macos" | "windows" | "linux" {
-  const ua = navigator.userAgent;
-  if (/Mac|iPhone|iPad/.test(ua)) return "macos";
-  if (/Win/.test(ua)) return "windows";
-  return "linux";
 }
 
 /** An image file's type from its extension. */

@@ -499,6 +499,167 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   gap: var(--space-2);
 }
 
+/* One large icon for a step, in a soft circle. */
+.nt-setup-hero {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  background: var(--fill-press);
+  color: var(--ink-2);
+  animation: nt-setup-hero-in var(--spring-bouncy-dur) var(--spring-bouncy) both;
+}
+.nt-setup-hero .nt-ico {
+  width: 26px;
+  height: 26px;
+}
+.nt-setup-hero[data-tone="accent"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-float);
+}
+.nt-setup-hero[data-tone="success"] {
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
+}
+.nt-setup-hero[data-tone="danger"] {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+@keyframes nt-setup-hero-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A small heading over a group inside a step. */
+.nt-setup-sublabel {
+  margin: var(--space-1) 0 calc(var(--space-1) * -1);
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ink-2);
+}
+
+/* Numbered things to do, in order. */
+.nt-setup-howto {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: nt-howto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.nt-setup-howto-step {
+  counter-increment: nt-howto;
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+.nt-setup-howto-num {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  background: var(--fill-press);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+.nt-setup-howto-num::before {
+  content: counter(nt-howto);
+}
+.nt-setup-howto-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 1px;
+}
+.nt-setup-howto-body > .nt-signin-code {
+  margin-top: var(--space-2);
+  align-self: flex-start;
+}
+
+/* Where the keys and the notes are: devices, server, here. */
+.nt-setup-keypath {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: var(--space-4) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow:
+    0 0 0 0.5px var(--line-strong),
+    var(--shadow-sm);
+}
+.nt-setup-keypath-part {
+  display: contents;
+}
+.nt-setup-keypath-stop {
+  flex: 0 1 150px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.nt-setup-keypath-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  background: var(--bg-canvas);
+  box-shadow: 0 0 0 0.5px var(--line-strong);
+  color: var(--ink-2);
+}
+.nt-setup-keypath-stop[data-here] .nt-setup-keypath-icon {
+  color: var(--ink);
+  outline: 1.5px dashed var(--accent);
+  outline-offset: 3px;
+}
+.nt-setup-keypath-title {
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.3;
+}
+/* A link between stops: a hairline broken by a padlock */
+.nt-setup-keypath-link {
+  flex: 1 1 32px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  color: var(--ink-4);
+}
+.nt-setup-keypath-link::before,
+.nt-setup-keypath-link::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: calc(50% - 11px);
+  height: 1px;
+  background: var(--line-strong);
+}
+.nt-setup-keypath-link::before {
+  left: 0;
+}
+.nt-setup-keypath-link::after {
+  right: 0;
+}
+
 /* Radio cards: providers, typefaces. */
 .nt-setup-choices {
   display: grid;
@@ -765,6 +926,39 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   .nt-setup-choices[data-columns="3"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  /* The key path stacks into rows, its links turning upright under the icons */
+  .nt-setup-keypath {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .nt-setup-keypath-stop {
+    flex: none;
+    flex-direction: row;
+    gap: var(--space-3);
+    text-align: left;
+  }
+  .nt-setup-keypath-title {
+    flex: 1;
+  }
+  .nt-setup-keypath-link {
+    flex: none;
+    width: 40px;
+    height: 28px;
+  }
+  .nt-setup-keypath-link::before,
+  .nt-setup-keypath-link::after {
+    left: 50%;
+    right: auto;
+    width: 1px;
+    height: calc(50% - 10px);
+  }
+  .nt-setup-keypath-link::before {
+    top: 0;
+  }
+  .nt-setup-keypath-link::after {
+    top: auto;
+    bottom: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -773,7 +967,8 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
     transition: opacity 120ms linear;
   }
   .nt-setup-steps,
-  .nt-setup-pill {
+  .nt-setup-pill,
+  .nt-setup-hero {
     animation-duration: 1ms;
   }
   .nt-setup-ring[data-unknown] {

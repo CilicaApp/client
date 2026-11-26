@@ -70,6 +70,15 @@ export function useEncryptionFlow() {
     mutationFn: (key: string) => api.encryptionRecover(key),
     onSuccess: settle,
   });
+  const unlockWithPasskey = useMutation({
+    mutationFn: () => api.encryptionUnlockWithPasskey(),
+    onSuccess: settle,
+  });
+  const openPasskeyPage = useMutation({
+    mutationFn: () => api.encryptionOpenPasskeyPage(),
+    onError: (error) =>
+      toast.error("Cilica did not open the page", { description: errorMessage(error) }),
+  });
 
   return {
     /** The recovery key on screen, until it is confirmed as saved. */
@@ -80,6 +89,8 @@ export function useEncryptionFlow() {
     requestApproval,
     cancelApproval,
     recover,
+    unlockWithPasskey,
+    openPasskeyPage,
   };
 }
 
@@ -118,6 +129,42 @@ export function useRemoveDevice() {
     onSuccess: (devices) => queryClient.setQueryData(qk.devices, devices),
     onError: (error) =>
       toast.error("Cilica did not remove the device", { description: errorMessage(error) }),
+  });
+}
+
+/**
+ * The account's passkeys, while encryption is on here. While `watching` (a passkey is being added
+ * in the browser) it looks again every few seconds and when the window comes back into focus.
+ */
+export function usePasskeys(enabled: boolean, watching = false) {
+  return useQuery({
+    queryKey: qk.passkeys,
+    queryFn: () => api.passkeysList(),
+    enabled,
+    refetchInterval: watching ? 3000 : false,
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** Adds a passkey: right here in the web editor, or in the browser the app opens. */
+export function useAddPasskey() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.passkeysAdd(),
+    onSuccess: (adding) => {
+      if (adding.type === "added") queryClient.setQueryData(qk.passkeys, adding.passkeys);
+    },
+  });
+}
+
+/** Removes a passkey; the list comes back without it. */
+export function useRemovePasskey() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.passkeysRemove(id),
+    onSuccess: (passkeys) => queryClient.setQueryData(qk.passkeys, passkeys),
+    onError: (error) =>
+      toast.error("Cilica did not remove the passkey", { description: errorMessage(error) }),
   });
 }
 

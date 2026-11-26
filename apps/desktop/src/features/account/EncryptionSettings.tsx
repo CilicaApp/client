@@ -1,23 +1,34 @@
 /**
  * Settings › Account and sync, signed in: end-to-end encryption (with the flow to set it up or
- * unlock this computer), the account's devices with Remove, and the recovery key with Make a new
- * one.
+ * unlock this computer), the account's devices with Remove, its passkeys with Add and Remove, and
+ * the recovery key with Make a new one.
  */
-import { CircleCheck, KeyRound, LockKeyhole, ShieldAlert, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import {
+  CircleCheck,
+  Fingerprint,
+  KeyRound,
+  LockKeyhole,
+  ShieldAlert,
+  TriangleAlert,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { can } from "@/app/platform";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
-import type { AccountDevice } from "@/ipc/types";
+import { errorMessage } from "@/ipc/client";
+import type { AccountDevice, AccountPasskey } from "@/ipc/types";
 import { toast } from "@/lib/toast";
 import { Button, Chip, ConfirmDialog, SettingsGroup, SettingsRow, SkeletonText } from "@/ui";
 import { EncryptionFlow } from "./EncryptionFlow";
-import { deviceLine, encryptionSummary } from "./encryption";
+import { deviceLine, encryptionSummary, passkeyLine } from "./encryption";
 import {
   type EncryptionFlow as Flow,
+  useAddPasskey,
   useDevices,
   useEncryptionFlow,
   useEncryptionStatus,
+  usePasskeys,
   useRemoveDevice,
+  useRemovePasskey,
 } from "./useEncryption";
 
 export function EncryptionSettings() {
@@ -34,7 +45,7 @@ export function EncryptionSettings() {
         footer={
           ready
             ? undefined
-            : "Signing in is not unlocking: your password never opens your notes, only your devices and your recovery key do."
+            : "Signing in is not unlocking: your password never opens your notes, only your passkeys, your devices and your recovery key do."
         }
       >
         <SettingsRow
@@ -69,6 +80,7 @@ export function EncryptionSettings() {
         </SettingsRow>
       </SettingsGroup>
       {ready && <Devices />}
+      {ready && <Passkeys />}
       {ready && status.recovery_key_saved && !flow.recoveryKey && <RecoveryKeyGroup flow={flow} />}
     </>
   );
@@ -149,6 +161,140 @@ function Devices() {
           if (!removing) return;
           const name = removing.name;
           remove.mutate(removing.id, { onSuccess: () => toast.success(`Removed ${name}`) });
+        }}
+      />
+    </SettingsGroup>
+  );
+}
+
+// ───────── Passkeys ─────────
+
+/** How long to keep looking for a passkey being added in the browser. */
+const WATCH_MS = 10 * 60_000;
+
+/**
+ * The account's passkeys, with Add and Remove. In the app, adding happens in the browser it opens,
+ * so the list keeps looking until the new passkey shows up.
+ */
+function Passkeys() {
+  const [watchingFrom, setWatchingFrom] = useState<number | null>(null);
+  const { data: passkeys, isError } = usePasskeys(true, watchingFrom !== null);
+  const add = useAddPasskey();
+  const remove = useRemovePasskey();
+  const [removing, setRemoving] = useState<AccountPasskey | null>(null);
+  const before = useRef(0);
+
+  // Stop looking once the new passkey arrives, or after the page in the browser has expired
+  useEffect(() => {
+    if (watchingFrom === null || !passkeys) return;
+    if (passkeys.filter((p) => p.unlocks).length > before.current) {
+      setWatchingFrom(null);
+      toast.success("Passkey added");
+      return;
+    }
+    const timer = setTimeout(() => setWatchingFrom(null), watchingFrom + WATCH_MS - Date.now());
+    return () => clearTimeout(timer);
+  }, [passkeys, watchingFrom]);
+
+  const start = () => {
+    before.current = passkeys?.filter((p) => p.unlocks).length ?? 0;
+    add.mutate(undefined, {
+      onSuccess: (adding) => {
+        if (adding.type === "in_browser") setWatchingFrom(Date.now());
+        else toast.success("Passkey added");
+      },
+      onError: (error) => {
+        // Closing the browser's prompt is a choice, not a failure
+        if ((error as { code?: string }).code === "cancelled") return;
+        toast.error("Cilica did not add the passkey", { description: errorMessage(error) });
+      },
+    });
+  };
+
+  return (
+    <SettingsGroup
+      title="Passkeys"
+      footer="A passkey signs you in and unlocks your notes on a new computer or browser with one touch: Touch ID, Windows Hello, your phone or a security key."
+    >
+      {!passkeys ? (
+        <SettingsRow
+          label={isError ? "Cilica couldn't load your passkeys" : "Loading your passkeys…"}
+          description={
+            isError ? (
+              "Check your connection, then open this page again."
+            ) : (
+              <SkeletonText lines={1} />
+            )
+          }
+        />
+      ) : (
+        passkeys.map((passkey) => (
+          <SettingsRow
+            key={passkey.id}
+            label={
+              <span className="nt-settings-label-chips">
+                {passkey.name ?? "Passkey"}
+                {!passkey.verified ? (
+                  <Chip tone="danger" icon={ShieldAlert}>
+                    Not added by you
+                  </Chip>
+                ) : passkey.unlocks ? (
+                  <Chip tone="success">Unlocks</Chip>
+                ) : (
+                  <Chip>Sign-in only</Chip>
+                )}
+              </span>
+            }
+            description={
+              passkey.verified
+                ? passkeyLine(passkey)
+                : `${passkeyLine(passkey)} None of your devices added it, so Cilica never gives it your keys. Remove it unless you know why it's here.`
+            }
+            control={
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={remove.isPending && remove.variables === passkey.id}
+                onClick={() => setRemoving(passkey)}
+              >
+                Remove
+              </Button>
+            }
+          />
+        ))
+      )}
+      <SettingsRow
+        label="Add a passkey"
+        description={
+          watchingFrom !== null
+            ? "Finish in the browser window that opened. It shows up here when you're done."
+            : "Sign in and unlock a new computer or browser with one touch."
+        }
+        control={
+          <Button
+            size="sm"
+            icon={Fingerprint}
+            loading={add.isPending || watchingFrom !== null}
+            onClick={start}
+          >
+            Add a passkey
+          </Button>
+        }
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title={`Remove ${removing?.name ?? "this passkey"}?`}
+        body={
+          removing?.unlocks
+            ? "It stops signing you in and unlocking your notes. Cilica also changes your encryption key, so it can't read anything new."
+            : "It stops signing you in."
+        }
+        confirmLabel="Remove"
+        destructive
+        onConfirm={() => {
+          if (!removing) return;
+          remove.mutate(removing.id, { onSuccess: () => toast.success("Removed the passkey") });
         }}
       />
     </SettingsGroup>

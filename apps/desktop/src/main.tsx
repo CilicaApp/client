@@ -30,6 +30,20 @@ if (import.meta.env.MODE === "web" && window.location.pathname.startsWith("/shar
         </React.StrictMode>,
       );
     });
+} else if (import.meta.env.MODE === "web" && window.location.pathname === "/unlock") {
+  // The passkey page the desktop app opens (features/passkey-page): same build, its own root
+  void import("@/app/trustedTypes")
+    .then(({ installTrustedTypes }) => {
+      installTrustedTypes();
+      return import("@/features/passkey-page/PasskeyPage");
+    })
+    .then(({ PasskeyPageApp }) => {
+      root.render(
+        <React.StrictMode>
+          <PasskeyPageApp />
+        </React.StrictMode>,
+      );
+    });
 } else if (import.meta.env.MODE === "web") {
   // The web editor, served by a Cilica server at /app (src/ipc/web). A literal at build time, so
   // its bundle leaves out the windows below
@@ -54,6 +68,15 @@ if (import.meta.env.MODE === "web" && window.location.pathname.startsWith("/shar
         </React.StrictMode>,
       );
     });
+} else if (windowKind === "web" && !isTauri) {
+  // The web editor's screens in the browser preview, on the mock backend (`?signedIn&keys=locked`)
+  void import("@/app/WebApp").then(({ WebApp }) => {
+    root.render(
+      <React.StrictMode>
+        <WebApp />
+      </React.StrictMode>,
+    );
+  });
 } else if (isInstaller) {
   // Cilica Setup's window on Windows (apps/setup), a separate program with its own commands.
   void Promise.all([

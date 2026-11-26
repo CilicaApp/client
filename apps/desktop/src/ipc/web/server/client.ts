@@ -121,9 +121,23 @@ export interface KeyStatusWire {
   account: AccountKeysWire | null;
   hasRecovery: boolean;
   recoveryVersion?: number;
+  /** How many passkeys can unlock the account. */
+  passkeys?: number;
   devices: ListedDeviceWire[];
   removedDevices: ListedDeviceWire[];
 }
+
+/** One of the account's passkeys (`GET /api/v1/keys/passkeys`). */
+export interface PasskeyWire {
+  id: string;
+  name: string | null;
+  credentialId: string;
+  createdAt: string | null;
+  unlock: { certificate: string; lastUsedAt: string | null } | null;
+}
+
+/** A WebAuthn options document from Better Auth's passkey routes, as JSON. */
+export type WebAuthnOptionsJson = Record<string, unknown>;
 
 /** This device as it introduces itself. */
 export interface DeviceWire {
@@ -391,6 +405,73 @@ export class ServerClient {
   /** The account keys wrapped by the recovery key. */
   recoveryWrap(): Promise<{ wrapped: string }> {
     return this.json("GET", "/api/v1/keys/recovery");
+  }
+
+  // ---------- Passkeys and relays ---------- //
+
+  /** The account's passkeys, and which of them unlock it. */
+  passkeys(): Promise<{ passkeys: PasskeyWire[] }> {
+    return this.json("GET", "/api/v1/keys/passkeys");
+  }
+
+  /** Lets one of the account's passkeys unlock it. */
+  async allowPasskey(id: string, body: { certificate: string; wrap: string }): Promise<void> {
+    await this.json("PUT", `/api/v1/keys/passkeys/${encodeURIComponent(id)}`, { json: body });
+  }
+
+  /** The bundle sealed to the passkey with this credential, and notes it as used. */
+  passkeyWrap(
+    credentialId: string,
+  ): Promise<{ passkeyId: string; wrap: string; generation: number }> {
+    const query = new URLSearchParams({ credentialId });
+    return this.json("GET", `/api/v1/keys/passkeys/wrap?${query}`);
+  }
+
+  /** Removes a passkey: it no longer signs in or unlocks. */
+  async removePasskey(id: string): Promise<void> {
+    await this.json("DELETE", `/api/v1/keys/passkeys/${encodeURIComponent(id)}`);
+  }
+
+  /** A relay's sealed bundle, or null while it's empty. */
+  relay(id: string): Promise<{ sealed: string | null }> {
+    return this.json("GET", `/api/v1/keys/relays/${encodeURIComponent(id)}`);
+  }
+
+  /** Fills an empty relay. */
+  async fillRelay(id: string, sealed: string): Promise<void> {
+    await this.json("PUT", `/api/v1/keys/relays/${encodeURIComponent(id)}`, { json: { sealed } });
+  }
+
+  /** Ends a relay once its bundle was read. */
+  async endRelay(id: string): Promise<void> {
+    await this.json("DELETE", `/api/v1/keys/relays/${encodeURIComponent(id)}`);
+  }
+
+  /** Better Auth's options for registering a passkey (needs a recent sign-in). */
+  passkeyRegisterOptions(): Promise<WebAuthnOptionsJson> {
+    return this.json("GET", "/api/auth/passkey/generate-register-options");
+  }
+
+  /** Registers the passkey the browser made. Returns the new passkey's row. */
+  passkeyVerifyRegistration(response: unknown, name?: string): Promise<{ id: string } | null> {
+    return this.json("POST", "/api/auth/passkey/verify-registration", {
+      json: { response, ...(name ? { name } : {}) },
+    });
+  }
+
+  /** Better Auth's options for signing in with a passkey. */
+  passkeyAuthenticateOptions(): Promise<WebAuthnOptionsJson> {
+    return this.json("GET", "/api/auth/passkey/generate-authenticate-options");
+  }
+
+  /** Signs in with the passkey assertion the browser made. */
+  async passkeyVerifyAuthentication(response: unknown): Promise<void> {
+    await this.json("POST", "/api/auth/passkey/verify-authentication", { json: { response } });
+  }
+
+  /** The signed-in person, or null. */
+  session(): Promise<{ user: { id: string; email: string } } | null> {
+    return this.json("GET", "/api/auth/get-session");
   }
 
   /** Registers this browser after it unlocked with the recovery key. */

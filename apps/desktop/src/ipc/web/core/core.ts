@@ -28,6 +28,10 @@ export const Kind = { DocumentUpdate: 1, DocumentSnapshot: 2, Record: 3, Presenc
 export type Kind = (typeof Kind)[keyof typeof Kind];
 
 /** A signing and an encryption public key, 32 bytes each. */
+/** Which way a relayed bundle travels: `1` unlocks a new device, `2` adds a passkey. */
+export const RelayPurpose = { Unlock: 1, AddPasskey: 2 } as const;
+export type RelayPurpose = (typeof RelayPurpose)[keyof typeof RelayPurpose];
+
 export interface PublicKeys {
   signPk: Uint8Array;
   encPk: Uint8Array;
@@ -352,6 +356,115 @@ export class WebCore {
       pinned.signPk,
       pinned.encPk,
       be32(generation),
+    );
+  }
+
+  // Passkeys and the key relay (crypto.md §11, §18)
+
+  /** The PRF input every client asks a passkey to evaluate. */
+  passkeyPrfSalt(): Uint8Array {
+    return this.one("passkey_prf_salt");
+  }
+
+  /** The key a passkey's PRF output derives for the account, which the account certifies. */
+  passkeyPublicKey(prf: Uint8Array, accountId: string): Uint8Array {
+    return this.one("passkey_public_key", prf, uuidBytes(accountId));
+  }
+
+  /** Opens the bundle sealed to a passkey. Fails with `account_keys` for the wrong passkey. */
+  passkeyOpen(
+    prf: Uint8Array,
+    accountId: string,
+    wrap: Uint8Array,
+    expected: PublicKeys,
+    generation: number,
+  ): Uint8Array {
+    return this.one(
+      "passkey_open",
+      prf,
+      uuidBytes(accountId),
+      wrap,
+      expected.signPk,
+      expected.encPk,
+      be32(generation),
+    );
+  }
+
+  /** Certifies a passkey's key for its credential and seals the bundle to it. */
+  passkeyAdd(input: {
+    bundle: Uint8Array;
+    accountId: string;
+    credentialId: string;
+    passkeyPk: Uint8Array;
+    createdAtMs: number;
+  }): { certificate: Uint8Array; wrap: Uint8Array } {
+    const [certificate, wrap] = this.run(
+      "passkey_add",
+      input.bundle,
+      uuidBytes(input.accountId),
+      utf8(input.credentialId),
+      input.passkeyPk,
+      be64(input.createdAtMs),
+    );
+    if (!certificate || !wrap) throw new CoreError("empty_reply");
+    return { certificate, wrap };
+  }
+
+  /** Whether the account certified this passkey. Fails with `certificate` when it didn't. */
+  passkeyVerify(
+    certificate: Uint8Array,
+    accountId: string,
+    credentialId: string,
+    expected: PublicKeys,
+  ): Uint8Array {
+    return this.one(
+      "passkey_verify",
+      certificate,
+      uuidBytes(accountId),
+      utf8(credentialId),
+      expected.signPk,
+      expected.encPk,
+    );
+  }
+
+  /** Seals a bundle into a relay under the secret from the link. */
+  relaySeal(input: {
+    key: Uint8Array;
+    accountId: string;
+    relayId: string;
+    purpose: RelayPurpose;
+    bundle: Uint8Array;
+  }): Uint8Array {
+    return this.one(
+      "relay_seal",
+      input.key,
+      uuidBytes(input.accountId),
+      uuidBytes(input.relayId),
+      be32(input.purpose),
+      input.bundle,
+    );
+  }
+
+  /** Opens a relayed bundle, checked to hold the account's keys at `generation`. */
+  relayOpen(input: {
+    key: Uint8Array;
+    accountId: string;
+    relayId: string;
+    purpose: RelayPurpose;
+    sealed: Uint8Array;
+    expected: PublicKeys;
+    generation: number;
+  }): Uint8Array {
+    return this.one(
+      "relay_open",
+      input.key,
+      uuidBytes(input.accountId),
+      uuidBytes(input.relayId),
+      be32(input.purpose),
+      input.sealed,
+      input.expected.signPk,
+      input.expected.encPk,
+      be32(input.generation),
     );
   }
 

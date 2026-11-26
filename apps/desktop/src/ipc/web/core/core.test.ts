@@ -230,6 +230,43 @@ describe("the web core against the sharing and rotation vectors", () => {
     expect(core.bundleOpen(opened).knowsRecovery).toBe(true);
   });
 
+  it("opens a passkey's wrap with its PRF output and checks its certificate", () => {
+    const v = vector("passkey");
+    const account = uuid(v.account_id);
+    const bundle = core.bundleOpen(hex(v.bundle));
+    const published = core.publicKeys(bundle.accountSecret);
+    expect(core.passkeyPrfSalt()).toEqual(hex(v.prf_salt));
+    expect(core.passkeyPublicKey(hex(v.prf_output), account)).toEqual(hex(v.passkey_pk));
+    expect(
+      core.passkeyVerify(hex(v.certificate), account, String(v.credential_id), published),
+    ).toEqual(hex(v.passkey_pk));
+    expect(() =>
+      core.passkeyVerify(hex(v.certificate), account, "another credential", published),
+    ).toThrow(CoreError);
+    expect(
+      core.passkeyOpen(hex(v.prf_output), account, hex(v.wrap), published, bundle.generation),
+    ).toEqual(hex(v.bundle));
+    expect(() =>
+      core.passkeyOpen(new Uint8Array(32), account, hex(v.wrap), published, bundle.generation),
+    ).toThrow(CoreError);
+  });
+
+  it("opens a relayed bundle for its purpose only, and seals one that opens again", () => {
+    const v = vector("relay");
+    const accountId = uuid(v.account_id);
+    const relayId = uuid(v.relay_id);
+    const key = hex(v.relay_key);
+    const bundle = core.bundleOpen(hex(v.bundle));
+    const expected = core.publicKeys(bundle.accountSecret);
+    const open = (sealed: Uint8Array, purpose: 1 | 2) =>
+      core.relayOpen({ key, accountId, relayId, purpose, sealed, expected, generation: 0 });
+    expect(open(hex(v.unlock), 1)).toEqual(hex(v.bundle));
+    expect(open(hex(v.add_passkey), 2)).toEqual(hex(v.bundle));
+    expect(() => open(hex(v.unlock), 2)).toThrow(CoreError);
+    const sealed = core.relaySeal({ key, accountId, relayId, purpose: 1, bundle: hex(v.bundle) });
+    expect(open(sealed, 1)).toEqual(hex(v.bundle));
+  });
+
   it("derives shared space record ids like the native build", () => {
     const v = vector("space_record_id");
     expect(

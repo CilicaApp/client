@@ -22,6 +22,7 @@ export const FEATURE_LABELS: Record<ServerFeature, string> = {
   transcription: "Cloud transcription",
   ai: "Cilica without your own key",
   remote_tasks: "Tasks while your computer is off",
+  passkey_unlock: "Unlock with a passkey",
 };
 
 /** The features in running text: "sync across your devices, sharing and cloud transcription". */

@@ -6,18 +6,45 @@
  *
  * URL flags with `?signedIn`: `&keys=new` or `&keys=locked` start there instead of unlocked, and
  * `&approval` has a new device ask to join a few seconds after unlocking.
+ * Add `&window=web` to see the web editor's unlock screens instead of Settings.
  */
 import type {
   AccountDevice,
+  AccountPasskey,
   AccountStatus,
   DeviceApprovalRequest,
   EncryptionStatus,
+  PasskeyAdding,
   RecoveryKey,
 } from "@/ipc/types";
 import { RECOVERY_KEY_LENGTH, recoveryKeyGroups, recoveryKeyShape } from "@/lib/recoveryKey";
 import type { MockContext } from "./state";
 import { Timers } from "./timers";
 import { ago, appError, iso, time } from "./util";
+
+/** A locked account with every way in. */
+const LOCKED: EncryptionStatus = {
+  type: "needs_unlock",
+  has_recovery_key: true,
+  has_passkey: true,
+  problem: null,
+};
+
+/** How long the pretend browser takes to add a passkey. */
+const PASSKEY_MS = 4000;
+
+/** A passkey that unlocks, as the preview lists it. */
+function newPasskey(name: string, addedDaysAgo = 0): AccountPasskey {
+  const now = Date.now();
+  return {
+    id: `passkey_${name.replace(/\W+/g, "_").toLowerCase()}`,
+    name,
+    added_at: ago(now, { days: addedDaysAgo }),
+    last_used_at: addedDaysAgo ? ago(now, { days: 2 }) : null,
+    unlocks: true,
+    verified: true,
+  };
+}
 
 /** How long the pretend other device takes to approve. */
 const APPROVE_MS = 6000;
@@ -73,7 +100,7 @@ function initialStatus(account: AccountStatus): EncryptionStatus {
   const keys =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("keys") : null;
   if (keys === "new") return { type: "needs_set_up" };
-  if (keys === "locked") return { type: "needs_unlock", has_recovery_key: true, problem: null };
+  if (keys === "locked") return LOCKED;
   return { type: "ready", recovery_key_saved: true };
 }
 
@@ -81,6 +108,7 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
   const timers = new Timers();
   let status = initialStatus(account);
   let devices = seedDevices();
+  let passkeys = [newPasskey("iCloud Keychain", 30)];
   let approvals: DeviceApprovalRequest[] = [];
   let waiting: ReturnType<typeof setTimeout> | null = null;
   const asksToJoin =
@@ -134,13 +162,7 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
       if (status.type !== "off") return;
       change({ type: "checking" });
       const fresh = next.connection.server_name === "Home server";
-      timers.later(600, () =>
-        change(
-          fresh
-            ? { type: "needs_set_up" }
-            : { type: "needs_unlock", has_recovery_key: true, problem: null },
-        ),
-      );
+      timers.later(600, () => change(fresh ? { type: "needs_set_up" } : LOCKED));
     },
     encryptionStatus: (): EncryptionStatus => status,
     encryptionRefresh: (): EncryptionStatus => status,
@@ -168,10 +190,32 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
       return status;
     },
     encryptionCancelApproval: (): EncryptionStatus => {
-      if (status.type !== "awaiting_approval") return status;
+      if (status.type !== "awaiting_approval" && status.type !== "awaiting_passkey") return status;
       stopWaiting();
-      change({ type: "needs_unlock", has_recovery_key: true, problem: null });
+      change(LOCKED);
       return status;
+    },
+    encryptionUnlockWithPasskey: (): EncryptionStatus => {
+      if (status.type !== "needs_unlock") return status;
+      change({ type: "awaiting_passkey", expires_at: iso(Date.now() + 10 * time.MINUTE) });
+      waiting = timers.later(APPROVE_MS, () => {
+        waiting = null;
+        change({ type: "ready", recovery_key_saved: true });
+      });
+      return status;
+    },
+    encryptionOpenPasskeyPage: (): null => null,
+    passkeysList: (): AccountPasskey[] => (status.type === "ready" ? passkeys : []),
+    passkeysAdd: (): PasskeyAdding => {
+      // The browser finishes it a few seconds later
+      timers.later(PASSKEY_MS, () => {
+        passkeys = [newPasskey("Touch ID on this Mac"), ...passkeys];
+      });
+      return { type: "in_browser" };
+    },
+    passkeysRemove: (id: string): AccountPasskey[] => {
+      passkeys = passkeys.filter((passkey) => passkey.id !== id);
+      return passkeys;
     },
     encryptionRecover: (recoveryKeyText: string): EncryptionStatus => {
       if (recoveryKeyShape(recoveryKeyText).kind !== "complete")

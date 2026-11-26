@@ -11,7 +11,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { setNonce } from "get-nonce";
 import { Flag, Link2Off, RotateCw, SquareArrowOutUpRight } from "lucide-react";
 import { MotionConfig } from "motion/react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { os, styleNonce } from "@/app/platform";
 import { createQueryClient } from "@/app/queryClient";
 import { type Collaborator, editingLine, presenceLabel } from "@/features/collab";
@@ -31,15 +31,12 @@ import {
   Field,
   PageColumn,
   PresenceBar,
-  SceneArt,
   ScrollArea,
-  SetupBand,
   SetupField,
   SetupFieldRow,
-  SetupFrame,
   SetupNote,
+  SetupScene,
   SetupStep,
-  SetupSteps,
   Spinner,
   TitleInput,
   Toolbar,
@@ -82,18 +79,18 @@ function SharedLinkPage() {
   switch (state.type) {
     case "opening":
       return (
-        <Gate title="Shared note">
+        <SetupScene band="Shared note">
           <SetupStep id="opening" status="active" title="Opening the note" summary="">
             <p className="nt-signin-wait">
               <Spinner />
               Checking the link…
             </p>
           </SetupStep>
-        </Gate>
+        </SetupScene>
       );
     case "incomplete":
       return (
-        <Gate title="Shared note">
+        <SetupScene band="Shared note">
           <SetupStep
             id="incomplete"
             status="active"
@@ -101,11 +98,11 @@ function SharedLinkPage() {
             summary=""
             description="Part of the link is missing, so the note can't be opened. Copy the whole link again, or ask whoever shared it to send it again."
           />
-        </Gate>
+        </SetupScene>
       );
     case "off":
       return (
-        <Gate title="Shared note">
+        <SetupScene band="Shared note">
           <SetupStep
             id="off"
             status="active"
@@ -117,11 +114,11 @@ function SharedLinkPage() {
               <Chip icon={Link2Off}>Link off</Chip>
             </SetupNote>
           </SetupStep>
-        </Gate>
+        </SetupScene>
       );
     case "problem":
       return (
-        <Gate title="Shared note">
+        <SetupScene band="Shared note">
           <SetupStep
             id="problem"
             status="active"
@@ -134,33 +131,13 @@ function SharedLinkPage() {
               </Button>
             }
           />
-        </Gate>
+        </SetupScene>
       );
     case "needs_name":
       return link ? <NameStep link={link} ownerName={state.ownerName} /> : null;
     case "open":
       return link && address ? <OpenNote link={link} note={state.note} address={address} /> : null;
   }
-}
-
-/** The scene every screen before the note sits on. */
-function Gate({ title, children }: { title: string; children: ReactNode }) {
-  const [ready, setReady] = useState(false);
-  // Rise the art in once the first frame is on screen
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), 30);
-    return () => clearTimeout(timer);
-  }, []);
-  return (
-    <SetupFrame
-      phase="steps"
-      ready={ready}
-      art={<SceneArt />}
-      band={<SetupBand start={<span />} title={title} />}
-    >
-      <SetupSteps>{children}</SetupSteps>
-    </SetupFrame>
-  );
 }
 
 /** An editing link: the name others in the note see, before it opens. */
@@ -171,7 +148,7 @@ function NameStep({ link, ownerName }: { link: SharedLink; ownerName: string }) 
     if (name.trim()) void link.open(name);
   };
   return (
-    <Gate title="Shared note">
+    <SetupScene band="Shared note">
       <SetupStep
         id="name"
         status="active"
@@ -200,7 +177,7 @@ function NameStep({ link, ownerName }: { link: SharedLink; ownerName: string }) 
           Nothing about you is kept in this browser. Close the page and you're gone.
         </SetupNote>
       </SetupStep>
-    </Gate>
+    </SetupScene>
   );
 }
 

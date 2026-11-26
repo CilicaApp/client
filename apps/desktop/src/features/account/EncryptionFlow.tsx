@@ -1,10 +1,10 @@
 /**
  * The encryption flow after signing in, shared by the setup step and Settings › Account and
- * sync: set up the account's keys on its first device, unlock a new device (approval from another
- * device, or the recovery key), and show a recovery key until the person confirms they saved it.
+ * sync: set up the account's keys on its first device, unlock a new device (a passkey, approval
+ * from another device, or the recovery key), and show a recovery key until the person confirms they saved it.
  * Renders nothing when there is nothing to do.
  */
-import { CircleAlert, Copy, Download, KeyRound, LockKeyhole, ShieldCheck } from "lucide-react";
+import { CircleAlert, Copy, Download, KeyRound, ShieldCheck } from "lucide-react";
 import { useId, useState } from "react";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { errorMessage, toAppError } from "@/ipc/client";
@@ -12,6 +12,7 @@ import type { EncryptionStatus } from "@/ipc/types";
 import { matchesLastGroup, recoveryKeyGroups, recoveryKeyShape } from "@/lib/recoveryKey";
 import { toast } from "@/lib/toast";
 import { Button, Field, Icon, RecoveryKeyPanel, SignInCodePanel } from "@/ui";
+import { UnlockChoices, WaitingForPasskey } from "./UnlockChoices";
 import { type EncryptionFlow as Flow, saveRecoveryKeyFile } from "./useEncryption";
 
 /** The promise every recovery key comes with. */
@@ -36,6 +37,7 @@ export function EncryptionFlow({
       return <SetUp flow={flow} size={size} />;
     case "needs_unlock":
     case "awaiting_approval":
+    case "awaiting_passkey":
       return <Unlock status={status} flow={flow} size={size} />;
     case "ready":
       return status.recovery_key_saved ? null : (
@@ -72,7 +74,7 @@ function SetUp({ flow, size }: { flow: Flow; size: "sm" | "md" }) {
       >
         Set up encryption
       </Button>
-      {failed && <Problem>{failed}</Problem>}
+      {failed && <EncryptionProblem>{failed}</EncryptionProblem>}
     </div>
   );
 }
@@ -83,7 +85,15 @@ function SetUp({ flow, size }: { flow: Flow; size: "sm" | "md" }) {
  * Shows the recovery key with ways to keep it, then checks the person has it by asking for its
  * last group before letting the flow go on.
  */
-function SaveRecoveryKey({ code, flow, size }: { code: string; flow: Flow; size: "sm" | "md" }) {
+export function SaveRecoveryKey({
+  code,
+  flow,
+  size,
+}: {
+  code: string;
+  flow: Flow;
+  size: "sm" | "md";
+}) {
   const [checking, setChecking] = useState(false);
   const [typed, setTyped] = useState("");
   const [saved, setSaved] = useState(false);
@@ -179,31 +189,37 @@ function SaveRecoveryKey({ code, flow, size }: { code: string; flow: Flow; size:
           Show the key again
         </Button>
       </div>
-      {wrong && <Problem>That doesn't match. Check the last group of the key you saved.</Problem>}
-      {failed && <Problem>{failed}</Problem>}
+      {wrong && (
+        <EncryptionProblem>
+          That doesn't match. Check the last group of the key you saved.
+        </EncryptionProblem>
+      )}
+      {failed && <EncryptionProblem>{failed}</EncryptionProblem>}
     </RecoveryKeyPanel>
   );
 }
 
 // ───────── A new device ─────────
 
-/** Unlocks this device: approval from another device, or the recovery key. */
+/** Unlocks this device: a passkey, approval from another device, or the recovery key. */
 function Unlock({
   status,
   flow,
   size,
 }: {
-  status: Extract<EncryptionStatus, { type: "needs_unlock" | "awaiting_approval" }>;
+  status: Extract<
+    EncryptionStatus,
+    { type: "needs_unlock" | "awaiting_approval" | "awaiting_passkey" }
+  >;
   flow: Flow;
   size: "sm" | "md";
 }) {
   const [usingKey, setUsingKey] = useState(false);
-  const requestFailed = flow.requestApproval.isError
-    ? toAppError(flow.requestApproval.error).message
-    : null;
 
   if (usingKey)
     return <EnterRecoveryKey flow={flow} size={size} onBack={() => setUsingKey(false)} />;
+
+  if (status.type === "awaiting_passkey") return <WaitingForPasskey flow={flow} />;
 
   if (status.type === "awaiting_approval") {
     return (
@@ -235,39 +251,23 @@ function Unlock({
     );
   }
 
-  return (
-    <div className="nt-recovery-form">
-      {status.problem && <Problem>{status.problem}</Problem>}
-      <div className="nt-signin-actions">
-        <Button
-          size={size}
-          variant="primary"
-          icon={LockKeyhole}
-          loading={flow.requestApproval.isPending}
-          onClick={() => flow.requestApproval.mutate()}
-        >
-          Approve from another device
-        </Button>
-        {status.has_recovery_key && (
-          <Button size={size} icon={KeyRound} onClick={() => setUsingKey(true)}>
-            Use your recovery key
-          </Button>
-        )}
-      </div>
-      {requestFailed && <Problem>{requestFailed}</Problem>}
-    </div>
-  );
+  return <UnlockChoices status={status} flow={flow} onRecoveryKey={() => setUsingKey(true)} />;
 }
 
 /** The recovery key field: says what's missing as the person types, then unlocks. */
-function EnterRecoveryKey({
+export function EnterRecoveryKey({
   flow,
   size,
   onBack,
+  label = "Enter the recovery key you saved when you set up encryption. Hyphens and capitals don't matter.",
+  backLabel = "Back",
 }: {
   flow: Flow;
   size: "sm" | "md";
   onBack: () => void;
+  /** What the field asks for, above it. */
+  label?: string;
+  backLabel?: string;
 }) {
   const [typed, setTyped] = useState("");
   const fieldId = useId();
@@ -286,8 +286,7 @@ function EnterRecoveryKey({
   return (
     <div className="nt-recovery-form">
       <label htmlFor={fieldId} className="nt-signin-hint">
-        Enter the recovery key you saved when you set up encryption. Hyphens and capitals don't
-        matter.
+        {label}
       </label>
       <Field
         id={fieldId}
@@ -316,7 +315,7 @@ function EnterRecoveryKey({
           Unlock
         </Button>
         <Button size={size} variant="ghost" onClick={onBack}>
-          Back
+          {backLabel}
         </Button>
         {shape.kind === "short" && typed.trim() && (
           <span className="nt-signin-wait">{shape.missing} more characters</span>
@@ -327,7 +326,7 @@ function EnterRecoveryKey({
 }
 
 /** A problem in the flow, said plainly. */
-function Problem({ children }: { children: string }) {
+export function EncryptionProblem({ children }: { children: string }) {
   return (
     <p className="nt-key-bad" role="alert">
       <Icon icon={CircleAlert} size="sm" />

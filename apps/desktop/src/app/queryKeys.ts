@@ -24,6 +24,7 @@ export const qk = {
   account: ["account"] as const,
   encryption: ["account", "encryption"] as const,
   devices: ["account", "devices"] as const,
+  passkeys: ["account", "passkeys"] as const,
   deviceApprovals: ["account", "device_approvals"] as const,
   sync: ["account", "sync"] as const,
   syncOverview: ["account", "sync", "overview"] as const,
@@ -75,7 +76,7 @@ export const qk = {
   sharingPrefix: ["sharing"] as const,
   sharing: (noteId: string) => ["sharing", "note", noteId] as const,
   sharedWithMe: ["sharing", "shared_with_me"] as const,
-  /** People in your organisations matching what's typed in the share dialog. */
+  /** People in your organisations matching what's typed in the share panel. */
   peopleSearch: (query: string) => ["sharing", "people", query] as const,
   imports: ["imports"] as const,
   importDetect: (provider: string) => ["imports", "detect", provider] as const,
