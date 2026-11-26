@@ -58,6 +58,8 @@ import type {
   ProviderStatus_Serialize,
   RecordingSettings_Serialize,
   RecordingState_Serialize,
+  RemoteTaskInfo_Serialize,
+  RemoteTasksInfo_Serialize,
   SavedImage,
   SearchHit_Serialize,
   Segment_Serialize,
@@ -256,6 +258,8 @@ export type Task = Task_Serialize;
 export type TaskRun = TaskRun_Serialize;
 export type TaskRunner = TaskRunner_Serialize;
 export type TaskRunDetail = TaskRunDetail_Serialize;
+export type RemoteTasksInfo = RemoteTasksInfo_Serialize;
+export type RemoteTaskInfo = RemoteTaskInfo_Serialize;
 
 export type ImportDetection = ImportDetection_Serialize;
 export type ImportInput = ImportInput_Deserialize;

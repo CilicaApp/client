@@ -138,6 +138,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::tasks::create_task,
             commands::tasks::update_task,
             commands::tasks::set_task_runner,
+            commands::tasks::remote_tasks_info,
+            commands::tasks::run_task_on_server,
             commands::tasks::delete_task,
             commands::tasks::run_task_now,
             commands::tasks::list_task_runs,
@@ -263,6 +265,7 @@ pub fn run() {
         commands::account::setup(&handle, &core)?;
         commands::encryption::setup(&handle, &core)?;
         commands::sync::setup(&handle, &core)?;
+        commands::tasks::setup_remote(&handle, &core)?;
         commands::server_services::setup(&handle, &core)?;
         commands::updates::setup(&handle);
         app.manage(core);

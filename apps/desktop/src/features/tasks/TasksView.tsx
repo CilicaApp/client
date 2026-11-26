@@ -3,12 +3,13 @@
  * and its waiting suggestions; create and edit, turn on or off, run now. A run opens as a report.
  */
 
-import { CalendarClock, Ellipsis, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Cloud, Ellipsis, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
 import { ShortcutTip } from "@/app/keybinds";
 import { reducedTransition, springs, tweens } from "@/app/motion";
 import { navigate } from "@/app/router";
+import { useEncryptionStatus } from "@/features/account/useEncryption";
 import { useCategories } from "@/features/notes/hooks";
 import { CanvasBand } from "@/features/shell/CanvasBand";
 import type { Task } from "@/ipc/types";
@@ -36,9 +37,18 @@ import {
   Tooltip,
   ViewLayer,
 } from "@/ui";
-import { useDeleteTask, useRunTaskNow, useTaskRunEvents, useTasks, useToggleTask } from "./hooks";
+import {
+  useDeleteTask,
+  useRemoteTasks,
+  useRunOnServer,
+  useRunTaskNow,
+  useTaskRunEvents,
+  useTasks,
+  useToggleTask,
+} from "./hooks";
 import { ReportView } from "./ReportView";
-import { runsElsewhere } from "./runner";
+import { needsApproval, remoteState, runsElsewhere, serverLine } from "./runner";
+import { ServerConsent } from "./ServerConsent";
 import { describeSchedule, describeScope } from "./schedule";
 import { TaskDialog } from "./TaskDialog";
 
@@ -66,6 +76,27 @@ function TaskList() {
   const remove = useDeleteTask();
   const [editing, setEditing] = useState<{ task: Task | null } | null>(null);
   const [confirm, setConfirm] = useState<Task | null>(null);
+  const { data: encryption } = useEncryptionStatus();
+  const { data: remote } = useRemoteTasks(encryption?.type === "ready");
+  const runOnServer = useRunOnServer();
+  /** A server-run task waiting for the person's OK before the server gets a key. */
+  const [consent, setConsent] = useState<{ task: Task; enable: boolean } | null>(null);
+
+  /** Turns a task on or off; a server-run task asks first before the server gets a key again. */
+  const setEnabled = (task: Task, enabled: boolean) => {
+    if (enabled && task.runner.on_server) setConsent({ task, enable: true });
+    else toggle.mutate({ task, enabled });
+  };
+
+  /** After the person agreed: turn it on if needed, then hand the server a key. */
+  const agree = ({ task, enable }: { task: Task; enable: boolean }) => {
+    const allowNewRunner = remote?.runner_changed ?? false;
+    if (!enable) return runOnServer.mutate({ taskId: task.id, allowNewRunner });
+    toggle.mutate(
+      { task, enabled: true },
+      { onSuccess: () => runOnServer.mutate({ taskId: task.id, allowNewRunner }) },
+    );
+  };
 
   return (
     <ViewLayer>
@@ -164,12 +195,14 @@ function TaskList() {
                               describeScope(task.scope, categories),
                               !task.enabled
                                 ? "Off"
-                                : (runsElsewhere(task.runner) ??
-                                  (task.next_run_at
-                                    ? `Next ${dayAndTime(task.next_run_at)}`
-                                    : null)),
+                                : task.runner.on_server
+                                  ? serverLine(remoteState(remote, task.id))
+                                  : (runsElsewhere(task.runner) ??
+                                    (task.next_run_at
+                                      ? `Next ${dayAndTime(task.next_run_at)}`
+                                      : null)),
                               lastRun?.finished_at
-                                ? `Last ran ${relativeDate(lastRun.finished_at)}`
+                                ? `Last ran ${relativeDate(lastRun.finished_at)}${lastRun.on_server ? " on the server" : ""}`
                                 : null,
                             ]
                               .filter(Boolean)
@@ -204,6 +237,15 @@ function TaskList() {
                                 <MenuItem icon={Pencil} onSelect={() => setEditing({ task })}>
                                   Edit
                                 </MenuItem>
+                                {task.enabled &&
+                                  needsApproval(remoteState(remote, task.id), task.runner) && (
+                                    <MenuItem
+                                      icon={Cloud}
+                                      onSelect={() => setConsent({ task, enable: false })}
+                                    >
+                                      Turn on server runs
+                                    </MenuItem>
+                                  )}
                                 <MenuItem
                                   icon={CalendarClock}
                                   iconMotion="clock"
@@ -234,7 +276,7 @@ function TaskList() {
                         <Switch
                           label={`${task.name} on schedule`}
                           checked={task.enabled}
-                          onCheckedChange={(enabled) => toggle.mutate({ task, enabled })}
+                          onCheckedChange={(enabled) => setEnabled(task, enabled)}
                         />
                       </span>
                     </motion.div>
@@ -254,6 +296,15 @@ function TaskList() {
         open={editing !== null}
         task={editing?.task ?? null}
         onOpenChange={(o) => !o && setEditing(null)}
+      />
+      <ServerConsent
+        open={consent !== null}
+        onOpenChange={(o) => !o && setConsent(null)}
+        taskName={consent?.task.name ?? ""}
+        scope={consent?.task.scope ?? { type: "all_notes" }}
+        categories={categories}
+        info={remote}
+        onConfirm={() => consent && agree(consent)}
       />
       <ConfirmDialog
         open={confirm !== null}

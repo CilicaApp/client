@@ -125,3 +125,9 @@ export function wordChunks(text: string, wordsPerChunk = 1): string[] {
   }
   return out;
 }
+
+/** A URL flag, when running in a browser. */
+export function flag(name: string): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get(name);
+}

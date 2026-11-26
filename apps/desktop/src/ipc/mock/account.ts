@@ -19,7 +19,7 @@ import type {
 } from "@/ipc/types";
 import type { MockContext } from "./state";
 import { Timers } from "./timers";
-import { appError, iso, newId, time } from "./util";
+import { appError, flag, iso, newId, time } from "./util";
 
 /** How long the pretend person takes to approve in the browser. */
 const APPROVE_MS = 4000;
@@ -47,12 +47,6 @@ function normalise(input: string): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
-/** A URL flag, when running in a browser. */
-function flag(name: string): string | null {
-  if (typeof window === "undefined") return null;
-  return new URLSearchParams(window.location.search).get(name);
-}
-
 /** The server the preview pretends lives at `url`. */
 function serverAt(url: string): ServerInfo {
   const host = new URL(url).host;
@@ -74,7 +68,7 @@ function serverAt(url: string): ServerInfo {
     sign_in: { password: true, magic_link: cloud, passkey: true, social: cloud ? ["google"] : [] },
     sign_up: cloud ? "open" : "invite",
     features: cloud
-      ? ["sync", "backup", "web_editor", "sharing", "transcription", "ai"]
+      ? ["sync", "backup", "web_editor", "sharing", "transcription", "ai", "remote_tasks"]
       : ["sync", "backup"],
     links: cloud
       ? {
@@ -131,7 +125,7 @@ function detailsFor(server: ServerInfo, state: EntitlementState): AccountDetails
             "web_editor",
             "sharing",
             "transcription",
-            ...(flag("ai") !== null ? (["ai"] as const) : []),
+            ...(flag("ai") !== null ? (["ai", "remote_tasks"] as const) : []),
           ]
         : server.features,
       quotas: cloud

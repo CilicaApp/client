@@ -77,6 +77,7 @@ function defaultNotesReview(now: number): Task {
       device_id: "device_this",
       device_name: "Neo's MacBook Pro",
       here: true,
+      on_server: false,
       moved_from: null,
     },
   };
@@ -642,6 +643,7 @@ function seedDemo(state: MockState, now: number): void {
       device_id: "device_studio",
       device_name: "Studio iMac",
       here: false,
+      on_server: false,
       moved_from: null,
     },
   });
@@ -653,6 +655,7 @@ function seedDemo(state: MockState, now: number): void {
     status: "succeeded",
     summary: "Found 2 notes that cover the same topic and 1 note that looks stale.",
     error: null,
+    on_server: false,
   };
   state.taskRuns.push(run);
   state.proposals.push(...seedTaskProposals(run, now, state));

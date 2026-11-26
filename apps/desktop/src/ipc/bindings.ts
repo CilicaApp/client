@@ -278,6 +278,11 @@ export const commands = {
 	selectLocalModel: (modelId: string) => __TAURI_INVOKE<null>("select_local_model", { modelId }),
 	listTasks: () => __TAURI_INVOKE<Task_Serialize[]>("list_tasks"),
 	createTask: (draft: TaskDraft) => __TAURI_INVOKE<Task_Serialize>("create_task", { draft }),
+	/**
+	 *  Saves a task. For one the server runs: turning it off or changing its scope destroys the
+	 *  server's key (turning it back on goes through `run_task_on_server`, with the person's
+	 *  agreement), and a new schedule is passed on.
+	 */
 	updateTask: (taskId: string, draft: TaskDraft) => __TAURI_INVOKE<Task_Serialize>("update_task", { taskId, draft }),
 	/**
 	 *  Picks which of the account's computers runs the task on schedule: `device_id` is one of the
@@ -285,6 +290,20 @@ export const commands = {
 	 *  is refused, so a task never waits on a computer that can't run it.
 	 */
 	setTaskRunner: (taskId: string, deviceId: string) => __TAURI_INVOKE<Task_Serialize>("set_task_runner", { taskId, deviceId }),
+	/**
+	 *  Whether the signed-in server can run tasks, and how each task set to run there stands.
+	 *  Signed out, locked or offline reads as not available.
+	 */
+	remoteTasksInfo: () => __TAURI_INVOKE<RemoteTasksInfo_Serialize>("remote_tasks_info"),
+	/**
+	 *  Has the Cilica server run the task on schedule, after the person agreed to it reading their
+	 *  notes while it runs: hands the server's task runner a key for it, then names the server as
+	 *  its runner. `allow_new_runner` is the person's go-ahead when the runner's key changed since
+	 *  this computer first saw it. Also turns server runs back on for a task already set to run
+	 *  there.
+	 */
+	runTaskOnServer: (taskId: string, allowNewRunner: boolean) => __TAURI_INVOKE<Task_Serialize>("run_task_on_server", { taskId, allowNewRunner }),
+	/**  Deletes a task, and the server's key for it when the server ran it. */
 	deleteTask: (taskId: string) => __TAURI_INVOKE<null>("delete_task", { taskId }),
 	/**  Starts a run in the background; TaskRunFinished arrives when it is done. */
 	runTaskNow: (taskId: string) => __TAURI_INVOKE<TaskRun_Serialize>("run_task_now", { taskId }),
@@ -2580,6 +2599,80 @@ export type RelayTransport =
 /**  One file per utterance, OpenAI-style. */
 "file";
 
+/**  One task set to run on the server. */
+export type RemoteTaskInfo = RemoteTaskInfo_Serialize | RemoteTaskInfo_Deserialize;
+
+/**  One task set to run on the server. */
+export type RemoteTaskInfo_Deserialize = {
+	task_id: string,
+	state: RemoteTaskState,
+	/**  When the server runs it next, if it will. */
+	next_run_at?: string | null,
+};
+
+/**  One task set to run on the server. */
+export type RemoteTaskInfo_Serialize = {
+	task_id: string,
+	state: RemoteTaskState,
+	/**  When the server runs it next, if it will. */
+	next_run_at: string | null,
+};
+
+/**  Where a server-run task stands. */
+export type RemoteTaskState = 
+/**  The server holds a key and runs it on schedule. */
+"ready" | 
+/**
+ *  The account's key changed (a device was removed), so the server can't run it until one of
+ *  the account's computers hands over a new key. Any of them does that by itself.
+ */
+"waiting_for_computer" | 
+/**
+ *  The server has no key the person approved: it was turned off, or the server's task runner
+ *  changed. It runs again once the person turns server runs on again.
+ */
+"needs_approval";
+
+/**
+ *  Whether the signed-in server can run this account's tasks, and how each one it runs stands
+ *  (server-plan §12).
+ */
+export type RemoteTasksInfo = RemoteTasksInfo_Serialize | RemoteTasksInfo_Deserialize;
+
+/**
+ *  Whether the signed-in server can run this account's tasks, and how each one it runs stands
+ *  (server-plan §12).
+ */
+export type RemoteTasksInfo_Deserialize = {
+	/**  The server offers remote tasks and the plan includes them. */
+	available: boolean,
+	/**  The server's name, for copy ("Cilica Cloud"). */
+	server_name?: string | null,
+	/**  The server's task runner shows a different key from the one this computer saw first. */
+	runner_changed: boolean,
+	/**  How many tasks the plan lets the server run, when it has a limit. */
+	limit?: number | null,
+	/**  Every task set to run on the server, by id. */
+	tasks: RemoteTaskInfo_Deserialize[],
+};
+
+/**
+ *  Whether the signed-in server can run this account's tasks, and how each one it runs stands
+ *  (server-plan §12).
+ */
+export type RemoteTasksInfo_Serialize = {
+	/**  The server offers remote tasks and the plan includes them. */
+	available: boolean,
+	/**  The server's name, for copy ("Cilica Cloud"). */
+	server_name: string | null,
+	/**  The server's task runner shows a different key from the one this computer saw first. */
+	runner_changed: boolean,
+	/**  How many tasks the plan lets the server run, when it has a limit. */
+	limit: number | null,
+	/**  Every task set to run on the server, by id. */
+	tasks: RemoteTaskInfo_Serialize[],
+};
+
 export type Role = "user" | "assistant";
 
 /**  An image Cilica saved into its attachments folder, ready to be written into a note. */
@@ -3364,6 +3457,8 @@ export type TaskRun_Deserialize = {
 	/**  A short plain-text summary of what the run found. */
 	summary: string,
 	error?: string | null,
+	/**  The run happened on the Cilica server rather than a computer. */
+	on_server?: boolean,
 };
 
 export type TaskRun_Serialize = {
@@ -3375,6 +3470,8 @@ export type TaskRun_Serialize = {
 	/**  A short plain-text summary of what the run found. */
 	summary: string,
 	error: string | null,
+	/**  The run happened on the Cilica server rather than a computer. */
+	on_server: boolean,
 };
 
 /**
@@ -3389,18 +3486,22 @@ export type TaskRunner = TaskRunner_Serialize | TaskRunner_Deserialize;
  */
 export type TaskRunner_Deserialize = {
 	/**
-	 *  The runner's device id in the account (`AccountDevice::id`). `None` for a task no computer
-	 *  has claimed yet: one made while signed out, which runs here and is claimed by the first
-	 *  computer that syncs it. A later phase adds the server as a runner.
+	 *  The runner's device id in the account (`AccountDevice::id`), or the server's marker
+	 *  ([`SERVER_RUNNER`]) when the Cilica server runs it. `None` for a task no computer has
+	 *  claimed yet: one made while signed out, which runs here and is claimed by the first
+	 *  computer that syncs it.
 	 */
 	device_id?: string | null,
 	/**  The runner's name as it was when chosen ("Neo's MacBook"), shown while offline. */
 	device_name?: string | null,
 	/**
 	 *  Whether this computer runs it: true when it is the runner, when nobody claimed the task,
-	 *  and whenever this computer isn't syncing.
+	 *  and whenever this computer isn't syncing, except for a task the server runs, which never
+	 *  runs on schedule on any computer.
 	 */
 	here: boolean,
+	/**  The Cilica server runs it on schedule, while every computer may be off. */
+	on_server: boolean,
 	/**
 	 *  The name of the computer it ran on before that one was removed from the account, for a
 	 *  plain note in the task's settings. Cleared when someone picks a runner.
@@ -3414,18 +3515,22 @@ export type TaskRunner_Deserialize = {
  */
 export type TaskRunner_Serialize = {
 	/**
-	 *  The runner's device id in the account (`AccountDevice::id`). `None` for a task no computer
-	 *  has claimed yet: one made while signed out, which runs here and is claimed by the first
-	 *  computer that syncs it. A later phase adds the server as a runner.
+	 *  The runner's device id in the account (`AccountDevice::id`), or the server's marker
+	 *  ([`SERVER_RUNNER`]) when the Cilica server runs it. `None` for a task no computer has
+	 *  claimed yet: one made while signed out, which runs here and is claimed by the first
+	 *  computer that syncs it.
 	 */
 	device_id: string | null,
 	/**  The runner's name as it was when chosen ("Neo's MacBook"), shown while offline. */
 	device_name: string | null,
 	/**
 	 *  Whether this computer runs it: true when it is the runner, when nobody claimed the task,
-	 *  and whenever this computer isn't syncing.
+	 *  and whenever this computer isn't syncing, except for a task the server runs, which never
+	 *  runs on schedule on any computer.
 	 */
 	here: boolean,
+	/**  The Cilica server runs it on schedule, while every computer may be off. */
+	on_server: boolean,
 	/**
 	 *  The name of the computer it ran on before that one was removed from the account, for a
 	 *  plain note in the task's settings. Cleared when someone picks a runner.

@@ -75,7 +75,22 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     () => encryption.encryptionStatus(),
   );
   const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx, cilicaProblem);
-  const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx, () => encryption.devicesList());
+  const { dispose: disposeTasks, ...tasks } = tasksCommands(
+    ctx,
+    () => encryption.devicesList(),
+    () => {
+      // The signed-in server runs tasks when it offers them, the plan includes them, and this
+      // computer holds the account's keys
+      const status = account.accountStatus();
+      if (status.type !== "signed_in" || encryption.encryptionStatus().type !== "ready")
+        return null;
+      const details = status.details;
+      const offered =
+        details?.server.features.includes("remote_tasks") &&
+        details.entitlements.features.includes("remote_tasks");
+      return offered ? status.connection.server_name : null;
+    },
+  );
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
   const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status) => {
     follow(status);

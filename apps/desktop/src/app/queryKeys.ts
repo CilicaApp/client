@@ -48,6 +48,8 @@ export const qk = {
   claudeCode: ["claude_code"] as const,
   taskRuns: (taskId: string) => ["tasks", "runs", taskId] as const,
   taskRun: (runId: string) => ["tasks", "run", runId] as const,
+  /** How the server stands on tasks it runs; under `tasks` so task changes refresh it. */
+  remoteTasks: ["tasks", "remote"] as const,
   speakerSuggestions: (noteId: string) => ["speaker_suggestions", noteId] as const,
   speakerSuggestionsPrefix: ["speaker_suggestions"] as const,
   audioPath: (noteId: string) => ["audio_path", noteId] as const,
