@@ -6,6 +6,7 @@
  * At launch the empty page holds the window alone for a moment, then the chrome comes in (intro.ts).
  */
 import { useEffect, useState } from "react";
+import { can } from "@/app/platform";
 import { useRouter } from "@/app/router";
 import { themeOption } from "@/app/theme/themes";
 import { useFollowNotes } from "@/features/account/useSync";
@@ -43,7 +44,8 @@ export function Shell() {
   const holding = intro === "hold";
   // Panels stay shut while the intro holds; opening them after is what slides them in.
   const sidebarOpen = usePanels((s) => s.sidebarOpen) && !holding;
-  const assistantOpen = usePanels((s) => s.assistantOpen) && !holding;
+  // The web editor has no assistant: its panel never opens
+  const assistantOpen = usePanels((s) => s.assistantOpen) && !holding && can.assistant;
   const sidebarWidth = usePanels((s) => s.sidebarWidth);
   const assistantWidth = usePanels((s) => s.assistantWidth);
   const setSidebarWidth = usePanels((s) => s.setSidebarWidth);
@@ -138,18 +140,20 @@ export function Shell() {
       >
         <Canvas />
       </CanvasSheet>
-      <SidePanel
-        side="right"
-        open={assistantOpen}
-        width={assistantWidth}
-        resizing={resizing === "right"}
-        label="Assistant"
-      >
-        <AssistantPanel />
-      </SidePanel>
+      {can.assistant && (
+        <SidePanel
+          side="right"
+          open={assistantOpen}
+          width={assistantWidth}
+          resizing={resizing === "right"}
+          label="Assistant"
+        >
+          <AssistantPanel />
+        </SidePanel>
+      )}
       <CommandPalette />
       <CheatSheet />
-      <ConsentNotice />
+      {can.record && <ConsentNotice />}
     </WindowFrame>
   );
 }

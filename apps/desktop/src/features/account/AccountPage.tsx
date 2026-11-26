@@ -6,6 +6,7 @@
  */
 import { Check, CircleAlert, ExternalLink, Globe, TriangleAlert, WifiOff } from "lucide-react";
 import { useId, useState } from "react";
+import { can, isWeb } from "@/app/platform";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { SettingsServiceOffers } from "@/features/services/ServiceOffers";
 import type { AccountStatus, Entitlements, ServerInfo } from "@/ipc/types";
@@ -69,7 +70,11 @@ function SignedIn({ status }: { status: SignedInStatus }) {
   return (
     <SettingsPage
       title={TITLE}
-      description={`Signed in to ${name}. Your notes stay on ${THIS_DEVICE}.`}
+      description={
+        isWeb
+          ? `Signed in to ${name}. Your notes are encrypted before they leave ${THIS_DEVICE}.`
+          : `Signed in to ${name}. Your notes stay on ${THIS_DEVICE}.`
+      }
     >
       {problem && (
         <SettingsGroup>
@@ -94,9 +99,12 @@ function SignedIn({ status }: { status: SignedInStatus }) {
           label={name}
           description={connection.url}
           control={
-            <Button size="sm" onClick={() => setConfirm("change")}>
-              Change server
-            </Button>
+            // The web editor belongs to the server that serves it
+            isWeb ? undefined : (
+              <Button size="sm" onClick={() => setConfirm("change")}>
+                Change server
+              </Button>
+            )
           }
         />
       </SettingsGroup>
@@ -121,7 +129,7 @@ function SignedIn({ status }: { status: SignedInStatus }) {
 
       <EncryptionSettings />
       {unlocked && <SyncSettings />}
-      {unlocked && <SettingsServiceOffers />}
+      {unlocked && can.assistant && <SettingsServiceOffers />}
 
       {details ? (
         <PlanGroup entitlements={details.entitlements} />
@@ -159,7 +167,11 @@ function SignedIn({ status }: { status: SignedInStatus }) {
         open={confirm === "sign_out"}
         onOpenChange={(open) => !open && setConfirm(null)}
         title={`Sign out of ${name}?`}
-        body={`Your notes stay on ${THIS_DEVICE}, and so do its encryption keys, so signing in again to the same account unlocks it without your recovery key. To take ${THIS_DEVICE} off the account, remove it from one of your other devices.`}
+        body={
+          isWeb
+            ? `Cilica removes ${THIS_DEVICE} from your account and deletes its keys and its copy of your notes. Your notes stay on ${name} and your other devices. To use Cilica here again, sign in and unlock it with another device or your recovery key.`
+            : `Your notes stay on ${THIS_DEVICE}, and so do its encryption keys, so signing in again to the same account unlocks it without your recovery key. To take ${THIS_DEVICE} off the account, remove it from one of your other devices.`
+        }
         confirmLabel="Sign out"
         onConfirm={leave}
       />

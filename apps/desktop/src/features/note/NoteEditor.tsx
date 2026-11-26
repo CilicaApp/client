@@ -102,6 +102,8 @@ function BoundEditor({
   const linkHint = useRef<InlineLinkHandlers | null>(null);
   const matchTitle = useInlineLinkMatcher(note);
   const editor = useEditor({
+    // ProseMirror's base styles are in ui/prosemirror.css, so no <style> is injected
+    injectCSS: false,
     extensions: noteExtensions({
       placeholder: "Start writing",
       onWordEnd,
@@ -208,6 +210,7 @@ function BoundEditor({
  */
 function StreamPreview({ markdown }: { markdown: string }) {
   const editor = useEditor({
+    injectCSS: false,
     extensions: noteExtensions(),
     content: markdown,
     contentType: "markdown",

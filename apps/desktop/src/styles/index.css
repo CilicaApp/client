@@ -10,6 +10,7 @@
 @import "tailwindcss";
 @import "./theme.css";
 @import "./components.css" layer(components);
+@import "../ui/prosemirror.css" layer(components);
 @import "../ui/ui.css" layer(components);
 @import "../ui/links.css" layer(components);
 @import "../ui/tabs.css" layer(components);

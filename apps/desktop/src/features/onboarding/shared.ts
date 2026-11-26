@@ -1,4 +1,4 @@
-import { isMac } from "@/app/platform";
+import { isMac, isWeb } from "@/app/platform";
 
 /** What every step gets from the setup window. */
 export interface StepProps {
@@ -11,7 +11,7 @@ export interface StepProps {
 }
 
 /** Privacy copy names the device people are holding. */
-export const THIS_DEVICE = isMac ? "this Mac" : "this computer";
+export const THIS_DEVICE = isWeb ? "this browser" : isMac ? "this Mac" : "this computer";
 
 /** 1,516 */
 export const formatCount = (n: number) => n.toLocaleString("en-GB");

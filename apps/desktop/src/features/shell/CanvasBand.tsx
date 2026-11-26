@@ -1,7 +1,7 @@
 import { ArrowLeft, PanelLeft, PanelRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { useShortcut } from "@/app/keybinds";
-import { isMac } from "@/app/platform";
+import { can, isMac } from "@/app/platform";
 import { useRouter } from "@/app/router";
 import { isTauri } from "@/ipc/client";
 import { CanvasBandLayout, IconButton, TrafficLightsSpace, WindowControls } from "@/ui";
@@ -45,7 +45,7 @@ export function CanvasBand({
         <>
           {!sidebarOpen && (
             <>
-              {isMac && <TrafficLightsSpace preview={!isTauri} />}
+              {isMac && can.windowChrome && <TrafficLightsSpace preview={!isTauri} />}
               <IconButton
                 icon={PanelLeft}
                 iconMotion="sidebar"
@@ -64,7 +64,7 @@ export function CanvasBand({
       end={
         <>
           {end}
-          {!assistantOpen && (
+          {can.assistant && !assistantOpen && (
             <IconButton
               icon={PanelRight}
               label="Ask Cilica"
@@ -72,7 +72,7 @@ export function CanvasBand({
               onClick={toggleAssistant}
             />
           )}
-          {!isMac && !assistantOpen && <WindowControls {...controls} />}
+          {!isMac && can.windowChrome && !assistantOpen && <WindowControls {...controls} />}
         </>
       }
     />

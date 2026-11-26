@@ -1,5 +1,6 @@
 import { CalendarClock, Settings, Users, Waypoints } from "lucide-react";
 import { useShortcut } from "@/app/keybinds";
+import { can } from "@/app/platform";
 import { navigate, openSettings, useRouter, type ViewName } from "@/app/router";
 import { needsAttention, syncMark } from "@/features/account/sync";
 import { useSyncStatus } from "@/features/account/useSync";
@@ -39,36 +40,40 @@ export function BottomSection() {
         onClick={go("graph")}
         onKeyDown={activate(go("graph"))}
       />
-      <Row
-        role="button"
-        tabIndex={0}
-        icon={CalendarClock}
-        iconMotion="clock"
-        label="Scheduled tasks"
-        current={current("tasks")}
-        pillId={SIDEBAR_PILL}
-        trailing={
-          pending > 0 ? (
-            <CountBadge>
-              {pending}
-              <span className="nt-sr-only">{pending === 1 ? " proposal" : " proposals"}</span>
-            </CountBadge>
-          ) : undefined
-        }
-        onClick={go("tasks")}
-        onKeyDown={activate(go("tasks"))}
-      />
-      <Row
-        role="button"
-        tabIndex={0}
-        icon={Users}
-        iconMotion="users"
-        label="Saved people"
-        current={current("people")}
-        pillId={SIDEBAR_PILL}
-        onClick={go("people")}
-        onKeyDown={activate(go("people"))}
-      />
+      {can.assistant && (
+        <Row
+          role="button"
+          tabIndex={0}
+          icon={CalendarClock}
+          iconMotion="clock"
+          label="Scheduled tasks"
+          current={current("tasks")}
+          pillId={SIDEBAR_PILL}
+          trailing={
+            pending > 0 ? (
+              <CountBadge>
+                {pending}
+                <span className="nt-sr-only">{pending === 1 ? " proposal" : " proposals"}</span>
+              </CountBadge>
+            ) : undefined
+          }
+          onClick={go("tasks")}
+          onKeyDown={activate(go("tasks"))}
+        />
+      )}
+      {can.people && (
+        <Row
+          role="button"
+          tabIndex={0}
+          icon={Users}
+          iconMotion="users"
+          label="Saved people"
+          current={current("people")}
+          pillId={SIDEBAR_PILL}
+          onClick={go("people")}
+          onKeyDown={activate(go("people"))}
+        />
+      )}
       <Row
         role="button"
         tabIndex={0}

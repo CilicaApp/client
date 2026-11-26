@@ -51,7 +51,7 @@ export function SettingsView({ page }: { page: SettingsPageId }) {
                 }}
               />
             ))}
-            <div className="nt-settings-nav-label">Your data</div>
+            {DATA_PAGES.length > 0 && <div className="nt-settings-nav-label">Your data</div>}
             {shownPages(DATA_PAGES, sfw).map((p) => (
               <Row
                 key={p.id}
