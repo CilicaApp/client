@@ -115,11 +115,16 @@ pub async fn set_task_runner(state: State<'_, TasksState>, keys: State<'_, Arc<K
     Ok(task)
 }
 
-/// Whether the signed-in server can run tasks, and how each task set to run there stands.
-/// Signed out, locked or offline reads as not available.
+/// Whether the signed-in server can run tasks, and how each task set to run there stands (with
+/// any run in progress), after collecting finished runs. Signed out, locked or offline reads as
+/// not available.
 #[tauri::command]
 #[specta::specta]
 pub async fn remote_tasks_info(remote: Remote<'_>) -> AppResult<RemoteTasksInfo> {
+    // Collect finished runs first, so a run the person is watching arrives as soon as it ends
+    if let Err(error) = remote.poll().await {
+        tracing::debug!(code = ?error.code(), "could not collect remote task runs now");
+    }
     match remote.info().await {
         Ok(info) => Ok(info),
         Err(error) => {
@@ -163,11 +168,18 @@ pub async fn delete_task(state: State<'_, TasksState>, remote: Remote<'_>, task_
     Ok(())
 }
 
-/// Starts a run in the background; TaskRunFinished arrives when it is done.
+/// Starts a run in the background; TaskRunFinished arrives when it is done. A task the server
+/// runs is run there, like a scheduled run: the returned run is the server's, running, and its
+/// report arrives when this computer collects it.
 #[tauri::command]
 #[specta::specta]
-pub async fn run_task_now(state: State<'_, TasksState>, task_id: Id) -> AppResult<TaskRun> {
-    state.scheduler.run_now(task_id).await
+pub async fn run_task_now(state: State<'_, TasksState>, remote: Remote<'_>, task_id: Id) -> AppResult<TaskRun> {
+    let task = state.scheduler.get_task(task_id).await?;
+    if !task.runner.on_server {
+        return state.scheduler.run_now(task_id).await;
+    }
+    let run_id = remote.run_now(task_id).await?;
+    Ok(TaskRun { id: run_id, task_id, started_at: now(), finished_at: None, status: TaskRunStatus::Running, summary: String::new(), error: None, on_server: true })
 }
 
 /// Newest first.

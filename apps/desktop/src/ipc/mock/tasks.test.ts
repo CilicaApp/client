@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountDevice, BackendEvent } from "@/ipc/types";
 import { createState } from "./seed";
 import { tasksCommands } from "./tasks";
@@ -77,5 +77,31 @@ describe("tasks the server runs, in the preview", () => {
       enabled: false,
     });
     expect(() => tasks.runTaskOnServer(task.id, false)).toThrow(/Turn the task on first/);
+  });
+});
+
+describe("Run now on the server, in the preview", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("queues, runs and delivers a server run once, refusing a second while it runs", async () => {
+    vi.useFakeTimers();
+    const events: BackendEvent[] = [];
+    const tasks = tasksCommands(
+      { state: createState("demo"), emit: (e) => events.push(e) },
+      () => devices,
+      () => "Cilica Cloud",
+    );
+    tasks.runTaskOnServer("task_notes_review", false);
+    const run = tasks.runTaskNow("task_notes_review");
+    expect(run.on_server).toBe(true);
+    expect(tasks.remoteTasksInfo().tasks[0]?.run).toBe("queued");
+    expect(() => tasks.runTaskNow("task_notes_review")).toThrow(/already running on the server/);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(tasks.remoteTasksInfo().tasks[0]?.run).toBe("running");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(tasks.remoteTasksInfo().tasks[0]?.run).toBeNull();
+    const finished = events.find((e) => e.type === "task_run_finished");
+    expect(finished?.type === "task_run_finished" && finished.run.on_server).toBe(true);
+    tasks.dispose();
   });
 });

@@ -33,6 +33,8 @@ export function useRemoteTasks(enabled: boolean) {
     queryFn: () => api.remoteTasksInfo(),
     enabled,
     staleTime: 30_000,
+    // Watch a run in progress on the server, so its report arrives as soon as it ends
+    refetchInterval: (query) => (query.state.data?.tasks.some((t) => t.run) ? 5_000 : false),
   });
 }
 
@@ -158,6 +160,11 @@ export function useRunTaskNow() {
   return useMutation({
     mutationFn: (taskId: string) => api.runTaskNow(taskId),
     onSuccess: (run) => {
+      // A server run shows from the server's view until its report is collected
+      if (run.on_server) {
+        void queryClient.invalidateQueries({ queryKey: qk.remoteTasks });
+        return;
+      }
       queryClient.setQueryData<Task[]>(qk.tasks, (list) =>
         list?.map((t) => (t.id === run.task_id ? { ...t, last_run: run } : t)),
       );

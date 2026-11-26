@@ -291,8 +291,9 @@ export const commands = {
 	 */
 	setTaskRunner: (taskId: string, deviceId: string) => __TAURI_INVOKE<Task_Serialize>("set_task_runner", { taskId, deviceId }),
 	/**
-	 *  Whether the signed-in server can run tasks, and how each task set to run there stands.
-	 *  Signed out, locked or offline reads as not available.
+	 *  Whether the signed-in server can run tasks, and how each task set to run there stands (with
+	 *  any run in progress), after collecting finished runs. Signed out, locked or offline reads as
+	 *  not available.
 	 */
 	remoteTasksInfo: () => __TAURI_INVOKE<RemoteTasksInfo_Serialize>("remote_tasks_info"),
 	/**
@@ -305,7 +306,11 @@ export const commands = {
 	runTaskOnServer: (taskId: string, allowNewRunner: boolean) => __TAURI_INVOKE<Task_Serialize>("run_task_on_server", { taskId, allowNewRunner }),
 	/**  Deletes a task, and the server's key for it when the server ran it. */
 	deleteTask: (taskId: string) => __TAURI_INVOKE<null>("delete_task", { taskId }),
-	/**  Starts a run in the background; TaskRunFinished arrives when it is done. */
+	/**
+	 *  Starts a run in the background; TaskRunFinished arrives when it is done. A task the server
+	 *  runs is run there, like a scheduled run: the returned run is the server's, running, and its
+	 *  report arrives when this computer collects it.
+	 */
 	runTaskNow: (taskId: string) => __TAURI_INVOKE<TaskRun_Serialize>("run_task_now", { taskId }),
 	/**  Newest first. */
 	listTaskRuns: (taskId: string) => __TAURI_INVOKE<TaskRun_Serialize[]>("list_task_runs", { taskId }),
@@ -2599,6 +2604,11 @@ export type RelayTransport =
 /**  One file per utterance, OpenAI-style. */
 "file";
 
+/**  A server run in progress. */
+export type RemoteRunState = 
+/**  Waiting for the server's task runner. */
+"queued" | "running";
+
 /**  One task set to run on the server. */
 export type RemoteTaskInfo = RemoteTaskInfo_Serialize | RemoteTaskInfo_Deserialize;
 
@@ -2608,6 +2618,8 @@ export type RemoteTaskInfo_Deserialize = {
 	state: RemoteTaskState,
 	/**  When the server runs it next, if it will. */
 	next_run_at?: string | null,
+	/**  A run on the server that hasn't finished: a scheduled one, or Run now. */
+	run?: RemoteRunState | null,
 };
 
 /**  One task set to run on the server. */
@@ -2616,6 +2628,8 @@ export type RemoteTaskInfo_Serialize = {
 	state: RemoteTaskState,
 	/**  When the server runs it next, if it will. */
 	next_run_at: string | null,
+	/**  A run on the server that hasn't finished: a scheduled one, or Run now. */
+	run: RemoteRunState | null,
 };
 
 /**  Where a server-run task stands. */
@@ -2631,7 +2645,12 @@ export type RemoteTaskState =
  *  The server has no key the person approved: it was turned off, or the server's task runner
  *  changed. It runs again once the person turns server runs on again.
  */
-"needs_approval";
+"needs_approval" | 
+/**
+ *  The plan no longer includes server runs. The server keeps the key and runs it again by
+ *  itself once the plan includes them.
+ */
+"paused";
 
 /**
  *  Whether the signed-in server can run this account's tasks, and how each one it runs stands

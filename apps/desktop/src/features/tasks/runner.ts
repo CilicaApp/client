@@ -103,6 +103,9 @@ export function serverLine(remote: RemoteTaskInfo | null): string {
         : "Runs on the Cilica server";
     case "waiting_for_computer":
       return "Runs on the Cilica server · Waiting for one of your computers to re-authorise it";
+    case "paused":
+      // Short, so the list never cuts it off; the notice says why in full
+      return "Paused by your plan";
     default:
       return "Runs on the Cilica server · Paused until you turn server runs on again";
   }
@@ -110,7 +113,19 @@ export function serverLine(remote: RemoteTaskInfo | null): string {
 
 /** Whether a server-run task needs the person's agreement before the server can run it again. */
 export function needsApproval(remote: RemoteTaskInfo | null, runner: TaskRunner): boolean {
-  return runner.on_server && remote?.state !== "ready" && remote?.state !== "waiting_for_computer";
+  return runner.on_server && (remote === null || remote.state === "needs_approval");
+}
+
+/** The task list's line while a server run is in progress, or `null` when none is. */
+export function serverRunLine(remote: RemoteTaskInfo | null): string | null {
+  switch (remote?.run) {
+    case "queued":
+      return "Queued on the server…";
+    case "running":
+      return "Running on the server…";
+    default:
+      return null;
+  }
 }
 
 /** The agreement shown before the server is handed a key to the person's notes. */

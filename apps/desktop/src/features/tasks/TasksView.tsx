@@ -47,7 +47,7 @@ import {
   useToggleTask,
 } from "./hooks";
 import { ReportView } from "./ReportView";
-import { needsApproval, remoteState, runsElsewhere, serverLine } from "./runner";
+import { needsApproval, remoteState, runsElsewhere, serverLine, serverRunLine } from "./runner";
 import { ServerConsent } from "./ServerConsent";
 import { describeSchedule, describeScope } from "./schedule";
 import { TaskDialog } from "./TaskDialog";
@@ -151,8 +151,14 @@ function TaskList() {
             <div className="nt-list">
               <AnimatePresence initial={false}>
                 {tasks.map((task) => {
-                  const s = taskStatus(task);
-                  const running = task.last_run?.status === "running";
+                  const server = task.runner.on_server ? remoteState(remote, task.id) : null;
+                  const serverRun = serverRunLine(server);
+                  const s = serverRun
+                    ? { tone: "running" as const, label: serverRun }
+                    : task.enabled && server?.state === "paused"
+                      ? { tone: "neutral" as const, label: "Paused by your plan" }
+                      : taskStatus(task);
+                  const running = task.last_run?.status === "running" || serverRun !== null;
                   const lastRun = task.last_run;
                   const openReport = () =>
                     lastRun && !running && navigate({ name: "tasks", taskRunId: lastRun.id });
@@ -188,7 +194,7 @@ function TaskList() {
                         }
                         meta={
                           running ? (
-                            <Shimmer>Running now…</Shimmer>
+                            <Shimmer>{serverRun ?? "Running now…"}</Shimmer>
                           ) : (
                             [
                               describeSchedule(task.schedule),

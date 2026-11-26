@@ -10,6 +10,7 @@ import {
   SERVER_RUNNER,
   serverConsent,
   serverLine,
+  serverRunLine,
 } from "./runner";
 
 const device = (id: string, name: string, this_device = false, verified = true): AccountDevice => ({
@@ -97,7 +98,7 @@ const info = (over: Partial<RemoteTasksInfo> = {}): RemoteTasksInfo => ({
   server_name: "Cilica Cloud",
   runner_changed: false,
   limit: null,
-  tasks: [{ task_id: "t1", state: "ready", next_run_at: "2026-11-27T09:02:00Z" }],
+  tasks: [{ task_id: "t1", state: "ready", next_run_at: "2026-11-27T09:02:00Z", run: null }],
   ...over,
 });
 
@@ -122,7 +123,7 @@ describe("running a task on the server", () => {
     expect(runsElsewhere(onServer)).toBe("Runs on the Cilica server");
     expect(serverLine(remoteState(info(), "t1"))).toMatch(/^Runs on the Cilica server · Next /);
     expect(
-      serverLine({ task_id: "t1", state: "waiting_for_computer", next_run_at: null }),
+      serverLine({ task_id: "t1", state: "waiting_for_computer", next_run_at: null, run: null }),
     ).toContain("Waiting for one of your computers to re-authorise it");
     expect(serverLine(null)).toContain("Paused until you turn server runs on again");
     expect(needsApproval(remoteState(info(), "t1"), onServer)).toBe(false);
@@ -160,5 +161,19 @@ describe("running a task on the server", () => {
     expect(runnerHint(onServer, SERVER_RUNNER)).toBe(
       "The server runs it while your computers are off. Its suggestions wait here for you to approve.",
     );
+  });
+
+  it("says a task is paused by the plan, without asking to turn it on again", () => {
+    const paused = { task_id: "t1", state: "paused" as const, next_run_at: null, run: null };
+    expect(serverLine(paused)).toBe("Paused by your plan");
+    expect(needsApproval(paused, onServer)).toBe(false);
+  });
+
+  it("shows a server run while it's queued or running", () => {
+    const base = { task_id: "t1", state: "ready" as const, next_run_at: null };
+    expect(serverRunLine({ ...base, run: "queued" })).toBe("Queued on the server…");
+    expect(serverRunLine({ ...base, run: "running" })).toBe("Running on the server…");
+    expect(serverRunLine({ ...base, run: null })).toBeNull();
+    expect(serverRunLine(null)).toBeNull();
   });
 });

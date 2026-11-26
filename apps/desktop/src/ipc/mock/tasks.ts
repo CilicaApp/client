@@ -59,6 +59,10 @@ export function tasksCommands(
   const timers = new Timers();
   /** Tasks the server holds a key for. */
   const keys = new Set<string>();
+  /** Server runs in progress, by task. */
+  const serverRuns = new Map<string, "queued" | "running">();
+  /** `?serverRuns=paused`: the plan no longer includes server runs. */
+  const paused = () => flag("serverRuns") === "paused";
   const thisDevice = () => devices().find((d) => d.this_device) ?? null;
 
   const requireTask = (taskId: string): Task => {
@@ -116,6 +120,64 @@ export function tasksCommands(
         (p) => p.status === "pending" && p.task_run_id !== null && runIds.has(p.task_run_id),
       ).length,
     };
+  };
+
+  /** Run now for a task the server runs: queued, running, then collected like any run. */
+  const runOnServerNow = (task: Task): TaskRun => {
+    if (paused()) {
+      throw appError(
+        "unavailable",
+        "Your plan doesn't include server runs any more, so this task is paused. Run it on this computer, or upgrade your plan.",
+      );
+    }
+    if (!keys.has(task.id)) {
+      throw appError(
+        "conflict",
+        "The server can't run this task until it has a new key. Turn on server runs again in the task's settings.",
+      );
+    }
+    if (serverRuns.has(task.id)) {
+      throw appError(
+        "conflict",
+        "This task is already running on the server. Its report arrives when it finishes.",
+      );
+    }
+    const run: TaskRun = {
+      id: newId("run"),
+      task_id: task.id,
+      started_at: iso(),
+      finished_at: null,
+      status: "running",
+      summary: "",
+      error: null,
+      on_server: true,
+    };
+    serverRuns.set(task.id, "queued");
+    timers.later(RUN_MS / 2, () => serverRuns.set(task.id, "running"));
+    timers.later(RUN_MS * 2, () => {
+      serverRuns.delete(task.id);
+      const done: TaskRun = {
+        ...run,
+        status: "succeeded",
+        finished_at: iso(),
+        summary: "Found 2 notes that cover the same topic and 1 note that looks stale.",
+      };
+      state.taskRuns.push(done);
+      state.proposals.unshift(...seedTaskProposals(done, Date.now(), state));
+      emit({ type: "task_run_finished", run: { ...done } });
+      emit({ type: "data_changed", scopes: ["tasks", "proposals"], note_id: null });
+      emit({
+        type: "toast",
+        toast: {
+          kind: "action",
+          title: `${task.name} found 2 suggestions`,
+          description: "It ran on the Cilica server.",
+          action_label: "Open report",
+          action: { type: "open_task_run", task_run_id: done.id },
+        },
+      });
+    });
+    return run;
   };
 
   return {
@@ -197,8 +259,9 @@ export function tasksCommands(
           .filter((t) => t.runner.device_id === SERVER_RUNNER)
           .map((t) => ({
             task_id: t.id,
-            state: keys.has(t.id) ? "ready" : "needs_approval",
-            next_run_at: keys.has(t.id) ? nextRunAt(t.schedule) : null,
+            state: !keys.has(t.id) ? "needs_approval" : paused() ? "paused" : "ready",
+            next_run_at: keys.has(t.id) && !paused() ? nextRunAt(t.schedule) : null,
+            run: serverRuns.get(t.id) ?? null,
           })),
       };
     },
@@ -248,6 +311,7 @@ export function tasksCommands(
 
     runTaskNow(taskId: string): TaskRun {
       const task = requireTask(taskId);
+      if (task.runner.device_id === SERVER_RUNNER) return runOnServerNow(task);
       if (state.recording.phase !== "idle") {
         throw appError(
           "unavailable",
