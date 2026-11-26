@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultSettings } from "@/ipc/mock/state";
+import { defaultSettings } from "@/ipc/local/settings";
 import type { Settings } from "@/ipc/types";
 import { READY, SONIOX, signedIn } from "./fixtures";
 import {

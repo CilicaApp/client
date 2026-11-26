@@ -1,5 +1,8 @@
 /** Notes, categories, versions, Trash, search, settings and app info. */
 
+import { snippetFrom, summaryOf } from "@/ipc/local/notes";
+import { searchNotes } from "@/ipc/local/search";
+import { mergeSettings } from "@/ipc/local/settings";
 import type {
   AppInfo,
   Author,
@@ -8,30 +11,15 @@ import type {
   NoteSummary,
   NoteVersion,
   SearchHit,
-  SearchSource,
   Settings,
   SettingsInput,
 } from "@/ipc/types";
-import { noteAliases, withKeptProperties } from "@/lib/properties";
+import { withKeptProperties } from "@/lib/properties";
 import { relinkAfterRename } from "./links";
 import type { MockContext, MockState } from "./state";
-import {
-  appError,
-  escapeHtml,
-  iso,
-  newId,
-  notFound,
-  snippetFrom,
-  stripMarkdown,
-  time,
-} from "./util";
+import { appError, iso, newId, notFound, time } from "./util";
 
 // ───────── Shared helpers (also used by recording, assistant and tasks) ─────────
-
-export function summaryOf(note: Note): NoteSummary {
-  const { body_md: body, started_at: _s, ended_at: _e, ...rest } = note;
-  return { ...rest, aliases: noteAliases(body) };
-}
 
 export function requireNote(state: MockState, noteId: string): Note {
   const note = state.notes.get(noteId);
@@ -375,7 +363,7 @@ export function notesCommands(ctx: MockContext) {
     // ── Search ──
 
     searchNotes(query: string, limit: number): SearchHit[] {
-      return search(state, query, limit);
+      return searchNotes(state, query, limit);
     },
 
     // ── Versions ──
@@ -410,92 +398,6 @@ function removeNote(state: MockState, noteId: string): void {
   state.notes.delete(noteId);
   state.versions = state.versions.filter((v) => v.note_id !== noteId);
   state.transcripts.delete(noteId);
-}
-
-// ───────── Search ─────────
-
-const SOURCE_RANK: Record<SearchSource, number> = {
-  title: 0,
-  body: 1,
-  transcript: 2,
-  image: 3,
-  details: 4,
-};
-const EXCERPT_LENGTH = 90;
-
-function search(state: MockState, query: string, limit: number): SearchHit[] {
-  const terms = query
-    .toLowerCase()
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  const first = terms[0];
-  if (!first || limit <= 0) return [];
-
-  const hits: (SearchHit & { rank: number })[] = [];
-  for (const note of liveNotes(state)) {
-    const title = note.title;
-    const body = stripMarkdown(note.body_md).replace(/\n/g, " ");
-    const segments = state.transcripts.get(note.id)?.segments ?? [];
-    const transcriptText = segments.map((s) => s.text).join(" ");
-    const haystack = `${title}\n${body}\n${transcriptText}`.toLowerCase();
-    if (!terms.every((t) => haystack.includes(t))) continue;
-
-    let source: SearchSource;
-    let excerptSource: string;
-    let atMs: number | null = null;
-    if (title.toLowerCase().includes(first)) {
-      source = "title";
-      excerptSource = body || title;
-    } else if (body.toLowerCase().includes(first)) {
-      source = "body";
-      excerptSource = body;
-    } else {
-      source = "transcript";
-      const segment = segments.find((s) => s.text.toLowerCase().includes(first));
-      excerptSource = segment?.text ?? transcriptText;
-      atMs = segment?.start_ms ?? null;
-    }
-    hits.push({
-      note: summaryOf(note),
-      source,
-      excerpt: makeExcerpt(excerptSource, terms),
-      at_ms: atMs,
-      matched_at: null,
-      image: null,
-      rank: SOURCE_RANK[source],
-    });
-  }
-  hits.sort((a, b) => a.rank - b.rank || b.note.updated_at.localeCompare(a.note.updated_at));
-  return hits.slice(0, limit).map(({ rank: _rank, ...hit }) => hit);
-}
-
-/** About 90 characters around the first match, matches wrapped in <mark>, the rest escaped. */
-export function makeExcerpt(text: string, terms: string[]): string {
-  const lower = text.toLowerCase();
-  const firstIndex = terms.map((t) => lower.indexOf(t)).find((i) => i >= 0) ?? 0;
-  let start = Math.max(0, firstIndex - 30);
-  let end = Math.min(text.length, start + EXCERPT_LENGTH);
-  if (end - start < EXCERPT_LENGTH) start = Math.max(0, end - EXCERPT_LENGTH);
-  // Snap to word boundaries so we never cut a word in half.
-  if (start > 0) {
-    const space = text.indexOf(" ", start);
-    if (space !== -1 && space < firstIndex) start = space + 1;
-  }
-  if (end < text.length) {
-    const space = text.lastIndexOf(" ", end);
-    if (space > firstIndex) end = space;
-  }
-  const slice = text.slice(start, end).trim();
-  const pattern = new RegExp(
-    `(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
-    "gi",
-  );
-  const marked = slice
-    .split(pattern)
-    .map((part, i) => (i % 2 === 1 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)))
-    .join("");
-  return `${start > 0 ? "…" : ""}${marked}${end < text.length ? "…" : ""}`;
 }
 
 // ───────── Settings and app info ─────────
@@ -582,56 +484,5 @@ export function settingsCommands({ state, emit }: MockContext) {
       if (typeof window !== "undefined") window.open("/?window=onboarding&fresh", "_blank");
       return null;
     },
-  };
-}
-
-/** Deep-merge each settings section. `keybinds`, when given, replaces the whole map. */
-export function mergeSettings(current: Settings, input: SettingsInput): Settings {
-  const pick = <T extends object>(base: T, patch: Partial<T> | undefined): T => {
-    if (!patch) return base;
-    const out = { ...base };
-    for (const [key, value] of Object.entries(patch)) {
-      if (value !== undefined) (out as Record<string, unknown>)[key] = value;
-    }
-    return out;
-  };
-  return {
-    // An old kept "word" face reads as Verbal tics, as serde's alias does in Rust.
-    appearance: pick(
-      current.appearance,
-      input.appearance && {
-        ...input.appearance,
-        home_face: input.appearance.home_face === "word" ? "tics" : input.appearance.home_face,
-      },
-    ),
-    recording: pick(current.recording, input.recording),
-    transcription: pick(
-      current.transcription,
-      input.transcription && {
-        ...input.transcription,
-        cloud:
-          input.transcription.cloud && pick(current.transcription.cloud, input.transcription.cloud),
-      },
-    ),
-    ai: pick(
-      current.ai,
-      input.ai && {
-        ...input.ai,
-        before_cilica: input.ai.before_cilica && {
-          ...input.ai.before_cilica,
-          base_url: input.ai.before_cilica.base_url ?? null,
-        },
-      },
-    ),
-    sounds: pick(current.sounds, input.sounds),
-    swear_jar: pick(current.swear_jar, input.swear_jar),
-    writing: pick(current.writing, input.writing),
-    keybinds: input.keybinds ? { ...input.keybinds } : { ...current.keybinds },
-    launch_at_login: input.launch_at_login ?? current.launch_at_login,
-    safe_for_work: input.safe_for_work ?? current.safe_for_work,
-    tabs: input.tabs ?? current.tabs,
-    onboarding_done: input.onboarding_done ?? current.onboarding_done,
-    updates: pick(current.updates, input.updates),
-    sync: pick(current.sync, input.sync),
   };
 }

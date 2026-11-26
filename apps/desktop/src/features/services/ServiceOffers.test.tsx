@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qk } from "@/app/queryKeys";
 import { api } from "@/ipc/client";
-import { defaultSettings } from "@/ipc/mock/state";
+import { defaultSettings } from "@/ipc/local/settings";
 import { READY, signedIn } from "./fixtures";
 import { SettingsServiceOffers } from "./ServiceOffers";
 
