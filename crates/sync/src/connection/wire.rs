@@ -347,6 +347,7 @@ fn features(names: impl Iterator<Item = String>) -> Vec<ServerFeature> {
             "transcription" => Some(ServerFeature::Transcription),
             "ai" => Some(ServerFeature::Ai),
             "remoteTasks" => Some(ServerFeature::RemoteTasks),
+            "passkeyUnlock" => Some(ServerFeature::PasskeyUnlock),
             _ => None,
         })
         .collect();

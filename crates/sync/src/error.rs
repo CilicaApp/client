@@ -99,6 +99,15 @@ pub enum SyncError {
     /// Nobody approved the request in time.
     #[error("Nobody approved this computer in time. Ask again, then approve it on your other device within 10 minutes.")]
     ApprovalExpired,
+    /// The browser page for a passkey wasn't finished in time.
+    #[error("The passkey page in your browser expired. Try again, and touch your passkey within 10 minutes.")]
+    PasskeyExpired,
+    /// The server doesn't serve the page that asks a browser for a passkey.
+    #[error("{server} doesn't offer passkeys for unlocking. Approve this computer from another device, or use your recovery key.")]
+    PasskeyUnavailable { server: String },
+    /// A passkey that isn't on the account any more.
+    #[error("That passkey isn't on this account any more.")]
+    UnknownPasskey,
 
     /// A sharing action on a note that isn't shared, or isn't here any more.
     #[error("This note isn't shared. Share it first, then try again.")]
@@ -135,13 +144,15 @@ impl SyncError {
             | Self::RecoveryKeyTypo
             | Self::WrongRecoveryKey
             | Self::ApprovalExpired
+            | Self::PasskeyExpired
+            | Self::PasskeyUnavailable { .. }
             | Self::ThisDevice => ErrorCode::Invalid,
             Self::RemoteTasksUnavailable { .. } => ErrorCode::Unavailable,
             Self::NotShared => ErrorCode::NotFound,
             Self::NotOwner { .. } => ErrorCode::PermissionDenied,
             Self::ContactKeysChanged { .. } => ErrorCode::Conflict,
             Self::RunnerChanged { .. } => ErrorCode::Conflict,
-            Self::UnknownDevice | Self::RequestEnded => ErrorCode::NotFound,
+            Self::UnknownDevice | Self::UnknownPasskey | Self::RequestEnded => ErrorCode::NotFound,
             Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Busy { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,
             Self::SessionEnded | Self::SignInDenied | Self::DeviceRemoved | Self::ApprovalDenied => ErrorCode::PermissionDenied,
             Self::KeysChanged { .. } | Self::AlreadySetUp => ErrorCode::Conflict,

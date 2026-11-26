@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::store::{CachedSpace, Identity, SpaceKeys, crypto_id};
-use super::{Keys, Phase, account_id, certificate_bytes, now_ms, unverified};
+use super::{Keys, Phase, Ways, account_id, certificate_bytes, now_ms, unverified};
 use crate::connection::{ApprovalResultWire, Caller, CertifiedDeviceWire, DeviceWire, InitializeWire, PersonalSpaceWire, SealedGrantWire};
 use crate::account::Session;
 use crate::error::{SyncError, SyncResult};
@@ -25,11 +25,19 @@ pub(super) struct Joining {
     approval_id: Uuid,
     pub pairing_code: String,
     pub expires_at: Timestamp,
-    has_recovery_key: bool,
+    /// The ways back in, for when this request ends without an answer.
+    pub ways: Ways,
     server: String,
     account_id: Uuid,
     device_id: Uuid,
     device: DeviceKeys,
+}
+
+impl Joining {
+    /// The server's id for this request.
+    pub fn approval_id(&self) -> Uuid {
+        self.approval_id
+    }
 }
 
 /// What one look at the approval request found.
@@ -109,7 +117,7 @@ impl Keys {
     /// the answer (`encryption_changed` says how it went). Both devices show the pairing code.
     pub async fn request_approval(self: &Arc<Self>) -> SyncResult<EncryptionStatus> {
         let _op = self.op.lock().await;
-        let Phase::NeedsUnlock { has_recovery_key, .. } = self.live().phase else { return Ok(self.status()) };
+        let Phase::NeedsUnlock { ways, .. } = self.live().phase else { return Ok(self.status()) };
         let session = self.session().await?;
         let account_id = account_id(&session)?;
 
@@ -125,7 +133,7 @@ impl Keys {
             approval_id: ticket.id,
             pairing_code,
             expires_at: ticket.expires_at,
-            has_recovery_key,
+            ways,
             server: session.connection.url.clone(),
             account_id,
             device_id,
@@ -138,15 +146,25 @@ impl Keys {
         Ok(self.status())
     }
 
-    /// Stops waiting for approval and ends the request on the server, so the account's other
-    /// devices stop offering to approve it. A server that can't be reached lets it expire.
+    /// Stops waiting for approval (or for the passkey in the browser) and ends the request on the
+    /// server, so the account's other devices stop offering to approve it. A server that can't be
+    /// reached lets it expire.
     pub async fn cancel_approval(&self) -> SyncResult<EncryptionStatus> {
         let _op = self.op.lock().await;
-        let joining = match &self.live().phase {
-            Phase::Awaiting(joining) => Arc::clone(joining),
-            _ => return Ok(self.status()),
+        let phase = match &self.live().phase {
+            Phase::Awaiting(joining) => Ok(Arc::clone(joining)),
+            Phase::AwaitingPasskey(handoff) => Err(Some(Arc::clone(handoff))),
+            _ => Err(None),
         };
-        self.lock_down(Phase::NeedsUnlock { has_recovery_key: joining.has_recovery_key, problem: None });
+        let joining = match phase {
+            Ok(joining) => joining,
+            Err(Some(handoff)) => {
+                self.end_passkey_handoff(&handoff, None).await;
+                return Ok(self.status());
+            }
+            Err(None) => return Ok(self.status()),
+        };
+        self.lock_down(Phase::NeedsUnlock { ways: joining.ways, problem: None });
         if let Ok(session) = self.account.session().await
             && let Err(error) = session.client.cancel_approval(Caller::session(&session.token), joining.approval_id).await
         {
@@ -182,7 +200,7 @@ impl Keys {
                 match outcome {
                     Ok(()) => {}
                     Err(SyncError::SessionEnded) => keys.session_ended().await,
-                    Err(error) => keys.lock_down(Phase::NeedsUnlock { has_recovery_key: joining.has_recovery_key, problem: Some(error.to_string()) }),
+                    Err(error) => keys.lock_down(Phase::NeedsUnlock { ways: joining.ways, problem: Some(error.to_string()) }),
                 }
                 return;
             }
@@ -252,7 +270,7 @@ impl Keys {
         let secret = RecoverySecret::from_code(recovery_key).map_err(|_| SyncError::RecoveryKeyTypo)?;
         let _op = self.op.lock().await;
         match &self.live().phase {
-            Phase::NeedsUnlock { .. } | Phase::Awaiting(_) => {}
+            Phase::NeedsUnlock { .. } | Phase::Awaiting(_) | Phase::AwaitingPasskey(_) => {}
             Phase::Ready => return Ok(self.status()),
             Phase::KeysChanged(server) => return Err(SyncError::KeysChanged { server: server.clone() }),
             _ => return Err(SyncError::Locked),
@@ -266,13 +284,22 @@ impl Keys {
         let wrap = self.settle(session.client.recovery_wrap(Caller::session(&session.token)).await).await?;
         let generation = self.published_generation(&session).await?;
         let bundle = secret.open_bundle(aid, &wrap, &pinned, generation).map_err(|_| SyncError::WrongRecoveryKey)?;
-        let account = &bundle.keys;
+        self.register_self_certified(&session, account_id, bundle).await?;
+        tracing::info!("unlocked this device with the recovery key");
+        Ok(self.status())
+    }
+
+    /// Finishes unlocking with keys this device opened itself (the recovery key, or a passkey in
+    /// the browser): certifies new keys for this device with the account key, keeps them, and
+    /// registers the device, then unlocks.
+    pub(super) async fn register_self_certified(self: &Arc<Self>, session: &Session, account_id: Uuid, bundle: AccountBundle) -> SyncResult<()> {
+        let aid = crypto_id(account_id);
 
         // Certify new keys for this device with the account key, keep them, register
         let device = DeviceKeys::generate();
         let device_id = new_id();
         let certified_at_ms = now_ms();
-        let certificate = account.certify_device(aid, crypto_id(device_id), &device.public_keys(), certified_at_ms);
+        let certificate = bundle.keys.certify_device(aid, crypto_id(device_id), &device.public_keys(), certified_at_ms);
         let wire = CertifiedDeviceWire { device: self.introduce(device_id, &device.public_keys()), certificate: certificate.signature().as_slice().into(), certified_at_ms };
         let identity = Identity { server: session.connection.url.clone(), account_id, device_id, device, bundle };
         self.store.save(&identity, &SpaceKeys::new())?;
@@ -281,19 +308,19 @@ impl Keys {
             return Err(error);
         }
 
-        tracing::info!("unlocked this device with the recovery key");
+        // Unlock, then bring the space keys up to date
         self.trust.set_recovery_key_unsaved(&session.connection, false).await?;
         self.become_ready(Arc::new(identity), SpaceKeys::new(), true, true);
-        if let Err(error) = self.refresh_space_keys(&session).await {
+        if let Err(error) = self.refresh_space_keys(session).await {
             tracing::warn!(code = ?error.code(), "could not bring the space keys up to date");
         }
-        Ok(self.status())
+        Ok(())
     }
 
     // ---------- Helpers ---------- //
 
     /// The generation of the account's published keys.
-    async fn published_generation(&self, session: &Session) -> SyncResult<u32> {
+    pub(super) async fn published_generation(&self, session: &Session) -> SyncResult<u32> {
         let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
         Ok(directory.account.map_or(0, |account| account.generation))
     }

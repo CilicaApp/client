@@ -44,6 +44,9 @@ impl Incoming {
     }
 }
 
+/// How many approval polls pass between looks at the key directory for a rotation owed.
+const ROTATION_LOOK_EVERY: u32 = 3;
+
 impl Keys {
     // ---------- Reading ---------- //
 
@@ -83,7 +86,7 @@ impl Keys {
     }
 
     /// One poll: the list of requests, a full check when the last one couldn't reach the server
-    /// or the session moved, and any key rotation still owed.
+    /// or the session moved, and any key rotation still owed (looked up every few polls).
     async fn poll_approvals(self: &Arc<Self>) {
         let (identity, verified) = {
             let live = self.live();
@@ -107,6 +110,16 @@ impl Keys {
                 return;
             }
             Err(error) => tracing::debug!(code = ?error.code(), "could not ask for devices to approve"),
+        }
+
+        // Every few polls, whether a passkey removed elsewhere left a rotation for this device
+        let look = {
+            let mut live = self.live();
+            live.polls = live.polls.wrapping_add(1);
+            live.polls.is_multiple_of(ROTATION_LOOK_EVERY)
+        };
+        if look && let Ok(directory) = session.client.key_status(Caller::session(&session.token)).await {
+            self.live().rotation_owed |= directory.rotation_pending;
         }
         self.retry_rotations(&session, &identity).await;
     }

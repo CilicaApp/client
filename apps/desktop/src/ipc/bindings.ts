@@ -418,6 +418,22 @@ export const commands = {
 	encryptionConfirmRecoveryKey: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_confirm_recovery_key"),
 	/**  Save a recovery key to a text file the person chose, readable only by them. */
 	encryptionSaveRecoveryKey: (recoveryKey: string, path: string) => __TAURI_INVOKE<null>("encryption_save_recovery_key", { recoveryKey, path }),
+	/**
+	 *  Unlock this computer with a passkey: opens the server's passkey page in the browser and waits
+	 *  for the keys it relays. The answer arrives as `encryption_changed`.
+	 */
+	encryptionUnlockWithPasskey: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_unlock_with_passkey"),
+	/**  Open the passkey page again, for someone who closed it. */
+	encryptionOpenPasskeyPage: () => __TAURI_INVOKE<null>("encryption_open_passkey_page"),
+	/**  The account's passkeys, newest first. */
+	passkeysList: () => __TAURI_INVOKE<AccountPasskey_Serialize[]>("passkeys_list"),
+	/**
+	 *  Add a passkey: opens the server's passkey page in the browser, which finishes it. The list
+	 *  shows it once done.
+	 */
+	passkeysAdd: () => __TAURI_INVOKE<PasskeyAdding_Serialize>("passkeys_add"),
+	/**  Remove a passkey; one that unlocked changes the account's keys. Returns the passkeys left. */
+	passkeysRemove: (id: string) => __TAURI_INVOKE<AccountPasskey_Serialize[]>("passkeys_remove", { id }),
 	/**  The account's devices, this one first. */
 	devicesList: () => __TAURI_INVOKE<AccountDevice[]>("devices_list"),
 	/**
@@ -538,6 +554,48 @@ export type AccountDevice = {
 	/**
 	 *  False when the device's certificate isn't signed by the account's keys: the server listed
 	 *  a device the account never approved.
+	 */
+	verified: boolean,
+};
+
+/**
+ *  One of the account's passkeys, as Settings › Account and sync lists it. The same passkey
+ *  signs in; `unlocks` says whether it also unlocks the account's notes on a new device.
+ */
+export type AccountPasskey = AccountPasskey_Serialize | AccountPasskey_Deserialize;
+
+/**
+ *  One of the account's passkeys, as Settings › Account and sync lists it. The same passkey
+ *  signs in; `unlocks` says whether it also unlocks the account's notes on a new device.
+ */
+export type AccountPasskey_Deserialize = {
+	id: string,
+	/**  The name the person or their browser gave it ("iCloud Keychain"), if any. */
+	name?: string | null,
+	added_at: string,
+	last_used_at?: string | null,
+	unlocks: boolean,
+	/**
+	 *  False when the server says it unlocks but its certificate isn't signed by the account's
+	 *  keys. Such a passkey is never trusted with the keys.
+	 */
+	verified: boolean,
+};
+
+/**
+ *  One of the account's passkeys, as Settings › Account and sync lists it. The same passkey
+ *  signs in; `unlocks` says whether it also unlocks the account's notes on a new device.
+ */
+export type AccountPasskey_Serialize = {
+	id: string,
+	/**  The name the person or their browser gave it ("iCloud Keychain"), if any. */
+	name: string | null,
+	added_at: string,
+	last_used_at: string | null,
+	unlocks: boolean,
+	/**
+	 *  False when the server says it unlocks but its certificate isn't signed by the account's
+	 *  keys. Such a passkey is never trusted with the keys.
 	 */
 	verified: boolean,
 };
@@ -1058,10 +1116,16 @@ export type EncryptionStatus_Deserialize =
 /**  The account has no keys yet: this is its first device, and setting up creates them. */
 { type: "needs_set_up" } | 
 /**
- *  The account has keys but this computer doesn't. Another device approves it, or the
- *  recovery key unlocks it. `problem` says why an earlier attempt did not work.
+ *  The account has keys but this computer doesn't. A passkey, another device's approval or
+ *  the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
+ *  unlock it here. `problem` says why an earlier attempt did not work.
  */
-{ type: "needs_unlock"; has_recovery_key: boolean; problem?: string | null } | 
+{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; problem?: string | null } | 
+/**
+ *  Waiting for the person to touch their passkey on the page the app opened in their browser
+ *  (desktop only). The page stops working at `expires_at`.
+ */
+{ type: "awaiting_passkey"; expires_at: string } | 
 /**  Waiting for another device to approve this one. Both show `pairing_code`. */
 { type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
 /**
@@ -1089,10 +1153,16 @@ export type EncryptionStatus_Serialize =
 /**  The account has no keys yet: this is its first device, and setting up creates them. */
 { type: "needs_set_up" } | 
 /**
- *  The account has keys but this computer doesn't. Another device approves it, or the
- *  recovery key unlocks it. `problem` says why an earlier attempt did not work.
+ *  The account has keys but this computer doesn't. A passkey, another device's approval or
+ *  the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
+ *  unlock it here. `problem` says why an earlier attempt did not work.
  */
-{ type: "needs_unlock"; has_recovery_key: boolean; problem: string | null } | 
+{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; problem: string | null } | 
+/**
+ *  Waiting for the person to touch their passkey on the page the app opened in their browser
+ *  (desktop only). The page stops working at `expires_at`.
+ */
+{ type: "awaiting_passkey"; expires_at: string } | 
 /**  Waiting for another device to approve this one. Both show `pairing_code`. */
 { type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
 /**
@@ -2361,6 +2431,24 @@ export type Pace_Serialize = {
 	last_week_wpm: number | null,
 };
 
+/**
+ *  How adding a passkey went: done here (the web editor), or handed to the browser the app opened
+ *  (desktop), where the person finishes it and the list then shows it.
+ */
+export type PasskeyAdding = PasskeyAdding_Serialize | PasskeyAdding_Deserialize;
+
+/**
+ *  How adding a passkey went: done here (the web editor), or handed to the browser the app opened
+ *  (desktop), where the person finishes it and the list then shows it.
+ */
+export type PasskeyAdding_Deserialize = { type: "added"; passkeys: AccountPasskey_Deserialize[] } | { type: "in_browser" };
+
+/**
+ *  How adding a passkey went: done here (the web editor), or handed to the browser the app opened
+ *  (desktop), where the person finishes it and the list then shows it.
+ */
+export type PasskeyAdding_Serialize = { type: "added"; passkeys: AccountPasskey_Serialize[] } | { type: "in_browser" };
+
 export type PermissionKind = "microphone" | "system_audio" | 
 /**  Optional: only used to spot Meet/Teams running in a browser. */
 "accessibility";
@@ -2958,7 +3046,12 @@ export type ServerConnection = {
 };
 
 /**  Something a server can offer, or a plan can include. */
-export type ServerFeature = "sync" | "backup" | "web_editor" | "sharing" | "link_sharing" | "collaboration" | "transcription" | "ai" | "remote_tasks";
+export type ServerFeature = "sync" | "backup" | "web_editor" | "sharing" | "link_sharing" | "collaboration" | "transcription" | "ai" | "remote_tasks" | 
+/**
+ *  The server serves the page a desktop app opens in the browser to unlock or add a passkey
+ *  (crypto.md §11, §18). Server-level only: plans don't include it.
+ */
+"passkey_unlock";
 
 /**
  *  A server's public description (its capabilities document), as the app shows it before and

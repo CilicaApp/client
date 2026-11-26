@@ -26,6 +26,10 @@
 //! - `follow <title>`: follows a note live, as the editor does when it's open
 //! - `presence <title>|<base64>`: sends presence in a shared note; others' arrive as `PRESENCE <note> <author> <base64>`
 //! - `devices`: prints `DEVICES <the account's devices as JSON>`; `removedevice <name>` removes one
+//! - `passkeyunlock`: starts unlocking with a passkey; prints `PASSKEY_PAGE <url>` for the browser,
+//!   then `UNLOCKED` once the browser relayed the keys
+//! - `addpasskey`: prints `PASSKEY_PAGE <url>` for the browser to add a passkey
+//! - `passkeys`: prints `PASSKEYS <the account's passkeys as JSON>`; `removepasskey <id>` removes one
 //! - `people <query>`: prints `PEOPLE <people in this person's organisations matching it, as JSON>`
 //! - `servertask <name>|<prompt>|<HH:MM>`: creates a daily task over all notes and hands it to the
 //!   server to run; prints `SERVER_TASK <id>`
@@ -402,6 +406,36 @@ async fn main() {
                     None => println!("ERROR no device called {}", rest.trim()),
                 }
             }
+            "passkeyunlock" => {
+                let _ = keys.refresh().await;
+                match keys.unlock_with_passkey().await {
+                    Ok(url) => {
+                        println!("PASSKEY_PAGE {}", url.as_str());
+                        let mut unlocked = false;
+                        for _ in 0..240 {
+                            if matches!(keys.status(), EncryptionStatus::Ready { .. }) {
+                                unlocked = true;
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
+                        println!("{}", if unlocked { "UNLOCKED" } else { "ERROR the passkey never unlocked this device" });
+                    }
+                    Err(error) => println!("ERROR {error}"),
+                }
+            }
+            "addpasskey" => match keys.add_passkey().await {
+                Ok(url) => println!("PASSKEY_PAGE {}", url.as_str()),
+                Err(error) => println!("ERROR {error}"),
+            },
+            "passkeys" => match keys.passkeys().await {
+                Ok(passkeys) => println!("PASSKEYS {}", serde_json::to_string(&passkeys).unwrap_or_default()),
+                Err(error) => println!("ERROR {error}"),
+            },
+            "removepasskey" => match keys.remove_passkey(rest.trim()).await {
+                Ok(_) => println!("REMOVED_PASSKEY"),
+                Err(error) => println!("ERROR {error}"),
+            },
             "people" => match sharing.search_people(rest.trim()).await {
                 Ok(people) => println!("PEOPLE {}", serde_json::to_string(&people).unwrap_or_default()),
                 Err(error) => println!("ERROR {error}"),

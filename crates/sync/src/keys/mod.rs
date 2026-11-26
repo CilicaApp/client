@@ -14,6 +14,7 @@ mod devices;
 mod history;
 mod join;
 mod material;
+mod passkeys;
 mod store;
 mod trust;
 
@@ -39,6 +40,7 @@ pub(crate) use self::history::account_history as account_history_of;
 
 use self::approve::Incoming;
 use self::join::Joining;
+use self::passkeys::PasskeyHandoff;
 use self::store::{KeyStore, SpaceKeys};
 pub(crate) use self::trust::public_keys;
 use self::trust::TrustRecord;
@@ -83,14 +85,26 @@ impl Timing {
 
 // ---------- State ---------- //
 
+/// The ways a locked device can get the account's keys besides another device's approval, which
+/// always works.
+#[derive(Debug, Clone, Copy, Default)]
+struct Ways {
+    /// The account has a recovery wrap.
+    recovery_key: bool,
+    /// A passkey can unlock it, and the server serves the page that asks for it.
+    passkey: bool,
+}
+
 /// Where encryption stands, with what each stage needs in memory.
 enum Phase {
     Checking,
     Off,
     Unavailable(String),
     NeedsSetUp,
-    NeedsUnlock { has_recovery_key: bool, problem: Option<String> },
+    NeedsUnlock { ways: Ways, problem: Option<String> },
     Awaiting(Arc<Joining>),
+    /// Waiting for the person to touch their passkey in the browser.
+    AwaitingPasskey(Arc<PasskeyHandoff>),
     Ready,
     /// The server's keys differ from the pinned ones. Holds the server's name.
     KeysChanged(String),
@@ -112,6 +126,11 @@ struct Live {
     verified: bool,
     /// Stops the approvals poll (while `Ready`) or the approval-result poll (while waiting).
     poller: Option<CancellationToken>,
+    /// A passkey that unlocked was removed where keys couldn't be rotated: this device moves the
+    /// account to new keys at its next chance.
+    rotation_owed: bool,
+    /// Approval polls so far, to look at the key directory every few of them.
+    polls: u32,
 }
 
 // ---------- Keys ---------- //
@@ -146,6 +165,8 @@ impl Keys {
             recovery_key_saved: true,
             verified: false,
             poller: None,
+            rotation_owed: false,
+            polls: 0,
         };
         Arc::new(Self {
             account,
@@ -169,8 +190,9 @@ impl Keys {
             Phase::Off => EncryptionStatus::Off,
             Phase::Unavailable(problem) => EncryptionStatus::Unavailable { problem: problem.clone() },
             Phase::NeedsSetUp => EncryptionStatus::NeedsSetUp,
-            Phase::NeedsUnlock { has_recovery_key, problem } => EncryptionStatus::NeedsUnlock { has_recovery_key: *has_recovery_key, problem: problem.clone() },
+            Phase::NeedsUnlock { ways, problem } => EncryptionStatus::NeedsUnlock { has_recovery_key: ways.recovery_key, has_passkey: ways.passkey, problem: problem.clone() },
             Phase::Awaiting(joining) => EncryptionStatus::AwaitingApproval { pairing_code: joining.pairing_code.clone(), expires_at: joining.expires_at },
+            Phase::AwaitingPasskey(handoff) => passkeys::awaiting_status(handoff),
             Phase::Ready => EncryptionStatus::Ready { recovery_key_saved: live.recovery_key_saved },
             Phase::KeysChanged(server_name) => EncryptionStatus::KeysChanged { server_name: server_name.clone() },
         }
@@ -220,7 +242,7 @@ impl Keys {
             }
             Err(error) => return Err(error),
         };
-        if matches!(self.live().phase, Phase::Awaiting(_)) {
+        if matches!(self.live().phase, Phase::Awaiting(_) | Phase::AwaitingPasskey(_)) {
             return Ok(());
         }
         let account_id = account_id(&session)?;
@@ -238,8 +260,9 @@ impl Keys {
         };
 
         // No keys here: this device still has to be approved or recovered
+        let ways = self.ways(&directory).await;
         let Some((identity, spaces)) = local else {
-            self.lock_down(Phase::NeedsUnlock { has_recovery_key: directory.has_recovery, problem: None });
+            self.lock_down(Phase::NeedsUnlock { ways, problem: None });
             return Ok(());
         };
         // Still on the account, and attached to this session
@@ -247,7 +270,7 @@ impl Keys {
         let bound = if directory.devices.iter().any(|device| device.id == identity.device_id) { self.bind(&session, &identity).await } else { Err(SyncError::DeviceRemoved) };
         match bound {
             Ok(()) => {}
-            Err(SyncError::DeviceRemoved) => return self.removed(&session, directory.has_recovery).await,
+            Err(SyncError::DeviceRemoved) => return self.removed(&session, ways).await,
             Err(error) => return self.unreachable(error, Some((identity, spaces))).await,
         }
 
@@ -268,6 +291,7 @@ impl Keys {
         // Unlocked; space keys catch up in the background of this check
         let saved = !self.trust.recovery_key_unsaved(&session.connection).await?;
         self.become_ready(identity, spaces, saved, true);
+        self.live().rotation_owed = directory.rotation_pending;
         if let Err(error) = self.refresh_space_keys(&session).await {
             tracing::warn!(code = ?error.code(), "could not bring the space keys up to date");
         }
@@ -378,11 +402,16 @@ impl Keys {
     }
 
     /// Another device removed this one: forget its keys and say so.
-    async fn removed(&self, session: &Session, has_recovery_key: bool) -> SyncResult<()> {
+    async fn removed(&self, session: &Session, ways: Ways) -> SyncResult<()> {
         self.store.clear()?;
         self.trust.set_recovery_key_unsaved(&session.connection, false).await?;
-        self.lock_down(Phase::NeedsUnlock { has_recovery_key, problem: Some(SyncError::DeviceRemoved.to_string()) });
+        self.lock_down(Phase::NeedsUnlock { ways, problem: Some(SyncError::DeviceRemoved.to_string()) });
         Ok(())
+    }
+
+    /// The ways in a locked device can offer, from the key directory and the server's features.
+    async fn ways(&self, directory: &KeyStatusWire) -> Ways {
+        Ways { recovery_key: directory.has_recovery, passkey: directory.passkeys > 0 && self.offers_passkeys().await }
     }
 
     /// The server couldn't answer. Keys already on this computer keep working until it can;

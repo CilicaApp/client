@@ -8,6 +8,7 @@
  */
 import type {
   AccountDetails_Serialize,
+  AccountPasskey_Serialize,
   AccountStatus_Serialize,
   AccountUsage,
   AddedPerson_Serialize,
@@ -52,6 +53,7 @@ import type {
   OperatorLinks_Serialize,
   Overheard_Serialize,
   Pace_Serialize,
+  PasskeyAdding_Serialize,
   Person_Serialize,
   PersonMeeting_Serialize,
   PersonSuggestion,
@@ -286,6 +288,8 @@ export type Entitlements = Entitlements_Serialize;
 export type PlanQuotas = PlanQuotas_Serialize;
 export type SignInCode = SignInCode_Serialize;
 export type EncryptionStatus = EncryptionStatus_Serialize;
+export type AccountPasskey = AccountPasskey_Serialize;
+export type PasskeyAdding = PasskeyAdding_Serialize;
 export type SyncStatus = SyncStatus_Serialize;
 export type SyncOverview = SyncOverview_Serialize;
 export type { SyncProblem };

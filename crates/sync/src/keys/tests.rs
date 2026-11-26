@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
-use cilica_crypto::{AccountKeys, AccountPublicKeys, DeviceCertificate, DevicePublicKeys, EncryptionPublicKey, RecoverySecret, SigningPublicKey, SpaceEpoch, SpaceKeyGrant};
+use cilica_crypto::{AccountBundle, AccountKeys, AccountPublicKeys, DeviceCertificate, PasskeySecret, RelayKey, RelayPurpose, DevicePublicKeys, EncryptionPublicKey, RecoverySecret, SigningPublicKey, SpaceEpoch, SpaceKeyGrant};
 use cilica_domain::{AccountStatus, AppEvent, EncryptionStatus, EventSink, RecordingSink};
 use cilica_store::Db;
 use serde_json::{Value, json};
@@ -78,6 +78,21 @@ struct State {
     generation: u32,
     /// New keys sealed to each device: (device, generation, sealed).
     handoffs: Vec<(Uuid, u32, Vec<u8>)>,
+    /// The account's passkeys.
+    passkeys: Vec<FakePasskey>,
+    /// Key relays: (id, sealed).
+    relays: Vec<(Uuid, Option<Vec<u8>>)>,
+    /// A passkey that unlocked was removed without a rotation.
+    rotation_pending: bool,
+    /// Whether the capabilities offer the passkey page.
+    passkey_page: bool,
+}
+
+/// One of the account's passkeys, with its certificate and wrap when it unlocks.
+struct FakePasskey {
+    id: String,
+    credential_id: String,
+    unlock: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 /// The fake server and its state.
@@ -110,7 +125,13 @@ impl State {
 
         // Public routes and signing in
         match (method, segments.as_slice()) {
-            ("GET", [".well-known", "cilica"]) => return Reply::json(200, capabilities(1, 1)),
+            ("GET", [".well-known", "cilica"]) => {
+                let mut document = capabilities(1, 1);
+                if self.passkey_page {
+                    document["features"]["passkeyUnlock"] = json!({});
+                }
+                return Reply::json(200, document);
+            }
             ("POST", ["api", "auth", "device", "code"]) => return Reply::json(200, device_code(&self.url)),
             ("POST", ["api", "auth", "device", "token"]) => {
                 self.issued += 1;
@@ -157,7 +178,7 @@ impl State {
                 None => error(400, "bad_certificate", "This device's certificate isn't signed by the account's key."),
             },
             ("POST", ["api", "v1", "devices", "approvals"]) => {
-                let id = Uuid::now_v7();
+                let id = cilica_domain::new_id();
                 self.approvals.retain(|a| a.session != token);
                 self.approvals.push(FakeApproval {
                     id,
@@ -233,6 +254,37 @@ impl State {
                 self.handoffs.retain(|(d, g, _)| !(Some(*d) == bound && *g <= generation));
                 Reply::with_header(204, "x-done", "1")
             }
+            ("GET", ["api", "v1", "keys", "passkeys"]) => Reply::json(200, json!({ "passkeys": self.passkeys.iter().map(|p| json!({
+                "id": p.id, "name": "iCloud Keychain", "credentialId": p.credential_id, "createdAt": "2026-11-26T00:00:00.000Z", "backedUp": true,
+                "unlock": p.unlock.as_ref().map(|(certificate, _)| json!({ "publicKey": "", "certificate": b64(certificate), "generation": self.generation, "lastUsedAt": null })),
+            })).collect::<Vec<_>>() })),
+            ("DELETE", ["api", "v1", "keys", "passkeys", id]) => {
+                let Some(index) = self.passkeys.iter().position(|p| p.id == *id) else { return error(404, "not_found", "That passkey isn't on this account.") };
+                let removed = self.passkeys.remove(index);
+                self.rotation_pending |= removed.unlock.is_some();
+                ok()
+            }
+            ("POST", ["api", "v1", "keys", "relays"]) => {
+                let id = cilica_domain::new_id();
+                self.relays.push((id, body["sealed"].as_str().map(|_| unb64(&body["sealed"]))));
+                Reply::json(201, json!({ "id": id, "expiresAt": "2026-11-26T00:10:00.000Z" }))
+            }
+            ("PUT", ["api", "v1", "keys", "relays", id]) => match self.relays.iter_mut().find(|(r, _)| r.to_string() == *id) {
+                Some((_, Some(_))) => error(409, "relay_filled", "Already filled."),
+                Some((_, sealed)) => {
+                    *sealed = Some(unb64(&body["sealed"]));
+                    ok()
+                }
+                None => error(404, "not_found", "That relay has ended."),
+            },
+            ("GET", ["api", "v1", "keys", "relays", id]) => match self.relays.iter().find(|(r, _)| r.to_string() == *id) {
+                Some((_, sealed)) => Reply::json(200, json!({ "sealed": sealed.as_ref().map(|s| b64(s)), "expiresAt": "2026-11-26T00:10:00.000Z" })),
+                None => error(404, "not_found", "That relay has ended."),
+            },
+            ("DELETE", ["api", "v1", "keys", "relays", id]) => {
+                self.relays.retain(|(r, _)| r.to_string() != *id);
+                Reply::with_header(204, "x-done", "1")
+            }
             _ if device.is_some() && bound.is_none() => error(403, "forbidden", "This device isn't set up for this account, or was removed. Sign in again on it."),
             _ => error(404, "not_found", "Not found."),
         }
@@ -272,6 +324,8 @@ impl State {
                 "rotations": self.rotations.iter().map(|(statement, previous)| json!({ "statement": b64(statement), "previous": b64(previous) })).collect::<Vec<_>>(),
             })),
             "hasRecovery": self.recovery.is_some(),
+            "passkeys": self.passkeys.iter().filter(|p| p.unlock.is_some()).count(),
+            "rotationPending": self.rotation_pending,
             "devices": devices,
             "removedDevices": removed,
         })
@@ -399,6 +453,17 @@ impl State {
             self.handoffs.push((uuid(&handoff["deviceId"]), self.generation, unb64(&handoff["sealed"])));
         }
         self.recovery = body["recoveryWrap"].as_str().map(|_| unb64(&body["recoveryWrap"]));
+
+        // Passkeys listed keep unlocking under certificates the new key signed; the rest stop
+        let kept = body["passkeys"].as_array().unwrap();
+        for passkey in &mut self.passkeys {
+            passkey.unlock = kept.iter().find(|k| k["id"] == json!(passkey.id)).map(|k| {
+                let certificate = unb64(&k["certificate"]);
+                cilica_crypto::PasskeyCertificate::verify(&certificate, aid, &passkey.credential_id, &next).expect("the new key certified the passkey");
+                (certificate, unb64(&k["wrap"]))
+            });
+        }
+        self.rotation_pending = false;
         let personal = &body["personalSpace"];
         let space = self.space.as_mut().unwrap();
         let epoch = u32::try_from(personal["epoch"].as_u64().unwrap()).unwrap();
@@ -604,7 +669,7 @@ async fn a_new_device_is_approved_by_the_first() {
 
     // The new device asks, and shows a pairing code
     let laptop = Device::signed_in(&server, "Laptop").await;
-    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, problem: None });
+    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: None });
     let EncryptionStatus::AwaitingApproval { pairing_code, .. } = laptop.keys.request_approval().await.unwrap() else { panic!("not waiting") };
 
     // The first device sees the request with the same code
@@ -655,7 +720,7 @@ async fn a_denied_device_stays_locked_and_says_why() {
     }
     first.keys.deny(&first.keys.approvals()[0].id).await.unwrap();
     let status = laptop.wait_for(|s| matches!(s, EncryptionStatus::NeedsUnlock { problem: Some(_), .. })).await;
-    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, problem: Some(SyncError::ApprovalDenied.to_string()) });
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: Some(SyncError::ApprovalDenied.to_string()) });
     assert!(laptop.kept(&server).is_none());
 }
 
@@ -670,7 +735,7 @@ async fn cancelling_a_request_ends_it_on_the_server() {
 
     // The other device stops being offered it
     let status = laptop.keys.cancel_approval().await.unwrap();
-    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, problem: None });
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: None });
     assert!(server.state().approvals.is_empty());
     assert_eq!(server.server.requests().iter().filter(|r| r.method == "DELETE" && r.path.starts_with("/api/v1/devices/approvals/")).count(), 1);
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -845,7 +910,7 @@ async fn removing_a_device_rotates_the_account_keys_and_the_others_follow() {
     assert!(matches!(spare.account.status().await.unwrap(), AccountStatus::Local));
     spare.sign_in(&server).await;
     let status = spare.keys.refresh().await.unwrap();
-    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, problem: Some(SyncError::DeviceRemoved.to_string()) });
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: Some(SyncError::DeviceRemoved.to_string()) });
     assert!(spare.kept(&server).is_none());
 }
 
@@ -929,4 +994,198 @@ async fn services_get_access_only_once_this_computer_is_set_up() {
     // Signed out: nothing
     device.account.sign_out().await.unwrap();
     assert!(matches!(device.keys.service_access().await, Err(SyncError::NotSignedIn)));
+}
+
+// ---------- Passkeys ---------- //
+
+/// The account's id as the crypto layouts take it.
+fn aid() -> cilica_crypto::Id {
+    crypto_id(Uuid::parse_str(ACCOUNT).unwrap())
+}
+
+/// Adds a passkey that unlocks, as a browser does once it holds the account's bundle: certified by
+/// the account key and given the bundle sealed to the key the passkey's PRF output derives.
+fn add_passkey(server: &FakeServer, bundle: &AccountBundle, id: &str, prf: [u8; 32]) {
+    let credential = format!("credential-{id}");
+    let certificate = bundle.keys.certify_passkey(aid(), &credential, PasskeySecret::from_prf(&prf).public_key(aid()), 1);
+    let wrap = bundle.wrap_for_passkey(aid(), &certificate);
+    server.state().passkeys.push(FakePasskey { id: id.into(), credential_id: credential, unlock: Some((certificate.to_bytes(), wrap)) });
+}
+
+/// The relay id and secret in a page link's fragment after `#<mode>=`.
+fn relay_in(url: &str, mode: &str) -> (Uuid, RelayKey) {
+    let (_, fragment) = url.split_once(&format!("#{mode}=")).expect("the link names the relay");
+    let (id, secret) = fragment.split_once('.').unwrap();
+    let secret: [u8; 32] = Base64UrlUnpadded::decode_vec(secret).unwrap().try_into().unwrap();
+    (Uuid::parse_str(id).unwrap(), RelayKey::from_bytes(&secret))
+}
+
+/// What the browser does on `/unlock#unlock=…`: touches the passkey, opens the bundle sealed to it
+/// and seals that into the relay. `bundle` replaces what the passkey opens, to play a bad server.
+fn browser_unlocks(server: &FakeServer, url: &str, prf: [u8; 32], bundle: Option<AccountBundle>) {
+    let (relay, key) = relay_in(url, "unlock");
+    let mut state = server.state();
+    let bundle = bundle.unwrap_or_else(|| {
+        let wrap = state.passkeys.iter().find_map(|p| p.unlock.as_ref().map(|(_, wrap)| wrap.clone())).unwrap();
+        PasskeySecret::from_prf(&prf).open_bundle(aid(), &wrap, &state.account.unwrap(), state.generation).unwrap()
+    });
+    let sealed = key.seal_bundle(aid(), crypto_id(relay), RelayPurpose::Unlock, &bundle);
+    state.relays.iter_mut().find(|(id, _)| *id == relay).expect("the relay is waiting").1 = Some(sealed);
+}
+
+/// Waits for the fake server to reach `generation`.
+async fn wait_for_generation(server: &FakeServer, generation: u32) {
+    for _ in 0..400 {
+        if server.state().generation == generation {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the account never reached generation {generation}");
+}
+
+#[tokio::test]
+async fn a_new_device_unlocks_with_a_passkey_in_the_browser() {
+    let server = FakeServer::start().await;
+    server.state().passkey_page = true;
+    let (first, _) = first_device(&server).await;
+    add_passkey(&server, &first.kept(&server).unwrap().0.bundle, "one", [1; 32]);
+
+    // The new device offers the passkey and opens the page with a relay waiting
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: true, problem: None });
+    let url = laptop.keys.unlock_with_passkey().await.unwrap();
+    assert!(url.starts_with(&format!("{}/unlock#unlock=", server.server.url)));
+    assert!(matches!(laptop.keys.status(), EncryptionStatus::AwaitingPasskey { .. }));
+    assert_eq!(laptop.keys.passkey_page().as_deref().map(String::as_str), Some(url.as_str()));
+
+    // The browser hands the keys over, and the laptop certifies and registers itself
+    browser_unlocks(&server, &url, [1; 32], None);
+    laptop.wait_for(|s| matches!(s, EncryptionStatus::Ready { recovery_key_saved: true })).await;
+    assert_eq!(*account_keys(&laptop, &server).to_bytes(), *account_keys(&first, &server).to_bytes());
+    assert_eq!(server.state().devices.len(), 2);
+    assert!(server.state().relays.is_empty());
+
+    // The relay's secret never went out in an event
+    let (_, secret) = url.split_once('.').unwrap();
+    let secret = secret.rsplit_once('.').map_or(secret, |(_, last)| last);
+    assert!(laptop.events().iter().all(|e| !format!("{e:?}").contains(secret)));
+}
+
+#[tokio::test]
+async fn the_passkey_way_needs_a_passkey_and_the_page() {
+    let server = FakeServer::start().await;
+    let (first, _) = first_device(&server).await;
+    add_passkey(&server, &first.kept(&server).unwrap().0.bundle, "one", [1; 32]);
+
+    // A server without the page doesn't offer it
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: None });
+    assert!(matches!(laptop.keys.unlock_with_passkey().await, Err(SyncError::PasskeyUnavailable { .. })));
+}
+
+#[tokio::test]
+async fn cancelling_the_passkey_ends_the_relay() {
+    let server = FakeServer::start().await;
+    server.state().passkey_page = true;
+    let (first, _) = first_device(&server).await;
+    add_passkey(&server, &first.kept(&server).unwrap().0.bundle, "one", [1; 32]);
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    laptop.keys.refresh().await.unwrap();
+    laptop.keys.unlock_with_passkey().await.unwrap();
+    assert_eq!(server.state().relays.len(), 1);
+
+    let status = laptop.keys.cancel_approval().await.unwrap();
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: true, problem: None });
+    assert!(server.state().relays.is_empty());
+    assert!(laptop.keys.passkey_page().is_none());
+}
+
+#[tokio::test]
+async fn relayed_keys_that_are_not_the_accounts_are_refused() {
+    let server = FakeServer::start().await;
+    server.state().passkey_page = true;
+    let (first, _) = first_device(&server).await;
+    add_passkey(&server, &first.kept(&server).unwrap().0.bundle, "one", [1; 32]);
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    laptop.keys.refresh().await.unwrap();
+    let url = laptop.keys.unlock_with_passkey().await.unwrap();
+
+    // Someone else's keys, sealed with the right relay secret, still don't unlock
+    browser_unlocks(&server, &url, [1; 32], Some(AccountBundle::first(aid(), AccountKeys::generate(), None)));
+    let status = laptop.wait_for(|s| matches!(s, EncryptionStatus::NeedsUnlock { problem: Some(_), .. })).await;
+    let EncryptionStatus::NeedsUnlock { problem: Some(problem), .. } = status else { unreachable!() };
+    assert!(problem.contains("couldn't verify"));
+    assert!(laptop.kept(&server).is_none());
+}
+
+#[tokio::test]
+async fn adding_a_passkey_hands_the_bundle_to_the_browser() {
+    let server = FakeServer::start().await;
+    server.state().passkey_page = true;
+    let (first, _) = first_device(&server).await;
+    let url = first.keys.add_passkey().await.unwrap();
+
+    // Only the link's secret opens what waits in the relay, and only as an added passkey
+    let (relay, key) = relay_in(&url, "add");
+    let sealed = server.state().relays.iter().find(|(id, _)| *id == relay).unwrap().1.clone().unwrap();
+    let expected = first.kept(&server).unwrap().0.bundle;
+    let opened = key.open_bundle(aid(), crypto_id(relay), RelayPurpose::AddPasskey, &sealed, &expected.keys.public_keys(), 0).unwrap();
+    assert_eq!(*opened.to_bytes(), *expected.to_bytes());
+    assert!(key.open_bundle(aid(), crypto_id(relay), RelayPurpose::Unlock, &sealed, &expected.keys.public_keys(), 0).is_err());
+}
+
+#[tokio::test]
+async fn removing_a_passkey_that_unlocks_rotates_and_rewraps_the_others() {
+    let server = FakeServer::start().await;
+    let (first, _) = first_device(&server).await;
+    let bundle = first.kept(&server).unwrap().0.bundle;
+    add_passkey(&server, &bundle, "a", [1; 32]);
+    add_passkey(&server, &bundle, "b", [2; 32]);
+    let listed = first.keys.passkeys().await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|p| p.unlocks && p.verified));
+
+    // Removing one moves the account on; the other opens the new keys, the removed one is gone
+    let left = first.keys.remove_passkey("a").await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(server.state().generation, 1);
+    let renewed = first.kept(&server).unwrap().0.bundle;
+    let state = server.state();
+    let wrap = &state.passkeys[0].unlock.as_ref().unwrap().1;
+    let opened = PasskeySecret::from_prf(&[2; 32]).open_bundle(aid(), wrap, &renewed.keys.public_keys(), 1).unwrap();
+    assert_eq!(*opened.to_bytes(), *renewed.to_bytes());
+    assert!(!state.rotation_pending);
+}
+
+#[tokio::test]
+async fn a_passkey_the_account_never_certified_is_flagged_and_never_rewrapped() {
+    let server = FakeServer::start().await;
+    let (first, _) = first_device(&server).await;
+    add_passkey(&server, &first.kept(&server).unwrap().0.bundle, "good", [1; 32]);
+    add_passkey(&server, &AccountBundle::first(aid(), AccountKeys::generate(), None), "forged", [9; 32]);
+
+    let listed = first.keys.passkeys().await.unwrap();
+    assert!(!listed.iter().find(|p| p.id == "forged").unwrap().verified);
+
+    // A rotation gives the forged one nothing
+    first.keys.remove_passkey("good").await.unwrap();
+    assert!(server.state().passkeys.iter().all(|p| p.unlock.is_none()));
+}
+
+#[tokio::test]
+async fn a_passkey_removed_elsewhere_rotates_at_the_next_check() {
+    let server = FakeServer::start().await;
+    let (first, _) = first_device(&server).await;
+    add_passkey(&server, &first.kept(&server).unwrap().0.bundle, "one", [1; 32]);
+
+    // The web editor removed it and couldn't rotate; this computer does it next time it looks
+    {
+        let mut state = server.state();
+        state.passkeys.clear();
+        state.rotation_pending = true;
+    }
+    first.keys.refresh().await.unwrap();
+    wait_for_generation(&server, 1).await;
+    assert!(!server.state().rotation_pending);
 }

@@ -23,6 +23,9 @@ pub enum ServerFeature {
     Transcription,
     Ai,
     RemoteTasks,
+    /// The server serves the page a desktop app opens in the browser to unlock or add a passkey
+    /// (crypto.md §11, §18). Server-level only: plans don't include it.
+    PasskeyUnlock,
 }
 
 /// Who may create an account on a server.
@@ -267,9 +270,13 @@ pub enum EncryptionStatus {
     Unavailable { problem: String },
     /// The account has no keys yet: this is its first device, and setting up creates them.
     NeedsSetUp,
-    /// The account has keys but this computer doesn't. Another device approves it, or the
-    /// recovery key unlocks it. `problem` says why an earlier attempt did not work.
-    NeedsUnlock { has_recovery_key: bool, problem: Option<String> },
+    /// The account has keys but this computer doesn't. A passkey, another device's approval or
+    /// the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
+    /// unlock it here. `problem` says why an earlier attempt did not work.
+    NeedsUnlock { has_recovery_key: bool, has_passkey: bool, problem: Option<String> },
+    /// Waiting for the person to touch their passkey on the page the app opened in their browser
+    /// (desktop only). The page stops working at `expires_at`.
+    AwaitingPasskey { expires_at: Timestamp },
     /// Waiting for another device to approve this one. Both show `pairing_code`.
     AwaitingApproval { pairing_code: String, expires_at: Timestamp },
     /// This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
@@ -301,6 +308,30 @@ pub struct AccountDevice {
     /// False when the device's certificate isn't signed by the account's keys: the server listed
     /// a device the account never approved.
     pub verified: bool,
+}
+
+/// One of the account's passkeys, as Settings › Account and sync lists it. The same passkey
+/// signs in; `unlocks` says whether it also unlocks the account's notes on a new device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AccountPasskey {
+    pub id: String,
+    /// The name the person or their browser gave it ("iCloud Keychain"), if any.
+    pub name: Option<String>,
+    pub added_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
+    pub unlocks: bool,
+    /// False when the server says it unlocks but its certificate isn't signed by the account's
+    /// keys. Such a passkey is never trusted with the keys.
+    pub verified: bool,
+}
+
+/// How adding a passkey went: done here (the web editor), or handed to the browser the app opened
+/// (desktop), where the person finishes it and the list then shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PasskeyAdding {
+    Added { passkeys: Vec<AccountPasskey> },
+    InBrowser,
 }
 
 /// A new device asking to join the account, waiting for one of its devices to approve it.

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use cilica_domain::*;
 use cilica_sync::{Account, KeyEntry, KeyVault, Keys, SyncEngine, ThisDevice, VaultError};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
 use crate::commands::recording::AreaSink;
@@ -166,6 +167,56 @@ fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)?.write_all(text.as_bytes())
+}
+
+// ---------- Passkeys ---------- //
+
+/// Unlock this computer with a passkey: opens the server's passkey page in the browser and waits
+/// for the keys it relays. The answer arrives as `encryption_changed`.
+#[tauri::command]
+#[specta::specta]
+pub async fn encryption_unlock_with_passkey(app: AppHandle, keys: Svc<'_>) -> AppResult<EncryptionStatus> {
+    let page = keys.inner().unlock_with_passkey().await?;
+    open_page(&app, &page)?;
+    Ok(keys.status())
+}
+
+/// Open the passkey page again, for someone who closed it.
+#[tauri::command]
+#[specta::specta]
+pub async fn encryption_open_passkey_page(app: AppHandle, keys: Svc<'_>) -> AppResult<()> {
+    let page = keys.passkey_page().ok_or_else(|| AppError::invalid("Cilica isn't waiting for a passkey. Choose Use a passkey again."))?;
+    open_page(&app, &page)
+}
+
+/// The account's passkeys, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn passkeys_list(keys: Svc<'_>) -> AppResult<Vec<AccountPasskey>> {
+    Ok(keys.passkeys().await?)
+}
+
+/// Add a passkey: opens the server's passkey page in the browser, which finishes it. The list
+/// shows it once done.
+#[tauri::command]
+#[specta::specta]
+pub async fn passkeys_add(app: AppHandle, keys: Svc<'_>) -> AppResult<PasskeyAdding> {
+    let page = keys.add_passkey().await?;
+    open_page(&app, &page)?;
+    Ok(PasskeyAdding::InBrowser)
+}
+
+/// Remove a passkey; one that unlocked changes the account's keys. Returns the passkeys left.
+#[tauri::command]
+#[specta::specta]
+pub async fn passkeys_remove(keys: Svc<'_>, id: String) -> AppResult<Vec<AccountPasskey>> {
+    Ok(keys.remove_passkey(&id).await?)
+}
+
+/// Opens a passkey page. Its link carries a relay secret, so it goes straight to the browser and
+/// nowhere else: not to the window, not to a log.
+fn open_page(app: &AppHandle, page: &str) -> AppResult<()> {
+    app.opener().open_url(page, None::<&str>).map_err(|_| AppError::internal("Cilica couldn't open your browser. Check a default browser is set, then try again."))
 }
 
 // ---------- Devices ---------- //

@@ -65,6 +65,13 @@ pub(crate) struct KeyStatusWire {
     /// Devices removed from the account, kept so what they wrote before can still be verified.
     #[serde(default)]
     pub removed_devices: Vec<RemovedDeviceWire>,
+    /// How many passkeys can unlock the account (crypto.md §11).
+    #[serde(default)]
+    pub passkeys: u32,
+    /// A passkey that unlocked was removed where the keys couldn't be rotated: the next desktop
+    /// device online moves the account to new keys.
+    #[serde(default)]
+    pub rotation_pending: bool,
 }
 
 /// The account's published public keys, with their generation and the rotations that led there
@@ -290,7 +297,63 @@ pub(crate) struct RotateAccountWire {
     pub devices: Vec<RecertifiedWire>,
     pub handoffs: Vec<HandoffOutWire>,
     pub recovery_wrap: Option<Bytes>,
+    /// Every passkey that keeps unlocking, re-certified and re-wrapped under the new keys.
+    pub passkeys: Vec<PasskeyRewrapWire>,
     pub personal_space: NextEpochWire,
+}
+
+/// A passkey's certificate and wrap under the new keys, in `RotateAccountWire`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PasskeyRewrapWire {
+    pub id: String,
+    pub certificate: Bytes,
+    pub wrap: Bytes,
+}
+
+/// One of the account's passkeys, from `GET /api/v1/keys/passkeys`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PasskeyWire {
+    pub id: String,
+    pub name: Option<String>,
+    pub credential_id: String,
+    pub created_at: Option<Timestamp>,
+    /// Set when the passkey can unlock the account.
+    pub unlock: Option<PasskeyUnlockWire>,
+}
+
+/// What lets a passkey unlock: its certified key, and when it last did.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PasskeyUnlockWire {
+    pub certificate: Bytes,
+    pub last_used_at: Option<Timestamp>,
+}
+
+/// `GET /api/v1/keys/passkeys`.
+#[derive(Debug, Deserialize)]
+struct PasskeysWire {
+    passkeys: Vec<PasskeyWire>,
+}
+
+/// A key relay (crypto.md §18): `POST /api/v1/keys/relays` answers with its id.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RelayTicketWire {
+    pub id: Uuid,
+}
+
+/// `GET /api/v1/keys/relays/{id}`: the sealed bundle once the other side put it there.
+#[derive(Debug, Deserialize)]
+pub(crate) struct RelayWire {
+    pub sealed: Option<Bytes>,
+}
+
+/// `POST /api/v1/keys/relays`, filled from the start when this side sends the bundle.
+#[derive(Debug, Serialize)]
+struct NewRelayWire {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sealed: Option<Bytes>,
 }
 
 /// New keys sealed to this device, waiting.
@@ -488,6 +551,44 @@ impl ServerClient {
         self.call::<IgnoredAny>(Method::POST, "/api/v1/keys/rotate", caller, Some(body)).await.map(drop)
     }
 
+    /// The account's passkeys, and which of them unlock it.
+    pub(crate) async fn passkeys(&self, caller: Caller<'_>) -> SyncResult<Vec<PasskeyWire>> {
+        let wire: PasskeysWire = self.call(Method::GET, "/api/v1/keys/passkeys", caller, None::<&()>).await?;
+        Ok(wire.passkeys)
+    }
+
+    /// Removes a passkey: it no longer signs in or unlocks.
+    pub(crate) async fn remove_passkey(&self, caller: Caller<'_>, id: &str) -> SyncResult<()> {
+        let id: String = url_segment(id);
+        self.call_empty(Method::DELETE, &format!("/api/v1/keys/passkeys/{id}"), caller).await
+    }
+
+    /// Starts a key relay, filled from the start when `sealed` is given.
+    pub(crate) async fn create_relay(&self, caller: Caller<'_>, sealed: Option<&[u8]>) -> SyncResult<Uuid> {
+        let body = NewRelayWire { sealed: sealed.map(Into::into) };
+        let wire: RelayTicketWire = self.call(Method::POST, "/api/v1/keys/relays", caller, Some(&body)).await?;
+        Ok(wire.id)
+    }
+
+    /// Fills an empty relay.
+    pub(crate) async fn fill_relay(&self, caller: Caller<'_>, id: Uuid, sealed: &[u8]) -> SyncResult<()> {
+        let body = NewRelayWire { sealed: Some(sealed.into()) };
+        self.call::<IgnoredAny>(Method::PUT, &format!("/api/v1/keys/relays/{id}"), caller, Some(&body)).await.map(drop)
+    }
+
+    /// A relay's sealed bundle, once the browser put it there.
+    pub(crate) async fn relay(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<RelayWire> {
+        self.call(Method::GET, &format!("/api/v1/keys/relays/{id}"), caller, None::<&()>).await
+    }
+
+    /// Ends a relay. One that already ended is fine.
+    pub(crate) async fn end_relay(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<()> {
+        match self.call_empty(Method::DELETE, &format!("/api/v1/keys/relays/{id}"), caller).await {
+            Err(error) if error.has_status(404) => Ok(()),
+            result => result,
+        }
+    }
+
     /// New keys sealed to this device after a rotation, if any wait.
     pub(crate) async fn handoff(&self, caller: Caller<'_>) -> SyncResult<Option<HandoffWire>> {
         let wire: HandoffEnvelopeWire = self.call(Method::GET, "/api/v1/keys/handoff", caller, None::<&()>).await?;
@@ -523,6 +624,12 @@ impl ServerClient {
         }
         self.read(self.send(request).await?).await
     }
+}
+
+/// A path segment with everything but base64url characters and hyphens dropped, so an id can't
+/// change the path it's put in.
+fn url_segment(id: &str) -> String {
+    id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
 }
 
 #[cfg(test)]

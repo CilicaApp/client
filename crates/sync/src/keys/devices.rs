@@ -1,7 +1,8 @@
 //! The account's devices and keys once unlocked: listing and removing devices, the personal
-//! space key and its rotation after a removal (crypto.md §4, §5), and making a new recovery key.
+//! space key and its rotation after a removal (crypto.md §4, §5, §11, §15), and making a new
+//! recovery key.
 
-use cilica_crypto::{AccountBundle, AccountHistory, DeviceKeys, Id, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
+use cilica_crypto::{AccountBundle, AccountHistory, DeviceKeys, Id, PasskeyCertificate, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
 use cilica_domain::{AccountDevice, AccountStatus, EncryptionStatus, RecoveryKey, now};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -10,7 +11,7 @@ use super::store::{CachedSpace, Identity, crypto_id};
 use super::history::{account_history, certified_keys, on_path};
 use super::{Keys, account_id, now_ms, unverified};
 use crate::account::Session;
-use crate::connection::{Caller, HandoffOutWire, KeyStatusWire, NextEpochWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
+use crate::connection::{Caller, HandoffOutWire, KeyStatusWire, NextEpochWire, PasskeyRewrapWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The kind the server gives each account's own space.
@@ -81,7 +82,7 @@ impl Keys {
     /// Moves the account to its next key generation and the personal space to its next epoch, all
     /// in one request (crypto.md §15). Someone else rotating first counts as done: this device then
     /// collects the new keys like any other.
-    async fn rotate_account(&self, session: &Session, identity: &Identity, space_id: Uuid, current: &CachedSpace) -> SyncResult<()> {
+    pub(super) async fn rotate_account(&self, session: &Session, identity: &Identity, space_id: Uuid, current: &CachedSpace) -> SyncResult<()> {
         let aid = identity.account();
         let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
         let history = self.verified_history(session, &directory, aid).await?;
@@ -100,6 +101,19 @@ impl Keys {
             }
         }
 
+        // Every passkey that unlocks, certified again under the new key and given the new keys. One
+        // whose certificate doesn't verify under the current key never gets them
+        let mut passkeys = Vec::new();
+        for passkey in self.settle(session.client.passkeys(Caller::session(&session.token)).await).await? {
+            let Some(unlock) = passkey.unlock else { continue };
+            let Ok(current) = PasskeyCertificate::verify(&unlock.certificate.0, aid, &passkey.credential_id, &identity.bundle.keys.public_keys()) else {
+                tracing::warn!("a passkey's certificate didn't verify, so it stops unlocking");
+                continue;
+            };
+            let certificate = next.keys.certify_passkey(aid, &passkey.credential_id, current.public_key(), certified_at_ms);
+            passkeys.push(PasskeyRewrapWire { id: passkey.id, wrap: next.wrap_for_passkey(aid, &certificate).into(), certificate: certificate.to_bytes().into() });
+        }
+
         // The personal space's next key, granted to the new account key, the old one chained under it
         let epoch = current.epoch + 1;
         let key = SpaceKey::generate();
@@ -111,6 +125,7 @@ impl Keys {
             devices,
             handoffs,
             recovery_wrap: recovery.clone().map(Into::into),
+            passkeys,
             personal_space: NextEpochWire {
                 epoch,
                 grant: SealedGrantWire { wrapped: grant.wrapped().into(), signature: grant.signature().as_slice().into() },
@@ -125,6 +140,7 @@ impl Keys {
             Err(error) => return Err(error),
         }
         tracing::info!(generation = next.generation, "moved the account to new keys");
+        self.live().rotation_owed = false;
 
         // Keep the new keys; without a recovery wrap the person needs a new recovery key
         let published = next.keys.public_keys();
@@ -184,15 +200,16 @@ impl Keys {
         Ok((personal.space_id, cached))
     }
 
-    /// Tries again to rotate keys a device removal left owed.
+    /// Tries again to rotate keys a device or passkey removal left owed.
     pub(super) async fn retry_rotations(&self, session: &Session, identity: &Identity) {
-        if !self.live().spaces.values().any(|space| space.rotate) {
+        let owed = self.live().rotation_owed;
+        if !owed && !self.live().spaces.values().any(|space| space.rotate) {
             return;
         }
         let _op = self.op.lock().await;
         let outcome = async {
             let (space_id, current) = self.personal_key(session, identity).await?;
-            if current.rotate { self.rotate_account(session, identity, space_id, &current).await } else { Ok(()) }
+            if owed || current.rotate { self.rotate_account(session, identity, space_id, &current).await } else { Ok(()) }
         }
         .await;
         if let Err(error) = outcome {
