@@ -47,6 +47,15 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "account_history" => bundle::account_history(args),
         "record_id_key" => bundle::record_id_key(args),
 
+        // Passkeys and the key relay
+        "passkey_prf_salt" => passkey::passkey_prf_salt_op(),
+        "passkey_public_key" => passkey::passkey_public_key(args),
+        "passkey_open" => passkey::passkey_open(args),
+        "passkey_add" => passkey::passkey_add(args),
+        "passkey_verify" => passkey::passkey_verify(args),
+        "relay_seal" => passkey::relay_seal(args),
+        "relay_open" => passkey::relay_open(args),
+
         // Space keys
         "open_grant" => open_grant(args),
         "open_chain" => open_chain(args),
@@ -409,6 +418,7 @@ fn certificate_bytes(account: Id, device: Id, keys: &DevicePublicKeys, at: u64, 
 }
 
 mod bundle;
+mod passkey;
 mod shared;
 
 #[cfg(test)]

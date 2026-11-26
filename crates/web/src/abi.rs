@@ -26,7 +26,6 @@ impl From<cilica_crypto::Error> for Failure {
             E::InvalidLinkSecret => "link_secret",
             E::Certificate => "certificate",
             E::AccountKeys => "account_keys",
-            E::OutOfMemory => "out_of_memory",
             E::SpaceKeyGrant => "space_key_grant",
             E::EpochChain => "epoch_chain",
             E::LinkWrap => "link_wrap",
