@@ -5,7 +5,7 @@ What the desktop app and the web editor call on a Cilica server. The server's so
 ## Conventions
 
 - Base URL: the server address the person chose. All paths below are absolute on it.
-- **Session:** `Authorization: Bearer <token>` from device sign-in (stored in the OS keychain only).
+- **Session:** `Authorization: Bearer <token>` from device sign-in (stored in the OS keychain only). The web editor, served by the server at `/app`, uses the server's own session cookie instead; changes made with a cookie must come from the server's origin (`Origin`), or they answer 403.
 - **Device:** most routes also need `X-Cilica-Device: <device id>`, which must be a registered device bound to this session (see Devices). Without it, or from another session, they answer 403.
 - JSON routes take and return JSON with bytes as **unpadded base64url**. Sync routes take and return `application/x-protobuf`.
 - Errors from `/api/v1` and `/api/manage` are `{ "error": { "code", "message", "requestId" } }`. Errors from `/api/auth` are Better Auth's `{ "message", "code"? }`, or OAuth-style `{ "error", "error_description" }` for device sign-in. Messages are written for people and can be shown as they are.
@@ -20,8 +20,11 @@ What the desktop app and the web editor call on a Cilica server. The server's so
 | `POST /api/auth/device/token` | Poll with the device code (RFC 8628 errors: `authorization_pending`, `slow_down`, `expired_token`, `access_denied`). Success: `{ access_token, token_type: "Bearer" }`. |
 | `GET /api/v1/me` | `{ account, entitlements: { plan, addons, features, quotas, state, validUntil }, usage: { period, aiCredits, transcriptionSeconds, storageBytes } }`. 401 means the session ended. |
 | `POST /api/auth/sign-out` | Ends the session. |
+| `GET /api/v1/web-editor` | `{ state: "ready" \| "off" \| "not_installed" \| "no_plan", upgradeUrl }`: whether the web editor opens for the signed-in person. |
 
 ## Keys and devices (phase 2)
+
+Browsers are devices with platform `web`. Registering one, and every request from one, answers 403 `web_editor_unavailable` while the server's web editor is off or the person's plan doesn't include it.
 
 | | |
 | --- | --- |

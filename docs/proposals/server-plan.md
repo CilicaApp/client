@@ -75,7 +75,7 @@ The server uses what Bun ships with before reaching for a package. Fewer depende
 ## 3. System overview
 
 ```
- Desktop app (Tauri)                      Web editor (cilica.si/app)
+ Desktop app (Tauri)                      Web editor (<server>/app)
  ├─ local SQLite (source of truth)        ├─ IndexedDB (local cache)
  ├─ crypto core (Rust)                    ├─ crypto core (WASM)
  ├─ sync engine (Rust)                    ├─ sync engine (WASM / TS)
@@ -238,7 +238,7 @@ It follows the pattern people know from Claude artifacts and Google Docs:
 - Sharing a note moves it into a **new space**. The sharer's client creates a space key, re-encrypts the note's snapshot under it, and wraps the key for every person added.
 - **Adding someone with an account:** the client wraps the space key for their published key, and they see the note under *Shared with me* on all their devices.
 - **Adding someone without an account:** the invite email's link carries a one-time **invite secret in the URL fragment** (never sent to the server). That secret unlocks a copy of the space key held by the server. When the person signs up and accepts, their client re-wraps the key for their own account and the invite copy is deleted. The sharer doesn't need to be online.
-- **Anyone with the link:** the link is `cilica.si/s/<id>#<key>`. The fragment holds the space key, so the server never sees it. Anyone with the link opens the note in the web editor or the app. The server still checks the link's role, and it only relays updates from editors.
+- **Anyone with the link:** the link is `<server>/shared/<id>#<key>` (on Cilica Cloud, `cilica.si/shared/<id>#<key>`). The fragment holds the space key, so the server never sees it. Anyone with the link opens the note in the web editor or the app. The server still checks the link's role, and it only relays updates from editors.
 - **Roles** are enforced twice: the server's ACL refuses writes from viewers, and clients verify that each update is signed by an editor.
 - **Removing someone, or turning off the link,** rotates the space key to a new epoch. They keep what they already had, which is the honest limit of any system like this, and they get nothing new.
 - **Guests don't pay.** A free account can open, edit and keep what's shared with it, and nothing else. The owner's plan covers the shared space.
@@ -494,8 +494,8 @@ Each phase ends in something usable and tested. **Every phase ships its own admi
 - Exit: a meeting transcribes through Cilica Cloud, the assistant runs on Cilica's AI, and both show usage in the app, the dashboard and the API.
 
 **Phase 7: web editor**
-- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening.
-- Exit: a plan holder signs in at cilica.si, unlocks, and edits notes that show up on their desktop.
+- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening. Every server serves it at `/app` (Cilica Cloud routes cilica.si/app to its server); the admin can turn it off. Unlocking is by device approval or the recovery key; the vault passphrase comes later.
+- Exit: a plan holder signs in, unlocks, and edits notes that show up on their desktop.
 
 **Phase 8: sharing and realtime collaboration**
 - Spaces per shared note, the share dialog, invites, link sharing, rooms, presence, key rotation, and the report queue.
