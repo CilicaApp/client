@@ -18,14 +18,14 @@ What the desktop app and the web editor call on a Cilica server. The server's so
 | `GET /.well-known/cilica` | Public capabilities: name, version, `protocol { current, minimum }`, sign-in methods, sign-up policy, `features` (with details), operator `links`, limits. The client supports protocol 1. |
 | `POST /api/auth/device/code` `{ client_id: "cilica-desktop" }` | Starts device sign-in. Open `verification_uri_complete` in the browser. |
 | `POST /api/auth/device/token` | Poll with the device code (RFC 8628 errors: `authorization_pending`, `slow_down`, `expired_token`, `access_denied`). Success: `{ access_token, token_type: "Bearer" }`. |
-| `GET /api/v1/me` | `{ account, entitlements: { plan, addons, features, quotas, state, validUntil, usage } }`. 401 means the session ended. |
+| `GET /api/v1/me` | `{ account, entitlements: { plan, addons, features, quotas, state, validUntil }, usage: { period, aiCredits, transcriptionSeconds, storageBytes } }`. 401 means the session ended. |
 | `POST /api/auth/sign-out` | Ends the session. |
 
 ## Keys and devices (phase 2)
 
 | | |
 | --- | --- |
-| `GET /api/v1/keys` | `{ account: { signPk, encPk } \| null, hasRecovery, devices: [{ id, name, platform, signPk, encPk, certificate, certifiedAtMs, createdAt, lastSeenAt }] }`. `certificate` is the 64-byte signature of crypto.md §1. |
+| `GET /api/v1/keys` | `{ account: { signPk, encPk } \| null, hasRecovery, devices: [{ id, name, platform, signPk, encPk, certificate, certifiedAtMs, createdAt, lastSeenAt }], removedDevices: [{ id, name, signPk, encPk, certificate, certifiedAtMs, revokedAt }] }`. `certificate` is the 64-byte signature of crypto.md §1. Removed devices stay listed so their earlier writes can still be verified; the server refuses anything new from them. |
 | `POST /api/v1/keys` | First device sets up encryption: `{ signPk, encPk, recoveryWrap, device: { id, name, platform, signPk, encPk, certificate, certifiedAtMs }, personalSpace: { id, grant: { wrapped, signature } } }`. The grant is for epoch 0, role owner, signed by this device (crypto.md §4: `wrapped` is `enc ‖ ciphertext`, `signature` covers the granter device id). 409 `keys_exist` if already set up. Binds this session to the device. |
 | `POST /api/v1/devices/approvals` | A signed-in device without keys asks to join: `{ id, name, platform, signPk, encPk }` → `{ id, expiresAt }` (10 minutes). Show the pairing code (crypto.md §13). |
 | `GET /api/v1/devices/approvals/{id}/result` | The new device polls: `{ status: "pending" \| "denied" \| "expired" }`, or once `{ status: "approved", sealedAccountKeys, certificate, certifiedAtMs }` (the request is then gone). |
