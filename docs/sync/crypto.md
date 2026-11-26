@@ -1,6 +1,6 @@
 # Cilica end-to-end encryption: format v1
 
-What `crates/crypto` implements and every client (desktop, web editor through WASM, task runner) relies on. The server never runs this code and can't open anything it produces, except the task runner (`docs/proposals/server-plan.md` §12), which opens task keys sealed to it.
+What `crates/crypto` implements and every client (desktop, web editor through WASM, task runner) relies on. The server never runs this code and can't open anything it produces, except the task runner (`docs/proposals/server-plan.md` §12), which opens task keys sealed to it and signs the results it writes back.
 
 The goals and key hierarchy are in the server plan, §6. This document fixes the exact constructions and byte layouts so every build agrees byte for byte.
 
@@ -118,7 +118,7 @@ sig     = Ed25519(device signing key, "cilica/envelope/v1" || header || nonce ||
 envelope = header(54) || nonce(24) || body || sig(64)
 ```
 
-Kinds: `1` document update, `2` document snapshot, `3` record, `4` presence. An unknown kind or version is rejected.
+Kinds: `1` document update, `2` document snapshot, `3` record, `4` presence, `5` task result (§9). An unknown kind or version is rejected.
 
 Opening checks, in order: version, kind is expected by the caller, space and object match what the caller asked for, the author device's certificate is valid for a current member with the right role (the caller supplies the verifying key and has done the membership check), the signature verifies, then decryption. Nothing is decrypted before the signature verifies.
 
@@ -137,12 +137,18 @@ The blob key is random per blob and is carried inside the (encrypted) record tha
 
 ### 9. Task keys
 
-A task key gives the server's task runner exactly the space keys in a task's scope. The owner's device HPKE-seals to the runner's published X25519 key:
+A task key gives the server's task runner the keys of the personal space, every epoch the owner's device holds, so it can run one of the owner's scheduled tasks while their computers are off (server plan §12). Personal notes all share one space key, so a task key opens every personal note; the runner reads only the task's scope, and the app says so plainly before handing one over. The key itself doesn't limit the scope. The owner's device HPKE-seals to the runner's published X25519 key:
 
 - `info = "cilica/task-key/v1" || task_id || runner_key_id(8)`
 - `runner_key_id` = the first 8 bytes of `SHA-256("cilica/runner-key-id/v1" || runner_pk)`
 - plaintext: `count(u32) || count × (space_id(16) || epoch(u32) || key(32))`, ordered by space id then epoch, with no space and epoch repeated
 - output: `enc(32) || ciphertext`
+
+**The runner's identity.** The runner holds an Ed25519 signing key beside its X25519 key, kept as `sign_seed(32) || enc_secret(32)` like device keys and sealed under the server's master key. The server publishes the runner's id (a UUID), its runner key id (hex), both public keys, and nothing else. Clients pin all of them on first sight per server and account, never seal to a different key without the person's explicit go-ahead, and accept results only under the pinned signing key.
+
+**Scope tag.** The owner registers, beside the sealed key, `HKDF-SHA256(ikm = newest key of the first space in the task key, salt = task_id, info = "cilica/task-scope/v1" || scope)`, where `scope` is the task's scope as JSON (`TaskScope`, serialised the way the app writes it). The runner recomputes it from the task's record and refuses the run when it differs, so a task whose scope changed since its key was handed over doesn't run with that key. Only holders of the space key can make or check a tag, so the server learns nothing from it. A fresh key after a rotation has a fresh tag.
+
+**Task results.** The runner writes a run's outcome as a content envelope (§7) of kind `5`, `object_id = run_id`, `author_device_id = runner id`, under the newest personal space epoch the task key holds, signed with the runner's signing key. The plaintext (framed as usual) is UTF-8 JSON `{ "v": 1, "taskId", "run": TaskRun, "proposals": [Proposal] }`. A client opens it only with the pinned runner keys, checks the run and task are the ones it was sent as, and accepts only pending task proposals of that run; it then writes them as its own rows, which sync like any run. A device's key is never accepted for kind `5`, and the runner's key is accepted for nothing else.
 
 ### 10. Safety codes
 

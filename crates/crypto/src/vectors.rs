@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
     EnvelopeHeader, Id, Kind, LinkSecret, PairingCode, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
-    RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
+    RunnerIdentity, RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
 };
 
 // ---------- Deterministic randomness ---------- //
@@ -94,6 +94,10 @@ const FILES: &[(&str, &str)] = &[
     ("envelope", include_str!("../tests/vectors/envelope.json")),
     ("blob", include_str!("../tests/vectors/blob.json")),
     ("task_key", include_str!("../tests/vectors/task_key.json")),
+    (
+        "task_result",
+        include_str!("../tests/vectors/task_result.json"),
+    ),
     (
         "safety_code",
         include_str!("../tests/vectors/safety_code.json"),
@@ -355,6 +359,37 @@ fn generate(name: &str) -> Value {
                 "sealed": hex(task_key.seal(id(8), &runner.public_key())),
             })
         }
+        "task_result" => {
+            let runner = RunnerIdentity::generate();
+            let public = runner.public();
+            let at = SpaceEpoch::new(id(3), 2);
+            let key = SpaceKey::generate();
+            let mut task_key = TaskKey::default();
+            task_key.insert(SpaceEpoch::new(id(3), 1), SpaceKey::generate());
+            task_key.insert(at, key.clone());
+            let scope = br#"{"type":"category","category_id":"019a7c3e-5b1d-7c2a-9f00-1234567890ab"}"#;
+            let plaintext = br#"{"v":1}"#;
+            json!({
+                "runner_identity": hex(*runner.to_bytes()),
+                "runner_id": hex(id(4).as_bytes()),
+                "runner_enc_pk": hex(public.enc.to_bytes()),
+                "runner_sign_pk": hex(public.sign.to_bytes()),
+                "runner_key_id": hex(public.key_id()),
+                "task_id": hex(id(8).as_bytes()),
+                "task_key_entries": task_key.iter().map(|(at, key)| json!({
+                    "space_id": hex(at.space_id.as_bytes()),
+                    "epoch": at.epoch,
+                    "key": hex(*key.to_bytes()),
+                })).collect::<Vec<_>>(),
+                "scope": String::from_utf8(scope.to_vec()).unwrap(),
+                "scope_tag": hex(task_key.scope_tag(id(8), scope).unwrap()),
+                "run_id": hex(id(9).as_bytes()),
+                "space_id": hex(at.space_id.as_bytes()),
+                "epoch": at.epoch,
+                "plaintext": hex(plaintext),
+                "sealed": hex(runner.seal_result(id(4), at, id(9), &key, plaintext)),
+            })
+        }
         "safety_code" => {
             let a = AccountKeys::generate().public_keys();
             let b = AccountKeys::generate().public_keys();
@@ -540,6 +575,29 @@ fn check(name: &str, v: &Value) {
                     array::<32>(entry, "key")
                 );
             }
+        }
+        "task_result" => {
+            let runner = RunnerIdentity::from_bytes(&array(v, "runner_identity"));
+            let public = runner.public();
+            assert_eq!(public.enc.to_bytes(), array::<32>(v, "runner_enc_pk"));
+            assert_eq!(public.sign.to_bytes(), array::<32>(v, "runner_sign_pk"));
+            assert_eq!(public.key_id(), array::<8>(v, "runner_key_id"));
+            let mut task_key = TaskKey::default();
+            for entry in v["task_key_entries"].as_array().unwrap() {
+                let at = SpaceEpoch::new(id_field(entry, "space_id"), u32_field(entry, "epoch"));
+                task_key.insert(at, SpaceKey::from_bytes(&zeroize::Zeroizing::new(array(entry, "key"))));
+            }
+            let scope = v["scope"].as_str().unwrap().as_bytes();
+            assert_eq!(task_key.scope_tag(id_field(v, "task_id"), scope).unwrap(), array::<32>(v, "scope_tag"));
+            let space = id_field(v, "space_id");
+            let sealed = bytes(v, "sealed");
+            let envelope = Envelope::parse(&sealed).expect("result parses");
+            let at = SpaceEpoch::new(space, envelope.header().epoch);
+            let key = task_key.get(at).expect("key for the result's epoch");
+            let opened = public
+                .open_result(id_field(v, "runner_id"), &envelope, space, id_field(v, "run_id"), key)
+                .expect("result opens");
+            assert_eq!(opened, bytes(v, "plaintext"));
         }
         "safety_code" => {
             let keys = |side: &str| AccountPublicKeys {

@@ -4,7 +4,7 @@
 use cilica_crypto::{
     AccountKeys, AccountPublicKeys, BlobKey, BlobOpener, BlobSealer, CHUNK_SIZE, DeviceCertificate,
     DeviceKeys, EncryptionPublicKey, Envelope, EnvelopeHeader, Error, Id, Kind, LinkSecret,
-    RecoverySecret, Role, RunnerKeys, SafetyCode, SigningPublicKey, SpaceEpoch, SpaceKey,
+    RecoverySecret, Role, RunnerIdentity, RunnerKeys, SafetyCode, SigningPublicKey, SpaceEpoch, SpaceKey,
     SpaceKeyGrant, TaskKey,
 };
 
@@ -949,6 +949,72 @@ fn empty_task_key_round_trips() {
         runner.open_task_key(id(9), &sealed).unwrap().iter().count(),
         0
     );
+}
+
+/// A runner identity opens task keys sealed to its published key, and its key id is the §9 id.
+#[test]
+fn runner_identity_opens_task_keys_for_its_published_key() {
+    let runner = RunnerIdentity::from_bytes(&RunnerIdentity::generate().to_bytes());
+    let public = runner.public();
+    assert_eq!(public.key_id(), public.enc.key_id());
+    let mut task_key = TaskKey::default();
+    task_key.insert(SpaceEpoch::new(id(5), 0), SpaceKey::generate());
+    let sealed = task_key.seal(id(9), &public.enc);
+    assert_eq!(runner.open_task_key(id(9), &sealed).unwrap().iter().count(), 1);
+
+    // A key sealed to another runner doesn't open
+    let other = RunnerIdentity::generate().public();
+    assert_eq!(runner.open_task_key(id(9), &task_key.seal(id(9), &other.enc)).err(), Some(Error::TaskKey));
+}
+
+/// A task result opens only for its runner, space, run and key, and any change is caught.
+#[test]
+fn task_results_verify_before_opening() {
+    let runner = RunnerIdentity::generate();
+    let public = runner.public();
+    let at = SpaceEpoch::new(id(5), 1);
+    let key = SpaceKey::generate();
+    let sealed = runner.seal_result(id(4), at, id(9), &key, b"result");
+    let envelope = Envelope::parse(&sealed).unwrap();
+    assert_eq!(envelope.header().kind, Kind::TaskResult);
+    assert_eq!(public.open_result(id(4), &envelope, id(5), id(9), &key).unwrap(), b"result");
+
+    // Another runner id, run, space, key or signer
+    assert_eq!(public.open_result(id(3), &envelope, id(5), id(9), &key).err(), Some(Error::Envelope));
+    assert_eq!(public.open_result(id(4), &envelope, id(5), id(8), &key).err(), Some(Error::Envelope));
+    assert_eq!(public.open_result(id(4), &envelope, id(6), id(9), &key).err(), Some(Error::Envelope));
+    assert_eq!(public.open_result(id(4), &envelope, id(5), id(9), &SpaceKey::generate()).err(), Some(Error::Envelope));
+    let impostor = RunnerIdentity::generate().public();
+    assert_eq!(impostor.open_result(id(4), &envelope, id(5), id(9), &key).err(), Some(Error::Envelope));
+
+    // A device can't pass its own record off as a task result
+    let device = DeviceKeys::generate();
+    let header = EnvelopeHeader { kind: Kind::Record, space_id: id(5), epoch: 1, object_id: id(9), author_device_id: id(4) };
+    let record = device.seal_envelope(&header, &key, b"result");
+    assert!(public.open_result(id(4), &Envelope::parse(&record).unwrap(), id(5), id(9), &key).is_err());
+
+    // Every flipped bit
+    for flipped in bit_flips(&sealed) {
+        if let Ok(envelope) = Envelope::parse(&flipped) {
+            assert!(public.open_result(id(4), &envelope, id(5), id(9), &key).is_err());
+        }
+    }
+}
+
+/// The scope tag depends on the task, the scope and the newest key, and needs a key.
+#[test]
+fn scope_tags_bind_the_task_and_its_scope() {
+    let mut task_key = TaskKey::default();
+    task_key.insert(SpaceEpoch::new(id(5), 0), SpaceKey::generate());
+    let tag = task_key.scope_tag(id(9), b"{\"type\":\"all_notes\"}").unwrap();
+    assert_eq!(task_key.scope_tag(id(9), b"{\"type\":\"all_notes\"}"), Some(tag));
+    assert_ne!(task_key.scope_tag(id(8), b"{\"type\":\"all_notes\"}"), Some(tag));
+    assert_ne!(task_key.scope_tag(id(9), b"{\"type\":\"last_days\",\"days\":7}"), Some(tag));
+
+    // A newer epoch changes it; an empty key has none
+    task_key.insert(SpaceEpoch::new(id(5), 1), SpaceKey::generate());
+    assert_ne!(task_key.scope_tag(id(9), b"{\"type\":\"all_notes\"}"), Some(tag));
+    assert_eq!(TaskKey::default().scope_tag(id(9), b"{}"), None);
 }
 
 // ---------- §10 Safety codes ---------- //

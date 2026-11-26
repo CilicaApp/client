@@ -28,6 +28,8 @@ pub enum Kind {
     Record = 3,
     /// A presence (awareness) message, never stored.
     Presence = 4,
+    /// A remote task's result, written by the server's task runner (crypto.md §9).
+    TaskResult = 5,
 }
 
 impl Kind {
@@ -38,6 +40,7 @@ impl Kind {
             2 => Some(Self::DocumentSnapshot),
             3 => Some(Self::Record),
             4 => Some(Self::Presence),
+            5 => Some(Self::TaskResult),
             _ => None,
         }
     }

@@ -45,4 +45,4 @@ pub use pairing::{PairingCode, REBIND_CHALLENGE_LEN};
 pub use recovery::RecoverySecret;
 pub use safety::SafetyCode;
 pub use space::{Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
-pub use task::{RunnerKeys, RunnerPublicKey, TaskKey};
+pub use task::{RunnerIdentity, RunnerKeys, RunnerPublicIdentity, RunnerPublicKey, TaskKey};
