@@ -1,13 +1,16 @@
 /**
  * The one way features reach the backend.
  *
- * Inside Tauri, `api` forwards to the generated bindings. In a plain browser (`bun run dev:web`)
- * and in vitest it forwards to an in-memory mock with seed data, so the whole UI can be built
- * and previewed without the Rust side. Feature hooks import `api`; UI components never do.
+ * Inside Tauri, `api` forwards to the generated bindings. In the web editor (`vite build --mode
+ * web`, served by a Cilica server at `/app`) it forwards to the web backend in `web/`, which syncs
+ * with that server. In a plain browser (`bun run dev:web`) and in vitest it forwards to an
+ * in-memory mock with seed data, so the whole UI can be built and previewed without the Rust side.
+ * Feature hooks import `api`; UI components never do.
  */
 import { commands, events } from "./bindings";
 import type { MockBackend } from "./mock";
 import type { AppError, BackendEvent, Commands, ErrorCode } from "./types";
+import type { WebBackend } from "./web/backend";
 
 /** True inside the Tauri webview. */
 export const isTauri: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -35,6 +38,22 @@ export function getMockBackend(): Promise<MockBackend> {
     });
   }
   return mockPromise;
+}
+
+let webPromise: Promise<WebBackend> | null = null;
+
+/** The web editor's backend. Created once, on first use. */
+export function getWebBackend(): Promise<WebBackend> {
+  webPromise ??= import("./web/backend").then(({ createWebBackend }) =>
+    createWebBackend(Object.keys(commands) as (keyof Commands)[]),
+  );
+  return webPromise;
+}
+
+/** The backend outside Tauri: the web editor's, or the mock. */
+function browserBackend(): Promise<Pick<MockBackend, "commands" | "subscribe">> {
+  // A literal at build time, so the web editor's bundle leaves the mock out
+  return import.meta.env.MODE === "web" ? getWebBackend() : getMockBackend();
 }
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
@@ -73,8 +92,8 @@ function wrap<K extends keyof Commands>(name: K): Commands[K] {
       if (isTauri) {
         return await (commands[name] as (...a: unknown[]) => Promise<unknown>)(...args);
       }
-      const mock = await getMockBackend();
-      return await (mock.commands[name] as (...a: unknown[]) => Promise<unknown>)(...args);
+      const backend = await browserBackend();
+      return await (backend.commands[name] as (...a: unknown[]) => Promise<unknown>)(...args);
     } catch (error) {
       throw toAppError(error);
     }
@@ -96,7 +115,7 @@ export function onBackendEvent(handler: Handler): () => void {
   let unlisten: (() => void) | null = null;
   const attach = isTauri
     ? events.backendEvent.listen((event) => handler(event.payload as BackendEvent))
-    : getMockBackend().then((mock) => mock.subscribe(handler));
+    : browserBackend().then((backend) => backend.subscribe(handler));
   void attach.then((off) => {
     if (disposed) off();
     else unlisten = off;

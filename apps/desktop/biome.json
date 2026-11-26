@@ -6,6 +6,8 @@
       "*.ts",
       "*.json",
       "!src/ipc/bindings.ts",
+      "!src/ipc/web/core/wasm/*.js",
+      "!src/ipc/web/server/proto",
       "!src/styles/tokens.css",
       "!src/styles/components.css"
     ]
