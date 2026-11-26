@@ -6,12 +6,11 @@
 
 mod server;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cilica_crypto::{AccountKeys, DeviceKeys, DevicePublicKeys, SpaceKey};
-use cilica_domain::{AppEvent, Author, AudioChannel, EncryptionStatus, EventSink, Id, RecordingSink, Segment, SyncProblem, SyncStatus, ThemeMode, new_id};
+use cilica_crypto::{AccountKeys, DeviceKeys, SpaceKey};
+use cilica_domain::{AppEvent, Author, AudioChannel, EncryptionStatus, EventSink, Id, RecordingSink, Segment, SyncProblem, SyncStatus, TaskDraft, TaskSchedule, TaskScope, ThemeMode, new_id};
 use cilica_store::{Db, NewNote};
 use futures_util::future::BoxFuture;
 use tempfile::TempDir;
@@ -21,7 +20,7 @@ use self::server::{ACCOUNT, FakeSync};
 use super::{Folders, SyncEngine, Timing};
 use crate::account::{Account, Session};
 use crate::error::{SyncError, SyncResult};
-use crate::keys::{Identity, KeySource, PersonalKey};
+use crate::keys::{AccountDevices, Identity, KeySource, KnownDevice, PersonalKey};
 use crate::testing::MemoryVault;
 
 /// The tests' pace: fast, but with backoff long enough to measure.
@@ -40,13 +39,20 @@ struct Account_ {
     account: [u8; 64],
     space: Uuid,
     space_key: [u8; 32],
-    devices: Arc<std::sync::Mutex<HashMap<Uuid, DevicePublicKeys>>>,
+    devices: Arc<std::sync::Mutex<AccountDevices>>,
 }
 
 impl Account_ {
     /// A fresh account.
     fn new() -> Self {
         Self { account: *AccountKeys::generate().to_bytes(), space: Uuid::now_v7(), space_key: *SpaceKey::generate().to_bytes(), devices: Arc::default() }
+    }
+
+    /// Removes a computer from the account: the key directory lists it as removed from now on.
+    fn remove(&self, computer: &Computer) {
+        let mut devices = self.devices.lock().unwrap();
+        let device = devices.current.remove(&computer.device_id).unwrap();
+        devices.removed.insert(computer.device_id, device);
     }
 }
 
@@ -55,7 +61,7 @@ struct FakeKeys {
     identity: Arc<Identity>,
     space: Uuid,
     space_key: [u8; 32],
-    devices: Arc<std::sync::Mutex<HashMap<Uuid, DevicePublicKeys>>>,
+    devices: Arc<std::sync::Mutex<AccountDevices>>,
 }
 
 impl KeySource for FakeKeys {
@@ -63,7 +69,7 @@ impl KeySource for FakeKeys {
         Box::pin(async move { Ok(PersonalKey { identity: Arc::clone(&self.identity), space_id: self.space, epoch: 0, key: SpaceKey::from_bytes(&self.space_key) }) })
     }
 
-    fn devices<'a>(&'a self, _session: &'a Session) -> BoxFuture<'a, SyncResult<HashMap<Uuid, DevicePublicKeys>>> {
+    fn devices<'a>(&'a self, _session: &'a Session) -> BoxFuture<'a, SyncResult<AccountDevices>> {
         Box::pin(async move { Ok(self.devices.lock().unwrap().clone()) })
     }
 }
@@ -72,6 +78,7 @@ impl KeySource for FakeKeys {
 
 /// One computer on the account.
 struct Computer {
+    device_id: Uuid,
     db: Db,
     engine: Arc<SyncEngine>,
     events: Arc<RecordingSink>,
@@ -81,6 +88,11 @@ struct Computer {
 impl Computer {
     /// A computer signed in to `server` with the account's keys, with `db` as its database.
     async fn with_db(server: &FakeSync, account: &Account_, db: Db) -> Self {
+        Self::named(server, account, db, "Computer").await
+    }
+
+    /// As [`Computer::with_db`], with the name the account's other devices see.
+    async fn named(server: &FakeSync, account: &Account_, db: Db, name: &str) -> Self {
         let events = Arc::new(RecordingSink::default());
         let sink: Arc<dyn EventSink> = events.clone();
         let session = Account::with_poll_second(db.clone(), Arc::new(MemoryVault::default()), Arc::clone(&sink), Duration::from_millis(5));
@@ -95,7 +107,7 @@ impl Computer {
         // This computer's own device keys, certified (here: trusted) by the account
         let device = DeviceKeys::generate();
         let device_id = Uuid::now_v7();
-        account.devices.lock().unwrap().insert(device_id, device.public_keys());
+        account.devices.lock().unwrap().current.insert(device_id, KnownDevice { name: name.into(), keys: device.public_keys() });
         let identity = Identity { server: server.server.url.clone(), account_id: Uuid::parse_str(ACCOUNT).unwrap(), device_id, device, account: AccountKeys::from_bytes(&account.account) };
         let keys = FakeKeys { identity: Arc::new(identity), space: account.space, space_key: account.space_key, devices: Arc::clone(&account.devices) };
 
@@ -103,7 +115,7 @@ impl Computer {
         let folders = Folders { data: folder.path().to_path_buf(), attachments: folder.path().join("attachments") };
         std::fs::create_dir_all(&folders.attachments).unwrap();
         let engine = SyncEngine::with_source(session, Arc::new(keys), db.clone(), sink, folders, TIMING);
-        Self { db, engine, events, folder }
+        Self { device_id, db, engine, events, folder }
     }
 
     /// A computer with an empty database.
@@ -498,4 +510,82 @@ fn rounds_back_off_with_jitter() {
         assert!(wait >= full / 2 && wait <= full, "{failures}: {wait:?}");
     }
     let _ = SyncError::Locked;
+}
+
+// ---------- Removed computers ---------- //
+
+#[tokio::test]
+async fn what_a_removed_computer_wrote_still_opens() {
+    let (server, account) = setup().await;
+    let old = Computer::new(&server, &account).await;
+
+    // Records, note-body updates and a snapshot, all signed by the old computer
+    let note = old.write("Diary", "Day 0").await;
+    old.write("Plan", "Ship it").await;
+    old.sync().await;
+    let mut body = String::from("Day 0");
+    for day in 1..=70 {
+        body.push_str(&format!("\n\nDay {day}"));
+        old.db.set_note_body(note, &body, Author::User, None).await.unwrap();
+        old.sync().await;
+    }
+    assert!(server.state().snapshots >= 1);
+
+    // Removed from the account: a new computer still opens everything it wrote before
+    account.remove(&old);
+    let laptop = Computer::new(&server, &account).await;
+    laptop.sync().await;
+    assert_eq!(laptop.notes().await, old.notes().await);
+
+    // A device the account doesn't list at all is never trusted
+    account.devices.lock().unwrap().removed.remove(&old.device_id);
+    let stranger = Computer::new(&server, &account).await;
+    stranger.sync().await;
+    assert!(stranger.notes().await.is_empty(), "nothing from an unknown device is applied");
+}
+
+// ---------- Scheduled tasks ---------- //
+
+/// A task named `name`.
+fn task(name: &str) -> TaskDraft {
+    TaskDraft { name: name.into(), prompt: "Review".into(), scope: TaskScope::AllNotes, schedule: TaskSchedule::Daily { hour: 9, minute: 0 }, enabled: true }
+}
+
+#[tokio::test]
+async fn each_task_runs_on_one_computer_and_moves_when_that_one_leaves() {
+    let (server, account) = setup().await;
+
+    // A task made while signed out is claimed by the first computer that syncs it
+    let db = Db::open_in_memory().await.unwrap();
+    let early = db.insert_task(&task("Early"), false, None).await.unwrap();
+    assert_eq!(early.runner.device_id, None);
+    let studio = Computer::named(&server, &account, db, "Studio").await;
+    studio.sync().await;
+    let claimed = studio.db.get_task(early.id).await.unwrap().runner;
+    assert_eq!((claimed.device_id, claimed.device_name.as_deref(), claimed.here), (Some(studio.device_id.to_string()), Some("Studio"), true));
+    let digest = studio.db.insert_task(&task("Digest"), false, None).await.unwrap();
+    assert_eq!(digest.runner.device_id, Some(studio.device_id.to_string()), "made while syncing: runs where it was made");
+
+    // Another computer sees both and runs neither; picking it for one moves that one everywhere
+    let laptop = Computer::named(&server, &account, Db::open_in_memory().await.unwrap(), "Laptop").await;
+    settle(&[&studio, &laptop]).await;
+    let seen = laptop.db.get_task(early.id).await.unwrap().runner;
+    assert_eq!((seen.here, seen.device_name.as_deref()), (false, Some("Studio")));
+    laptop.db.set_task_runner(digest.id, &laptop.device_id.to_string(), "Laptop").await.unwrap();
+    settle(&[&studio, &laptop]).await;
+    assert!(!studio.db.get_task(digest.id).await.unwrap().runner.here);
+    assert!(laptop.db.get_task(digest.id).await.unwrap().runner.here);
+
+    // The studio leaves the account: the computer that notices takes its task over, with a note
+    account.remove(&studio);
+    laptop.sync().await;
+    let moved = laptop.db.get_task(early.id).await.unwrap().runner;
+    assert_eq!((moved.here, moved.device_name.as_deref(), moved.moved_from.as_deref()), (true, Some("Laptop"), Some("Studio")));
+
+    // And everyone else learns where it runs now
+    let mini = Computer::named(&server, &account, Db::open_in_memory().await.unwrap(), "Mac mini").await;
+    mini.sync().await;
+    let elsewhere = mini.db.get_task(early.id).await.unwrap().runner;
+    assert_eq!((elsewhere.here, elsewhere.device_id, elsewhere.moved_from.as_deref()), (false, Some(laptop.device_id.to_string()), Some("Studio")));
+    assert_eq!(mini.db.take_over_tasks(&[mini.device_id.to_string(), laptop.device_id.to_string()], &[]).await.unwrap(), 0, "nothing left to move");
 }

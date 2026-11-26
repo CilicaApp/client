@@ -21,6 +21,7 @@ const task: Task = {
   is_default: true,
   last_run: null,
   pending_count: 0,
+  runner: { device_id: null, device_name: null, here: true, moved_from: null },
 };
 
 describe("schedule form", () => {

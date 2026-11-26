@@ -185,8 +185,15 @@ impl Db {
         for table in TABLES {
             sqlx::query(safe(format!("DELETE FROM {table}"))).execute(&mut *tx).await?;
         }
-        sqlx::query("UPDATE sync_state SET capturing = 0, account = '', hlc = '' WHERE id = 1").execute(&mut *tx).await?;
+        sqlx::query("UPDATE sync_state SET capturing = 0, account = '', hlc = '', device = '', device_name = '' WHERE id = 1").execute(&mut *tx).await?;
         tx.commit().await?;
+        Ok(())
+    }
+
+    /// Records which of the account's devices this computer syncs as, and its name, so new
+    /// scheduled tasks run here and tasks know whether they are this computer's to run.
+    pub async fn sync_set_device(&self, device_id: &str, name: &str) -> StoreResult<()> {
+        sqlx::query("UPDATE sync_state SET device = ?, device_name = ? WHERE id = 1").bind(device_id).bind(name).execute(self.pool()).await?;
         Ok(())
     }
 

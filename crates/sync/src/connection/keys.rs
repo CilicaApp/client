@@ -62,6 +62,9 @@ pub(crate) struct KeyStatusWire {
     pub has_recovery: bool,
     #[serde(default)]
     pub devices: Vec<DeviceRecordWire>,
+    /// Devices removed from the account, kept so what they wrote before can still be verified.
+    #[serde(default)]
+    pub removed_devices: Vec<RemovedDeviceWire>,
 }
 
 /// The account's published public keys.
@@ -85,6 +88,43 @@ pub(crate) struct DeviceRecordWire {
     pub certified_at_ms: u64,
     pub created_at: Timestamp,
     pub last_seen_at: Timestamp,
+}
+
+/// A device removed from the account. The server refuses anything new from it; its keys are
+/// listed so what it wrote while it belonged to the account still verifies. When it was removed
+/// (`revokedAt`) isn't read: trust comes from signatures, never from the server's clock.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemovedDeviceWire {
+    pub id: Uuid,
+    pub name: String,
+    pub sign_pk: Bytes,
+    pub enc_pk: Bytes,
+    pub certificate: Bytes,
+    pub certified_at_ms: u64,
+}
+
+/// What a listed device's certificate covers, current or removed.
+pub(crate) struct ListedKeys<'a> {
+    pub id: Uuid,
+    pub sign_pk: &'a Bytes,
+    pub enc_pk: &'a Bytes,
+    pub certificate: &'a Bytes,
+    pub certified_at_ms: u64,
+}
+
+impl DeviceRecordWire {
+    /// The keys and certificate to verify.
+    pub fn listed(&self) -> ListedKeys<'_> {
+        ListedKeys { id: self.id, sign_pk: &self.sign_pk, enc_pk: &self.enc_pk, certificate: &self.certificate, certified_at_ms: self.certified_at_ms }
+    }
+}
+
+impl RemovedDeviceWire {
+    /// The keys and certificate to verify.
+    pub fn listed(&self) -> ListedKeys<'_> {
+        ListedKeys { id: self.id, sign_pk: &self.sign_pk, enc_pk: &self.enc_pk, certificate: &self.certificate, certified_at_ms: self.certified_at_ms }
+    }
 }
 
 /// A device as it introduces itself.

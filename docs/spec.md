@@ -272,6 +272,7 @@ The tool registry lives in the `agent` crate and is the only write path for AI. 
 
 - A task has a name, prompt, scope (all notes, a category, or the last N days), schedule (every N days, weekly on a day, or daily at a time), and an on/off switch.
 - The runner lives in Rust: it stores `next_run_at` and runs missed tasks at the next launch. It never runs while recording.
+- **Runs on.** Tasks sync, so each one names the computer that runs it on schedule; the others skip it and show where it runs ("Runs on Studio iMac") instead of a next run. A task runs where it was made; one made while signed out keeps running here and is claimed by the first computer that syncs it. The task's settings offer the account's current computers ("This computer", "Studio iMac", …; shown once there is more than one). When that computer is removed from the account, the computer that notices first takes the task over and the settings say so ("Moved to this computer because Studio iMac was removed from your account."). Run now works on any computer. A later phase adds "Cilica server" (server-plan §12).
 
 - A finished run raises a toast and puts a badge on the task in the sidebar. Opening it shows the **report view**.
 
@@ -344,7 +345,7 @@ segments         id, note_id, speaker_id, channel(mic|system), start_ms, end_ms,
 speakers         id, note_id, label("Person 2"), person_id?, embedding
 people           id, name, voiceprint (mean of samples), sample_count, created_at, is_self
 voice_samples    id, person_id, speaker_id?, embedding, created_at
-tasks            id, name, prompt, scope_json, schedule_json, next_run_at, enabled, is_default
+tasks            id, name, prompt, scope_json, schedule_json, next_run_at, enabled, is_default, runs_on, runs_on_name, moved_from
 task_runs        id, task_id, started_at, finished_at, status, report_json
 proposals        id, source(chat|task), kind, payload_json, status(pending|applied|dismissed)
 ai_actions       id, thread_id, turn_id, tool, args_json, tier, status, undo_json, created_at

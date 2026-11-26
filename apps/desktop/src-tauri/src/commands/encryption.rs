@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use cilica_domain::*;
-use cilica_sync::{Account, KeyEntry, KeyVault, Keys, ThisDevice, VaultError};
+use cilica_sync::{Account, KeyEntry, KeyVault, Keys, SyncEngine, ThisDevice, VaultError};
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
 
@@ -181,8 +181,11 @@ pub async fn devices_list(keys: Svc<'_>) -> AppResult<Vec<AccountDevice>> {
 /// devices left.
 #[tauri::command]
 #[specta::specta]
-pub async fn devices_remove(keys: Svc<'_>, id: String) -> AppResult<Vec<AccountDevice>> {
-    Ok(keys.remove_device(&id).await?)
+pub async fn devices_remove(keys: Svc<'_>, engine: State<'_, Arc<SyncEngine>>, id: String) -> AppResult<Vec<AccountDevice>> {
+    let devices = keys.remove_device(&id).await?;
+    // Its scheduled tasks move to this computer on the next round
+    engine.devices_changed();
+    Ok(devices)
 }
 
 /// New devices waiting for this one to approve them.

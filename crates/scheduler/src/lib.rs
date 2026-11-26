@@ -5,6 +5,8 @@
 //! - Never runs while recording: due runs wait, and a run in progress is cancelled when a
 //!   recording starts (checked through the `is_recording` closure the shell supplies).
 //! - One run at a time; runs are cancellable.
+//! - Tasks sync, so each names the computer that runs it on schedule (`Task::runner`); the others
+//!   skip it and keep no next run. Run now works anywhere.
 //! - Runs use the agent in propose-only mode: every write becomes a `Proposal` linked to the run.
 //!   Finishing emits `TaskRunFinished` and a toast with `ToastAction::OpenTaskRun`.
 
@@ -91,7 +93,7 @@ impl Scheduler {
             db.insert_task(&draft, true, Some(first)).await?;
         }
         for task in db.list_tasks().await? {
-            if task.enabled && task.next_run_at.is_none() {
+            if task.enabled && task.runner.here && task.next_run_at.is_none() {
                 let last = task.last_run.as_ref().map(|r| r.started_at);
                 db.set_task_next_run(task.id, Some(Self::next_after(&task.schedule, now(), last))).await?;
             }
@@ -138,8 +140,10 @@ impl Scheduler {
         let mut due: Vec<Task> = Vec::new();
         for task in db.list_tasks().await? {
             match task.next_run_at {
+                // Another computer runs it: no next run here
+                Some(_) if !task.runner.here => db.set_task_next_run(task.id, None).await?,
                 Some(at) if task.enabled && at <= current => due.push(task),
-                None if task.enabled => {
+                None if task.enabled && task.runner.here => {
                     let last = task.last_run.as_ref().map(|r| r.started_at);
                     db.set_task_next_run(task.id, Some(Self::next_after(&task.schedule, current, last))).await?;
                 }
@@ -242,7 +246,7 @@ impl Scheduler {
             }
         };
         let next = Self::next_after(&task.schedule, now(), Some(finished.started_at));
-        if let Err(e) = inner.db.set_task_next_run(task.id, task.enabled.then_some(next)).await {
+        if let Err(e) = inner.db.set_task_next_run(task.id, (task.enabled && task.runner.here).then_some(next)).await {
             tracing::error!(error = %e, "could not schedule the next run");
         }
 
@@ -325,10 +329,23 @@ impl Scheduler {
         Self::validate(&draft)?;
         let existing = self.inner.db.get_task(task_id).await?;
         let last = existing.last_run.as_ref().map(|r| r.started_at);
-        let next = draft.enabled.then(|| Self::next_after(&draft.schedule, now(), last));
+        // Only the computer that runs it keeps a next run
+        let next = (draft.enabled && existing.runner.here).then(|| Self::next_after(&draft.schedule, now(), last));
         let task = self.inner.db.update_task(task_id, &draft, next).await?;
         self.inner.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Tasks], note_id: None });
         Ok(task)
+    }
+
+    /// Makes `device_id` (named `device_name`, one of the account's current devices, which the
+    /// caller checked) the computer that runs the task on schedule. Here it gets a next run;
+    /// anywhere else it has none here.
+    pub async fn set_runner(&self, task_id: Id, device_id: &str, device_name: &str) -> AppResult<Task> {
+        let db = &self.inner.db;
+        let task = db.set_task_runner(task_id, device_id, device_name).await?;
+        let next = (task.enabled && task.runner.here).then(|| Self::next_after(&task.schedule, now(), task.last_run.as_ref().map(|r| r.started_at)));
+        db.set_task_next_run(task_id, next).await?;
+        self.inner.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Tasks], note_id: None });
+        Ok(db.get_task(task_id).await?)
     }
 
     pub async fn delete_task(&self, task_id: Id) -> AppResult<()> {

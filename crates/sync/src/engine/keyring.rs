@@ -1,18 +1,19 @@
 //! The keys sync works with while it runs: this device's keys, the personal space's key for every
 //! epoch it has needed, and the account's devices whose certificates verify under the account's
-//! pinned key. Seals what goes up and opens what comes down (crypto.md §7), signature first.
+//! pinned key, current and removed (so what a removed device wrote before still opens). Seals
+//! what goes up and opens what comes down (crypto.md §7), signature first.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-use cilica_crypto::{DevicePublicKeys, Envelope, EnvelopeHeader, Kind, SpaceKey};
+use cilica_crypto::{Envelope, EnvelopeHeader, Kind, SpaceKey};
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 use uuid::Uuid;
 
-use crate::keys::{Identity, crypto_id};
+use crate::keys::{AccountDevices, Identity, crypto_id};
 
 /// Plaintext framing: one byte saying how the rest is stored.
 const RAW: u8 = 0;
@@ -41,12 +42,12 @@ pub(crate) struct Keyring {
     /// The epoch new content is sealed under.
     pub epoch: u32,
     keys: BTreeMap<u32, SpaceKey>,
-    devices: HashMap<Uuid, DevicePublicKeys>,
+    devices: AccountDevices,
 }
 
 impl Keyring {
     /// A keyring for the personal space at its current epoch, trusting `devices`.
-    pub fn new(identity: Arc<Identity>, space_id: Uuid, epoch: u32, key: SpaceKey, devices: HashMap<Uuid, DevicePublicKeys>) -> Self {
+    pub fn new(identity: Arc<Identity>, space_id: Uuid, epoch: u32, key: SpaceKey, devices: AccountDevices) -> Self {
         Self { identity, space_id, epoch, keys: BTreeMap::from([(epoch, key)]), devices }
     }
 
@@ -58,8 +59,13 @@ impl Keyring {
     }
 
     /// Replaces the trusted devices.
-    pub fn set_devices(&mut self, devices: HashMap<Uuid, DevicePublicKeys>) {
+    pub fn set_devices(&mut self, devices: AccountDevices) {
         self.devices = devices;
+    }
+
+    /// The account's devices, current and removed.
+    pub fn devices(&self) -> &AccountDevices {
+        &self.devices
     }
 
     /// The server id of the record for a row (crypto.md §14).
@@ -76,7 +82,8 @@ impl Keyring {
     }
 
     /// Opens an envelope of `kind` for `object` in the personal space: checks the author is one
-    /// of the account's certified devices and the signature verifies, then decrypts.
+    /// of the account's certified devices (a removed one included: the server takes nothing new
+    /// from it, so what it signed is from before) and the signature verifies, then decrypts.
     pub fn open(&self, bytes: &[u8], kind: Kind, object: Uuid) -> Result<Vec<u8>, Unopened> {
         let envelope = Envelope::parse(bytes).map_err(|_| Unopened::Invalid)?;
         let header = envelope.header();
@@ -84,7 +91,7 @@ impl Keyring {
             return Err(Unopened::Invalid);
         }
         let author = Uuid::from_bytes(*header.author_device_id.as_bytes());
-        let device = self.devices.get(&author).ok_or(Unopened::UnknownDevice)?;
+        let device = self.devices.author(&author).ok_or(Unopened::UnknownDevice)?;
         let key = self.keys.get(&header.epoch).ok_or(Unopened::UnknownEpoch)?;
         let framed = envelope.open(kind, crypto_id(self.space_id), crypto_id(object), device, key).map_err(|_| Unopened::Invalid)?;
         unframe(&framed).ok_or(Unopened::Invalid)

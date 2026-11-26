@@ -31,11 +31,26 @@ export function useTaskRunEvents() {
   });
 }
 
+/**
+ * Creates or saves a task, then moves it to `runsOn` (a device id from the account's devices)
+ * when that is a different computer from the one running it.
+ */
 export function useSaveTask() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ taskId, draft }: { taskId: string | null; draft: TaskDraft }) =>
-      taskId ? api.updateTask(taskId, draft) : api.createTask(draft),
+    mutationFn: async ({
+      taskId,
+      draft,
+      runsOn,
+    }: {
+      taskId: string | null;
+      draft: TaskDraft;
+      runsOn?: string | null;
+    }) => {
+      const task = taskId ? await api.updateTask(taskId, draft) : await api.createTask(draft);
+      if (!runsOn || runsOn === task.runner.device_id) return task;
+      return api.setTaskRunner(task.id, runsOn);
+    },
     onSuccess: (task, { taskId }) => {
       queryClient.setQueryData<Task[]>(qk.tasks, (list) =>
         taskId ? list?.map((t) => (t.id === task.id ? task : t)) : [...(list ?? []), task],

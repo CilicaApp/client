@@ -237,10 +237,24 @@ impl State {
                 })
             })
             .collect();
+        let removed: Vec<Value> = self
+            .devices
+            .iter()
+            .filter(|d| d.revoked)
+            .map(|d| {
+                json!({
+                    "id": d.id, "name": d.name,
+                    "signPk": b64(&d.keys.sign.to_bytes()), "encPk": b64(&d.keys.enc.to_bytes()),
+                    "certificate": b64(&d.signature), "certifiedAtMs": d.certified_at_ms,
+                    "revokedAt": "2026-11-26T00:00:00.000Z",
+                })
+            })
+            .collect();
         json!({
             "account": self.account.map(|a| json!({ "signPk": b64(&a.sign.to_bytes()), "encPk": b64(&a.enc.to_bytes()) })),
             "hasRecovery": self.recovery.is_some(),
             "devices": devices,
+            "removedDevices": removed,
         })
     }
 
@@ -727,6 +741,51 @@ async fn removing_a_device_rotates_the_personal_key() {
     let status = spare.keys.refresh().await.unwrap();
     assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, problem: Some(SyncError::DeviceRemoved.to_string()) });
     assert!(spare.kept(&server).is_none());
+}
+
+#[tokio::test]
+async fn a_removed_device_still_verifies_but_is_not_listed_or_trusted_to_grant() {
+    let server = FakeServer::start().await;
+    let (first, code) = first_device(&server).await;
+    let spare = Device::signed_in(&server, "Spare").await;
+    spare.keys.refresh().await.unwrap();
+    spare.keys.recover(&code).await.unwrap();
+    let spare_identity = spare.kept(&server).unwrap().0;
+    first.keys.remove_device(&spare_identity.device_id.to_string()).await.unwrap();
+
+    // Settings lists only current devices; sync still knows the removed one's keys
+    let listed = first.keys.devices().await.unwrap();
+    assert_eq!(listed.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Studio"]);
+    let session = first.account.session().await.unwrap();
+    let known = KeySource::devices(&*first.keys, &session).await.unwrap();
+    assert_eq!(known.current.len(), 1);
+    assert_eq!(known.removed.get(&spare_identity.device_id).map(|d| d.name.as_str()), Some("Spare"));
+    assert_eq!(known.author(&spare_identity.device_id), Some(&spare_identity.device.public_keys()));
+
+    // A removed device listed with a certificate that doesn't verify is left out
+    server.state().devices.iter_mut().find(|d| d.id == spare_identity.device_id).unwrap().signature[0] ^= 1;
+    assert!(KeySource::devices(&*first.keys, &session).await.unwrap().removed.is_empty());
+    server.state().devices.iter_mut().find(|d| d.id == spare_identity.device_id).unwrap().signature[0] ^= 1;
+
+    // The removed device grants itself a key at a new epoch, and the server passes it on
+    {
+        let mut state = server.state();
+        let space = state.space.as_mut().unwrap();
+        let epoch = space.epoch + 1;
+        let at = SpaceEpoch::new(crypto_id(space.id), epoch);
+        let account = &spare_identity.account;
+        let grant = spare_identity.device.grant_space_key(spare_identity.device(), &cilica_crypto::SpaceKey::generate(), at, spare_identity.account(), &account.public_keys(), cilica_crypto::Role::Owner);
+        space.epoch = epoch;
+        space.grants.push(FakeGrant { epoch, wrapped: grant.wrapped().to_vec(), granted_by: spare_identity.device_id, signature: grant.signature().to_vec() });
+    }
+
+    // A device unlocking now refuses that key
+    let third = Device::signed_in(&server, "Laptop").await;
+    third.keys.refresh().await.unwrap();
+    assert_eq!(third.keys.recover(&code).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true });
+    assert!(third.kept(&server).unwrap().1.is_empty(), "no key from a removed device");
+    let session = third.account.session().await.unwrap();
+    assert!(matches!(KeySource::personal(&*third.keys, &session).await, Err(SyncError::Unverified { .. })));
 }
 
 #[tokio::test]

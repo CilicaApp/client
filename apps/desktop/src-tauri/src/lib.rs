@@ -137,6 +137,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::tasks::list_tasks,
             commands::tasks::create_task,
             commands::tasks::update_task,
+            commands::tasks::set_task_runner,
             commands::tasks::delete_task,
             commands::tasks::run_task_now,
             commands::tasks::list_task_runs,

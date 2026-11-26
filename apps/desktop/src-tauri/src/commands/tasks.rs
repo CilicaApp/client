@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use cilica_domain::*;
 use cilica_scheduler::Scheduler;
+use cilica_sync::Keys;
 use tauri::{AppHandle, Manager, State};
 
 use crate::core::Core;
@@ -49,6 +50,20 @@ pub async fn create_task(state: State<'_, TasksState>, draft: TaskDraft) -> AppR
 #[specta::specta]
 pub async fn update_task(state: State<'_, TasksState>, task_id: Id, draft: TaskDraft) -> AppResult<Task> {
     state.scheduler.update_task(task_id, draft).await
+}
+
+/// Picks which of the account's computers runs the task on schedule: `device_id` is one of the
+/// current devices from `devices_list` (this computer included). A removed or unverified device
+/// is refused, so a task never waits on a computer that can't run it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_task_runner(state: State<'_, TasksState>, keys: State<'_, Arc<Keys>>, task_id: Id, device_id: String) -> AppResult<Task> {
+    let devices = keys.devices().await?;
+    let device = devices
+        .iter()
+        .find(|device| device.id == device_id && device.verified)
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound, "That computer isn't on your account any more. Pick another one."))?;
+    state.scheduler.set_runner(task_id, &device.id, &device.name).await
 }
 
 #[tauri::command]

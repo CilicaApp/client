@@ -284,7 +284,7 @@ The server knows **plans** and **entitlements**, and nothing about money.
 
 ## 12. Remote scheduled tasks
 
-Tasks keep their current behaviour, and each one gains **"Run on: this computer / Cilica server"**.
+Tasks keep their current behaviour, and each one gains **"Run on: this computer / Cilica server"**. Since tasks sync, each already names one of the account's computers as its runner (docs/spec.md › Scheduled tasks); the server becomes one more choice in the same "Runs on" setting.
 
 - **Turning on server runs** shows what it means: "The server will be able to read *Work* notes while this task runs. Nothing it reads is kept." The client then creates a **task key**: the keys for exactly the task's scope (for example one category, or all notes), wrapped for the task runner's public key. Only the task runner holds the matching private key, sealed under the server's master key.
 - **Scope** is enforced by what the key opens, not just by a setting.

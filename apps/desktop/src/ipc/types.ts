@@ -81,6 +81,7 @@ import type {
   Task_Serialize,
   TaskRun_Serialize,
   TaskRunDetail_Serialize,
+  TaskRunner_Serialize,
   ToastAction_Serialize,
   ToastRequest_Serialize,
   Transcript_Serialize,
@@ -253,6 +254,7 @@ export type ViewContext = ViewContext_Deserialize;
 
 export type Task = Task_Serialize;
 export type TaskRun = TaskRun_Serialize;
+export type TaskRunner = TaskRunner_Serialize;
 export type TaskRunDetail = TaskRunDetail_Serialize;
 
 export type ImportDetection = ImportDetection_Serialize;

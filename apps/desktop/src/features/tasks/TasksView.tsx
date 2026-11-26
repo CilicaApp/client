@@ -38,6 +38,7 @@ import {
 } from "@/ui";
 import { useDeleteTask, useRunTaskNow, useTaskRunEvents, useTasks, useToggleTask } from "./hooks";
 import { ReportView } from "./ReportView";
+import { runsElsewhere } from "./runner";
 import { describeSchedule, describeScope } from "./schedule";
 import { TaskDialog } from "./TaskDialog";
 
@@ -161,9 +162,12 @@ function TaskList() {
                             [
                               describeSchedule(task.schedule),
                               describeScope(task.scope, categories),
-                              task.enabled && task.next_run_at
-                                ? `Next ${dayAndTime(task.next_run_at)}`
-                                : "Off",
+                              !task.enabled
+                                ? "Off"
+                                : (runsElsewhere(task.runner) ??
+                                  (task.next_run_at
+                                    ? `Next ${dayAndTime(task.next_run_at)}`
+                                    : null)),
                               lastRun?.finished_at
                                 ? `Last ran ${relativeDate(lastRun.finished_at)}`
                                 : null,

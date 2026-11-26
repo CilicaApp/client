@@ -29,6 +29,7 @@ mod tests;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -145,6 +146,8 @@ pub(crate) struct Shared {
     following: Mutex<BTreeSet<Id>>,
     /// Tells the live connection to follow different notes.
     live: Mutex<Option<mpsc::UnboundedSender<Live>>>,
+    /// The account's devices may have changed (one was removed here): look again next round.
+    devices_stale: AtomicBool,
 }
 
 impl Shared {
@@ -202,6 +205,7 @@ impl SyncEngine {
             wake: Notify::new(),
             following: Mutex::new(BTreeSet::new()),
             live: Mutex::new(None),
+            devices_stale: AtomicBool::new(false),
         };
         Arc::new(Self { shared: Arc::new(shared), running: Mutex::new(None) })
     }
@@ -289,6 +293,13 @@ impl SyncEngine {
 
     /// Syncs soon, without waiting for the next look.
     pub fn sync_now(&self) {
+        self.shared.wake.notify_one();
+    }
+
+    /// The account's devices changed (this computer removed one): looks at them again and syncs
+    /// soon, so the removed one's scheduled tasks move here.
+    pub fn devices_changed(&self) {
+        self.shared.devices_stale.store(true, std::sync::atomic::Ordering::Relaxed);
         self.shared.wake.notify_one();
     }
 

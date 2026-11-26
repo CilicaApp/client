@@ -75,7 +75,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     () => encryption.encryptionStatus(),
   );
   const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx, cilicaProblem);
-  const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx);
+  const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx, () => encryption.devicesList());
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
   const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status) => {
     follow(status);

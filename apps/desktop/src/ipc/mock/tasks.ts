@@ -1,5 +1,16 @@
-/** Scheduled tasks and their runs. A run finishes about 2 seconds after `runTaskNow`. */
-import type { Task, TaskDraft, TaskRun, TaskRunDetail, TaskSchedule } from "@/ipc/types";
+/**
+ * Scheduled tasks and their runs. A run finishes about 2 seconds after `runTaskNow`. Each task
+ * names the computer that runs it; while encryption is on, the account's devices come from the
+ * encryption mock, and a task whose computer was removed moves to this one.
+ */
+import type {
+  AccountDevice,
+  Task,
+  TaskDraft,
+  TaskRun,
+  TaskRunDetail,
+  TaskSchedule,
+} from "@/ipc/types";
 import { seedTaskProposals } from "./seed";
 import type { MockContext } from "./state";
 import { Timers } from "./timers";
@@ -31,8 +42,13 @@ export function nextRunAt(schedule: TaskSchedule, from: number = Date.now()): st
   return iso(at.getTime());
 }
 
-export function tasksCommands({ state, emit }: MockContext) {
+export function tasksCommands(
+  { state, emit }: MockContext,
+  /** The account's devices, empty while this computer doesn't sync. */
+  devices: () => AccountDevice[],
+) {
   const timers = new Timers();
+  const thisDevice = () => devices().find((d) => d.this_device) ?? null;
 
   const requireTask = (taskId: string): Task => {
     const task = state.tasks.find((t) => t.id === taskId);
@@ -48,14 +64,37 @@ export function tasksCommands({ state, emit }: MockContext) {
     }
   };
 
+  /** Where a task runs, as this computer sees it; a removed runner's task moves here. */
+  const settleRunner = (task: Task) => {
+    const here = thisDevice();
+    const runner = task.runner;
+    if (!here) {
+      task.runner = { ...runner, here: true };
+      return;
+    }
+    if (runner.device_id === null) {
+      task.runner = { ...runner, device_id: here.id, device_name: here.name };
+    } else if (!devices().some((d) => d.id === runner.device_id)) {
+      task.runner = {
+        device_id: here.id,
+        device_name: here.name,
+        here: true,
+        moved_from: runner.device_name ?? "another computer",
+      };
+    }
+    task.runner = { ...task.runner, here: task.runner.device_id === here.id };
+  };
+
   /** A task as the UI sees it: with its last run and pending proposal count. */
   const view = (task: Task): Task => {
+    settleRunner(task);
     const runs = state.taskRuns
       .filter((r) => r.task_id === task.id)
       .sort((a, b) => b.started_at.localeCompare(a.started_at));
     const runIds = new Set(runs.map((r) => r.id));
     return {
       ...task,
+      next_run_at: task.runner.here ? task.next_run_at : null,
       last_run: runs[0] ?? null,
       pending_count: state.proposals.filter(
         (p) => p.status === "pending" && p.task_run_id !== null && runIds.has(p.task_run_id),
@@ -81,6 +120,12 @@ export function tasksCommands({ state, emit }: MockContext) {
         is_default: false,
         last_run: null,
         pending_count: 0,
+        runner: {
+          device_id: thisDevice()?.id ?? null,
+          device_name: thisDevice()?.name ?? null,
+          here: true,
+          moved_from: null,
+        },
       };
       state.tasks.push(task);
       return view(task);
@@ -97,6 +142,25 @@ export function tasksCommands({ state, emit }: MockContext) {
         enabled: draft.enabled,
         next_run_at: draft.enabled ? nextRunAt(draft.schedule) : null,
       });
+      return view(task);
+    },
+
+    setTaskRunner(taskId: string, deviceId: string): Task {
+      const task = requireTask(taskId);
+      const device = devices().find((d) => d.id === deviceId && d.verified);
+      if (!device) {
+        throw appError(
+          "not_found",
+          "That computer isn't on your account any more. Pick another one.",
+        );
+      }
+      task.runner = {
+        device_id: device.id,
+        device_name: device.name,
+        here: device.this_device,
+        moved_from: null,
+      };
+      task.next_run_at = task.enabled ? nextRunAt(task.schedule) : null;
       return view(task);
     },
 

@@ -1,5 +1,9 @@
-/** Create or edit a scheduled task: name, prompt, scope and schedule, on or off. */
+/**
+ * Create or edit a scheduled task: name, prompt, scope and schedule, which computer runs it, on
+ * or off.
+ */
 import { useEffect, useId, useState } from "react";
+import { useDevices, useEncryptionStatus } from "@/features/account/useEncryption";
 import { useCategories } from "@/features/notes/hooks";
 import { toAppError } from "@/ipc/client";
 import type { Task } from "@/ipc/types";
@@ -17,6 +21,7 @@ import {
   TextArea,
 } from "@/ui";
 import { useSaveTask } from "./hooks";
+import { initialRunner, runnerHint, runnerOptions } from "./runner";
 import {
   draftFromForm,
   type FormErrors,
@@ -40,6 +45,9 @@ const SCHEDULES = [
   { value: "every_n_days", label: "Every few days" },
 ] as const satisfies readonly { value: ScheduleKind; label: string }[];
 
+/** A new task runs on this computer until someone picks another. */
+const NEW_TASK_RUNNER = { device_id: null, device_name: null, here: true, moved_from: null };
+
 export function TaskDialog({
   open,
   task,
@@ -61,6 +69,13 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
   const id = useId();
   const { data: categories = [] } = useCategories();
   const save = useSaveTask();
+  const { data: encryption } = useEncryptionStatus();
+  const { data: devices = [] } = useDevices(encryption?.type === "ready");
+  const runners = task
+    ? runnerOptions(devices, task.runner)
+    : runnerOptions(devices, NEW_TASK_RUNNER);
+  const [runsOn, setRunsOn] = useState<string | null>(null);
+  const chosenRunner = runsOn ?? initialRunner(devices, task?.runner ?? null);
   const [form, setForm] = useState<TaskForm>(() => formFromTask(task));
   const [errors, setErrors] = useState<FormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -81,7 +96,11 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
     if (Object.keys(found).length) return;
     setServerError(null);
     save.mutate(
-      { taskId: task?.id ?? null, draft: draftFromForm(form) },
+      {
+        taskId: task?.id ?? null,
+        draft: draftFromForm(form),
+        runsOn: runners.length ? chosenRunner : null,
+      },
       { onSuccess: onDone, onError: (error) => setServerError(toAppError(error).message) },
     );
   };
@@ -206,6 +225,18 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
             <p className="nt-field-msg nt-field-msg-error">{errors.time ?? errors.days}</p>
           )}
         </FormField>
+        {runners.length > 0 && (
+          <FormField label="Runs on" hint={runnerHint(task?.runner ?? null)}>
+            <div className="nt-form-row">
+              <SelectMenu
+                label="Runs on"
+                value={chosenRunner ?? ""}
+                options={runners}
+                onChange={setRunsOn}
+              />
+            </div>
+          </FormField>
+        )}
         <div className="nt-form-switch">
           <span id={`${id}-on`} className="nt-form-label">
             Run on schedule

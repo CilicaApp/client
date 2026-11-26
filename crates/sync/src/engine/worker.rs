@@ -4,9 +4,10 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use cilica_domain::now;
+use cilica_domain::{AppEvent, DataScope, now};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -22,6 +23,9 @@ use crate::error::{SyncError, SyncResult};
 pub(super) const BATCH: u32 = 200;
 /// How long a round works before the status says Syncing.
 const SHOW_SYNCING_AFTER: Duration = Duration::from_millis(1000);
+/// How often the account's devices are looked at again, so a computer removed elsewhere stops
+/// running scheduled tasks for everyone.
+const DEVICES_EVERY: Duration = Duration::from_secs(10 * 60);
 
 // ---------- The loop ---------- //
 
@@ -151,6 +155,8 @@ pub(super) struct Worker {
     pub first_download: Option<u32>,
     /// When the current round began.
     round_started: Instant,
+    /// When the account's devices were last fetched.
+    devices_fetched: Instant,
 }
 
 impl Worker {
@@ -166,6 +172,8 @@ impl Worker {
         // Capture for this account; a device syncing for the first time gets its own Yjs client ID
         let fresh = shared.db.sync_start(&account).await?;
         shared.db.bind_doc_client_to_device(&device_id.to_string()).await?;
+        let name = devices.current.get(&device_id).map_or("This computer", |device| device.name.as_str());
+        shared.db.sync_set_device(&device_id.to_string(), name).await?;
         let state = shared.db.sync_state().await?;
         let keyring = Keyring::new(personal.identity, personal.space_id, personal.epoch, personal.key, devices);
         let first_download = (fresh || shared.db.sync_cursor(&keyring.space_id.to_string()).await? == 0).then_some(0);
@@ -176,7 +184,15 @@ impl Worker {
         // Live updates
         let live = realtime::start(Arc::clone(shared), &session, keyring.space_id, device_id, cancel.child_token(), signals);
         *shared.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(live);
-        Ok(Self { shared: Arc::clone(shared), clock: Clock::new(device_id, &state.hlc), session, keyring, first_download, round_started: Instant::now() })
+        Ok(Self {
+            shared: Arc::clone(shared),
+            clock: Clock::new(device_id, &state.hlc),
+            session,
+            keyring,
+            first_download,
+            round_started: Instant::now(),
+            devices_fetched: Instant::now(),
+        })
     }
 
     /// The session as this device.
@@ -201,6 +217,7 @@ impl Worker {
         self.pull().await?;
         self.apply_pending().await?;
         self.catch_up_docs().await?;
+        self.settle_task_runners().await?;
 
         // Then send, unless the plan says reads only
         if !read_only {
@@ -286,7 +303,46 @@ impl Worker {
         }
     }
 
+    // ---------- Scheduled tasks ---------- //
+
+    /// Once this computer has the account's state: claims the tasks nobody runs yet, and takes
+    /// over those whose computer left the account, so each task runs on exactly one computer.
+    /// Looks at the account's devices again when they may have changed. What moved is recorded
+    /// for the push that follows.
+    async fn settle_task_runners(&mut self) -> SyncResult<()> {
+        let stale = self.shared.devices_stale.swap(false, Ordering::Relaxed);
+        if (stale || self.devices_fetched.elapsed() >= DEVICES_EVERY)
+            && let Err(error) = self.refresh_devices().await
+        {
+            // The devices from before still hold; the next round looks again
+            tracing::debug!(code = ?error.code(), "could not look at the account's devices again");
+            self.shared.devices_stale.store(true, Ordering::Relaxed);
+        }
+
+        let devices = self.keyring.devices();
+        let current: Vec<String> = devices.current.keys().map(ToString::to_string).collect();
+        let removed: Vec<(String, String)> = devices.removed.iter().map(|(id, device)| (id.to_string(), device.name.clone())).collect();
+        let claimed = self.shared.db.claim_unassigned_tasks().await?;
+        let moved = self.shared.db.take_over_tasks(&current, &removed).await?;
+        if moved > 0 {
+            tracing::info!(moved, "took over scheduled tasks from a computer that left the account");
+        }
+        if claimed + moved > 0 {
+            self.shared.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Tasks], note_id: None });
+            self.capture().await?;
+        }
+        Ok(())
+    }
+
     // ---------- Keys ---------- //
+
+    /// Fetches the account's devices again.
+    async fn refresh_devices(&mut self) -> SyncResult<()> {
+        let devices = self.shared.keys.devices(&self.session).await?;
+        self.keyring.set_devices(devices);
+        self.devices_fetched = Instant::now();
+        Ok(())
+    }
 
     /// Opens an envelope, refreshing the account's devices or the space's older keys once when
     /// the keyring doesn't have what it needs yet.
@@ -296,10 +352,7 @@ impl Worker {
                 Ok(plaintext) => return Ok(Some(plaintext)),
                 Err(Unopened::Invalid) => break,
                 Err(_) if attempt == 1 => break,
-                Err(Unopened::UnknownDevice) => {
-                    let devices = self.shared.keys.devices(&self.session).await?;
-                    self.keyring.set_devices(devices);
-                }
+                Err(Unopened::UnknownDevice) => self.refresh_devices().await?,
                 Err(Unopened::UnknownEpoch) => self.refresh_keys().await?,
             }
         }
@@ -323,10 +376,9 @@ impl Worker {
             key = previous;
             epoch -= 1;
         }
-        let mut keyring = Keyring::new(personal.identity, personal.space_id, personal.epoch, personal.key, std::collections::HashMap::new());
+        let mut keyring = Keyring::new(personal.identity, personal.space_id, personal.epoch, personal.key, self.keyring.devices().clone());
         keyring.add_keys(keys);
-        keyring.set_devices(self.shared.keys.devices(&self.session).await?);
         self.keyring = keyring;
-        Ok(())
+        self.refresh_devices().await
     }
 }

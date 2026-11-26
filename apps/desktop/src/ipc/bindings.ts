@@ -279,6 +279,12 @@ export const commands = {
 	listTasks: () => __TAURI_INVOKE<Task_Serialize[]>("list_tasks"),
 	createTask: (draft: TaskDraft) => __TAURI_INVOKE<Task_Serialize>("create_task", { draft }),
 	updateTask: (taskId: string, draft: TaskDraft) => __TAURI_INVOKE<Task_Serialize>("update_task", { taskId, draft }),
+	/**
+	 *  Picks which of the account's computers runs the task on schedule: `device_id` is one of the
+	 *  current devices from `devices_list` (this computer included). A removed or unverified device
+	 *  is refused, so a task never waits on a computer that can't run it.
+	 */
+	setTaskRunner: (taskId: string, deviceId: string) => __TAURI_INVOKE<Task_Serialize>("set_task_runner", { taskId, deviceId }),
 	deleteTask: (taskId: string) => __TAURI_INVOKE<null>("delete_task", { taskId }),
 	/**  Starts a run in the background; TaskRunFinished arrives when it is done. */
 	runTaskNow: (taskId: string) => __TAURI_INVOKE<TaskRun_Serialize>("run_task_now", { taskId }),
@@ -3371,6 +3377,62 @@ export type TaskRun_Serialize = {
 	error: string | null,
 };
 
+/**
+ *  Which computer runs a task on schedule, so a task synced to every computer of the account runs
+ *  once. Synced with the task; whether it is this computer is worked out here.
+ */
+export type TaskRunner = TaskRunner_Serialize | TaskRunner_Deserialize;
+
+/**
+ *  Which computer runs a task on schedule, so a task synced to every computer of the account runs
+ *  once. Synced with the task; whether it is this computer is worked out here.
+ */
+export type TaskRunner_Deserialize = {
+	/**
+	 *  The runner's device id in the account (`AccountDevice::id`). `None` for a task no computer
+	 *  has claimed yet: one made while signed out, which runs here and is claimed by the first
+	 *  computer that syncs it. A later phase adds the server as a runner.
+	 */
+	device_id?: string | null,
+	/**  The runner's name as it was when chosen ("Neo's MacBook"), shown while offline. */
+	device_name?: string | null,
+	/**
+	 *  Whether this computer runs it: true when it is the runner, when nobody claimed the task,
+	 *  and whenever this computer isn't syncing.
+	 */
+	here: boolean,
+	/**
+	 *  The name of the computer it ran on before that one was removed from the account, for a
+	 *  plain note in the task's settings. Cleared when someone picks a runner.
+	 */
+	moved_from?: string | null,
+};
+
+/**
+ *  Which computer runs a task on schedule, so a task synced to every computer of the account runs
+ *  once. Synced with the task; whether it is this computer is worked out here.
+ */
+export type TaskRunner_Serialize = {
+	/**
+	 *  The runner's device id in the account (`AccountDevice::id`). `None` for a task no computer
+	 *  has claimed yet: one made while signed out, which runs here and is claimed by the first
+	 *  computer that syncs it. A later phase adds the server as a runner.
+	 */
+	device_id: string | null,
+	/**  The runner's name as it was when chosen ("Neo's MacBook"), shown while offline. */
+	device_name: string | null,
+	/**
+	 *  Whether this computer runs it: true when it is the runner, when nobody claimed the task,
+	 *  and whenever this computer isn't syncing.
+	 */
+	here: boolean,
+	/**
+	 *  The name of the computer it ran on before that one was removed from the account, for a
+	 *  plain note in the task's settings. Cleared when someone picks a runner.
+	 */
+	moved_from: string | null,
+};
+
 /**  When a scheduled task runs. Times are local wall-clock. */
 export type TaskSchedule = { type: "every_n_days"; days: number; hour: number; minute: number } | 
 /**  `weekday`: 0 = Monday … 6 = Sunday. */
@@ -3392,6 +3454,8 @@ export type Task_Deserialize = {
 	last_run?: TaskRun_Deserialize | null,
 	/**  Pending proposals from its runs, for the sidebar badge. */
 	pending_count: number,
+	/**  Which of the account's computers runs it on schedule. */
+	runner: TaskRunner_Deserialize,
 };
 
 export type Task_Serialize = {
@@ -3407,6 +3471,8 @@ export type Task_Serialize = {
 	last_run: TaskRun_Serialize | null,
 	/**  Pending proposals from its runs, for the sidebar badge. */
 	pending_count: number,
+	/**  Which of the account's computers runs it on schedule. */
+	runner: TaskRunner_Serialize,
 };
 
 export type ThemeMode = "system" | "light" | "dark" | 

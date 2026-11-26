@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use super::store::{CachedSpace, Identity, crypto_id};
 use super::{Keys, account_id, certificate_bytes, unverified};
 use crate::account::Session;
-use crate::connection::{Caller, DeviceRecordWire, MemberGrantWire, RotateWire, SpaceWire};
+use crate::connection::{Caller, ListedKeys, MemberGrantWire, RotateWire, SpaceWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The kind the server gives each account's own space.
@@ -37,7 +37,7 @@ impl Keys {
                 added_at: device.created_at,
                 last_seen_at: device.last_seen_at,
                 this_device: Some(device.id) == this,
-                verified: pinned.as_ref().is_some_and(|pinned| certified_keys(aid, device, pinned).is_some()),
+                verified: pinned.as_ref().is_some_and(|pinned| certified_keys(aid, device.listed(), pinned).is_some()),
             })
             .collect();
         devices.sort_by(|a, b| b.this_device.cmp(&a.this_device).then(b.last_seen_at.cmp(&a.last_seen_at)));
@@ -99,7 +99,8 @@ impl Keys {
         }
         let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
         let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
-        let granter = directory.devices.iter().find(|device| device.id == personal.granted_by).and_then(|device| certified_keys(identity.account(), device, &pinned)).ok_or_else(|| unverified(session))?;
+        // Only a current device: one removed from the account can't grant anything any more
+        let granter = directory.devices.iter().find(|device| device.id == personal.granted_by).and_then(|device| certified_keys(identity.account(), device.listed(), &pinned)).ok_or_else(|| unverified(session))?;
 
         // Open it as the account it was made for
         let grant = SpaceKeyGrant::from_bytes(&grant_bytes(&personal, identity.account())).map_err(|_| unverified(session))?;
@@ -231,8 +232,9 @@ impl Keys {
 
 // ---------- Verifying what the server lists ---------- //
 
-/// A listed device's keys, when its certificate verifies under the account's pinned key.
-pub(super) fn certified_keys(account: Id, device: &DeviceRecordWire, pinned: &AccountPublicKeys) -> Option<DevicePublicKeys> {
+/// A listed device's keys, current or removed, when its certificate verifies under the account's
+/// pinned key.
+pub(super) fn certified_keys(account: Id, device: ListedKeys<'_>, pinned: &AccountPublicKeys) -> Option<DevicePublicKeys> {
     let keys = DevicePublicKeys {
         sign: SigningPublicKey::from_bytes(&device.sign_pk.array()?).ok()?,
         enc: EncryptionPublicKey::from_bytes(&device.enc_pk.array()?).ok()?,

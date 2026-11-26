@@ -73,6 +73,12 @@ function defaultNotesReview(now: number): Task {
     is_default: true,
     last_run: null,
     pending_count: 0,
+    runner: {
+      device_id: "device_this",
+      device_name: "Neo's MacBook Pro",
+      here: true,
+      moved_from: null,
+    },
   };
 }
 
@@ -632,6 +638,12 @@ function seedDemo(state: MockState, now: number): void {
     is_default: false,
     last_run: null,
     pending_count: 0,
+    runner: {
+      device_id: "device_studio",
+      device_name: "Studio iMac",
+      here: false,
+      moved_from: null,
+    },
   });
   const run: TaskRun = {
     id: "run_seed_review",

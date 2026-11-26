@@ -56,6 +56,26 @@ pub struct Task {
     pub last_run: Option<TaskRun>,
     /// Pending proposals from its runs, for the sidebar badge.
     pub pending_count: u32,
+    /// Which of the account's computers runs it on schedule.
+    pub runner: TaskRunner,
+}
+
+/// Which computer runs a task on schedule, so a task synced to every computer of the account runs
+/// once. Synced with the task; whether it is this computer is worked out here.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+pub struct TaskRunner {
+    /// The runner's device id in the account (`AccountDevice::id`). `None` for a task no computer
+    /// has claimed yet: one made while signed out, which runs here and is claimed by the first
+    /// computer that syncs it. A later phase adds the server as a runner.
+    pub device_id: Option<String>,
+    /// The runner's name as it was when chosen ("Neo's MacBook"), shown while offline.
+    pub device_name: Option<String>,
+    /// Whether this computer runs it: true when it is the runner, when nobody claimed the task,
+    /// and whenever this computer isn't syncing.
+    pub here: bool,
+    /// The name of the computer it ran on before that one was removed from the account, for a
+    /// plain note in the task's settings. Cleared when someone picks a runner.
+    pub moved_from: Option<String>,
 }
 
 /// The editable fields of a task, for create and update.

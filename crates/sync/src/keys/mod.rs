@@ -30,9 +30,9 @@ use uuid::Uuid;
 
 pub use self::access::ServiceAccess;
 pub use self::store::{KeyEntry, KeyVault};
-pub(crate) use self::material::KeySource;
+pub(crate) use self::material::{AccountDevices, KeySource};
 #[cfg(test)]
-pub(crate) use self::material::PersonalKey;
+pub(crate) use self::material::{KnownDevice, PersonalKey};
 pub(crate) use self::store::{Identity, crypto_id};
 
 use self::approve::Incoming;
