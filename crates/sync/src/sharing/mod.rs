@@ -19,7 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use cilica_crypto::{LinkSecret, Role, SpaceEpoch, SpaceKey};
 use cilica_domain::{
-    AccountStatus, AppEvent, EncryptionStatus, Events, Id, LinkAccess, NoteSharing, ServerFeature, ShareInvite, SharePerson, ShareRole, SharedNote, SharingOffer,
+    AccountStatus, AddedPerson, AppEvent, EncryptionStatus, Events, Id, LinkAccess, NoAccount, NoteSharing, PersonSuggestion, ServerFeature, ShareInvite, SharePerson, ShareRole, SharedNote,
+    SharingOffer,
 };
 use cilica_store::Db;
 use cilica_store::sync::NoteShare;
@@ -211,14 +212,16 @@ impl Sharing {
         })
     }
 
-    /// Adds someone by email. A note that isn't shared moves into its own space first.
-    pub async fn add_person(&self, note: Id, email: &str, role: ShareRole) -> SyncResult<NoteSharing> {
+    /// Adds someone by email. A note that isn't shared moves into its own space first. Nobody
+    /// with that email comes back as `no_account`, with nothing created; `invite` then asks the
+    /// server to invite them to sign up, which it only does where its sign-up policy allows.
+    pub async fn add_person(&self, note: Id, email: &str, role: ShareRole, invite: bool) -> SyncResult<AddedPerson> {
         let email = email.trim();
-        {
+        let no_account = {
             let _op = self.op.lock().await;
             let (session, identity, space) = self.owned_or_share(note).await?;
             let caller = Caller::device(&session.token, identity.device_id);
-            let added = session.client.add_person(caller, space.id, email, role.to_byte()).await?;
+            let added = session.client.add_person(caller, space.id, email, role.to_byte(), invite).await?;
             // Someone with keys gets the key now; anyone else when they have keys
             if let Some(member) = added.member {
                 let space = self.reload(&session, &identity, space.id).await?;
@@ -226,9 +229,18 @@ impl Sharing {
                     tracing::info!(code = ?error.code(), "added someone; their key waits until their keys check out");
                 }
             }
-        }
+            added.no_account.map(|wire| NoAccount { email: wire.email, can_sign_up: wire.can_sign_up })
+        };
         self.changed(Some(note));
-        self.get(note).await
+        Ok(AddedPerson { sharing: self.get(note).await?, no_account })
+    }
+
+    /// People in this person's organisations whose name or email has `query` in it, to add.
+    pub async fn search_people(&self, query: &str) -> SyncResult<Vec<PersonSuggestion>> {
+        let session = self.session().await?;
+        let identity = self.keys.unlocked()?;
+        let found = session.client.search_people(Caller::device(&session.token, identity.device_id), query.trim()).await?;
+        Ok(found.people.into_iter().map(|person| PersonSuggestion { user_id: person.user_id, name: person.name, email: person.email }).collect())
     }
 
     /// Changes someone's role, with a grant signed for it.
@@ -339,8 +351,8 @@ impl Sharing {
         self.get(note).await
     }
 
-    /// Stops sharing a note this person owns: the space goes, everyone else loses access to
-    /// anything new, and the note goes back into this person's own space.
+    /// Stops sharing a note this person owns: the space goes, everyone else's devices remove their
+    /// copy, and the note goes back into this person's own space.
     pub async fn stop(&self, note: Id) -> SyncResult<()> {
         let _op = self.op.lock().await;
         let (session, identity, space) = self.owned(note).await?;
@@ -362,7 +374,7 @@ impl Sharing {
         }
         let space = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
         session.client.remove_person(Caller::device(&session.token, identity.device_id), space, &identity.account_id.to_string()).await?;
-        self.forget(space, Some(note), false).await?;
+        self.forget(&share, false).await?;
         self.changed(None);
         Ok(())
     }

@@ -453,12 +453,19 @@ export const commands = {
 	sharingGet: (noteId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_get", { noteId }),
 	/**
 	 *  Adds someone by email with a role. A note that isn't shared yet moves into its own space
-	 *  first. Someone without an account gets an invite email with no key in it.
+	 *  first. An account still setting up gets an invite email with no key in it. Nobody with that
+	 *  email comes back as `no_account`, with nothing created; `invite` then invites them to sign up,
+	 *  where the server's sign-up policy allows it.
 	 */
-	sharingAddPerson: (noteId: string, email: string, role: ShareRole) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_add_person", { noteId, email, role }),
+	sharingAddPerson: (noteId: string, email: string, role: ShareRole, invite: boolean) => __TAURI_INVOKE<AddedPerson_Serialize>("sharing_add_person", { noteId, email, role, invite }),
+	/**
+	 *  People in this person's organisations whose name or email has `query` in it (two letters or
+	 *  more), to suggest in the share dialog.
+	 */
+	sharingSearchPeople: (query: string) => __TAURI_INVOKE<PersonSuggestion[]>("sharing_search_people", { query }),
 	/**  Changes someone's role (viewer or editor). */
 	sharingSetRole: (noteId: string, userId: string, role: ShareRole) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_set_role", { noteId, userId, role }),
-	/**  Removes someone: they keep what they had and get nothing new. */
+	/**  Removes someone: they get nothing new, and their devices remove their copy. */
 	sharingRemovePerson: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_remove_person", { noteId, userId }),
 	/**  Cancels an invite nobody has taken up. */
 	sharingCancelInvite: (noteId: string, inviteId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_cancel_invite", { noteId, inviteId }),
@@ -469,8 +476,8 @@ export const commands = {
 	/**  After comparing safety codes, accepts someone's new keys so sharing with them can go on. */
 	sharingTrustNewKeys: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_trust_new_keys", { noteId, userId }),
 	/**
-	 *  Stops sharing (the owner): the note moves back to this person's own notes and everyone else
-	 *  loses access to anything new.
+	 *  Stops sharing (the owner): the note moves back to this person's own notes, and everyone
+	 *  else's devices remove their copy.
 	 */
 	sharingStop: (noteId: string) => __TAURI_INVOKE<null>("sharing_stop", { noteId }),
 	/**  Leaves a note someone else shared. The copy here is removed. */
@@ -565,6 +572,30 @@ export type AccountUsage = {
 	ai_credits: number | null,
 	transcription_seconds: number | null,
 	storage_bytes: number | null,
+};
+
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson = AddedPerson_Serialize | AddedPerson_Deserialize;
+
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson_Deserialize = {
+	sharing: NoteSharing_Deserialize,
+	no_account?: NoAccount | null,
+};
+
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson_Serialize = {
+	sharing: NoteSharing_Serialize,
+	no_account: NoAccount | null,
 };
 
 /**  One tool call by the assistant: the audit-log row. */
@@ -1912,6 +1943,13 @@ export type NearWord_Serialize = {
 	at_ms: number,
 };
 
+/**  Nobody on the server has the email someone tried to add. */
+export type NoAccount = {
+	email: string,
+	/**  The server's sign-up policy would let them make an account, so an invite could help. */
+	can_sign_up: boolean,
+};
+
 /**
  *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
  *  see `crates/store/src/docs.rs`), with the note's properties on top.
@@ -2374,6 +2412,13 @@ export type PersonMeeting_Serialize = {
 	/**  How many lines are theirs. */
 	lines: number,
 	named_by: NamedBy,
+};
+
+/**  Someone in one of the person's organisations who can be shared with, suggested as they type. */
+export type PersonSuggestion = {
+	user_id: string,
+	name: string,
+	email: string,
 };
 
 /**  What Cilica knows about a Saved person's voice, for the Saved people page. */

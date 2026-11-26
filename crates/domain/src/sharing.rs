@@ -126,3 +126,27 @@ pub struct SharedNote {
     pub waiting_for_key: bool,
     pub shared_at: Timestamp,
 }
+
+/// Someone in one of the person's organisations who can be shared with, suggested as they type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct PersonSuggestion {
+    pub user_id: String,
+    pub name: String,
+    pub email: String,
+}
+
+/// Nobody on the server has the email someone tried to add.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct NoAccount {
+    pub email: String,
+    /// The server's sign-up policy would let them make an account, so an invite could help.
+    pub can_sign_up: bool,
+}
+
+/// What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+/// that email (nothing was created; the dialog offers the note's link instead).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct AddedPerson {
+    pub sharing: NoteSharing,
+    pub no_account: Option<NoAccount>,
+}

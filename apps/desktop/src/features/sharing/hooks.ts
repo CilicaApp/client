@@ -5,14 +5,14 @@
  * both (app/backendEvents.ts).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { qk } from "@/app/queryKeys";
 import { navigate, useRouter } from "@/app/router";
 import { api, errorMessage } from "@/ipc/client";
-import type { LinkAccess, NoteSharing, ShareRole } from "@/ipc/types";
+import type { LinkAccess, NoAccount, NoteSharing, ShareRole } from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import { LINK_OFF_LINE } from "./model";
+import { LINK_OFF_LINE, searchQuery } from "./model";
 
 /** The note's sharing, for the dialog and for presence and read-only. */
 export function useNoteSharing(noteId: string | null) {
@@ -44,8 +44,34 @@ export function useSharedNoteIds(): ReadonlySet<string> {
   );
 }
 
+/**
+ * People in this person's organisations matching what's typed, a moment after typing stops.
+ * Nothing is asked while it's too short or adding people isn't possible.
+ */
+export function usePeopleSearch(input: string, enabled: boolean) {
+  const [query, setQuery] = useState<string | null>(null);
+  useEffect(() => {
+    const next = searchQuery(input);
+    const timer = setTimeout(() => setQuery(next), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [input]);
+  const current = searchQuery(input);
+  const result = useQuery({
+    queryKey: qk.peopleSearch(query ?? ""),
+    queryFn: () => api.sharingSearchPeople(query as string),
+    enabled: enabled && query !== null,
+    retry: false,
+    staleTime: 60_000,
+  });
+  // What's typed now, not what the last search was for: deleting letters hides stale suggestions
+  return enabled && current !== null && current === query ? (result.data ?? []) : [];
+}
+
+/** How long typing pauses before the search goes out. */
+const SEARCH_DELAY_MS = 180;
+
 type Change =
-  | { kind: "add"; email: string; role: ShareRole }
+  | { kind: "add"; email: string; role: ShareRole; invite: boolean }
   | { kind: "role"; userId: string; role: ShareRole }
   | { kind: "remove"; userId: string }
   | { kind: "cancelInvite"; inviteId: string }
@@ -53,10 +79,30 @@ type Change =
   | { kind: "transfer"; userId: string }
   | { kind: "trust"; userId: string };
 
-function send(noteId: string, change: Change): Promise<NoteSharing> {
+/** What a change did: the dialog's new state, and for an add, whether nobody had that email. */
+export interface ChangeResult {
+  sharing: NoteSharing;
+  noAccount: NoAccount | null;
+}
+
+async function send(noteId: string, change: Change): Promise<ChangeResult> {
+  if (change.kind === "add") {
+    const added = await api.sharingAddPerson(
+      noteId,
+      change.email.trim(),
+      change.role,
+      change.invite,
+    );
+    return { sharing: added.sharing, noAccount: added.no_account };
+  }
+  return { sharing: await sendChange(noteId, change), noAccount: null };
+}
+
+function sendChange(
+  noteId: string,
+  change: Exclude<Change, { kind: "add" }>,
+): Promise<NoteSharing> {
   switch (change.kind) {
-    case "add":
-      return api.sharingAddPerson(noteId, change.email.trim(), change.role);
     case "role":
       return api.sharingSetRole(noteId, change.userId, change.role);
     case "remove":
@@ -77,16 +123,16 @@ export function useShareChanges(noteId: string) {
   const queryClient = useQueryClient();
   const change = useMutation({
     mutationFn: (c: Change) => send(noteId, c),
-    onSuccess: (sharing) => {
+    onSuccess: ({ sharing }) => {
       queryClient.setQueryData(qk.sharing(noteId), sharing);
       void queryClient.invalidateQueries({ queryKey: qk.sharedWithMe });
     },
   });
 
   /** Run a change; `onError` takes the message when the caller shows it in place. */
-  const run = (c: Change, handlers: { onDone?: () => void; onError?: (m: string) => void } = {}) =>
+  const run = (c: Change, handlers: Handlers = {}) =>
     change.mutate(c, {
-      onSuccess: () => handlers.onDone?.(),
+      onSuccess: (result) => handlers.onDone?.(result),
       onError: (error) => {
         const message = errorMessage(error);
         if (handlers.onError) handlers.onError(message);
@@ -97,8 +143,9 @@ export function useShareChanges(noteId: string) {
   return {
     pending: change.isPending,
     pendingKind: change.isPending ? change.variables?.kind : undefined,
-    add: (email: string, role: ShareRole, handlers?: Parameters<typeof run>[1]) =>
-      run({ kind: "add", email, role }, handlers),
+    /** Adds someone; `invite` invites them to sign up when they have no account. */
+    add: (email: string, role: ShareRole, invite: boolean, handlers?: Handlers) =>
+      run({ kind: "add", email, role, invite }, handlers),
     setRole: (userId: string, role: ShareRole) => run({ kind: "role", userId, role }),
     remove: (userId: string, name: string) =>
       run({ kind: "remove", userId }, { onDone: () => toast(`Removed ${name}`) }),
@@ -107,14 +154,16 @@ export function useShareChanges(noteId: string) {
         { kind: "cancelInvite", inviteId },
         { onDone: () => toast(`Cancelled the invite to ${email}`) },
       ),
-    setLink: (access: LinkAccess, was: LinkAccess) =>
+    setLink: (access: LinkAccess, was: LinkAccess, handlers: Handlers = {}) =>
       run(
         { kind: "link", access },
         {
-          onDone: () => {
+          ...handlers,
+          onDone: (result) => {
             if (access === "off" && was !== "off") {
               toast("Turned off the link", { description: LINK_OFF_LINE });
             }
+            handlers.onDone?.(result);
           },
         },
       ),
@@ -130,6 +179,9 @@ export function useShareChanges(noteId: string) {
       ),
   };
 }
+
+/** What to do once a change is through, or with its error when the caller shows it in place. */
+type Handlers = { onDone?: (result: ChangeResult) => void; onError?: (message: string) => void };
 
 function failure(c: Change): string {
   switch (c.kind) {
@@ -162,7 +214,7 @@ export function useEndSharing(noteId: string, title: string) {
     onSuccess: () => {
       refresh();
       toast(`Stopped sharing ${displayTitle(title)}`, {
-        description: "It's only yours again. Nobody else gets anything new.",
+        description: "It's only yours again, and it's removed from everyone else's devices.",
       });
     },
     onError: (error) => toast.error("Sharing did not stop", { description: errorMessage(error) }),

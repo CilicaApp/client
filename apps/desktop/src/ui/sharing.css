@@ -124,6 +124,71 @@
 .nt-share-add > .nt-btn {
   margin-top: 2px;
 }
+/* People suggested while typing: inline under the field, so nothing hangs past the dialog. */
+.nt-share-suggest {
+  display: grid;
+  gap: 1px;
+  margin-top: var(--space-1);
+  padding: var(--space-1);
+  border-radius: calc(var(--radius-md) * var(--sq));
+  background: var(--bg-sunken);
+}
+.nt-share-suggest-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-control-lg);
+  padding: var(--space-1) var(--space-2);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  cursor: default;
+  user-select: none;
+}
+.nt-share-suggest-item[data-highlighted] {
+  background: var(--fill-hover);
+}
+.nt-share-suggest-item:active {
+  background: var(--fill-press);
+}
+/* Nobody has that email: what to do instead. */
+.nt-share-offer {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  background: var(--info-soft);
+  color: var(--ink);
+}
+.nt-share-offer > .nt-ico {
+  flex: none;
+  margin-top: 1px;
+  color: var(--info);
+}
+.nt-share-offer-body {
+  display: grid;
+  flex: 1;
+  gap: var(--space-1);
+  min-width: 0;
+}
+/* Two classes, so the dialog's own paragraph spacing doesn't apply */
+.nt-share-offer .nt-share-offer-title {
+  margin: 0;
+  font: 500 13px / 18px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.nt-share-offer .nt-share-offer-text {
+  margin: 0;
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink-2);
+}
+.nt-share-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
 .nt-share-access {
   display: flex;
   align-items: center;

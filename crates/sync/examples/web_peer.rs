@@ -27,6 +27,8 @@
 //! - `presence <title>|<base64>`: sends presence in a shared note; others' arrive as `PRESENCE <note> <author> <base64>`
 //! - `devices`: prints `DEVICES <the account's devices as JSON>`; `removedevice <name>` removes one
 //!
+//! Toasts the app would show print as `TOAST <title> | <description>`.
+//!
 //! In bodies, `\n` stands for a line break. Replies start with a word in capitals; failures with
 //! `ERROR`.
 
@@ -115,6 +117,7 @@ impl EventSink for Wiring {
             }
             AppEvent::Presence { note_id, author, update } => println!("PRESENCE {note_id} {author} {update}"),
             AppEvent::SharingChanged { .. } => println!("SHARING_CHANGED"),
+            AppEvent::Toast { toast } => println!("TOAST {} | {}", toast.title, toast.description.unwrap_or_default()),
             AppEvent::SyncChanged { status } => println!("SYNC {}", serde_json::to_string(&status).unwrap_or_default()),
             _ => {}
         }
@@ -315,7 +318,8 @@ async fn main() {
             "share" => match find_note(&db, parts[0]).await {
                 Some(note) => {
                     let role = if parts.get(2) == Some(&"viewer") { ShareRole::Viewer } else { ShareRole::Editor };
-                    match sharing.add_person(note.id, parts.get(1).copied().unwrap_or(""), role).await {
+                    match sharing.add_person(note.id, parts.get(1).copied().unwrap_or(""), role, false).await {
+                        Ok(added) if added.no_account.is_some() => println!("ERROR no account with that email"),
                         Ok(_) => println!("SHARED"),
                         Err(error) => println!("ERROR {error}"),
                     }

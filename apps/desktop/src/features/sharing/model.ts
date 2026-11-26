@@ -4,18 +4,23 @@
  *
  * Rules (from the product owner): only the owner manages sharing (people, roles, the link,
  * ownership); editors edit; viewers read. Removing someone or turning the link off moves the note
- * to a new key: they keep what they had and get nothing new. Removing someone while anyone with
- * the link can open the note doesn't keep them out if they have the link.
+ * to a new key, so they get nothing new, and their devices remove their copy (they could have
+ * copied the text before). Removing someone while anyone with the link can open the note doesn't
+ * keep them out if they have the link. Someone without an account gets the link: anyone with it
+ * can open the note.
  */
 import { colorIndexFor, firstName } from "@/features/collab";
 import type {
   LinkAccess,
+  NoAccount,
   NoteSharing,
+  PersonSuggestion,
   SharedNote,
   ShareInvite,
   SharePerson,
   ShareRole,
 } from "@/ipc/types";
+import { displayTitle } from "@/lib/format";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -125,7 +130,7 @@ export function personMeta(person: SharePerson, sharing: NoteSharing): PersonMet
 /** What removing someone does, said plainly. */
 export function removeBody(person: SharePerson, link: LinkAccess): string {
   const name = firstName(person.name);
-  const base = `${name} keeps what they already have and gets nothing new from now on.`;
+  const base = `${name} gets nothing new, and the note is removed from their devices the next time they're online. They could have copied its text before then.`;
   return link === "off"
     ? base
     : `${base} Anyone with the link can still open this note, so if ${name} has the link, turn it off too.`;
@@ -139,7 +144,7 @@ export function transferBody(person: SharePerson): string {
 
 /** What stopping sharing does. */
 export const STOP_BODY =
-  "Everyone else keeps what they already have and gets nothing new. The note goes back to being only yours.";
+  "The note goes back to being only yours. It's removed from everyone else's devices the next time they're online, and the link stops working. They could have copied its text before then.";
 
 /** What leaving does. */
 export function leaveBody(sharing: NoteSharing): string {
@@ -148,7 +153,7 @@ export function leaveBody(sharing: NoteSharing): string {
 
 /** What turning the link off does. */
 export const LINK_OFF_LINE =
-  "People who opened the link keep what they already have and get nothing new.";
+  "The link stops working, and pages open with it stop showing the note. Anyone could have copied its text before then.";
 
 // ───────── Adding people ─────────
 
@@ -167,6 +172,93 @@ export function emailProblem(input: string, sharing: NoteSharing): string | null
     return `${email} is already invited.`;
   }
   return null;
+}
+
+// ───────── Finding people ─────────
+
+/** Fewest letters worth searching for. */
+export const SEARCH_MIN = 2;
+
+/** What to search for, or `null` while it's too short to ask. */
+export function searchQuery(input: string): string | null {
+  const query = input.trim();
+  return query.length >= SEARCH_MIN && query.length <= 100 ? query : null;
+}
+
+/** Suggestions minus everyone who already has access or an invite. */
+export function newSuggestions(
+  people: readonly PersonSuggestion[],
+  sharing: NoteSharing,
+): PersonSuggestion[] {
+  const taken = new Set([
+    ...sharing.people.flatMap((p) => (p.email ? [p.email.toLowerCase()] : [])),
+    ...sharing.invites.map((i) => i.email.toLowerCase()),
+  ]);
+  const ids = new Set(sharing.people.map((p) => p.user_id));
+  return people.filter((p) => !ids.has(p.user_id) && !taken.has(p.email.toLowerCase()));
+}
+
+// ───────── Someone without an account ─────────
+
+/** What the link would let them do: the link's own role when it's on, else the role picked. */
+export function offeredAccess(link: LinkAccess, picked: ShareRole): Exclude<LinkAccess, "off"> {
+  if (link !== "off") return link;
+  return picked === "viewer" ? "view" : "edit";
+}
+
+/** What the dialog says when nobody has that email, and what it offers instead. */
+export function noAccountCopy(
+  noAccount: NoAccount,
+  sharing: NoteSharing,
+  access: Exclude<LinkAccess, "off">,
+): { title: string; body: string } {
+  const title = `${noAccount.email} doesn't have an account on this server`;
+  const does = access === "edit" ? "open and edit" : "open and read";
+  if (!sharing.offer.links) {
+    return {
+      title,
+      body: noAccount.can_sign_up
+        ? "Sharing by link isn't available here, so they need an account first. Invite them to sign up, and they'll get the note once they've set up Cilica."
+        : "Sharing by link isn't available here, and this server doesn't let them sign up. Ask whoever runs it for an account for them.",
+    };
+  }
+  const link =
+    sharing.link === "off"
+      ? `You can send them the note's link instead. This turns the link on: anyone who has it can ${does} this note, without an account.`
+      : `You can send them the note's link instead. Anyone who has it can ${does} this note, without an account.`;
+  return {
+    title,
+    body: noAccount.can_sign_up
+      ? `${link} Or invite them to sign up, and they'll get the note once they've set up Cilica.`
+      : link,
+  };
+}
+
+/**
+ * A `mailto:` that opens the person's own mail app with the link in it, so the key in the link's
+ * fragment never passes through the server.
+ */
+export function linkEmail({
+  to,
+  ownerName,
+  title,
+  url,
+  access,
+}: {
+  to: string;
+  ownerName: string;
+  title: string;
+  url: string;
+  access: Exclude<LinkAccess, "off">;
+}): string {
+  const note = displayTitle(title);
+  const who = ownerName.trim() || "Someone";
+  const subject = `${who} shared “${note}” with you`;
+  const can = access === "edit" ? "read and edit" : "read";
+  const body = `${who} shared “${note}” with you in Cilica. You can ${can} it here, without an account:\n\n${url}\n\nAnyone with this link can open the note, so keep it to yourself.`;
+  // The address keeps its @; everything else is escaped, the link's # included
+  const address = encodeURIComponent(to).replace(/%40/g, "@");
+  return `mailto:${address}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 // ───────── Invites ─────────

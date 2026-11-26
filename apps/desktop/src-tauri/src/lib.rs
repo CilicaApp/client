@@ -193,6 +193,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::sync::sync_set_back_up_recordings,
             commands::sharing::sharing_get,
             commands::sharing::sharing_add_person,
+            commands::sharing::sharing_search_people,
             commands::sharing::sharing_set_role,
             commands::sharing::sharing_remove_person,
             commands::sharing::sharing_cancel_invite,

@@ -226,3 +226,66 @@ async fn personal_settings_apply_and_device_ones_stay() {
     assert_eq!(after.transcription.model_id, "small", "not a personal setting");
     assert!(after.sounds.enabled, "a value that doesn't fit is dropped");
 }
+
+// ---------- Shared notes ---------- //
+
+/// How many rows of `table` belong to `note` (by its `note_id` column).
+async fn rows_for(db: &Db, table: &str, note: Id) -> i64 {
+    sqlx::query_scalar(safe(format!("SELECT count(*) FROM {table} WHERE note_id = ?"))).bind(codec::id(note)).fetch_one(db.pool()).await.unwrap()
+}
+
+#[tokio::test]
+async fn losing_access_removes_the_note_and_everything_kept_for_it() {
+    let db = db().await;
+    db.sync_start("server account").await.unwrap();
+    let space = new_id().to_string();
+    let shared = note(&db, "Launch plan", "Ship it on Friday").await;
+    let mine = note(&db, "Groceries", "Ship it, eggs").await;
+
+    // A shared note with a version, a transcript, queued edits and what sync kept for its space
+    db.set_note_body(shared, "Ship it on Friday, after the review", Author::Ai, None).await.unwrap();
+    let lines = vec![TranscriptLine { start_ms: 0, end_ms: 900, channel: "mic".into(), speaker: "Sam".into(), color_index: 2, text: "Friday works".into() }];
+    assert!(db.write_shared_transcript(shared, &lines).await.unwrap());
+    db.save_share(&NoteShare { space_id: space.clone(), note_id: Some(shared), role: 2, owner_id: "owner".into(), owner_name: "Sam Lee".into(), waiting: false, shared_at: cilica_domain::now() }).await.unwrap();
+    db.save_shared_doc(&SharedDoc { note_id: shared, space_id: space.clone(), applied_seq: 3, head_seq: 3, uploaded: false }).await.unwrap();
+    db.save_shared_record(&SharedRecord { space_id: space.clone(), record_id: new_id().to_string(), collection: "note".into(), local_id: shared.to_string(), change: 1, state: "{}".into(), dirty: false })
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO sync_doc_outbox (note_id, update_v2) VALUES (?, x'00')").bind(codec::id(shared)).execute(db.pool()).await.unwrap();
+    for table in ["note_versions", "segments", "speakers", "notes_fts", "sync_doc_outbox"] {
+        assert!(rows_for(&db, table, shared).await > 0, "{table} has the note before");
+    }
+
+    // Removed: the note and everything about it go, and its title comes back for the notice
+    let title = db.remove_shared_note(&space, Some(shared)).await.unwrap();
+    assert_eq!(title.as_deref(), Some("Launch plan"));
+    assert!(db.get_note(shared).await.is_err());
+    for table in ["note_versions", "segments", "speakers", "notes_fts", "image_text_fts", "note_docs", "sync_doc_outbox", "shared_docs"] {
+        assert_eq!(rows_for(&db, table, shared).await, 0, "{table} still has the note");
+    }
+    assert!(db.shared_spaces().await.unwrap().is_empty());
+    assert!(db.shared_record(&space, "note", &shared.to_string()).await.unwrap().is_none());
+
+    // The person's own notes stay, and the other devices hear the note went
+    assert_eq!(db.get_note(mine).await.unwrap().body_md, "Ship it, eggs");
+    assert!(changes(&db).await.contains(&("note".to_string(), shared.to_string())));
+
+    // A second time, or for a share whose note never arrived, there's nothing to tell
+    assert_eq!(db.remove_shared_note(&space, Some(shared)).await.unwrap(), None);
+    db.save_share(&NoteShare { space_id: "waiting".into(), note_id: None, role: 1, owner_id: "owner".into(), owner_name: "Sam Lee".into(), waiting: true, shared_at: cilica_domain::now() }).await.unwrap();
+    assert_eq!(db.remove_shared_note("waiting", None).await.unwrap(), None);
+    assert!(db.shared_spaces().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_share_saved_again_takes_the_server_listing_as_it_is() {
+    let db = db().await;
+    let mut share = NoteShare { space_id: "space".into(), note_id: None, role: 3, owner_id: "owner".into(), owner_name: "Ada".into(), waiting: false, shared_at: cilica_domain::now() };
+    db.save_share(&share).await.unwrap();
+
+    // The server's own date replaces the one this computer set when it shared the note, so the
+    // next round finds nothing changed
+    share.shared_at = share.shared_at - chrono::TimeDelta::seconds(5);
+    db.save_share(&share).await.unwrap();
+    assert_eq!(db.shared_spaces().await.unwrap(), vec![share]);
+}

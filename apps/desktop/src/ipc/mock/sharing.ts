@@ -2,10 +2,12 @@
  * Sharing in the browser preview: the share dialog's state for every note, Shared with me, and a
  * pretend collaborator in shared notes.
  *
- * - You are Neo (`user_1`, as account.ts). People with an account (Priya, Sam, Marco, Lena at
- *   example.com) are added straight away with their safety codes; any other address gets an
- *   invite that expires in 7 days. Only the owner changes anything; everyone else gets the
- *   error the real backend gives.
+ * - You are Neo (`user_1`, as account.ts). People in your organisation (Priya, Sam, Marco, Lena
+ *   at example.com) are suggested as you type and added straight away with their safety codes;
+ *   Kim (kim@elsewhere.example) has an account still setting up and gets an invite that expires
+ *   in 7 days; any other address has no account, so nothing is created and the dialog offers the
+ *   link (and an invite to sign up, which the pretend server allows unless `?sharing=inviteonly`).
+ *   Only the owner changes anything; everyone else gets the error the real backend gives.
  * - The demo seed shares "Q3 planning sync" (Sam and Priya can edit, an invite waiting) and
  *   "Onboarding review" (Marco can view and his keys changed; anyone with the link can view).
  *   Priya shared "Hiring plan 2027" with you to edit, Sam shared "Design principles" to view,
@@ -15,8 +17,8 @@
  *   yours), select it for a moment, then stay with their caret there. Their awareness renews
  *   itself like a real client's; they never leave while you're there.
  *
- * URL flags: `?sharing=signedout` (nothing can be shared, with the reason) or `?sharing=nolinks`
- * (people can be added, links can't).
+ * URL flags: `?sharing=signedout` (nothing can be shared, with the reason), `?sharing=nolinks`
+ * (people can be added, links can't) or `?sharing=inviteonly` (nobody new can sign up).
  */
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
@@ -24,9 +26,11 @@ import { colorIndexFor } from "@/features/collab/colors";
 import { FRAGMENT, fromBase64, toBase64 } from "@/features/note/noteDoc";
 import { snippetFrom } from "@/ipc/local/notes";
 import type {
+  AddedPerson,
   LinkAccess,
   Note,
   NoteSharing,
+  PersonSuggestion,
   SharedNote,
   ShareInvite,
   SharePerson,
@@ -59,6 +63,12 @@ const DIRECTORY: Account[] = [
   { user_id: "user_marco", name: "Marco Diaz", email: "marco@example.com" },
   { user_id: "user_lena", name: "Lena Fischer", email: "lena@example.com" },
 ];
+
+/** Accounts on the pretend server that haven't set up encryption yet. */
+const SETTING_UP = ["kim@elsewhere.example"];
+
+/** Most people one search suggests, as the server does. */
+const SEARCH_RESULTS = 10;
 
 interface Member extends Account {
   role: ShareRole;
@@ -377,7 +387,7 @@ export function sharingCommands(ctx: MockContext, seed: SeedKind, docs: MockNote
       return view(noteId);
     },
 
-    sharingAddPerson(noteId: string, email: string, role: ShareRole): NoteSharing {
+    sharingAddPerson(noteId: string, email: string, role: ShareRole, invite: boolean): AddedPerson {
       const current = offer();
       if (!current.people) throw appError("permission_denied", current.reason ?? "Sharing is off.");
       if (role === "owner")
@@ -410,7 +420,17 @@ export function sharingCommands(ctx: MockContext, seed: SeedKind, docs: MockNote
         shares.set(noteId, share);
       }
       const account = DIRECTORY.find((a) => a.email === address);
+      const canSignUp = flag("sharing") !== "inviteonly";
       if (account) share.members.push(member(account, role));
+      else if (!SETTING_UP.includes(address) && !invite) {
+        // Nobody with that email: nothing is created, and the dialog offers the link
+        changed(noteId);
+        return { sharing: view(noteId), no_account: { email: address, can_sign_up: canSignUp } };
+      } else if (!SETTING_UP.includes(address) && !canSignUp)
+        throw appError(
+          "permission_denied",
+          "They don't have an account on this server, and it doesn't let them sign up. Send them the note's link instead.",
+        );
       else
         share.invites.push({
           id: newId("invite"),
@@ -419,7 +439,18 @@ export function sharingCommands(ctx: MockContext, seed: SeedKind, docs: MockNote
           expires_at: iso(Date.now() + INVITE_DAYS * time.DAY),
         });
       changed(noteId);
-      return view(noteId);
+      return { sharing: view(noteId), no_account: null };
+    },
+
+    sharingSearchPeople(query: string): PersonSuggestion[] {
+      const needle = query.trim().toLowerCase();
+      if (needle.length < 2)
+        throw appError("invalid", "Type between 2 and 100 letters of a name or email to search.");
+      return DIRECTORY.filter(
+        (a) => a.name.toLowerCase().includes(needle) || a.email.includes(needle),
+      )
+        .slice(0, SEARCH_RESULTS)
+        .map(({ user_id, name, email }) => ({ user_id, name, email }));
     },
 
     sharingSetRole(noteId: string, userId: string, role: ShareRole): NoteSharing {

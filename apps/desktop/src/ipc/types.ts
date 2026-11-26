@@ -10,6 +10,7 @@ import type {
   AccountDetails_Serialize,
   AccountStatus_Serialize,
   AccountUsage,
+  AddedPerson_Serialize,
   AiAction_Serialize,
   AiChoice_Serialize,
   AiSettings_Serialize,
@@ -40,6 +41,7 @@ import type {
   ModelDownloadProgress_Serialize,
   MovedLine_Serialize,
   NearWord_Serialize,
+  NoAccount,
   Note_Serialize,
   NoteBodySaved_Serialize,
   NoteQuery_Deserialize,
@@ -52,6 +54,7 @@ import type {
   Pace_Serialize,
   Person_Serialize,
   PersonMeeting_Serialize,
+  PersonSuggestion,
   PersonVoice_Serialize,
   PlanQuotas_Serialize,
   Proposal_Serialize,
@@ -294,7 +297,8 @@ export type NoteSharing = NoteSharing_Serialize;
 export type SharePerson = SharePerson_Serialize;
 export type SharingOffer = SharingOffer_Serialize;
 export type SharedNote = SharedNote_Serialize;
-export type { ShareInvite };
+export type { NoAccount, PersonSuggestion, ShareInvite };
+export type AddedPerson = AddedPerson_Serialize;
 
 export type ToastRequest = ToastRequest_Serialize;
 export type ToastAction = ToastAction_Serialize;

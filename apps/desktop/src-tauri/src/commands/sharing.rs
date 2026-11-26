@@ -55,11 +55,21 @@ pub async fn sharing_get(sharing: Svc<'_>, note_id: Id) -> AppResult<NoteSharing
 }
 
 /// Adds someone by email with a role. A note that isn't shared yet moves into its own space
-/// first. Someone without an account gets an invite email with no key in it.
+/// first. An account still setting up gets an invite email with no key in it. Nobody with that
+/// email comes back as `no_account`, with nothing created; `invite` then invites them to sign up,
+/// where the server's sign-up policy allows it.
 #[tauri::command]
 #[specta::specta]
-pub async fn sharing_add_person(sharing: Svc<'_>, note_id: Id, email: String, role: ShareRole) -> AppResult<NoteSharing> {
-    Ok(sharing.add_person(note_id, &email, role).await?)
+pub async fn sharing_add_person(sharing: Svc<'_>, note_id: Id, email: String, role: ShareRole, invite: bool) -> AppResult<AddedPerson> {
+    Ok(sharing.add_person(note_id, &email, role, invite).await?)
+}
+
+/// People in this person's organisations whose name or email has `query` in it (two letters or
+/// more), to suggest in the share dialog.
+#[tauri::command]
+#[specta::specta]
+pub async fn sharing_search_people(sharing: Svc<'_>, query: String) -> AppResult<Vec<PersonSuggestion>> {
+    Ok(sharing.search_people(&query).await?)
 }
 
 /// Changes someone's role (viewer or editor).
@@ -69,7 +79,7 @@ pub async fn sharing_set_role(sharing: Svc<'_>, note_id: Id, user_id: String, ro
     Ok(sharing.set_role(note_id, &user_id, role).await?)
 }
 
-/// Removes someone: they keep what they had and get nothing new.
+/// Removes someone: they get nothing new, and their devices remove their copy.
 #[tauri::command]
 #[specta::specta]
 pub async fn sharing_remove_person(sharing: Svc<'_>, note_id: Id, user_id: String) -> AppResult<NoteSharing> {
@@ -104,8 +114,8 @@ pub async fn sharing_trust_new_keys(sharing: Svc<'_>, note_id: Id, user_id: Stri
     Ok(sharing.trust_new_keys(note_id, &user_id).await?)
 }
 
-/// Stops sharing (the owner): the note moves back to this person's own notes and everyone else
-/// loses access to anything new.
+/// Stops sharing (the owner): the note moves back to this person's own notes, and everyone
+/// else's devices remove their copy.
 #[tauri::command]
 #[specta::specta]
 pub async fn sharing_stop(sharing: Svc<'_>, note_id: Id) -> AppResult<()> {

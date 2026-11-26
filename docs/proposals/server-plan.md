@@ -230,18 +230,18 @@ Storage is counted on ciphertext size, per account, with a plan limit. Shared sp
 It follows the pattern people know from Claude artifacts and Google Docs:
 
 - **General access:** *Only people added* or *Anyone with the link*, and for the link: *can view* or *can edit* (*can comment* once comments exist).
-- **People:** add by email, each with a role (viewer or editor; the owner can transfer ownership), and remove.
+- **People:** add by name or email (people from your organisations are suggested as you type), each with a role (viewer or editor; the owner can transfer ownership), and remove.
 - **Copy link.**
 
 ### How it works
 
 - Sharing a note moves it into a **new space**. The sharer's client creates a space key, re-encrypts the note's snapshot under it, and wraps the key for every person added.
 - **Adding someone with an account:** the client wraps the space key for their published key, and they see the note under *Shared with me* on all their devices.
-- **Adding someone without an account:** the invite email's link carries a one-time **invite secret in the URL fragment** (never sent to the server). That secret unlocks a copy of the space key held by the server. When the person signs up and accepts, their client re-wraps the key for their own account and the invite copy is deleted. The sharer doesn't need to be online.
+- **Adding someone without an account:** nothing is created. The dialog says they don't have an account on this server and offers the note's **link** instead, sent from the owner's own mail app (`mailto:`) or copied, so its key never passes through the server; anyone with the link can open the note. Where the server's sign-up policy would let them join, it also offers an invite to sign up, which carries no key: once they have keys, the owner's next device online wraps the key for them. A share never gets round the sign-up policy, so on an invite-only server the link is the way in. Someone whose account exists but has no keys yet gets that invite straight away.
 - **Anyone with the link:** the link is `<server>/shared/<id>#<key>` (on Cilica Cloud, `cilica.si/shared/<id>#<key>`). The fragment holds the space key, so the server never sees it. Anyone with the link opens the note in the web editor or the app. The server still checks the link's role, and it only relays updates from editors.
 - **Roles** are enforced twice: the server's ACL refuses writes from viewers, and clients verify that each update is signed by an editor.
-- **Removing someone, or turning off the link,** rotates the space key to a new epoch. They keep what they already had, which is the honest limit of any system like this, and they get nothing new.
-- **Guests don't pay.** A free account can open, edit and keep what's shared with it, and nothing else. The owner's plan covers the shared space.
+- **Removing someone, stopping sharing, or turning off the link,** rotates the space key to a new epoch, so they get nothing new, and their devices delete their copy of the note the next time they're online, telling them once. That can't undo what they copied while they had access, which is the honest limit of any system like this, and the app says so. The owner never loses their note.
+- **Guests don't pay.** A free account can open and edit what's shared with it while it's shared, and nothing else. The owner's plan covers the shared space.
 
 ### Realtime
 

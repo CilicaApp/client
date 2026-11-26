@@ -1,7 +1,8 @@
 /**
- * The share dialog: add people by email with a role, everyone who has access (the owner, you,
- * people added, invites waiting to be taken up), each person's safety code to compare in person,
- * General access (only people added, or anyone with the link who can view or edit) with Copy
+ * The share dialog: add people by name or email with a role (people in your organisations are
+ * suggested as you type; someone with no account is offered the note's link instead), everyone
+ * who has access (the owner, you, people added, invites waiting to be taken up), each person's
+ * safety code to compare in person, General access (only people added, or anyone with the link who can view or edit) with Copy
  * link, and Stop sharing or Leave. Only the owner changes anything; everyone else sees who has
  * access. When the server or plan doesn't allow a part, it says why and that part is off.
  */
@@ -11,19 +12,29 @@ import {
   Link,
   Lock,
   LogOut,
+  Mail,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   UserMinus,
   UserPlus,
+  UserRoundX,
 } from "lucide-react";
-import { type FormEvent, useId, useState } from "react";
-import type { LinkAccess, NoteSharing, ShareInvite, SharePerson, ShareRole } from "@/ipc/types";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
+import type {
+  LinkAccess,
+  NoAccount,
+  NoteSharing,
+  ShareInvite,
+  SharePerson,
+  ShareRole,
+} from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import {
   Avatar,
   Button,
+  Collapse,
   ConfirmDialog,
   DialogActions,
   DialogRoot,
@@ -37,12 +48,16 @@ import {
   SelectMenu,
   ShareGlyph,
   ShareList,
+  ShareOffer,
   ShareRoleText,
   ShareRow,
   ShareSection,
+  type ShareSuggestion,
+  ShareSuggestions,
   Skeleton,
 } from "@/ui";
-import { useEndSharing, useNoteSharing, useShareChanges } from "./hooks";
+import { useEndSharing, useNoteSharing, usePeopleSearch, useShareChanges } from "./hooks";
+import { openMail } from "./mail";
 import {
   ADD_ROLES,
   accessLine,
@@ -53,6 +68,10 @@ import {
   generalAccess,
   inviteLine,
   leaveBody,
+  linkEmail,
+  newSuggestions,
+  noAccountCopy,
+  offeredAccess,
   offerReason,
   orderedPeople,
   personColor,
@@ -173,7 +192,7 @@ function ShareContent({
           </Notice>
         )}
         {manage && reason && <Notice>{reason}</Notice>}
-        {manage && <AddPeople sharing={sharing} changes={changes} />}
+        {manage && <AddPeople sharing={sharing} changes={changes} title={title} />}
 
         <ShareSection title="People with access">
           <ShareList>
@@ -288,22 +307,58 @@ function confirmation(c: Confirming, sharing: NoteSharing, title: string) {
 
 // ───────── Adding people ─────────
 
-function AddPeople({ sharing, changes }: { sharing: NoteSharing; changes: Changes }) {
+/** Someone with no account, the role they were going to get, kept while the offer closes. */
+interface Offer {
+  noAccount: NoAccount;
+  role: ShareRole;
+}
+
+function AddPeople({
+  sharing,
+  changes,
+  title,
+}: {
+  sharing: NoteSharing;
+  changes: Changes;
+  title: string;
+}) {
   const id = useId();
+  const listId = `${id}-people`;
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<ShareRole>("editor");
   const [error, setError] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const [listClosed, setListClosed] = useState(false);
+  // The last offer stays while it closes
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [offerOpen, setOfferOpen] = useState(false);
   const off = !sharing.offer.people;
   const adding = changes.pendingKind === "add";
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const problem = emailProblem(email, sharing);
+  // People in my organisations, minus everyone already here; the last list stays while it closes
+  const found = newSuggestions(usePeopleSearch(email, !off), sharing);
+  const shown = useRef(found);
+  if (found.length) shown.current = found;
+  const listOpen = found.length > 0 && !listClosed;
+  const items: ShareSuggestion[] = shown.current.map((person) => ({
+    key: person.user_id,
+    leading: <Avatar name={person.name} color={personColor(person)} />,
+    name: person.name,
+    meta: person.email,
+  }));
+
+  const add = (input: string) => {
+    const problem = emailProblem(input, sharing);
     setError(problem);
     if (problem) return;
-    const added = email.trim();
-    changes.add(added, role, {
-      onDone: () => {
+    const added = input.trim();
+    changes.add(added, role, false, {
+      onDone: ({ noAccount }) => {
+        if (noAccount) {
+          setOffer({ noAccount, role });
+          setOfferOpen(true);
+          return;
+        }
         setEmail("");
         toast.success(`Shared with ${added}`);
       },
@@ -311,35 +366,222 @@ function AddPeople({ sharing, changes }: { sharing: NoteSharing; changes: Change
     });
   };
 
+  const pick = (index: number) => {
+    const person = found[index];
+    if (!person) return;
+    setEmail(person.email);
+    setListClosed(true);
+    add(person.email);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!listOpen) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setActive((a) => (a + step + found.length) % found.length);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      pick(Math.min(active, found.length - 1));
+    } else if (event.key === "Escape") {
+      // Closes the list, not the dialog
+      event.preventDefault();
+      event.stopPropagation();
+      setListClosed(true);
+    }
+  };
+
   return (
-    <form className="nt-share-add" onSubmit={submit} aria-label="Add people">
-      <Field
-        id={`${id}-email`}
-        type="email"
-        icon={UserPlus}
-        placeholder="name@example.com"
-        aria-label="Email address"
-        value={email}
-        disabled={off}
-        error={error}
-        onChange={(e) => {
-          setEmail(e.target.value);
-          if (error) setError(null);
+    <div>
+      <form
+        className="nt-share-add"
+        onSubmit={(event) => {
+          event.preventDefault();
+          add(email);
         }}
-        className="nt-share-add-field"
-      />
-      <SelectMenu
-        label="Role for people you add"
-        value={role}
-        options={ADD_ROLES}
-        onChange={setRole}
-        disabled={off}
-      />
-      <Button type="submit" variant="secondary" size="sm" disabled={off} loading={adding}>
-        Add
-      </Button>
-    </form>
+        aria-label="Add people"
+      >
+        <Field
+          id={`${id}-email`}
+          type="text"
+          inputMode="email"
+          autoCapitalize="off"
+          icon={UserPlus}
+          placeholder="Name or email"
+          aria-label="Name or email address"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={listOpen}
+          aria-controls={listId}
+          aria-activedescendant={listOpen ? `${listId}-${active}` : undefined}
+          value={email}
+          disabled={off}
+          error={error}
+          onKeyDown={onKeyDown}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setActive(0);
+            setListClosed(false);
+            setOfferOpen(false);
+            if (error) setError(null);
+          }}
+          className="nt-share-add-field"
+        />
+        <SelectMenu
+          label="Role for people you add"
+          value={role}
+          options={ADD_ROLES}
+          onChange={setRole}
+          disabled={off}
+        />
+        <Button type="submit" variant="secondary" size="sm" disabled={off} loading={adding}>
+          Add
+        </Button>
+      </form>
+      <Collapse open={listOpen}>
+        <ShareSuggestions
+          id={listId}
+          label="People in your organisation"
+          items={items}
+          active={active}
+          onActive={setActive}
+          onPick={pick}
+        />
+      </Collapse>
+      <Collapse open={offerOpen}>
+        {offer && (
+          <NoAccountOffer
+            key={offer.noAccount.email}
+            offer={offer}
+            sharing={sharing}
+            changes={changes}
+            title={title}
+            onInvited={() => {
+              setEmail("");
+              setOfferOpen(false);
+            }}
+            onClose={() => setOfferOpen(false)}
+          />
+        )}
+      </Collapse>
+    </div>
   );
+}
+
+/**
+ * Nobody has that email: say so, and offer the note's link (turning it on when it's off, which
+ * only the owner can) by email from their own mail app or to copy, or an invite to sign up where
+ * the server's sign-up policy would let them.
+ */
+function NoAccountOffer({
+  offer,
+  sharing,
+  changes,
+  title,
+  onInvited,
+  onClose,
+}: {
+  offer: Offer;
+  sharing: NoteSharing;
+  changes: Changes;
+  title: string;
+  onInvited: () => void;
+  onClose: () => void;
+}) {
+  const { noAccount } = offer;
+  const [picked, setPicked] = useState(offeredAccess("off", offer.role));
+  const access = sharing.link === "off" ? picked : sharing.link;
+  const copy = noAccountCopy(noAccount, sharing, access);
+  const links = sharing.offer.links;
+  const turningOn = changes.pendingKind === "link";
+
+  /** The link, turned on first when it's off. */
+  const withLink = (then: (url: string) => void) => {
+    if (sharing.link_url) return then(sharing.link_url);
+    changes.setLink(picked, sharing.link, {
+      onDone: ({ sharing: next }) => {
+        if (next.link_url) then(next.link_url);
+      },
+    });
+  };
+  const email = () =>
+    withLink(
+      (url) =>
+        void openMail(
+          linkEmail({ to: noAccount.email, ownerName: sharing.owner_name, title, url, access }),
+        ),
+    );
+  const invite = () =>
+    changes.add(noAccount.email, offer.role, true, {
+      onDone: () => {
+        toast.success(`Invited ${noAccount.email} to sign up`);
+        onInvited();
+      },
+      onError: (message) => toast.error("They were not invited", { description: message }),
+    });
+
+  return (
+    <ShareOffer
+      icon={UserRoundX}
+      title={copy.title}
+      actions={
+        <>
+          {links && (
+            <Button variant="secondary" size="sm" icon={Mail} loading={turningOn} onClick={email}>
+              Email the link
+            </Button>
+          )}
+          {links && (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={Link}
+              iconMotion="copy"
+              onClick={() => withLink((url) => void copyLink(url))}
+            >
+              Copy link
+            </Button>
+          )}
+          {links && sharing.link === "off" && (
+            <SelectMenu
+              label="What people with the link can do"
+              variant="ghost"
+              value={picked}
+              options={LINK_ROLES}
+              onChange={setPicked}
+            />
+          )}
+          {noAccount.can_sign_up && (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={changes.pendingKind === "add"}
+              onClick={invite}
+            >
+              Invite to sign up
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      }
+    >
+      {copy.body}
+    </ShareOffer>
+  );
+}
+
+/** Copies the note's link, saying whether it worked. */
+async function copyLink(url: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast.success("Copied the link");
+  } catch {
+    toast.error("The link was not copied", {
+      description: "The clipboard is not available. Try again.",
+    });
+  }
 }
 
 // ───────── People ─────────
@@ -473,18 +715,6 @@ function GeneralAccessSection({ sharing, changes }: { sharing: NoteSharing; chan
   const linkOff = !sharing.offer.links;
   const linkChoice = sharing.link === "off" ? "view" : sharing.link;
 
-  const copy = async () => {
-    if (!sharing.link_url) return;
-    try {
-      await navigator.clipboard.writeText(sharing.link_url);
-      toast.success("Copied the link");
-    } catch {
-      toast.error("The link was not copied", {
-        description: "The clipboard is not available. Try again.",
-      });
-    }
-  };
-
   return (
     <ShareSection title="General access">
       <div className="nt-share-access">
@@ -526,7 +756,13 @@ function GeneralAccessSection({ sharing, changes }: { sharing: NoteSharing; chan
           <span className="nt-share-meta">{accessLine(sharing.link)}</span>
         </div>
         {sharing.link_url && (
-          <Button variant="secondary" size="sm" icon={Link} iconMotion="copy" onClick={copy}>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Link}
+            iconMotion="copy"
+            onClick={() => sharing.link_url && void copyLink(sharing.link_url)}
+          >
             Copy link
           </Button>
         )}

@@ -117,7 +117,7 @@ impl Db {
         sqlx::query(
             "INSERT INTO note_shares (space_id, note_id, role, owner_id, owner_name, waiting, shared_at) VALUES (?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT(space_id) DO UPDATE SET note_id = coalesce(excluded.note_id, note_shares.note_id), role = excluded.role, owner_id = excluded.owner_id, \
-             owner_name = excluded.owner_name, waiting = excluded.waiting",
+             owner_name = excluded.owner_name, waiting = excluded.waiting, shared_at = excluded.shared_at",
         )
         .bind(&share.space_id)
         .bind(share.note_id.map(codec::id))
@@ -139,6 +139,23 @@ impl Db {
         sqlx::query("DELETE FROM note_shares WHERE space_id = ?").bind(space_id).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Takes a shared note off this computer once access to it ended (removed, or the owner
+    /// stopped sharing): the note with everything kept for it (body, title and details, versions,
+    /// transcript, links, search entries and any recording), its queued edits, then what sync kept
+    /// for its space. Returns the note's title when it was here. Done in that order, so a step
+    /// that fails runs again on the next round. Capture stays on: this account's other devices
+    /// drop their own fields for the note too.
+    pub async fn remove_shared_note(&self, space_id: &str, note_id: Option<Id>) -> StoreResult<Option<String>> {
+        let mut title = None;
+        if let Some(note) = note_id {
+            title = sqlx::query_scalar::<_, String>("SELECT title FROM notes WHERE id = ?").bind(codec::id(note)).fetch_optional(self.pool()).await?;
+            self.delete_notes(&[note]).await?;
+            sqlx::query("DELETE FROM sync_doc_outbox WHERE note_id = ?").bind(codec::id(note)).execute(self.pool()).await?;
+        }
+        self.forget_share(space_id).await?;
+        Ok(title)
     }
 
     // ---------- Bodies ---------- //
