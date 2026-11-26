@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::{
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
-    EnvelopeHeader, Id, Kind, LinkSecret, RecoverySecret, Role, RunnerKeys, RunnerPublicKey,
-    SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
+    EnvelopeHeader, Id, Kind, LinkSecret, PairingCode, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
+    RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
 };
 
 // ---------- Deterministic randomness ---------- //
@@ -97,6 +97,14 @@ const FILES: &[(&str, &str)] = &[
     (
         "safety_code",
         include_str!("../tests/vectors/safety_code.json"),
+    ),
+    (
+        "device_rebind",
+        include_str!("../tests/vectors/device_rebind.json"),
+    ),
+    (
+        "pairing_code",
+        include_str!("../tests/vectors/pairing_code.json"),
     ),
 ];
 
@@ -359,6 +367,28 @@ fn generate(name: &str) -> Value {
                 "code": SafetyCode::new(id(1), &a, id(9), &b).to_string(),
             })
         }
+        "device_rebind" => {
+            let device = DeviceKeys::generate();
+            let mut challenge = [0u8; REBIND_CHALLENGE_LEN];
+            challenge[..8].copy_from_slice(&1_700_000_000_000u64.to_be_bytes());
+            challenge[8..].fill(0x5a);
+            json!({
+                "device_keys": hex(*device.to_bytes()),
+                "device_id": hex(id(2).as_bytes()),
+                "challenge": hex(challenge),
+                "signature": hex(device.sign_rebind(id(2), &challenge)),
+            })
+        }
+        "pairing_code" => {
+            let device = DeviceKeys::generate().public_keys();
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "device_id": hex(id(2).as_bytes()),
+                "device_sign_pk": hex(device.sign.to_bytes()),
+                "device_enc_pk": hex(device.enc.to_bytes()),
+                "code": PairingCode::new(id(1), id(2), &device).to_string(),
+            })
+        }
         other => panic!("no generator for {other}"),
     };
     unseed();
@@ -517,6 +547,23 @@ fn check(name: &str, v: &Value) {
                 SafetyCode::new(b_id, &keys("b"), a_id, &keys("a")).to_string(),
                 code
             );
+        }
+        "device_rebind" => {
+            let device = DeviceKeys::from_bytes(&array(v, "device_keys")).public_keys();
+            assert!(device.verifies_rebind(
+                id_field(v, "device_id"),
+                &array(v, "challenge"),
+                &array(v, "signature"),
+            ));
+        }
+        "pairing_code" => {
+            let device = crate::DevicePublicKeys {
+                sign: crate::SigningPublicKey::from_bytes(&array(v, "device_sign_pk")).unwrap(),
+                enc: crate::EncryptionPublicKey::from_bytes(&array(v, "device_enc_pk")).unwrap(),
+            };
+            let code =
+                PairingCode::new(id_field(v, "account_id"), id_field(v, "device_id"), &device);
+            assert_eq!(code.to_string(), v["code"].as_str().unwrap());
         }
         other => panic!("no checker for {other}"),
     }

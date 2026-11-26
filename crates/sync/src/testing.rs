@@ -1,9 +1,16 @@
 //! A tiny HTTP server on loopback for tests: each request goes to a handler that picks the reply,
-//! and every request is kept so tests can check what the app sent.
+//! and every request is kept so tests can check what the app sent. Also in-memory stand-ins for
+//! the OS keychain.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use zeroize::Zeroizing;
+
+use crate::account::{SessionVault, VaultError};
+use crate::connection::SessionToken;
+use crate::keys::{KeyEntry, KeyVault};
 use tokio::net::{TcpListener, TcpStream};
 
 /// One request as the server saw it.
@@ -126,6 +133,50 @@ async fn serve(mut socket: TcpStream, handler: Handler, seen: Arc<Mutex<Vec<Requ
     out.push_str(&reply.body);
     let _ = socket.write_all(out.as_bytes()).await;
     let _ = socket.shutdown().await;
+}
+
+// ---------- Keychain stand-ins ---------- //
+
+/// A vault that keeps the session token in memory.
+#[derive(Default)]
+pub struct MemoryVault(Mutex<Option<SessionToken>>);
+
+impl SessionVault for MemoryVault {
+    /// The token kept, if any.
+    fn read(&self) -> Result<Option<SessionToken>, VaultError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    /// Keeps `token`.
+    fn write(&self, token: &SessionToken) -> Result<(), VaultError> {
+        *self.0.lock().unwrap() = Some(token.clone());
+        Ok(())
+    }
+    /// Drops the token.
+    fn delete(&self) -> Result<(), VaultError> {
+        *self.0.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+/// A vault that keeps encryption keys in memory.
+#[derive(Default)]
+pub struct MemoryKeyVault(pub Mutex<HashMap<KeyEntry, String>>);
+
+impl KeyVault for MemoryKeyVault {
+    /// The value kept for `entry`, if any.
+    fn read(&self, entry: KeyEntry) -> Result<Option<Zeroizing<String>>, VaultError> {
+        Ok(self.0.lock().unwrap().get(&entry).cloned().map(Zeroizing::new))
+    }
+    /// Keeps `value` for `entry`.
+    fn write(&self, entry: KeyEntry, value: &str) -> Result<(), VaultError> {
+        self.0.lock().unwrap().insert(entry, value.to_string());
+        Ok(())
+    }
+    /// Drops `entry`.
+    fn delete(&self, entry: KeyEntry) -> Result<(), VaultError> {
+        self.0.lock().unwrap().remove(&entry);
+        Ok(())
+    }
 }
 
 // ---------- Canned server documents ---------- //

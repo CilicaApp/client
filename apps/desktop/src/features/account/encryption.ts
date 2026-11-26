@@ -1,0 +1,93 @@
+/**
+ * End-to-end encryption in plain words: what the status means for the Settings row, and how a
+ * device in the list is described. Pure, so it is tested without a window.
+ */
+
+import type { AccountDevice, EncryptionStatus } from "@/ipc/types";
+import { relativeDate } from "@/lib/format";
+import type { ChipTone } from "@/ui";
+
+/** The Settings row for encryption: a chip and a sentence. */
+export interface EncryptionSummary {
+  label: string;
+  tone: ChipTone;
+  description: string;
+}
+
+/** What `status` means, for the "End-to-end encryption" row. `here` is "this Mac". */
+export function encryptionSummary(status: EncryptionStatus, here: string): EncryptionSummary {
+  switch (status.type) {
+    case "off":
+    case "checking":
+      return { label: "Checking", tone: "neutral", description: "Checking your account's keys…" };
+    case "unavailable":
+      return { label: "Not reachable", tone: "warning", description: status.problem };
+    case "needs_set_up":
+      return {
+        label: "Not set up",
+        tone: "warning",
+        description: `Set it up so your notes are encrypted on ${here} before they reach the server, and only your devices can read them.`,
+      };
+    case "needs_unlock":
+      return {
+        label: "Locked",
+        tone: "warning",
+        description: `Your account is encrypted. Unlock it on ${here} with another of your devices or your recovery key.`,
+      };
+    case "awaiting_approval":
+      return {
+        label: "Waiting",
+        tone: "accent",
+        description: "Waiting for one of your other devices to approve this one.",
+      };
+    case "ready":
+      return status.recovery_key_saved
+        ? {
+            label: "On",
+            tone: "success",
+            description: "Your notes are encrypted on your devices. The server can't read them.",
+          }
+        : {
+            label: "Save your recovery key",
+            tone: "warning",
+            description:
+              "Encryption is on, but you haven't confirmed saving a recovery key. Without it and without your devices, your notes can't be recovered.",
+          };
+    case "keys_changed":
+      return {
+        label: "Stopped",
+        tone: "danger",
+        description: `The encryption keys ${status.server_name} gave for your account don't match the ones ${here} saw before, so Cilica stopped using them. Nothing was encrypted to the new keys. Ask whoever runs the server what changed.`,
+      };
+  }
+}
+
+/** Platform names as people know them. */
+const PLATFORMS: Record<string, string> = {
+  macos: "macOS",
+  windows: "Windows",
+  linux: "Linux",
+  web: "Web",
+  ios: "iOS",
+  android: "Android",
+};
+
+/** "macOS", or the platform as the server named it. */
+export function platformName(platform: string): string {
+  return PLATFORMS[platform] ?? platform;
+}
+
+/** The line under a device's name: its platform and when it was last seen. */
+export function deviceLine(device: AccountDevice, now: Date = new Date()): string {
+  const platform = platformName(device.platform);
+  if (device.this_device) return `${platform}. You're using it now.`;
+  return `${platform}. Last seen ${seenWhen(relativeDate(device.last_seen_at, now))}.`;
+}
+
+/** A compact relative date ("5m", "Yesterday", "12 Oct") as the end of a sentence. */
+function seenWhen(seen: string): string {
+  if (seen === "Now") return "just now";
+  if (seen === "Yesterday") return "yesterday";
+  if (/^\d+[mh]$/.test(seen)) return `${seen} ago`;
+  return `on ${seen}`;
+}

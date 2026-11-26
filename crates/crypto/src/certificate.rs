@@ -86,6 +86,12 @@ impl DeviceCertificate {
         self.created_at_ms
     }
 
+    /// The account's signature alone, as the server's key directory stores it next to the
+    /// fields it covers.
+    pub fn signature(&self) -> [u8; 64] {
+        self.signature
+    }
+
     /// The signed fields, without the context string.
     fn body(&self) -> Vec<u8> {
         [

@@ -143,10 +143,19 @@ pub(crate) enum ErrorBody {
 /// The inner object of an `/api/v1` error.
 #[derive(Debug, Deserialize)]
 pub(crate) struct ApiErrorWire {
+    pub code: Option<String>,
     pub message: String,
 }
 
 impl ErrorBody {
+    /// The machine-readable reason (`keys_exist`, `epoch_conflict`), when the API gave one.
+    pub fn code(&self) -> Option<String> {
+        match self {
+            Self::Api { error } => error.code.clone(),
+            Self::OAuth { .. } | Self::Auth { .. } => None,
+        }
+    }
+
     /// The sentence for people, when the server wrote one.
     pub fn message(self) -> Option<String> {
         let message = match self {

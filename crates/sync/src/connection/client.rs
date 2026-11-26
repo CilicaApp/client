@@ -93,7 +93,7 @@ pub enum TokenPoll {
 #[derive(Debug, Clone)]
 pub struct ServerClient {
     address: ServerAddress,
-    http: Client,
+    pub(super) http: Client,
 }
 
 impl ServerClient {
@@ -180,7 +180,7 @@ impl ServerClient {
                 "slow_down" => Ok(TokenPoll::SlowDown),
                 "expired_token" => Err(SyncError::SignInExpired),
                 "access_denied" => Err(SyncError::SignInDenied),
-                _ => Err(e.error_description.map(|message| SyncError::Server { message }).unwrap_or_else(|| self.unexpected())),
+                _ => Err(e.error_description.map(|message| SyncError::Server { status: status.as_u16(), code: None, message }).unwrap_or_else(|| self.unexpected())),
             },
             Err(_) => Err(self.status_failure(status, &bytes)),
         }
@@ -206,7 +206,7 @@ impl ServerClient {
     // ---------- Requests and failures ---------- //
 
     /// Sends a request asking for JSON. A redirect becomes an error naming where it pointed.
-    async fn send(&self, request: RequestBuilder) -> SyncResult<Response> {
+    pub(super) async fn send(&self, request: RequestBuilder) -> SyncResult<Response> {
         let response = request.header(header::ACCEPT, "application/json").send().await.map_err(|e| self.transport(e))?;
         if response.status().is_redirection() {
             let to = response
@@ -225,7 +225,7 @@ impl ServerClient {
     }
 
     /// Reads a successful JSON body, or turns the response into the error it carries.
-    async fn read<T: DeserializeOwned>(&self, response: Response) -> SyncResult<T> {
+    pub(super) async fn read<T: DeserializeOwned>(&self, response: Response) -> SyncResult<T> {
         if !response.status().is_success() {
             return Err(self.failure(response).await);
         }
@@ -246,9 +246,15 @@ impl ServerClient {
         if status == StatusCode::UNAUTHORIZED {
             return SyncError::SessionEnded;
         }
-        match serde_json::from_slice::<ErrorBody>(body).ok().and_then(ErrorBody::message) {
-            Some(message) => SyncError::Server { message },
-            None if status.is_server_error() => SyncError::Server { message: format!("{} had a problem (error {}). Try again in a moment.", self.address.host(), status.as_u16()) },
+        let parsed = serde_json::from_slice::<ErrorBody>(body).ok();
+        let code = parsed.as_ref().and_then(ErrorBody::code);
+        match parsed.and_then(ErrorBody::message) {
+            Some(message) => SyncError::Server { status: status.as_u16(), code, message },
+            None if status.is_server_error() => SyncError::Server {
+                status: status.as_u16(),
+                code,
+                message: format!("{} had a problem (error {}). Try again in a moment.", self.address.host(), status.as_u16()),
+            },
             None => self.unexpected(),
         }
     }
@@ -260,7 +266,7 @@ impl ServerClient {
     }
 
     /// The server sent something this app can't read.
-    fn unexpected(&self) -> SyncError {
+    pub(crate) fn unexpected(&self) -> SyncError {
         SyncError::UnexpectedResponse { host: self.address.host() }
     }
 

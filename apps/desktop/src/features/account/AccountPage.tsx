@@ -1,8 +1,8 @@
 /**
- * Settings › Account and sync. Signed in: the server, the account, the plan with what it includes
- * and what its state means, the operator's links, Sign out and Change server. Not signed in: just
- * this computer, with the same two ways to sign in as setup. Devices and the recovery key come
- * with sync, in a later phase.
+ * Settings › Account and sync. Signed in: the server, the account, end-to-end encryption with the
+ * account's devices and recovery key, the plan with what it includes and what its state means, the
+ * operator's links, Sign out and Change server. Not signed in: just this computer, with the same
+ * two ways to sign in as setup.
  */
 import { Check, CircleAlert, ExternalLink, Globe, TriangleAlert, WifiOff } from "lucide-react";
 import { useId, useState } from "react";
@@ -21,6 +21,7 @@ import {
   SignInCodePanel,
   SkeletonText,
 } from "@/ui";
+import { EncryptionSettings } from "./EncryptionSettings";
 import {
   CILICA_CLOUD_URL,
   openInBrowser,
@@ -114,6 +115,8 @@ function SignedIn({ status }: { status: SignedInStatus }) {
         />
       </SettingsGroup>
 
+      <EncryptionSettings />
+
       {details ? (
         <PlanGroup entitlements={details.entitlements} />
       ) : (
@@ -150,7 +153,7 @@ function SignedIn({ status }: { status: SignedInStatus }) {
         open={confirm === "sign_out"}
         onOpenChange={(open) => !open && setConfirm(null)}
         title={`Sign out of ${name}?`}
-        body={`Your notes stay on ${THIS_DEVICE}. You can sign in again at any time.`}
+        body={`Your notes stay on ${THIS_DEVICE}, and so do its encryption keys, so signing in again to the same account unlocks it without your recovery key. To take ${THIS_DEVICE} off the account, remove it from one of your other devices.`}
         confirmLabel="Sign out"
         onConfirm={leave}
       />

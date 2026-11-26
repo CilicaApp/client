@@ -1,0 +1,383 @@
+//! The server's key directory, devices and spaces (docs/sync/server-api.md, "Keys and devices").
+//!
+//! Everything here is public keys, signatures and sealed values the server can't open. Bytes
+//! travel as unpadded base64url. Secrets never pass through this module unsealed.
+
+use base64ct::{Base64UrlUnpadded, Encoding};
+use cilica_domain::Timestamp;
+use reqwest::{Method, RequestBuilder};
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use uuid::Uuid;
+
+use super::client::{ServerClient, SessionToken};
+use crate::error::SyncResult;
+
+// ---------- Bytes ---------- //
+
+/// Bytes on the wire as unpadded base64url.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Bytes(pub Vec<u8>);
+
+impl Bytes {
+    /// The bytes as a fixed-size array, or `None` when the length is wrong.
+    pub fn array<const N: usize>(&self) -> Option<[u8; N]> {
+        self.0.as_slice().try_into().ok()
+    }
+}
+
+impl From<&[u8]> for Bytes {
+    fn from(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
+
+impl Serialize for Bytes {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&Base64UrlUnpadded::encode_string(&self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Bytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Base64UrlUnpadded::decode_vec(&text).map(Self).map_err(serde::de::Error::custom)
+    }
+}
+
+// ---------- Wire types ---------- //
+
+/// `GET /api/v1/keys`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KeyStatusWire {
+    pub account: Option<AccountKeysWire>,
+    #[serde(default)]
+    pub has_recovery: bool,
+    #[serde(default)]
+    pub devices: Vec<DeviceRecordWire>,
+}
+
+/// The account's published public keys.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AccountKeysWire {
+    pub sign_pk: Bytes,
+    pub enc_pk: Bytes,
+}
+
+/// A registered device in the key directory. `certificate` is the account's 64-byte signature.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeviceRecordWire {
+    pub id: Uuid,
+    pub name: String,
+    pub platform: String,
+    pub sign_pk: Bytes,
+    pub enc_pk: Bytes,
+    pub certificate: Bytes,
+    pub certified_at_ms: u64,
+    pub created_at: Timestamp,
+    pub last_seen_at: Timestamp,
+}
+
+/// A device as it introduces itself.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeviceWire {
+    pub id: Uuid,
+    pub name: String,
+    pub platform: String,
+    pub sign_pk: Bytes,
+    pub enc_pk: Bytes,
+}
+
+/// A device with its certificate (the account's signature and when it was made).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CertifiedDeviceWire {
+    #[serde(flatten)]
+    pub device: DeviceWire,
+    pub certificate: Bytes,
+    pub certified_at_ms: u64,
+}
+
+/// `POST /api/v1/keys`: everything the first device publishes.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InitializeWire {
+    pub sign_pk: Bytes,
+    pub enc_pk: Bytes,
+    pub recovery_wrap: Bytes,
+    pub device: CertifiedDeviceWire,
+    pub personal_space: PersonalSpaceWire,
+}
+
+/// The personal space and its owner grant at epoch 0.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PersonalSpaceWire {
+    pub id: Uuid,
+    pub grant: SealedGrantWire,
+}
+
+/// A grant's sealed key and the granting device's signature.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct SealedGrantWire {
+    pub wrapped: Bytes,
+    pub signature: Bytes,
+}
+
+/// An approval request the server opened: `POST /api/v1/devices/approvals`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApprovalTicketWire {
+    pub id: Uuid,
+    pub expires_at: Timestamp,
+}
+
+/// `GET /api/v1/devices/approvals/{id}/result`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub(crate) enum ApprovalResultWire {
+    Pending,
+    Denied,
+    Expired,
+    #[serde(rename_all = "camelCase")]
+    Approved { sealed_account_keys: Bytes, certificate: Bytes, certified_at_ms: u64 },
+}
+
+/// A request an existing device can approve.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PendingApprovalWire {
+    pub id: Uuid,
+    pub device_id: Uuid,
+    pub name: String,
+    pub platform: String,
+    pub sign_pk: Bytes,
+    pub enc_pk: Bytes,
+    pub expires_at: Timestamp,
+    pub created_at: Timestamp,
+}
+
+/// `GET /api/v1/devices/approvals`.
+#[derive(Debug, Deserialize)]
+struct PendingApprovalsWire {
+    approvals: Vec<PendingApprovalWire>,
+}
+
+/// `POST /api/v1/devices/approvals/{id}/approve`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ApproveWire {
+    pub sealed_account_keys: Bytes,
+    pub certificate: Bytes,
+    pub certified_at_ms: u64,
+}
+
+/// `{ wrapped }`: the recovery wrap.
+#[derive(Debug, Serialize, Deserialize)]
+struct WrappedWire {
+    wrapped: Bytes,
+}
+
+/// `{ challenge }` from `POST /api/v1/devices/{id}/challenge`.
+#[derive(Debug, Deserialize)]
+struct ChallengeWire {
+    challenge: Bytes,
+}
+
+/// `POST /api/v1/devices/{id}/rebind`.
+#[derive(Debug, Serialize)]
+struct RebindWire {
+    challenge: Bytes,
+    signature: Bytes,
+}
+
+/// A space the account belongs to, with its newest grant.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceWire {
+    pub space_id: Uuid,
+    pub epoch: u32,
+    pub role: u8,
+    pub wrapped: Bytes,
+    pub granted_by: Uuid,
+    pub signature: Bytes,
+    pub kind: String,
+    pub current_epoch: u32,
+    pub owner_id: String,
+}
+
+/// `GET /api/v1/spaces`.
+#[derive(Debug, Deserialize)]
+struct SpacesWire {
+    spaces: Vec<SpaceWire>,
+}
+
+/// A member's grant in a rotation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MemberGrantWire {
+    pub user_id: String,
+    pub role: u8,
+    pub wrapped: Bytes,
+    pub signature: Bytes,
+}
+
+/// `POST /api/v1/spaces/{id}/rotate`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RotateWire {
+    pub epoch: u32,
+    pub grants: Vec<MemberGrantWire>,
+    pub wrapped_previous: Bytes,
+}
+
+// ---------- Caller ---------- //
+
+/// Who is calling: the session, and for device routes this device's id (`X-Cilica-Device`).
+#[derive(Clone, Copy)]
+pub(crate) struct Caller<'a> {
+    pub token: &'a SessionToken,
+    pub device: Option<Uuid>,
+}
+
+impl<'a> Caller<'a> {
+    /// A signed-in caller that isn't (yet) a registered device.
+    pub fn session(token: &'a SessionToken) -> Self {
+        Self { token, device: None }
+    }
+
+    /// A registered device calling as itself.
+    pub fn device(token: &'a SessionToken, device: Uuid) -> Self {
+        Self { token, device: Some(device) }
+    }
+}
+
+// ---------- Requests ---------- //
+
+impl ServerClient {
+    /// The account's published keys, whether it has a recovery wrap, and its devices.
+    pub(crate) async fn key_status(&self, caller: Caller<'_>) -> SyncResult<KeyStatusWire> {
+        self.call(Method::GET, "/api/v1/keys", caller, None::<&()>).await
+    }
+
+    /// Publishes the account's keys from its first device.
+    pub(crate) async fn initialize_keys(&self, caller: Caller<'_>, body: &InitializeWire) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::POST, "/api/v1/keys", caller, Some(body)).await.map(drop)
+    }
+
+    /// Asks the account's devices to approve this one.
+    pub(crate) async fn request_approval(&self, caller: Caller<'_>, device: &DeviceWire) -> SyncResult<ApprovalTicketWire> {
+        self.call(Method::POST, "/api/v1/devices/approvals", caller, Some(device)).await
+    }
+
+    /// Whether the request was answered. Once approved, the answer is handed over only once.
+    pub(crate) async fn approval_result(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<ApprovalResultWire> {
+        self.call(Method::GET, &format!("/api/v1/devices/approvals/{id}/result"), caller, None::<&()>).await
+    }
+
+    /// Requests from new devices waiting for approval.
+    pub(crate) async fn pending_approvals(&self, caller: Caller<'_>) -> SyncResult<Vec<PendingApprovalWire>> {
+        let wire: PendingApprovalsWire = self.call(Method::GET, "/api/v1/devices/approvals", caller, None::<&()>).await?;
+        Ok(wire.approvals)
+    }
+
+    /// Approves a request with the account keys sealed to the new device and its certificate.
+    pub(crate) async fn approve(&self, caller: Caller<'_>, id: Uuid, body: &ApproveWire) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/devices/approvals/{id}/approve"), caller, Some(body)).await.map(drop)
+    }
+
+    /// Turns a request down.
+    pub(crate) async fn deny(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/devices/approvals/{id}/deny"), caller, Some(&serde_json::json!({}))).await.map(drop)
+    }
+
+    /// The account keys wrapped by the recovery secret.
+    pub(crate) async fn recovery_wrap(&self, caller: Caller<'_>) -> SyncResult<Vec<u8>> {
+        let wire: WrappedWire = self.call(Method::GET, "/api/v1/keys/recovery", caller, None::<&()>).await?;
+        Ok(wire.wrapped.0)
+    }
+
+    /// Replaces the recovery wrap after a new recovery key is made.
+    pub(crate) async fn replace_recovery_wrap(&self, caller: Caller<'_>, wrapped: &[u8]) -> SyncResult<()> {
+        let body = WrappedWire { wrapped: wrapped.into() };
+        self.call::<IgnoredAny>(Method::PUT, "/api/v1/keys/recovery", caller, Some(&body)).await.map(drop)
+    }
+
+    /// Registers a device that unlocked the account with the recovery key and certified itself.
+    pub(crate) async fn register_recovered(&self, caller: Caller<'_>, device: &CertifiedDeviceWire) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::POST, "/api/v1/devices/recovered", caller, Some(device)).await.map(drop)
+    }
+
+    /// A fresh challenge for re-attaching `device` to this session.
+    pub(crate) async fn rebind_challenge(&self, caller: Caller<'_>, device: Uuid) -> SyncResult<Vec<u8>> {
+        let wire: ChallengeWire = self.call(Method::POST, &format!("/api/v1/devices/{device}/challenge"), caller, Some(&serde_json::json!({}))).await?;
+        Ok(wire.challenge.0)
+    }
+
+    /// Re-attaches `device` to this session with its signature over the challenge.
+    pub(crate) async fn rebind(&self, caller: Caller<'_>, device: Uuid, challenge: &[u8], signature: &[u8]) -> SyncResult<()> {
+        let body = RebindWire { challenge: challenge.into(), signature: signature.into() };
+        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/devices/{device}/rebind"), caller, Some(&body)).await.map(drop)
+    }
+
+    /// Removes a device from the account and ends its session.
+    pub(crate) async fn remove_device(&self, caller: Caller<'_>, device: Uuid) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::DELETE, &format!("/api/v1/devices/{device}"), caller, None::<&()>).await.map(drop)
+    }
+
+    /// The spaces the account belongs to, each with its newest grant.
+    pub(crate) async fn spaces(&self, caller: Caller<'_>) -> SyncResult<Vec<SpaceWire>> {
+        let wire: SpacesWire = self.call(Method::GET, "/api/v1/spaces", caller, None::<&()>).await?;
+        Ok(wire.spaces)
+    }
+
+    /// Moves a space to its next key epoch.
+    pub(crate) async fn rotate(&self, caller: Caller<'_>, space: Uuid, body: &RotateWire) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/spaces/{space}/rotate"), caller, Some(body)).await.map(drop)
+    }
+
+    /// Sends one JSON request as `caller` and reads the JSON answer.
+    async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, caller: Caller<'_>, body: Option<&impl Serialize>) -> SyncResult<T> {
+        let mut request: RequestBuilder = self.http.request(method, self.address().endpoint(path)).bearer_auth(caller.token.expose());
+        if let Some(device) = caller.device {
+            request = request.header("x-cilica-device", device.to_string());
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        self.read(self.send(request).await?).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_unpadded_base64url() {
+        let json = serde_json::to_string(&Bytes(vec![0xfb, 0xff])).unwrap();
+        assert_eq!(json, "\"-_8\"");
+        assert_eq!(serde_json::from_str::<Bytes>(&json).unwrap(), Bytes(vec![0xfb, 0xff]));
+        assert!(serde_json::from_str::<Bytes>("\"+/8=\"").is_err());
+    }
+
+    #[test]
+    fn reads_each_approval_result() {
+        let read = |s: &str| serde_json::from_str::<ApprovalResultWire>(s).unwrap();
+        assert!(matches!(read(r#"{"status":"pending"}"#), ApprovalResultWire::Pending));
+        assert!(matches!(read(r#"{"status":"denied"}"#), ApprovalResultWire::Denied));
+        assert!(matches!(
+            read(r#"{"status":"approved","sealedAccountKeys":"AQ","certificate":"Ag","certifiedAtMs":5}"#),
+            ApprovalResultWire::Approved { certified_at_ms, .. } if certified_at_ms == 5
+        ));
+    }
+}

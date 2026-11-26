@@ -9,30 +9,9 @@ use cilica_store::Db;
 use serde_json::json;
 
 use super::*;
-use crate::testing::{MockServer, Reply, capabilities, device_code, me};
+use crate::testing::{MemoryVault, MockServer, Reply, capabilities, device_code, me};
 
 // ---------- Fixtures ---------- //
-
-/// A vault that keeps the token in memory.
-#[derive(Default)]
-struct MemoryVault(Mutex<Option<SessionToken>>);
-
-impl SessionVault for MemoryVault {
-    /// The token kept, if any.
-    fn read(&self) -> Result<Option<SessionToken>, VaultError> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-    /// Keeps `token`.
-    fn write(&self, token: &SessionToken) -> Result<(), VaultError> {
-        *self.0.lock().unwrap() = Some(token.clone());
-        Ok(())
-    }
-    /// Drops the token.
-    fn delete(&self) -> Result<(), VaultError> {
-        *self.0.lock().unwrap() = None;
-        Ok(())
-    }
-}
 
 /// An account service wired to fakes, with a fast polling clock.
 struct Harness {

@@ -40,6 +40,13 @@ pub trait SessionVault: Send + Sync + 'static {
 
 // ---------- Account ---------- //
 
+/// The signed-in session, for services that call the server as this account.
+pub(crate) struct Session {
+    pub connection: ServerConnection,
+    pub client: ServerClient,
+    pub token: SessionToken,
+}
+
 /// A browser sign-in in progress.
 struct PendingSignIn {
     id: Id,
@@ -71,7 +78,7 @@ impl Account {
     }
 
     /// As [`Account::new`], with the polling clock scaled (tests use milliseconds).
-    fn with_poll_second(db: Db, vault: Arc<dyn SessionVault>, events: Events, poll_second: Duration) -> Arc<Self> {
+    pub(crate) fn with_poll_second(db: Db, vault: Arc<dyn SessionVault>, events: Events, poll_second: Duration) -> Arc<Self> {
         Arc::new(Self { record: ConnectionRecord::new(db), vault, events, live: Mutex::default(), poll_second })
     }
 
@@ -126,6 +133,18 @@ impl Account {
         let status = self.status().await?;
         self.events.emit(AppEvent::AccountChanged { status: status.clone() });
         Ok(status)
+    }
+
+    /// The stored connection with its token and a client for its server. Fails with
+    /// [`SyncError::NotSignedIn`] without a connection; a missing token signs the app out.
+    pub(crate) async fn session(&self) -> SyncResult<Session> {
+        let connection = self.record.load().await?.ok_or(SyncError::NotSignedIn)?;
+        let Some(token) = self.vault.read().map_err(|_| SyncError::Keychain)? else {
+            self.end_session(&connection).await?;
+            return Err(SyncError::SessionEnded);
+        };
+        let client = ServerClient::new(ServerAddress::parse(&connection.url)?)?;
+        Ok(Session { connection, client, token })
     }
 
     // ---------- Signing in ---------- //

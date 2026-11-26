@@ -200,6 +200,16 @@ impl SpaceKeyGrant {
         self.granter_device_id
     }
 
+    /// The sealed key, `enc(32) || ciphertext(48)`, as the server stores it.
+    pub fn wrapped(&self) -> &[u8] {
+        &self.wrapped
+    }
+
+    /// The granting device's signature, as the server stores it.
+    pub fn signature(&self) -> [u8; 64] {
+        self.signature
+    }
+
     /// Verifies and opens the grant as the member it was made for.
     ///
     /// The caller passes what it expects: the space and epoch, its own account, and the

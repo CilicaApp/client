@@ -1,11 +1,14 @@
 /**
  * Step 1: how Cilica is used. Just this computer is the default and changes nothing. Sign in to
  * Cilica uses Cilica Cloud; Use my own server looks up an address and shows the server's name and
- * what it offers first. Both sign in through the browser while the code waits here. Signing in
- * only signs in: nothing else is switched on.
+ * what it offers first. Both sign in through the browser while the code waits here. Once signed
+ * in, the same step goes straight on to encryption: set it up on the account's first device, or
+ * unlock this one, and save the recovery key. Nothing else is switched on.
  */
 import { Check, CircleAlert, ExternalLink, Globe } from "lucide-react";
 import { useId, useState } from "react";
+import { EncryptionFlow } from "@/features/account/EncryptionFlow";
+import { encryptionSummary } from "@/features/account/encryption";
 import {
   CILICA_CLOUD_URL,
   openInBrowser,
@@ -14,7 +17,8 @@ import {
 } from "@/features/account/hooks";
 import { featureList, signUpLine } from "@/features/account/plan";
 import { isBusy, shownServer } from "@/features/account/signIn";
-import type { ServerInfo } from "@/ipc/types";
+import { useEncryptionFlow, useEncryptionStatus } from "@/features/account/useEncryption";
+import type { ServerConnection, ServerInfo } from "@/ipc/types";
 import {
   Button,
   Chip,
@@ -56,33 +60,16 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
     ? `Signed in to ${signedIn.server_name} as ${signedIn.account_email}`
     : `Just ${THIS_DEVICE}`;
 
-  // Signed in (here or earlier): confirm it, change nothing else
+  // Signed in (here or earlier): go on to encryption, change nothing else
   if (signedIn) {
     return (
-      <SetupStep
-        id="account"
+      <SignedIn
+        connection={signedIn}
         status={status}
-        title="How do you want to use Cilica?"
         summary={summary}
+        onNext={onNext}
         onReopen={onReopen}
-        description="Nothing else changes until you choose it."
-        actions={
-          <Button variant="primary" onClick={() => onNext(false)}>
-            Continue
-          </Button>
-        }
-      >
-        <SetupCard
-          title={signedIn.server_name}
-          badge={
-            <Chip tone="success" icon={Check}>
-              Signed in
-            </Chip>
-          }
-          description={`${signedIn.account_email} · ${signedIn.url}`}
-        />
-        <SetupNote>Manage your account in Settings › Account and sync.</SetupNote>
-      </SetupStep>
+      />
     );
   }
 
@@ -238,5 +225,67 @@ function ServerCard({ server }: { server: ServerInfo }) {
         </>
       }
     />
+  );
+}
+
+/** Signed in: the account, then encryption on this computer, then Continue. */
+function SignedIn({
+  connection,
+  status,
+  summary,
+  onNext,
+  onReopen,
+}: Pick<StepProps, "status" | "onNext" | "onReopen"> & {
+  connection: ServerConnection;
+  summary: string;
+}) {
+  const { data: encryption } = useEncryptionStatus();
+  const flow = useEncryptionFlow();
+  const keys = encryption ? encryptionSummary(encryption, THIS_DEVICE) : null;
+  const pending =
+    encryption?.type === "needs_set_up" ||
+    encryption?.type === "needs_unlock" ||
+    encryption?.type === "awaiting_approval";
+
+  return (
+    <SetupStep
+      id="account"
+      status={status}
+      title="How do you want to use Cilica?"
+      summary={summary}
+      onReopen={onReopen}
+      description="Your notes are encrypted on your devices before they reach the server. Nothing else changes until you choose it."
+      actions={
+        // A recovery key on screen has to be saved first
+        flow.recoveryKey ? null : (
+          <Button variant={pending ? "secondary" : "primary"} onClick={() => onNext(false)}>
+            {pending ? "Not now" : "Continue"}
+          </Button>
+        )
+      }
+    >
+      <SetupCard
+        title={connection.server_name}
+        badge={
+          <Chip tone="success" icon={Check}>
+            Signed in
+          </Chip>
+        }
+        description={`${connection.account_email} · ${connection.url}`}
+      />
+      {encryption && keys && (
+        <SetupCard
+          title="End-to-end encryption"
+          badge={<Chip tone={keys.tone}>{keys.label}</Chip>}
+          description={keys.description}
+        />
+      )}
+      {encryption && <EncryptionFlow status={encryption} flow={flow} />}
+      <SetupNote>
+        {pending
+          ? "You can do this later in Settings › Account and sync."
+          : "Manage your account, devices and recovery key in Settings › Account and sync."}
+      </SetupNote>
+    </SetupStep>
   );
 }

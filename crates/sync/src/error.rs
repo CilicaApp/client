@@ -46,9 +46,10 @@ pub enum SyncError {
     /// An action that needs a server was asked for without one.
     #[error("You're not signed in to a server.")]
     NotSignedIn,
-    /// The server refused the request and said why, in words for people.
+    /// The server refused the request and said why, in words for people. `status` is the HTTP
+    /// status and `code` the server's machine-readable reason, when it gave one.
     #[error("{message}")]
-    Server { message: String },
+    Server { status: u16, code: Option<String>, message: String },
     /// The server answered with something the app doesn't understand.
     #[error("{host} sent an answer Cilica didn't understand. Try again, or check that the server is up to date.")]
     UnexpectedResponse { host: String },
@@ -58,6 +59,43 @@ pub enum SyncError {
     /// The local database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The server's public keys for the account aren't the ones this computer saw before. Either
+    /// the server is misbehaving or the account was reset; nothing is encrypted to them.
+    #[error("The encryption keys {server} gave for your account don't match the ones this computer saw before, so Cilica stopped using them. Ask whoever runs the server what changed.")]
+    KeysChanged { server: String },
+    /// Something the server relayed didn't verify: a sealed key, a certificate or a grant.
+    #[error("Cilica couldn't verify the keys {host} sent, so it didn't use them. Try again, and if it keeps happening, ask whoever runs the server.")]
+    Unverified { host: String },
+    /// An action that needs this computer's encryption keys was asked for before it had them.
+    #[error("Encryption isn't set up on this computer yet. Set it up in Settings › Account and sync.")]
+    Locked,
+    /// Encryption is already set up for the account, so it can't be set up again.
+    #[error("Encryption is already set up for this account. Approve this computer from another device, or use your recovery key.")]
+    AlreadySetUp,
+    /// A device's request to join ended before it was answered.
+    #[error("That request has ended. Ask the new device to try again.")]
+    RequestEnded,
+    /// A device that isn't on the account any more.
+    #[error("That device isn't on this account any more.")]
+    UnknownDevice,
+    /// This computer can't remove itself from the account.
+    #[error("To remove this computer, sign out here, then remove it from one of your other devices.")]
+    ThisDevice,
+    /// Another device removed this one from the account.
+    #[error("This computer was removed from your account. Approve it again from another device, or use your recovery key.")]
+    DeviceRemoved,
+    /// The recovery key has a typo, caught before anything is sent.
+    #[error("The recovery key has a typo. Check it against the one you saved, then try again.")]
+    RecoveryKeyTypo,
+    /// The recovery key is well formed but doesn't unlock this account.
+    #[error("That recovery key doesn't unlock this account. Check it's the one you saved for this account, then try again.")]
+    WrongRecoveryKey,
+    /// The other device declined the request.
+    #[error("Your other device declined. If that was a mistake, ask again.")]
+    ApprovalDenied,
+    /// Nobody approved the request in time.
+    #[error("Nobody approved this computer in time. Ask again, then approve it on your other device within 10 minutes.")]
+    ApprovalExpired,
 }
 
 /// Result type for everything in this crate.
@@ -67,9 +105,22 @@ impl SyncError {
     /// The machine-readable class the UI switches on.
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::InvalidAddress(_) | Self::NotACilicaServer { .. } | Self::Redirected { .. } | Self::AppTooOld | Self::ServerTooOld | Self::SignInExpired | Self::NotSignedIn => ErrorCode::Invalid,
-            Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } => ErrorCode::Upstream,
-            Self::SessionEnded | Self::SignInDenied => ErrorCode::PermissionDenied,
+            Self::InvalidAddress(_)
+            | Self::NotACilicaServer { .. }
+            | Self::Redirected { .. }
+            | Self::AppTooOld
+            | Self::ServerTooOld
+            | Self::SignInExpired
+            | Self::NotSignedIn
+            | Self::Locked
+            | Self::RecoveryKeyTypo
+            | Self::WrongRecoveryKey
+            | Self::ApprovalExpired
+            | Self::ThisDevice => ErrorCode::Invalid,
+            Self::UnknownDevice | Self::RequestEnded => ErrorCode::NotFound,
+            Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,
+            Self::SessionEnded | Self::SignInDenied | Self::DeviceRemoved | Self::ApprovalDenied => ErrorCode::PermissionDenied,
+            Self::KeysChanged { .. } | Self::AlreadySetUp => ErrorCode::Conflict,
             Self::Cancelled => ErrorCode::Cancelled,
             Self::AlreadySignedIn { .. } => ErrorCode::Conflict,
             Self::Keychain => ErrorCode::Unavailable,
@@ -80,6 +131,11 @@ impl SyncError {
     /// True for failures that may pass on their own (network blips), worth retrying while polling.
     pub fn is_transient(&self) -> bool {
         matches!(self, Self::Unreachable { .. } | Self::TimedOut { .. })
+    }
+
+    /// True when the server refused with this HTTP status.
+    pub(crate) fn has_status(&self, wanted: u16) -> bool {
+        matches!(self, Self::Server { status, .. } if *status == wanted)
     }
 }
 

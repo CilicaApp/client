@@ -1,0 +1,240 @@
+/**
+ * End-to-end encryption and devices in the browser preview. Signing in to a self-hosted "Home
+ * server" finds an account without keys (set up here, then save the recovery key); Cilica Cloud
+ * finds one with keys and another device (approve from it, or use the recovery key). Approval
+ * comes by itself after a few seconds. A recovery key starting "0000" is the wrong one.
+ *
+ * URL flags with `?signedIn`: `&keys=new` or `&keys=locked` start there instead of unlocked, and
+ * `&approval` has a new device ask to join a few seconds after unlocking.
+ */
+import type {
+  AccountDevice,
+  AccountStatus,
+  DeviceApprovalRequest,
+  EncryptionStatus,
+  RecoveryKey,
+} from "@/ipc/types";
+import { RECOVERY_KEY_LENGTH, recoveryKeyGroups, recoveryKeyShape } from "@/lib/recoveryKey";
+import type { MockContext } from "./state";
+import { Timers } from "./timers";
+import { ago, appError, iso, time } from "./util";
+
+/** How long the pretend other device takes to approve. */
+const APPROVE_MS = 6000;
+/** How long after unlocking the pretend new device asks to join (with `&approval`). */
+const REQUEST_MS = 5000;
+
+/** A fresh, well-formed (but pretend) recovery key. */
+function recoveryKey(): RecoveryKey {
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  let characters = "";
+  while (characters.length < RECOVERY_KEY_LENGTH)
+    characters += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return { code: recoveryKeyGroups(characters).join("-") };
+}
+
+/** The account's devices as the preview starts with them. */
+function seedDevices(): AccountDevice[] {
+  const now = Date.now();
+  return [
+    {
+      id: "device_this",
+      name: "Neo's MacBook Pro",
+      platform: "macos",
+      added_at: ago(now, { days: 40 }),
+      last_seen_at: iso(now),
+      this_device: true,
+      verified: true,
+    },
+    {
+      id: "device_studio",
+      name: "Studio iMac",
+      platform: "macos",
+      added_at: ago(now, { days: 90 }),
+      last_seen_at: ago(now, { hours: 3 }),
+      this_device: false,
+      verified: true,
+    },
+    {
+      id: "device_work",
+      name: "Work laptop",
+      platform: "windows",
+      added_at: ago(now, { days: 12 }),
+      last_seen_at: ago(now, { days: 6 }),
+      this_device: false,
+      verified: true,
+    },
+  ];
+}
+
+/** The status the preview opens with, from the URL flags. */
+function initialStatus(account: AccountStatus): EncryptionStatus {
+  if (account.type === "local") return { type: "off" };
+  const keys =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("keys") : null;
+  if (keys === "new") return { type: "needs_set_up" };
+  if (keys === "locked") return { type: "needs_unlock", has_recovery_key: true, problem: null };
+  return { type: "ready", recovery_key_saved: true };
+}
+
+export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account: AccountStatus) {
+  const timers = new Timers();
+  let status = initialStatus(account);
+  let devices = seedDevices();
+  let approvals: DeviceApprovalRequest[] = [];
+  let waiting: ReturnType<typeof setTimeout> | null = null;
+  const asksToJoin =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("approval");
+
+  const change = (next: EncryptionStatus) => {
+    status = next;
+    emit({ type: "encryption_changed", status });
+    if (next.type === "ready" && asksToJoin && approvals.length === 0)
+      timers.later(REQUEST_MS, ask);
+    if (next.type !== "ready" && approvals.length > 0) setApprovals([]);
+  };
+  const setApprovals = (next: DeviceApprovalRequest[]) => {
+    approvals = next;
+    emit({ type: "device_approvals_changed", requests: approvals });
+  };
+  const ask = () => {
+    if (status.type !== "ready") return;
+    setApprovals([
+      {
+        id: "approval_ipad",
+        name: "Neo's iPad",
+        platform: "ios",
+        pairing_code: "306 158",
+        requested_at: iso(),
+        expires_at: iso(Date.now() + 10 * time.MINUTE),
+      },
+    ]);
+  };
+  const stopWaiting = () => {
+    timers.stop(waiting);
+    waiting = null;
+  };
+  const ready = () => {
+    if (status.type !== "ready")
+      throw appError(
+        "invalid",
+        "Encryption isn't set up on this computer yet. Set it up in Settings › Account and sync.",
+      );
+  };
+  if (status.type === "ready" && asksToJoin) timers.later(REQUEST_MS, ask);
+
+  return {
+    /** Follows signing in and out, like the backend's `account_changed` listener. */
+    follow(next: AccountStatus) {
+      stopWaiting();
+      if (next.type === "local") {
+        change({ type: "off" });
+        return;
+      }
+      if (status.type !== "off") return;
+      change({ type: "checking" });
+      const fresh = next.connection.server_name === "Home server";
+      timers.later(600, () =>
+        change(
+          fresh
+            ? { type: "needs_set_up" }
+            : { type: "needs_unlock", has_recovery_key: true, problem: null },
+        ),
+      );
+    },
+    encryptionStatus: (): EncryptionStatus => status,
+    encryptionRefresh: (): EncryptionStatus => status,
+    encryptionSetUp: (): RecoveryKey => {
+      if (status.type !== "needs_set_up")
+        throw appError(
+          "conflict",
+          "Encryption is already set up for this account. Approve this computer from another device, or use your recovery key.",
+        );
+      devices = devices.filter((d) => d.this_device);
+      change({ type: "ready", recovery_key_saved: false });
+      return recoveryKey();
+    },
+    encryptionRequestApproval: (): EncryptionStatus => {
+      if (status.type !== "needs_unlock") return status;
+      change({
+        type: "awaiting_approval",
+        pairing_code: "482 913",
+        expires_at: iso(Date.now() + 10 * time.MINUTE),
+      });
+      waiting = timers.later(APPROVE_MS, () => {
+        waiting = null;
+        change({ type: "ready", recovery_key_saved: true });
+      });
+      return status;
+    },
+    encryptionCancelApproval: (): EncryptionStatus => {
+      if (status.type !== "awaiting_approval") return status;
+      stopWaiting();
+      change({ type: "needs_unlock", has_recovery_key: true, problem: null });
+      return status;
+    },
+    encryptionRecover: (recoveryKeyText: string): EncryptionStatus => {
+      if (recoveryKeyShape(recoveryKeyText).kind !== "complete")
+        throw appError(
+          "invalid",
+          "The recovery key has a typo. Check it against the one you saved, then try again.",
+        );
+      if (recoveryKeyText.trim().startsWith("0000"))
+        throw appError(
+          "invalid",
+          "That recovery key doesn't unlock this account. Check it's the one you saved for this account, then try again.",
+        );
+      stopWaiting();
+      change({ type: "ready", recovery_key_saved: true });
+      return status;
+    },
+    encryptionNewRecoveryKey: (): RecoveryKey => {
+      ready();
+      change({ type: "ready", recovery_key_saved: false });
+      return recoveryKey();
+    },
+    encryptionConfirmRecoveryKey: (): EncryptionStatus => {
+      ready();
+      change({ type: "ready", recovery_key_saved: true });
+      return status;
+    },
+    encryptionSaveRecoveryKey: (_recoveryKey: string, _path: string): null => null,
+    devicesList: (): AccountDevice[] => (status.type === "off" ? [] : devices),
+    devicesRemove: (id: string): AccountDevice[] => {
+      ready();
+      if (devices.find((d) => d.id === id)?.this_device)
+        throw appError(
+          "invalid",
+          "To remove this computer, sign out here, then remove it from one of your other devices.",
+        );
+      devices = devices.filter((d) => d.id !== id);
+      return devices;
+    },
+    devicesApprovals: (): DeviceApprovalRequest[] => approvals,
+    devicesApprove: (id: string): DeviceApprovalRequest[] => {
+      ready();
+      const request = approvals.find((a) => a.id === id);
+      if (!request)
+        throw appError("not_found", "That request has ended. Ask the new device to try again.");
+      devices = [
+        ...devices,
+        {
+          id: `device_${id}`,
+          name: request.name,
+          platform: request.platform,
+          added_at: iso(),
+          last_seen_at: iso(),
+          this_device: false,
+          verified: true,
+        },
+      ];
+      setApprovals(approvals.filter((a) => a.id !== id));
+      return approvals;
+    },
+    devicesDeny: (id: string): DeviceApprovalRequest[] => {
+      setApprovals(approvals.filter((a) => a.id !== id));
+      return approvals;
+    },
+    dispose: () => timers.clear(),
+  };
+}
