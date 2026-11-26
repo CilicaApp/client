@@ -195,6 +195,17 @@ impl SpaceKeyGrant {
         self.member_account_id
     }
 
+    /// The role it claims, trusted only once [`Self::verify`] or [`Self::open`] succeeds.
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// Whether `granter` signed this grant, without opening it: how members check each other's
+    /// grants (and so their roles) in a shared space's roster (§17).
+    pub fn verify(&self, granter: &DevicePublicKeys) -> bool {
+        granter.sign.verifies(&self.signed_message(), &self.signature)
+    }
+
     /// The device that claims to have made the grant, whose certificate the caller looks up.
     pub fn granter_device_id(&self) -> Id {
         self.granter_device_id

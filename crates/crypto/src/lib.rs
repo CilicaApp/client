@@ -26,6 +26,7 @@ pub mod plaintext;
 mod primitives;
 mod record;
 mod recovery;
+mod roster;
 mod rotation;
 mod safety;
 mod shared;
@@ -48,6 +49,7 @@ pub use keys::{
 pub use link::LinkSecret;
 pub use pairing::{PairingCode, REBIND_CHALLENGE_LEN};
 pub use recovery::RecoverySecret;
+pub use roster::{AccountHistory, Author, Roster, RosterPerson};
 pub use rotation::{AccountBundle, AccountRotation, RecordIdKey};
 pub use shared::{GuestCertificate, LinkCertificate, LinkSigningKey, SpaceRecordKey, link_session_message};
 pub use safety::SafetyCode;
