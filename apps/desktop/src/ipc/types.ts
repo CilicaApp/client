@@ -18,6 +18,7 @@ import type {
   ClaudeCodeStatus_Serialize,
   CloudSttSettings_Serialize,
   commands,
+  EncryptionStatus_Serialize,
   Entitlements_Serialize,
   GraphNode_Serialize,
   HomeFace_Serialize,
@@ -37,6 +38,7 @@ import type {
   MovedLine_Serialize,
   NearWord_Serialize,
   Note_Serialize,
+  NoteBodySaved_Serialize,
   NoteQuery_Deserialize,
   NoteSummary_Serialize,
   NoteVersion_Serialize,
@@ -87,6 +89,7 @@ import type {
 } from "./bindings";
 
 export type {
+  AccountDevice,
   AiActionStatus,
   AppError,
   AppInfo,
@@ -100,6 +103,7 @@ export type {
   DateField,
   DetectedLocation,
   DetectMode,
+  DeviceApprovalRequest,
   EntitlementState,
   ErrorCode,
   GraphEdge,
@@ -134,6 +138,7 @@ export type {
   ReadySound,
   RecordingPhase,
   RecordingTrigger,
+  RecoveryKey,
   Role,
   SearchFacets,
   SearchSource,
@@ -174,6 +179,7 @@ export type {
 export type Commands = typeof commands;
 
 export type Note = Note_Serialize;
+export type NoteBodySaved = NoteBodySaved_Serialize;
 export type LinkGraph = LinkGraph_Serialize;
 export type GraphNode = GraphNode_Serialize;
 export type { Backlinks, ImageTextStatus, SavedImage };
@@ -254,6 +260,7 @@ export type OperatorLinks = OperatorLinks_Serialize;
 export type Entitlements = Entitlements_Serialize;
 export type PlanQuotas = PlanQuotas_Serialize;
 export type SignInCode = SignInCode_Serialize;
+export type EncryptionStatus = EncryptionStatus_Serialize;
 
 export type ToastRequest = ToastRequest_Serialize;
 export type ToastAction = ToastAction_Serialize;

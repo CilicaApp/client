@@ -1,12 +1,15 @@
 //! [`NoteDoc`]: one note body as a Yjs document, with Markdown in and out and edits applied as
 //! Yjs transactions.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::Value;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{
-    ClientID, Doc, OffsetKind, Options, ReadTxn, StateVector, Transact, Update, XmlFragment,
-    XmlFragmentRef,
+    ClientID, Doc, OffsetKind, Options, ReadTxn, StateVector, Subscription, Transact, Update,
+    XmlFragment, XmlFragmentRef,
 };
 
 use crate::Error;
@@ -85,6 +88,16 @@ impl NoteDoc {
         Ok(note)
     }
 
+    /// Opens a stored document (a v2 update, as [`NoteDoc::encode_state_v2`] writes it) to edit
+    /// as `client_id`. Reusing one client ID for every edit a device makes is safe as long as each
+    /// edit starts from the stored state, as here: new items continue from the highest clock the
+    /// state already holds for that ID. Two live replicas must never share one.
+    pub fn load(state: &[u8], client_id: u64) -> Result<Self, Error> {
+        let note = Self::with_client_id(client_id);
+        note.apply_update_v2(state)?;
+        Ok(note)
+    }
+
     // ---------- Reading ---------- //
 
     /// The underlying yrs document, for observing or syncing it.
@@ -122,6 +135,14 @@ impl NoteDoc {
             .encode_state_as_update_v1(&StateVector::default())
     }
 
+    /// The whole document as one Yjs update in v2 encoding: about 40% smaller than v1 for notes,
+    /// which is how documents are stored and synced.
+    pub fn encode_state_v2(&self) -> Vec<u8> {
+        self.doc
+            .transact()
+            .encode_state_as_update_v2(&StateVector::default())
+    }
+
     /// This document's state vector, to ask another replica for what it is missing.
     pub fn state_vector(&self) -> Vec<u8> {
         self.doc.transact().state_vector().encode_v1()
@@ -140,6 +161,41 @@ impl NoteDoc {
             .transact_mut()
             .apply_update(update)
             .map_err(|e| Error::Update(e.to_string()))
+    }
+
+    /// Applies a v2-encoded Yjs update (from storage or the sync log).
+    pub fn apply_update_v2(&self, update: &[u8]) -> Result<(), Error> {
+        let update = Update::decode_v2(update).map_err(|e| Error::Update(e.to_string()))?;
+        self.doc
+            .transact_mut()
+            .apply_update(update)
+            .map_err(|e| Error::Update(e.to_string()))
+    }
+
+    /// Starts recording whether this document changes: any transaction that adds or deletes
+    /// something counts, whether it came from an edit or an update. Recording stops when the
+    /// returned [`Changes`] is dropped.
+    pub fn track_changes(&self) -> Result<Changes, Error> {
+        let changed = Arc::new(AtomicBool::new(false));
+        let flag = changed.clone();
+        let subscription = self
+            .doc
+            .observe_update_v1(move |_, _| flag.store(true, Ordering::Relaxed))
+            .map_err(|e| Error::Update(e.to_string()))?;
+        Ok(Changes {
+            changed,
+            _subscription: subscription,
+        })
+    }
+
+    /// True when every item in the document was written by [`NoteDoc::import`]: the note has not
+    /// been edited since it was converted. The sync engine prefers a server copy over such a
+    /// document, so two devices that converted the same note never both upload it.
+    pub fn is_pristine_import(&self) -> bool {
+        let txn = self.doc.transact();
+        txn.state_vector()
+            .iter()
+            .all(|(client, _)| client.get() == IMPORT_CLIENT_ID)
     }
 
     // ---------- Editing ---------- //
@@ -162,9 +218,11 @@ impl NoteDoc {
     /// an assistant edit, proposed as Markdown, lands on a live document.
     pub fn apply_markdown(&self, markdown: &str) -> Result<(), Error> {
         let target = MarkdownReader::read(markdown);
-        let current = self.to_node()?;
+        // The blocks really in the fragment: an empty one has none, though it opens as one
+        // empty paragraph
+        let current = YReader::children(&self.doc.transact(), &self.fragment)?;
         let mut txn = self.doc.transact_mut();
-        Sync::children(&mut txn, &self.fragment, &current.content, &target.content);
+        Sync::children(&mut txn, &self.fragment, &current, &target.content);
         Ok(())
     }
 
@@ -189,5 +247,18 @@ impl NoteDoc {
         }
         YWriter::insert(&mut txn, &self.fragment, index, &blocks);
         Ok(())
+    }
+}
+
+/// Whether a document changed since [`NoteDoc::track_changes`] was called.
+pub struct Changes {
+    changed: Arc<AtomicBool>,
+    _subscription: Subscription,
+}
+
+impl Changes {
+    /// True once any transaction has added or deleted something.
+    pub fn any(&self) -> bool {
+        self.changed.load(Ordering::Relaxed)
     }
 }

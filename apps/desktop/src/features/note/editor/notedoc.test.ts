@@ -14,18 +14,18 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Editor, type JSONContent } from "@tiptap/core";
-import Collaboration from "@tiptap/extension-collaboration";
 import { prosemirrorToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { createMockBackend } from "@/ipc/mock";
+import { FRAGMENT } from "../noteDoc";
 import { noteExtensions } from "./extensions";
 
 const CRATE = path.resolve(import.meta.dirname, "../../../../../../crates/notedoc/tests");
 const FIXTURES = path.join(CRATE, "fixtures");
 const GOLDEN = path.join(FIXTURES, "golden");
 const BLESS = process.env.NOTEDOC_BLESS === "1";
-/** The XmlFragment TipTap's Collaboration extension binds to by default (`field: "default"`). */
-const FIELD = "default";
+/** The XmlFragment the editor binds to and the crate writes. */
+const FIELD = FRAGMENT;
 /** Fixed so blessed `.ybin` files are reproducible; never reuse a client ID for live editing. */
 const CLIENT_ID = 1;
 
@@ -146,12 +146,11 @@ async function blessSeedFixtures() {
 }
 
 /**
- * Fixtures where the crate is known to differ from the editor: `inline-images` on purpose, and
- * `divergent-*` where marked and CommonMark read unusual Markdown differently. See the crate's
- * `KNOWN_DIFFERENCES` and docs/sync/notedoc-spike.md.
+ * Fixtures where the crate is known to differ from the editor: `divergent-*`, where marked and
+ * CommonMark read unusual Markdown differently. See the crate's `KNOWN_DIFFERENCES` and
+ * docs/sync/notedoc-spike.md.
  */
-const isKnownDifference = (name: string) =>
-  name === "inline-images" || name.startsWith("divergent-");
+const isKnownDifference = (name: string) => name.startsWith("divergent-");
 
 const fixtures = () =>
   readdirSync(FIXTURES)
@@ -207,9 +206,7 @@ describe("notedoc cross-check with the Rust crate", () => {
     );
     const ydoc = new Y.Doc();
     Y.applyUpdate(ydoc, base);
-    const editor = new Editor({
-      extensions: [...noteExtensions(), Collaboration.configure({ document: ydoc, field: FIELD })],
-    });
+    const editor = new Editor({ extensions: noteExtensions({ document: ydoc }) });
     expect(editor.getMarkdown()).toBe(expected.base);
     // Type at the end of the first paragraph while the assistant's edit is in flight.
     const firstParagraphEnd = editor.state.doc.child(0).nodeSize - 1;

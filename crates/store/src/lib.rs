@@ -6,6 +6,7 @@
 //! | module        | tables                                         |
 //! | ---           | ---                                            |
 //! | `notes`       | notes, categories, note_versions, notes_fts    |
+//! | `docs`        | note_docs (each body as a Yjs document)        |
 //! | `settings`    | settings                                       |
 //! | `transcripts` | segments, speakers, people                     |
 //! | `assistant`   | threads, messages, proposals, ai_actions       |
@@ -29,6 +30,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 mod assistant;
 mod attachments;
+mod docs;
 mod home;
 mod image_text;
 mod imports;
@@ -45,6 +47,7 @@ mod words;
 mod welcome;
 mod written;
 
+pub use docs::{NOTE_DOCS_BACKUP, NoteDocConversion};
 pub use image_text::{ImageTextBacklog, image_names};
 pub use imports::{ImportSegment, ImportSpeaker, ImportWrite};
 pub use notes::NewNote;
@@ -111,6 +114,9 @@ pub enum StoreError {
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("stored data could not be read: {0}")]
     Decode(#[from] serde_json::Error),
+    /// A note's Yjs document could not be read or changed.
+    #[error("{0}")]
+    Document(#[from] cilica_notedoc::Error),
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;
@@ -137,6 +143,8 @@ pub struct Db {
     /// keeps speaker ids in memory, so a line it writes for a merged speaker lands on the one
     /// that is left instead of failing on a speaker that is gone.
     merged_speakers: Arc<std::sync::Mutex<std::collections::HashMap<Id, Id>>>,
+    /// This device's Yjs client ID once read (see `docs`).
+    doc_client: Arc<std::sync::OnceLock<u64>>,
 }
 
 impl Db {
@@ -162,7 +170,7 @@ impl Db {
 
     async fn migrate(pool: sqlx::SqlitePool) -> StoreResult<Self> {
         sqlx::migrate!("./migrations").run(&pool).await?;
-        Ok(Self { pool, data_dir: None, merged_speakers: Arc::default() })
+        Ok(Self { pool, data_dir: None, merged_speakers: Arc::default(), doc_client: Arc::default() })
     }
 
     /// Tell the store where the app data directory is, so deleting a note for good also deletes

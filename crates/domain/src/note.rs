@@ -18,7 +18,8 @@ pub enum Author {
     Ai,
 }
 
-/// A full note. `body_md` is Markdown and is the stored format.
+/// A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
+/// see `crates/store/src/docs.rs`), with the note's properties on top.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct Note {
     pub id: Id,
@@ -54,6 +55,14 @@ pub struct NoteSummary {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub deleted_at: Option<Timestamp>,
+}
+
+/// What saving the editor's changes to a note's document stored: the note's summary and the
+/// Markdown its document now derives (properties on top).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct NoteBodySaved {
+    pub summary: NoteSummary,
+    pub body_md: String,
 }
 
 /// A lightweight reference used in proposals, reports and citations.

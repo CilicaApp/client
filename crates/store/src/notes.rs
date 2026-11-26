@@ -9,6 +9,8 @@
 //!   renumbered 1, 2, 3… (the `*_rebalanced` variants report when that happened).
 //! - `updated_at` moves only when the title or body really changes.
 //! - The FTS row of a note is kept in sync here, in the same transaction as the write.
+//! - A body is never written directly: it goes through the note's Yjs document (see `docs`), and
+//!   `body_md` is what the document derives.
 
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -18,6 +20,7 @@ use cilica_domain::{Author, Category, Id, Note, NoteKind, NoteQuery, NoteSummary
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqliteExecutor, Transaction};
 
+use crate::docs::{BodyEdit, edit_body, exact_body, new_body, store_doc};
 use crate::image_text::sync_note_image_text;
 use crate::{Db, StoreError, StoreResult, codec};
 
@@ -112,6 +115,8 @@ impl Db {
 
     /// Insert a note at the top of its category. Contract.
     pub async fn create_note(&self, new: NewNote) -> StoreResult<Note> {
+        let client_id = self.doc_client_id().await?;
+        let (doc, body_md) = new_body(&new.body_md, client_id)?;
         let mut tx = self.begin_write().await?;
         if let Some(category_id) = new.category_id {
             ensure_category(&mut *tx, category_id).await?;
@@ -120,15 +125,15 @@ impl Db {
         let id = new_id();
         let at = codec::ts(now());
         let title = single_line(&new.title);
-        let snippet = snippet_from_markdown(&new.body_md);
+        let snippet = snippet_from_markdown(&body_md);
         sqlx::query(
             "INSERT INTO notes (id, title, body_md, aliases, snippet, category_id, kind, meeting_app, started_at, position, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(codec::id(id))
         .bind(&title)
-        .bind(&new.body_md)
-        .bind(aliases_column(&new.body_md))
+        .bind(&body_md)
+        .bind(aliases_column(&body_md))
         .bind(&snippet)
         .bind(codec::opt_id(new.category_id))
         .bind(kind_to_sql(new.kind))
@@ -139,13 +144,14 @@ impl Db {
         .bind(&at)
         .execute(&mut *tx)
         .await?;
+        store_doc(&mut tx, id, &doc).await?;
         sqlx::query("INSERT INTO notes_fts (note_id, title, body_md, transcript) VALUES (?, ?, ?, '')")
             .bind(codec::id(id))
             .bind(index_text(&title))
-            .bind(markdown_to_plain(&new.body_md))
+            .bind(markdown_to_plain(&body_md))
             .execute(&mut *tx)
             .await?;
-        sync_note_image_text(&mut tx, id, &new.body_md).await?;
+        sync_note_image_text(&mut tx, id, &body_md).await?;
         tx.commit().await?;
         self.get_note(id).await
     }
@@ -174,52 +180,70 @@ impl Db {
     /// older than a few minutes (so typing does not create a version per keystroke).
     /// Refreshes the snippet for manual notes and the FTS row. Contract.
     ///
+    /// The Markdown lands on the note's document as the smallest edit, in one Yjs transaction, so
+    /// it merges with typing in the editor; the stored body is what the document derives, which
+    /// can differ from `body_md` in layout (the editor's Markdown dialect).
+    ///
     /// Also: a `User` write snapshots when the body changed a lot in one go (a paste or a
     /// select-all delete); an unchanged body is a no-op; a meeting note's snippet is only filled
     /// from the body while it is still empty (the AI writes the real one).
     pub async fn set_note_body(&self, id: Id, body_md: &str, author: Author, ai_action_id: Option<Id>) -> StoreResult<NoteSummary> {
+        Ok(self.write_body(id, BodyEdit::Markdown(body_md), author, ai_action_id).await?.0)
+    }
+
+    /// Applies `edit` to a note's document and stores it with the body it derives, the version
+    /// snapshot `set_note_body` describes, the snippet and the search row. Returns the note's
+    /// summary and its body.
+    pub(crate) async fn write_body(&self, id: Id, edit: BodyEdit<'_>, author: Author, ai_action_id: Option<Id>) -> StoreResult<(NoteSummary, String)> {
+        let client_id = self.doc_client_id().await?;
         let mut tx = self.begin_write().await?;
-        let current = fetch_note(&mut *tx, id).await?;
-        let body_md = &with_kept_properties(&current.body_md, body_md);
-        if current.body_md == *body_md {
+        let mut current = fetch_note(&mut *tx, id).await?;
+        let edited = edit_body(&mut tx, &mut current, edit, client_id).await?;
+        let body_md = edited.body_md.as_str();
+        if !edited.changed && current.body_md == body_md {
             let summary = fetch_summary(&mut *tx, id).await?;
             tx.commit().await?;
-            return Ok(summary);
+            return Ok((summary, current.body_md));
         }
         let at = now();
 
-        // Snapshot the body as it was before this write.
-        let snapshot = match author {
-            Author::Ai => true,
-            Author::User => {
-                !current.body_md.trim().is_empty()
-                    && (latest_version_at(&mut *tx, id).await?.is_none_or(|t| at - t >= USER_SNAPSHOT_INTERVAL)
-                        || changed_a_lot(&current.body_md, body_md))
+        if current.body_md != body_md {
+            // Snapshot the body as it was before this write
+            let snapshot = match author {
+                Author::Ai => true,
+                Author::User => {
+                    !current.body_md.trim().is_empty()
+                        && (latest_version_at(&mut *tx, id).await?.is_none_or(|t| at - t >= USER_SNAPSHOT_INTERVAL)
+                            || changed_a_lot(&current.body_md, body_md))
+                }
+            };
+            if snapshot {
+                insert_version(&mut tx, &current, author, ai_action_id, at).await?;
+                prune_versions(&mut *tx, id, at).await?;
             }
-        };
-        if snapshot {
-            insert_version(&mut tx, &current, author, ai_action_id, at).await?;
-            prune_versions(&mut *tx, id, at).await?;
+
+            // Write the body, the snippet and the search row
+            let snippet = match current.kind {
+                NoteKind::Manual => snippet_from_markdown(body_md),
+                NoteKind::Meeting if current.snippet.trim().is_empty() => snippet_from_markdown(body_md),
+                NoteKind::Meeting => current.snippet.clone(),
+            };
+            sqlx::query("UPDATE notes SET body_md = ?, aliases = ?, snippet = ?, updated_at = ? WHERE id = ?")
+                .bind(body_md)
+                .bind(aliases_column(body_md))
+                .bind(&snippet)
+                .bind(codec::ts(at))
+                .bind(codec::id(id))
+                .execute(&mut *tx)
+                .await?;
+            fts_set_text(&mut tx, id, &current.title, body_md).await?;
         }
 
-        // Write the body, the snippet and the search row.
-        let snippet = match current.kind {
-            NoteKind::Manual => snippet_from_markdown(body_md),
-            NoteKind::Meeting if current.snippet.trim().is_empty() => snippet_from_markdown(body_md),
-            NoteKind::Meeting => current.snippet.clone(),
-        };
-        sqlx::query("UPDATE notes SET body_md = ?, aliases = ?, snippet = ?, updated_at = ? WHERE id = ?")
-            .bind(body_md)
-            .bind(aliases_column(body_md))
-            .bind(&snippet)
-            .bind(codec::ts(at))
-            .bind(codec::id(id))
-            .execute(&mut *tx)
-            .await?;
-        fts_set_text(&mut tx, id, &current.title, body_md).await?;
+        // The document itself, which may have changed without the Markdown showing it
+        store_doc(&mut tx, id, &edited.doc).await?;
         let summary = fetch_summary(&mut *tx, id).await?;
         tx.commit().await?;
-        Ok(summary)
+        Ok((summary, edited.body_md))
     }
 
     /// Contract. Folded to one line; does not move `updated_at`.
@@ -634,27 +658,34 @@ impl Db {
     }
 
     /// Snapshot the current state (as `author`), then restore title and body from the version. Contract.
+    ///
+    /// The body lands on the note's document as an edit (so it merges with typing elsewhere),
+    /// properties included: a version without them clears the note's.
     pub async fn restore_note_version(&self, version_id: Id, author: Author) -> StoreResult<Note> {
+        let client_id = self.doc_client_id().await?;
         let mut tx = self.begin_write().await?;
         let version = fetch_version(&mut *tx, version_id).await?;
-        let current = fetch_note(&mut *tx, version.note_id).await?;
-        if current.title != version.title || current.body_md != version.body_md {
+        let mut current = fetch_note(&mut *tx, version.note_id).await?;
+        let edited = edit_body(&mut tx, &mut current, BodyEdit::Markdown(&exact_body(&version.body_md)), client_id).await?;
+        if current.title != version.title || current.body_md != edited.body_md || edited.changed {
             let at = now();
             insert_version(&mut tx, &current, author, None, at).await?;
+            let body_md = &edited.body_md;
             let snippet = match current.kind {
-                NoteKind::Manual => snippet_from_markdown(&version.body_md),
+                NoteKind::Manual => snippet_from_markdown(body_md),
                 NoteKind::Meeting => current.snippet.clone(),
             };
             sqlx::query("UPDATE notes SET title = ?, body_md = ?, aliases = ?, snippet = ?, updated_at = ? WHERE id = ?")
                 .bind(&version.title)
-                .bind(&version.body_md)
-                .bind(aliases_column(&version.body_md))
+                .bind(body_md)
+                .bind(aliases_column(body_md))
                 .bind(&snippet)
                 .bind(codec::ts(at))
                 .bind(codec::id(current.id))
                 .execute(&mut *tx)
                 .await?;
-            fts_set_text(&mut tx, current.id, &version.title, &version.body_md).await?;
+            fts_set_text(&mut tx, current.id, &version.title, body_md).await?;
+            store_doc(&mut tx, current.id, &edited.doc).await?;
             prune_versions(&mut *tx, current.id, at).await?;
         }
         let note = fetch_note(&mut *tx, version.note_id).await?;
@@ -736,7 +767,7 @@ impl Db {
 
 // ── Row access ─────────────────────────────────────────────────────────────
 
-async fn fetch_note<'e>(ex: impl SqliteExecutor<'e>, id: Id) -> StoreResult<Note> {
+pub(crate) async fn fetch_note<'e>(ex: impl SqliteExecutor<'e>, id: Id) -> StoreResult<Note> {
     let row = sqlx::query(concat!("SELECT ", note_columns!(), " FROM notes WHERE id = ?"))
         .bind(codec::id(id))
         .fetch_optional(ex)
@@ -835,7 +866,7 @@ async fn latest_version_at<'e>(ex: impl SqliteExecutor<'e>, note_id: Id) -> Stor
     codec::parse_opt_ts(latest)
 }
 
-async fn insert_version(
+pub(crate) async fn insert_version(
     tx: &mut Transaction<'static, Sqlite>,
     note: &Note,
     author: Author,
@@ -884,7 +915,7 @@ async fn prune_versions<'e>(ex: impl SqliteExecutor<'e>, note_id: Id, at: Timest
 
 /// Update the title and body of a note's search row, creating the row if it is missing, and its
 /// image text rows.
-async fn fts_set_text(tx: &mut Transaction<'static, Sqlite>, id: Id, title: &str, body_md: &str) -> StoreResult<()> {
+pub(crate) async fn fts_set_text(tx: &mut Transaction<'static, Sqlite>, id: Id, title: &str, body_md: &str) -> StoreResult<()> {
     let title = index_text(title);
     let body = markdown_to_plain(body_md);
     let done = sqlx::query("UPDATE notes_fts SET title = ?, body_md = ? WHERE note_id = ?")
@@ -1285,12 +1316,29 @@ fn strip_inline(text: &str) -> String {
                     continue;
                 }
             }
+            '&' => {
+                if let Some((decoded, len)) = entity_at(&chars[i..]) {
+                    out.push(decoded);
+                    i += len;
+                    continue;
+                }
+            }
             _ => {}
         }
         out.push(c);
         i += 1;
     }
     out
+}
+
+/// The character an entity at the start of `chars` stands for, and the entity's length: the ones
+/// the editor's Markdown writes for text (`a < b` is stored as `a &lt; b`).
+fn entity_at(chars: &[char]) -> Option<(char, usize)> {
+    const ENTITIES: &[(&str, char)] = &[("&lt;", '<'), ("&gt;", '>'), ("&amp;", '&'), ("&quot;", '"'), ("&#39;", '\''), ("&nbsp;", '\u{a0}')];
+    ENTITIES.iter().find_map(|(entity, c)| {
+        let len = entity.chars().count();
+        (chars.len() >= len && chars[..len].iter().copied().eq(entity.chars())).then_some((*c, len))
+    })
 }
 
 /// Whether `<inner>` looks like a common HTML tag (so `<Q3>` or `a < b > c` survive as text).

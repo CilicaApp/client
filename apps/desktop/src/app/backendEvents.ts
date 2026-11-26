@@ -191,6 +191,13 @@ function handle(queryClient: QueryClient, event: BackendEvent) {
     case "account_changed":
       queryClient.setQueryData(qk.account, event.status);
       break;
+    case "encryption_changed":
+      queryClient.setQueryData(qk.encryption, event.status);
+      void queryClient.invalidateQueries({ queryKey: qk.devices });
+      break;
+    case "device_approvals_changed":
+      queryClient.setQueryData(qk.deviceApprovals, event.requests);
+      break;
     case "task_run_finished":
       void queryClient.invalidateQueries({ queryKey: qk.tasks });
       break;

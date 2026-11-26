@@ -1,29 +1,34 @@
 {
-  "markdown": "Text with ![inline image](x.png) inside.\n\nTwo ![a](a.png) and ![b](b.png) images.\n\n\n| Cell | Image       |\n| ---- | ----------- |\n| text | ![i](i.png) |\n\n\n![badge](https://img.example/b.svg) linked image",
-  "markdownFromY": "\n| Cell | Image |\n| ---- | ----- |\n| text |       |\n",
-  "markdownTwice": "Text with ![inline image](x.png) inside.\n\nTwo ![a](a.png) and ![b](b.png) images.\n\n\n| Cell | Image       |\n| ---- | ----------- |\n| text | ![i](i.png) |\n\n\n![badge](https://img.example/b.svg) linked image",
+  "markdown": "Text with\n\n![inline image](x.png)\n\ninside.\n\nTwo\n\n![a](a.png)\n\nand\n\n![b](b.png)\n\nimages.\n\n\n| Cell | Image       |\n| ---- | ----------- |\n| text | ![i](i.png) |\n\n\n![badge](https://img.example/b.svg)\n\nlinked image",
+  "markdownFromY": "Text with\n\n![inline image](x.png)\n\ninside.\n\nTwo\n\n![a](a.png)\n\nand\n\n![b](b.png)\n\nimages.\n\n\n| Cell | Image       |\n| ---- | ----------- |\n| text | ![i](i.png) |\n\n\n![badge](https://img.example/b.svg)\n\nlinked image",
+  "markdownTwice": "Text with\n\n![inline image](x.png)\n\ninside.\n\nTwo\n\n![a](a.png)\n\nand\n\n![b](b.png)\n\nimages.\n\n\n| Cell | Image       |\n| ---- | ----------- |\n| text | ![i](i.png) |\n\n\n![badge](https://img.example/b.svg)\n\nlinked image",
   "pm": {
     "content": [
       {
         "content": [
           {
-            "text": "Text with ",
+            "text": "Text with",
             "type": "text"
-          },
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "align": null,
+          "alt": "inline image",
+          "height": null,
+          "pending": null,
+          "src": "x.png",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
+        "content": [
           {
-            "attrs": {
-              "align": null,
-              "alt": "inline image",
-              "height": null,
-              "pending": null,
-              "src": "x.png",
-              "title": null,
-              "width": null
-            },
-            "type": "image"
-          },
-          {
-            "text": " inside.",
+            "text": "inside.",
             "type": "text"
           }
         ],
@@ -32,39 +37,49 @@
       {
         "content": [
           {
-            "text": "Two ",
+            "text": "Two",
             "type": "text"
-          },
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "align": null,
+          "alt": "a",
+          "height": null,
+          "pending": null,
+          "src": "a.png",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
+        "content": [
           {
-            "attrs": {
-              "align": null,
-              "alt": "a",
-              "height": null,
-              "pending": null,
-              "src": "a.png",
-              "title": null,
-              "width": null
-            },
-            "type": "image"
-          },
-          {
-            "text": " and ",
+            "text": "and",
             "type": "text"
-          },
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "align": null,
+          "alt": "b",
+          "height": null,
+          "pending": null,
+          "src": "b.png",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
+        "content": [
           {
-            "attrs": {
-              "align": null,
-              "alt": "b",
-              "height": null,
-              "pending": null,
-              "src": "b.png",
-              "title": null,
-              "width": null
-            },
-            "type": "image"
-          },
-          {
-            "text": " images.",
+            "text": "images.",
             "type": "text"
           }
         ],
@@ -148,21 +163,16 @@
                 },
                 "content": [
                   {
-                    "content": [
-                      {
-                        "attrs": {
-                          "align": null,
-                          "alt": "i",
-                          "height": null,
-                          "pending": null,
-                          "src": "i.png",
-                          "title": null,
-                          "width": null
-                        },
-                        "type": "image"
-                      }
-                    ],
-                    "type": "paragraph"
+                    "attrs": {
+                      "align": null,
+                      "alt": "i",
+                      "height": null,
+                      "pending": null,
+                      "src": "i.png",
+                      "title": null,
+                      "width": null
+                    },
+                    "type": "image"
                   }
                 ],
                 "type": "tableCell"
@@ -174,21 +184,21 @@
         "type": "table"
       },
       {
+        "attrs": {
+          "align": null,
+          "alt": "badge",
+          "height": null,
+          "pending": null,
+          "src": "https://img.example/b.svg",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
         "content": [
           {
-            "attrs": {
-              "align": null,
-              "alt": "badge",
-              "height": null,
-              "pending": null,
-              "src": "https://img.example/b.svg",
-              "title": null,
-              "width": null
-            },
-            "type": "image"
-          },
-          {
-            "text": " linked image",
+            "text": "linked image",
             "type": "text"
           }
         ],
@@ -204,22 +214,28 @@
         {
           "text": [
             {
-              "insert": "Text with "
+              "insert": "Text with"
             }
           ]
-        },
-        {
-          "attrs": {
-            "alt": "inline image",
-            "src": "x.png"
-          },
-          "children": [],
-          "element": "image"
-        },
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "alt": "inline image",
+        "src": "x.png"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {},
+      "children": [
         {
           "text": [
             {
-              "insert": " inside."
+              "insert": "inside."
             }
           ]
         }
@@ -232,37 +248,49 @@
         {
           "text": [
             {
-              "insert": "Two "
+              "insert": "Two"
             }
           ]
-        },
-        {
-          "attrs": {
-            "alt": "a",
-            "src": "a.png"
-          },
-          "children": [],
-          "element": "image"
-        },
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "alt": "a",
+        "src": "a.png"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {},
+      "children": [
         {
           "text": [
             {
-              "insert": " and "
+              "insert": "and"
             }
           ]
-        },
-        {
-          "attrs": {
-            "alt": "b",
-            "src": "b.png"
-          },
-          "children": [],
-          "element": "image"
-        },
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "alt": "b",
+        "src": "b.png"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {},
+      "children": [
         {
           "text": [
             {
-              "insert": " images."
+              "insert": "images."
             }
           ]
         }
@@ -354,18 +382,12 @@
               },
               "children": [
                 {
-                  "attrs": {},
-                  "children": [
-                    {
-                      "attrs": {
-                        "alt": "i",
-                        "src": "i.png"
-                      },
-                      "children": [],
-                      "element": "image"
-                    }
-                  ],
-                  "element": "paragraph"
+                  "attrs": {
+                    "alt": "i",
+                    "src": "i.png"
+                  },
+                  "children": [],
+                  "element": "image"
                 }
               ],
               "element": "tableCell"
@@ -377,20 +399,20 @@
       "element": "table"
     },
     {
+      "attrs": {
+        "alt": "badge",
+        "src": "https://img.example/b.svg"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
       "attrs": {},
       "children": [
         {
-          "attrs": {
-            "alt": "badge",
-            "src": "https://img.example/b.svg"
-          },
-          "children": [],
-          "element": "image"
-        },
-        {
           "text": [
             {
-              "insert": " linked image"
+              "insert": "linked image"
             }
           ]
         }

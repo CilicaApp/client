@@ -19,7 +19,7 @@ mod node;
 pub mod schema;
 pub mod ydoc;
 
-pub use doc::{IMPORT_CLIENT_ID, NoteDoc};
+pub use doc::{Changes, IMPORT_CLIENT_ID, NoteDoc};
 pub use error::Error;
 pub use markdown::text::normalize_markdown;
 pub use markdown::{MarkdownReader, MarkdownWriter};

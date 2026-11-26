@@ -16,6 +16,7 @@ apps/desktop/
       attachments.rs  images in notes: save, read dropped files, download, Save as, the attachments folder; startup migration and clean-up; the macOS HEIC converter (`sips`)
       image_text.rs   text in images: wires ImageTextQueue to settings, recordings and saves; `image_text_status`; the macOS recognizer (Apple Vision)
       account.rs      Settings › Account and sync and the setup step: server lookup, browser sign-in, refresh, sign-out; the session token (keychain `server.session`)
+      encryption.rs   end-to-end encryption and devices: set up, unlock (approval, recovery key), approve others, remove devices, recovery key; keys in the keychain (`server.device-keys`, `server.account-keys`, `server.space-keys`), never over IPC
     shell/            windows, tray, taskbar, app menu, global hotkey, material, haptics, spelling
       onboarding.rs   the first-run setup window
       status.rs       recording state + clock → the labels below (pure, unit-tested)
@@ -35,7 +36,8 @@ apps/setup/           Cilica Setup, the Windows installer window (see Windows in
   src/job.rs          SetupEvent(JobEvent): progress to the window and the taskbar button
 crates/
   domain/             shared types, AppError, AppEvent + EventSink, MeetingSummarizer trait
-  store/              SQLite (sqlx), migrations, FTS5. One module per schema area, each `impl Db`
+  store/              SQLite (sqlx), migrations, FTS5. One module per schema area, each `impl Db`; `docs.rs` keeps each note body as a Yjs document (see Note documents)
+  notedoc/            note bodies as Yjs documents: Markdown in and out, the deterministic import, minimal-diff edits (`apply_markdown`); no app dependencies, builds for WASM (docs/sync/notedoc-spike.md)
   audio/              mic + system capture, echo cancellation, resampling, Opus/WAV writing
   detect/             meeting detection per OS
   stt/                Transcriber trait: whisper_local (+ model catalogue, download, hardware recommendation), cloud adapters (Soniox, Deepgram, AssemblyAI over WebSocket; OpenAI-compatible over HTTP)
@@ -48,7 +50,7 @@ crates/
   attachments/        images as files: ImageStore (type sniffing, decode checks, TIFF/HEIC conversion, shrinking, content-hash names), WebFetcher (safe downloads), Markdown helpers, NoteImages (move inline images out of notes, find references, delete unused files), ImageTextQueue (reads text in note images in the background, one at a time, through a `TextRecognizer`; pauses while recording)
   import/             notes from other apps: file formats, local databases, API-key accounts, preview, re-import, undo (docs/import.md)
   thesaurus/          synonyms for the selection toolbar, from the bundled ABC Thesaurus, cleaned (no network)
-  sync/               the connection to a Cilica server (docs/proposals/server-plan.md): `connection` (addresses, the HTTP client, capabilities and the protocol check), `account` (device sign-in through the browser, the account and plan, sign-out; the connection kept under the settings key `server_connection`, the token only in a `SessionVault`). The sync engine will live here
+  sync/               the connection to a Cilica server (docs/proposals/server-plan.md): `connection` (addresses, the HTTP client, capabilities and the protocol check), `account` (device sign-in through the browser, the account and plan, sign-out; the connection kept under the settings key `server_connection`, the token only in a `SessionVault`), `keys` (end-to-end encryption, docs/sync/crypto.md: first-device setup, approval and recovery, approving others, removing devices with a personal-space key rotation, recovery keys; secret keys only in a `KeyVault`, the account's public keys pinned on first sight under the settings key `server_account_keys`). The sync engine will live here
 ```
 
 ## The contract
@@ -86,6 +88,15 @@ Every window loads the same bundle; `main.tsx` picks the root from `?window=`: t
 - **Assistant ↔ note images.** `agent` and `mcp` read attachments through `cilica_attachments::ImageStore` (`read_for_model`, `note_images`); `commands::assistant::setup` hands the folder to the agent and passes `--attachments <dir>` to the MCP server. Tool results store image paths only; bytes are loaded before each request and only for models that see images. The UI asks `assistant_image_support` to show when they can't.
 - **AI writes** go only through the `agent` tool registry, which snapshots a version, writes the audit row and emits `data_changed`.
 
+## Note documents
+
+A note's body is a Yjs document (`cilica-notedoc`, the shape TipTap's Collaboration extension binds to, fragment `default`), stored in `note_docs` as a v2 update with its state vector. `notes.body_md` is derived from it on every write, with the note's properties (the YAML block, which the editor never shows and the document does not hold) put back on top; search, links, the graph, export and the assistant keep reading Markdown.
+
+- **Every body write goes through `crates/store/src/docs.rs`.** Markdown writes (`set_note_body`, `create_note`, `restore_note_version`, `insert_imported_note`, `replace_note_body_in_place`, so the assistant, summaries, imports, the welcome note, link renames, the MCP server and the Claude Code bridge) land on the document as the smallest edit (`NoteDoc::apply_markdown`), one Yjs transaction, so they merge with typing. Nothing writes `body_md` directly.
+- **The editor binds to the document.** `features/note/noteDoc.ts` keeps a replica (its own random 32-bit client ID): `get_note_doc_update(note_id, state_vector)` loads it, or only what it lacks; local changes go back merged and debounced through `apply_note_doc_update(note_id, update)` (base64 v1 updates), which returns the derived body. When the note's body in the query cache changes to something the editor did not save (after `data_changed`, a restore), the editor pulls what it lacks. Undo is the Collaboration extension's and only undoes the editor's own changes. A streaming summary shows in a read-only preview and lands in the document once, when saved.
+- **Client IDs.** Rust edits use one random 32-bit ID per device (settings key `notes.doc_client_id`). That is safe because every edit reopens the stored state inside a `BEGIN IMMEDIATE` transaction, so the ID's clock carries on; the tool server process reads the same ID and is serialised the same way.
+- **Converting existing notes.** `Core::init` copies the database to `backups/before-note-documents.db` (once, `VACUUM INTO`) while any note has no document, and refuses to start if it cannot. `commands::notes::setup` then converts every note with the deterministic `NoteDoc::import` (two devices converting the same note make the same items), one transaction per note, so an interrupted conversion carries on next launch; a note written or opened first is converted then. Each note is checked by round trip: one whose Markdown reads differently keeps its original as its newest version, and is logged by id (content changes as warnings; spacing, blank lines and escapes count as layout).
+
 ## Ownership (who edits what)
 
 | Area | Files |
@@ -95,7 +106,7 @@ Every window loads the same bundle; `main.tsx` picks the root from `?window=`: t
 | Audio | `crates/{audio,detect,stt,diarize,pipeline}`, `crates/store/src/transcripts.rs`, `src-tauri/src/commands/recording.rs` |
 | AI | `crates/{llm,agent,scheduler,mcp}`, `crates/store/src/{assistant,tasks}.rs`, `src-tauri/src/commands/{assistant,tasks}.rs` |
 | Import | `crates/import`, `crates/store/src/imports.rs`, `crates/store/migrations/0004_imports.sql`, `src-tauri/src/commands/import.rs`, `src/features/import`, `src/ui/ImportParts.tsx` |
-| Server | `crates/sync`, `crates/domain/src/server.rs`, `src-tauri/src/commands/account.rs`, `src/features/account`, `src/features/onboarding/AccountStep.tsx`, `src/ui/Account.tsx`, `src/ipc/mock/account.ts` |
+| Server | `crates/sync`, `crates/domain/src/server.rs`, `src-tauri/src/commands/account.rs`, `src-tauri/src/commands/encryption.rs`, `src/features/account`, `src/features/onboarding/AccountStep.tsx`, `src/ui/Account.tsx`, `src/ui/RecoveryKey.tsx`, `src/lib/recoveryKey.ts`, `src/ipc/mock/account.ts`, `src/ipc/mock/encryption.ts` |
 
 Shared files (`Cargo.toml` manifests, `src-tauri/src/lib.rs` command list, `crates/domain`): make small additive edits only, and re-read the file right before editing because another agent may have just changed it.
 

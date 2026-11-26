@@ -5,11 +5,15 @@
 //! the provider and the item id it came from (`import_provider`, `import_id`), so importing the same
 //! source again skips items that are already a note. A note in Trash or deleted no longer counts:
 //! importing again brings it back as a new note.
+//!
+//! The body becomes the note's Yjs document like any other (see `docs`); the first version keeps
+//! the Markdown exactly as it came, in case the document reads any of it differently.
 
 use std::collections::HashSet;
 
 use cilica_domain::{AudioChannel, Category, Id, NoteKind, Timestamp, new_id, now};
 
+use crate::docs::{new_body, store_doc};
 use crate::notes::{index_text, kind_to_sql, markdown_to_plain, single_line, snippet_from_markdown, top_position};
 use crate::{Db, StoreError, StoreResult, codec};
 
@@ -70,6 +74,7 @@ impl Db {
     /// Store a new imported note at the top of its category, with its transcript, search row,
     /// first version and source. Returns the note id.
     pub async fn insert_imported_note(&self, w: &ImportWrite) -> StoreResult<Id> {
+        let (doc, body_md) = new_body(&w.body_md, self.doc_client_id().await?)?;
         let mut tx = self.begin_write().await?;
         let id = new_id();
         let title = single_line(&w.title).trim().to_string();
@@ -80,9 +85,9 @@ impl Db {
         )
         .bind(codec::id(id))
         .bind(&title)
-        .bind(&w.body_md)
-        .bind(crate::notes::aliases_column(&w.body_md))
-        .bind(snippet_from_markdown(&w.body_md))
+        .bind(&body_md)
+        .bind(crate::notes::aliases_column(&body_md))
+        .bind(snippet_from_markdown(&body_md))
         .bind(codec::opt_id(w.category_id))
         .bind(kind_to_sql(w.kind))
         .bind(&w.meeting_app)
@@ -97,15 +102,16 @@ impl Db {
         .bind(&w.external_id)
         .execute(&mut *tx)
         .await?;
+        store_doc(&mut tx, id, &doc).await?;
         insert_transcript(&mut tx, id, w).await?;
         sqlx::query("INSERT INTO notes_fts (note_id, title, body_md, transcript) VALUES (?, ?, ?, ?)")
             .bind(codec::id(id))
             .bind(index_text(&title))
-            .bind(markdown_to_plain(&w.body_md))
+            .bind(markdown_to_plain(&body_md))
             .bind(transcript_text(w))
             .execute(&mut *tx)
             .await?;
-        crate::image_text::sync_note_image_text(&mut tx, id, &w.body_md).await?;
+        crate::image_text::sync_note_image_text(&mut tx, id, &body_md).await?;
         insert_version(&mut tx, id, &title, &w.body_md).await?;
         tx.commit().await?;
         Ok(id)

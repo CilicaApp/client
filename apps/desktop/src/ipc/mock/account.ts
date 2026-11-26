@@ -141,7 +141,10 @@ function initialStatus(): AccountStatus {
   return signedIn(detailsFor(serverAt("https://cloud.cilica.si"), state));
 }
 
-export function accountCommands({ emit }: Pick<MockContext, "emit">) {
+export function accountCommands(
+  { emit }: Pick<MockContext, "emit">,
+  onChange: (status: AccountStatus) => void = () => {},
+) {
   const timers = new Timers();
   let status = initialStatus();
   let pending: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -151,6 +154,7 @@ export function accountCommands({ emit }: Pick<MockContext, "emit">) {
   const change = (next: AccountStatus) => {
     status = next;
     emit({ type: "account_changed", status });
+    onChange(status);
   };
 
   return {

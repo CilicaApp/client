@@ -21,12 +21,28 @@ export const commands = {
 	createNote: (categoryId: string | null) => __TAURI_INVOKE<Note_Serialize>("create_note", { categoryId }),
 	renameNote: (noteId: string, title: string) => __TAURI_INVOKE<NoteSummary_Serialize>("rename_note", { noteId, title }),
 	/**
-	 *  Save the editor's Markdown. Called debounced while typing; the store decides when to snapshot a version.
+	 *  Write a note's body as Markdown (History's undo of a restore). It lands on the note's document
+	 *  as one edit, so it merges with typing elsewhere; the editor itself saves through
+	 *  `apply_note_doc_update`. The store decides when to snapshot a version.
 	 * 
-	 *  Inline `data:` images (pasted HTML can carry them) are saved as attachments first, so the body
-	 *  that is stored points at files; the note then gets `data_changed` so the editor picks that up.
+	 *  Inline `data:` images are saved as attachments first, so the body that is stored points at
+	 *  files; the note then gets `data_changed` so the editor picks that up.
 	 */
 	updateNoteBody: (noteId: string, bodyMd: string) => __TAURI_INVOKE<NoteSummary_Serialize>("update_note_body", { noteId, bodyMd }),
+	/**
+	 *  What the editor lacks of a note's Yjs document, as a base64 Yjs update (v1). Without
+	 *  `state_vector` it is the whole document (opening the note); with the editor's base64 state
+	 *  vector it is only what was written elsewhere since (the assistant, an import, a restore).
+	 */
+	getNoteDocUpdate: (noteId: string, stateVector: string | null) => __TAURI_INVOKE<string>("get_note_doc_update", { noteId, stateVector }),
+	/**
+	 *  Save the editor's changes: a base64 Yjs update (v1) to the note's document. Called debounced
+	 *  while typing. The store applies it, derives the Markdown and decides when to snapshot a version.
+	 * 
+	 *  Inline `data:` images (pasted HTML can carry them) are saved as attachments, then swapped into
+	 *  the document; the returned body says so, and the editor catches up with that change.
+	 */
+	applyNoteDocUpdate: (noteId: string, update: string) => __TAURI_INVOKE<NoteBodySaved_Serialize>("apply_note_doc_update", { noteId, update }),
 	/**
 	 *  Move a note into a category (or out, with `None`) at a fractional position, or to the top when
 	 *  `position` is `None`.
@@ -354,6 +370,37 @@ export const commands = {
 	 *  server. Notes on this computer stay.
 	 */
 	accountSignOut: () => __TAURI_INVOKE<AccountStatus_Serialize>("account_sign_out"),
+	/**  Where end-to-end encryption stands on this computer. No network. */
+	encryptionStatus: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_status"),
+	/**  Check the account's keys with the server again. */
+	encryptionRefresh: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_refresh"),
+	/**  Set up encryption on the account's first device. Returns the recovery key to show once. */
+	encryptionSetUp: () => __TAURI_INVOKE<RecoveryKey>("encryption_set_up"),
+	/**  Ask the account's other devices to approve this one. The answer arrives as `encryption_changed`. */
+	encryptionRequestApproval: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_request_approval"),
+	/**  Stop waiting for another device to approve this one. */
+	encryptionCancelApproval: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_cancel_approval"),
+	/**  Unlock this computer with the account's recovery key. */
+	encryptionRecover: (recoveryKey: string) => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_recover", { recoveryKey }),
+	/**  Make a new recovery key; the old one stops working. Returns the new key to show once. */
+	encryptionNewRecoveryKey: () => __TAURI_INVOKE<RecoveryKey>("encryption_new_recovery_key"),
+	/**  The person confirmed they saved the recovery key shown to them. */
+	encryptionConfirmRecoveryKey: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_confirm_recovery_key"),
+	/**  Save a recovery key to a text file the person chose, readable only by them. */
+	encryptionSaveRecoveryKey: (recoveryKey: string, path: string) => __TAURI_INVOKE<null>("encryption_save_recovery_key", { recoveryKey, path }),
+	/**  The account's devices, this one first. */
+	devicesList: () => __TAURI_INVOKE<AccountDevice[]>("devices_list"),
+	/**
+	 *  Remove another device from the account, then change the personal space key. Returns the
+	 *  devices left.
+	 */
+	devicesRemove: (id: string) => __TAURI_INVOKE<AccountDevice[]>("devices_remove", { id }),
+	/**  New devices waiting for this one to approve them. */
+	devicesApprovals: () => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_approvals"),
+	/**  Approve a new device after the person confirmed its pairing code matches. */
+	devicesApprove: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_approve", { id }),
+	/**  Turn a new device down. */
+	devicesDeny: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_deny", { id }),
 };
 
 /** Events */
@@ -379,6 +426,22 @@ export type AccountDetails_Serialize = {
 	account: ServerAccount,
 	entitlements: Entitlements_Serialize,
 	checked_at: string,
+};
+
+/**  One of the account's devices, as Settings › Account and sync lists it. */
+export type AccountDevice = {
+	id: string,
+	name: string,
+	/**  `macos`, `windows`, `linux`, `web`, `ios` or `android`. */
+	platform: string,
+	added_at: string,
+	last_seen_at: string,
+	this_device: boolean,
+	/**
+	 *  False when the device's certificate isn't signed by the account's keys: the server listed
+	 *  a device the account never approved.
+	 */
+	verified: boolean,
 };
 
 /**  How this app uses Cilica: on its own, or signed in to a server. */
@@ -531,7 +594,11 @@ export type AppEvent_Deserialize =
 /**  The app signed in to a server, signed out, or learned more about its account. */
 { type: "account_changed"; status: AccountStatus_Deserialize } | 
 /**  A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked. */
-{ type: "sign_in_finished"; id: string; error?: AppError | null };
+{ type: "sign_in_finished"; id: string; error?: AppError | null } | 
+/**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
+{ type: "encryption_changed"; status: EncryptionStatus_Deserialize } | 
+/**  The new devices waiting for this one to approve them changed. Empty when none are. */
+{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] };
 
 /**
  *  Everything the backend tells the UI. Crates emit these through an [`EventSink`];
@@ -564,7 +631,11 @@ export type AppEvent_Serialize =
 /**  The app signed in to a server, signed out, or learned more about its account. */
 { type: "account_changed"; status: AccountStatus_Serialize } | 
 /**  A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked. */
-{ type: "sign_in_finished"; id: string; error: AppError | null };
+{ type: "sign_in_finished"; id: string; error: AppError | null } | 
+/**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
+{ type: "encryption_changed"; status: EncryptionStatus_Serialize } | 
+/**  The new devices waiting for this one to approve them changed. Empty when none are. */
+{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] };
 
 /**  Facts about this build and machine that the UI needs to pick its chrome. */
 export type AppInfo = {
@@ -757,6 +828,85 @@ export type DetectedLocation = {
 	/**  Things found that Cilica will not import, such as Obsidian canvases. */
 	unsupported: UnsupportedItem[],
 };
+
+/**  A new device asking to join the account, waiting for one of its devices to approve it. */
+export type DeviceApprovalRequest = {
+	id: string,
+	name: string,
+	platform: string,
+	/**  The code the new device shows, computed here from its keys. Approve only when they match. */
+	pairing_code: string,
+	requested_at: string,
+	expires_at: string,
+};
+
+/**
+ *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
+ *  Signing in is not unlocking: an account's notes open only on devices that hold its keys.
+ */
+export type EncryptionStatus = EncryptionStatus_Serialize | EncryptionStatus_Deserialize;
+
+/**
+ *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
+ *  Signing in is not unlocking: an account's notes open only on devices that hold its keys.
+ */
+export type EncryptionStatus_Deserialize = 
+/**  Not signed in to a server. */
+{ type: "off" } | 
+/**  Asking the server about the account's keys. */
+{ type: "checking" } | 
+/**  The server could not be reached to check. `problem` says why, for people. */
+{ type: "unavailable"; problem: string } | 
+/**  The account has no keys yet: this is its first device, and setting up creates them. */
+{ type: "needs_set_up" } | 
+/**
+ *  The account has keys but this computer doesn't. Another device approves it, or the
+ *  recovery key unlocks it. `problem` says why an earlier attempt did not work.
+ */
+{ type: "needs_unlock"; has_recovery_key: boolean; problem?: string | null } | 
+/**  Waiting for another device to approve this one. Both show `pairing_code`. */
+{ type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
+/**
+ *  This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
+ *  made here hasn't been confirmed as saved.
+ */
+{ type: "ready"; recovery_key_saved: boolean } | 
+/**
+ *  The server's keys for the account differ from the ones this computer saw before. Nothing is
+ *  encrypted or unlocked until that is resolved.
+ */
+{ type: "keys_changed"; server_name: string };
+
+/**
+ *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
+ *  Signing in is not unlocking: an account's notes open only on devices that hold its keys.
+ */
+export type EncryptionStatus_Serialize = 
+/**  Not signed in to a server. */
+{ type: "off" } | 
+/**  Asking the server about the account's keys. */
+{ type: "checking" } | 
+/**  The server could not be reached to check. `problem` says why, for people. */
+{ type: "unavailable"; problem: string } | 
+/**  The account has no keys yet: this is its first device, and setting up creates them. */
+{ type: "needs_set_up" } | 
+/**
+ *  The account has keys but this computer doesn't. Another device approves it, or the
+ *  recovery key unlocks it. `problem` says why an earlier attempt did not work.
+ */
+{ type: "needs_unlock"; has_recovery_key: boolean; problem: string | null } | 
+/**  Waiting for another device to approve this one. Both show `pairing_code`. */
+{ type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
+/**
+ *  This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
+ *  made here hasn't been confirmed as saved.
+ */
+{ type: "ready"; recovery_key_saved: boolean } | 
+/**
+ *  The server's keys for the account differ from the ones this computer saw before. Nothing is
+ *  encrypted or unlocked until that is resolved.
+ */
+{ type: "keys_changed"; server_name: string };
 
 /**  Where an account stands with its plan. */
 export type EntitlementState = "active" | 
@@ -1552,8 +1702,35 @@ export type NearWord_Serialize = {
 	at_ms: number,
 };
 
-/**  A full note. `body_md` is Markdown and is the stored format. */
+/**
+ *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
+ *  see `crates/store/src/docs.rs`), with the note's properties on top.
+ */
 export type Note = Note_Serialize | Note_Deserialize;
+
+/**
+ *  What saving the editor's changes to a note's document stored: the note's summary and the
+ *  Markdown its document now derives (properties on top).
+ */
+export type NoteBodySaved = NoteBodySaved_Serialize | NoteBodySaved_Deserialize;
+
+/**
+ *  What saving the editor's changes to a note's document stored: the note's summary and the
+ *  Markdown its document now derives (properties on top).
+ */
+export type NoteBodySaved_Deserialize = {
+	summary: NoteSummary_Deserialize,
+	body_md: string,
+};
+
+/**
+ *  What saving the editor's changes to a note's document stored: the note's summary and the
+ *  Markdown its document now derives (properties on top).
+ */
+export type NoteBodySaved_Serialize = {
+	summary: NoteSummary_Serialize,
+	body_md: string,
+};
 
 export type NoteFont = "sans" | "serif" | "mono";
 
@@ -1752,7 +1929,10 @@ export type NoteVersion_Serialize = {
 	created_at: string,
 };
 
-/**  A full note. `body_md` is Markdown and is the stored format. */
+/**
+ *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
+ *  see `crates/store/src/docs.rs`), with the note's properties on top.
+ */
 export type Note_Deserialize = {
 	id: string,
 	title: string,
@@ -1772,7 +1952,10 @@ export type Note_Deserialize = {
 	deleted_at?: string | null,
 };
 
-/**  A full note. `body_md` is Markdown and is the stored format. */
+/**
+ *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
+ *  see `crates/store/src/docs.rs`), with the note's properties on top.
+ */
 export type Note_Serialize = {
 	id: string,
 	title: string,
@@ -2257,6 +2440,15 @@ export type RecordingState_Serialize = {
 };
 
 export type RecordingTrigger = "manual" | "hotkey" | "tray" | "detected";
+
+/**
+ *  A recovery key to show once. It is the only copy: the server keeps the account keys wrapped
+ *  by it but never the key itself.
+ */
+export type RecoveryKey = {
+	/**  14 groups of four characters joined by hyphens. */
+	code: string,
+};
 
 export type Role = "user" | "assistant";
 

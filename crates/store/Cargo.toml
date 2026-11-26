@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 chrono = "0.4.45"
 cilica-domain = { path = "../domain" }
+cilica-notedoc = { version = "0.11.0", path = "../notedoc" }
 serde = "1.0.229"
 serde_json = "1.0.154"
 similar = "3.2.1"

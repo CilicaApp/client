@@ -242,6 +242,8 @@ impl Agent {
         // Jottings typed while the summary streamed are kept.
         let body = if current.body_md != note.body_md { compose(&summary, &extract_jottings(&current.body_md)) } else { body };
         notes.set_note_body(note_id, &body, Author::Ai, Some(action.id)).await?;
+        // What the note now says (its document derives it), for undo and the end of the stream
+        let body = notes.get_note(note_id).await?.body_md;
         let undo = UndoOp::RestoreBody { note_id, before_md: current.body_md.clone(), after_md: body.clone() };
         action.status = AiActionStatus::Applied;
         action.can_undo = true;

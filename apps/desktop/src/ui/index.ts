@@ -37,6 +37,7 @@ export * from "./Playback";
 export * from "./Popover";
 export * from "./Progress";
 export * from "./Recorder";
+export * from "./RecoveryKey";
 export * from "./RollingNumber";
 export * from "./Row";
 export * from "./ScaledPreview";

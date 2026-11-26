@@ -175,3 +175,66 @@ pub struct SignInCode {
     pub verification_uri_complete: String,
     pub server: ServerInfo,
 }
+
+// ---------- Encryption and devices ---------- //
+
+/// Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
+/// Signing in is not unlocking: an account's notes open only on devices that hold its keys.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EncryptionStatus {
+    /// Not signed in to a server.
+    Off,
+    /// Asking the server about the account's keys.
+    Checking,
+    /// The server could not be reached to check. `problem` says why, for people.
+    Unavailable { problem: String },
+    /// The account has no keys yet: this is its first device, and setting up creates them.
+    NeedsSetUp,
+    /// The account has keys but this computer doesn't. Another device approves it, or the
+    /// recovery key unlocks it. `problem` says why an earlier attempt did not work.
+    NeedsUnlock { has_recovery_key: bool, problem: Option<String> },
+    /// Waiting for another device to approve this one. Both show `pairing_code`.
+    AwaitingApproval { pairing_code: String, expires_at: Timestamp },
+    /// This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
+    /// made here hasn't been confirmed as saved.
+    Ready { recovery_key_saved: bool },
+    /// The server's keys for the account differ from the ones this computer saw before. Nothing is
+    /// encrypted or unlocked until that is resolved.
+    KeysChanged { server_name: String },
+}
+
+/// A recovery key to show once. It is the only copy: the server keeps the account keys wrapped
+/// by it but never the key itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct RecoveryKey {
+    /// 14 groups of four characters joined by hyphens.
+    pub code: String,
+}
+
+/// One of the account's devices, as Settings › Account and sync lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AccountDevice {
+    pub id: String,
+    pub name: String,
+    /// `macos`, `windows`, `linux`, `web`, `ios` or `android`.
+    pub platform: String,
+    pub added_at: Timestamp,
+    pub last_seen_at: Timestamp,
+    pub this_device: bool,
+    /// False when the device's certificate isn't signed by the account's keys: the server listed
+    /// a device the account never approved.
+    pub verified: bool,
+}
+
+/// A new device asking to join the account, waiting for one of its devices to approve it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct DeviceApprovalRequest {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    /// The code the new device shows, computed here from its keys. Approve only when they match.
+    pub pairing_code: String,
+    pub requested_at: Timestamp,
+    pub expires_at: Timestamp,
+}

@@ -11,3 +11,4 @@ pub mod updates;
 pub mod import;
 pub mod thesaurus;
 pub mod account;
+pub mod encryption;

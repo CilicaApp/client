@@ -16,11 +16,6 @@ use serde_json::{Value, json};
 /// case written up in `docs/sync/notedoc-spike.md`.
 const KNOWN_DIFFERENCES: &[(&str, &str)] = &[
     (
-        "inline-images",
-        "the editor keeps an image inside a paragraph (or a link), which its schema rejects and \
-         y-prosemirror deletes on read; the crate makes the image a block of its own",
-    ),
-    (
         "divergent-crossing-marks",
         "marked and CommonMark pair crossing `**`/`*` delimiters differently",
     ),

@@ -28,7 +28,8 @@ export function HistoryView({
   note: Note;
   /** The editor's body right now (may be ahead of the last save). */
   currentBody: string;
-  onRestored: (markdown: string) => void;
+  /** The note's body changed in Rust: the editor catches up. */
+  onRestored: () => void;
   onClose: () => void;
 }) {
   const reduced = useReducedMotion();
@@ -54,13 +55,13 @@ export function HistoryView({
   const doRestore = (version: NoteVersion) => {
     const previous = currentBody;
     restore.mutate(version.id, {
-      onSuccess: (restored) => {
-        onRestored(restored.body_md);
+      onSuccess: () => {
+        onRestored();
         onClose();
         toast.undo(`Restored the version from ${dayAndTime(version.created_at)}`, {
           onUndo: () => {
             api.updateNoteBody(note.id, previous).then(
-              () => onRestored(previous),
+              () => onRestored(),
               (error) =>
                 toast.error("The restore was not undone", { description: errorMessage(error) }),
             );

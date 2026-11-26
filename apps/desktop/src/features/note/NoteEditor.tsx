@@ -1,7 +1,9 @@
 /**
- * The TipTap editor for a note's Markdown body. Saves are debounced through `useAutosave`;
- * refetches only touch the editor when the body really changed elsewhere (no cursor jumps);
- * `note_body_stream` events stream a meeting summary in while the editor is read-only.
+ * The TipTap editor for a note's body, bound to the note's Yjs document (`useNoteDoc`): typing
+ * is saved to Rust as Yjs updates, debounced; changes made elsewhere (an accepted assistant edit,
+ * a restore) are pulled in as updates, so they merge with what is being typed and never move the
+ * caret more than the edit itself. Undo only undoes this editor's own changes. While a meeting
+ * summary streams in (`note_body_stream`), a read-only preview stands in for the editor.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/core";
@@ -20,7 +22,6 @@ import { rangesOf, useAiGlow } from "./aiGlow";
 import { CilicaAtWork } from "./CilicaAtWork";
 import { noteExtensions } from "./editor/extensions";
 import type { InlineLinkHandlers } from "./editor/inlineLinkHint";
-import { normalizeMarkdown } from "./editor/markdown";
 import type { SuggestHandlers } from "./editor/wikiSuggest";
 import { InlineLinkHint, useInlineLinkMatcher } from "./InlineLinkHint";
 import { ImageNodeView } from "./images/ImageNodeView";
@@ -31,56 +32,66 @@ import { imageSaver } from "./images/saver";
 import { useImageFileDrop } from "./images/useImageFileDrop";
 import { useRevealImage } from "./images/useRevealImage";
 import { LinkSuggest } from "./LinkSuggest";
+import type { NoteDocSession } from "./noteDoc";
 import { SelectionToolbar } from "./SelectionToolbar";
-import { useAutosave } from "./useAutosave";
+import { useNoteDoc } from "./useNoteDoc";
 import { useNoteViewState } from "./viewState";
+
+/** How long the wash over Cilica's words stays before it fades. */
+const SETTLE_MS = 2200;
 
 export interface NoteEditorHandle {
   editor: Editor | null;
+  /** Save what is typed now. */
   flush: () => Promise<void>;
   /** The body as the editor has it now. */
   markdown: () => string;
-  /** Replace the body (version restore); records it as saved. */
-  replace: (markdown: string) => void;
+  /** Catch up with a body written elsewhere (a version restore). */
+  pull: () => Promise<void>;
   focusStart: () => void;
 }
 
-/** Replace the whole document without moving the caret more than needed. */
-function setBody(editor: Editor, markdown: string) {
-  const { from, to } = editor.state.selection;
-  editor.commands.setContent(markdown, { contentType: "markdown", emitUpdate: false });
-  const size = editor.state.doc.content.size;
-  const clamp = (n: number) => Math.max(1, Math.min(n, size - 1));
-  try {
-    editor.commands.setTextSelection({ from: clamp(from), to: clamp(to) });
-  } catch {
-    // Selection outside the new document: leave ProseMirror's default.
-  }
-}
-
-export function NoteEditor({
-  note,
-  onStreamingChange,
-  onTextChange,
-  ref,
-}: {
+interface NoteEditorProps {
   note: Note;
   onStreamingChange?: (streaming: boolean) => void;
   /** Plain text of the body, on mount and after every edit (for the word count). */
   onTextChange?: (text: string) => void;
   ref?: Ref<NoteEditorHandle>;
+}
+
+export function NoteEditor(props: NoteEditorProps) {
+  const { note } = props;
+  const editorRef = useRef<Editor | null>(null);
+
+  // An accepted AI edit: wash the changed sentences once it lands, then let the wash fade.
+  const onRemoteChange = () => {
+    const editor = editorRef.current;
+    const phrases = useAiGlow.getState().take(note.id);
+    if (!editor || editor.isDestroyed || !phrases) return;
+    editor.commands.markRanges(rangesOf(editor.state.doc, phrases), "nt-ai-settle");
+    setTimeout(() => editor.isDestroyed || editor.commands.clearStreamed(), SETTLE_MS);
+  };
+  const session = useNoteDoc(note.id, note.body_md, onRemoteChange);
+
+  // Opening is one quick IPC call; until then the note shows nothing rather than a flash.
+  if (!session) return <div className="nt-editor" aria-busy="true" />;
+  return <BoundEditor key={session.noteId} {...props} session={session} editorRef={editorRef} />;
+}
+
+function BoundEditor({
+  note,
+  session,
+  editorRef,
+  onStreamingChange,
+  onTextChange,
+  ref,
+}: NoteEditorProps & {
+  session: NoteDocSession;
+  editorRef: { current: Editor | null };
 }) {
   const queryClient = useQueryClient();
-  // The editor shows and saves the text only; the store keeps the note's hidden properties.
-  const text = bodyOf(note.body_md);
-  const autosave = useAutosave(note.id, text);
-  const [streaming, setStreamingState] = useState(false);
-  const streamingRef = useRef(false);
-  const setStreaming = (value: boolean) => {
-    streamingRef.current = value;
-    setStreamingState(value);
-    onStreamingChange?.(value);
-  };
+  // While a summary streams in: the Markdown so far, shown read-only in place of the editor.
+  const [streamed, setStreamed] = useState<string | null>(null);
 
   const onWordEnd = useSwearTyping(note.id);
   useLinkResolverSync();
@@ -109,9 +120,8 @@ export function NoteEditor({
       linkHint: { match: matchTitle, handlers: () => linkHint.current },
       onOpenTag: (tag) => openGraph(`t:${tag.toLowerCase()}`),
       images: { saver: () => imageSaver, view: ImageNodeView },
+      document: session.doc,
     }),
-    content: text,
-    contentType: "markdown",
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
     editorProps: {
@@ -119,63 +129,39 @@ export function NoteEditor({
       attributes: { "aria-label": "Note body", class: "nt-selectable" },
     },
     onCreate: ({ editor: e }) => onTextChange?.(e.getText()),
-    onUpdate: ({ editor: e }) => {
-      autosave.schedule(e.getMarkdown());
-      onTextChange?.(e.getText());
-    },
+    onUpdate: ({ editor: e }) => onTextChange?.(e.getText()),
     // The assistant can see what is selected ("Viewing: … · 12 words selected").
     onSelectionUpdate: ({ editor: e }) => {
       const { from, to } = e.state.selection;
       useNoteViewState.getState().setSelection(note.id, e.state.doc.textBetween(from, to, "\n"));
     },
-    onBlur: () => void autosave.flush(),
+    onBlur: () => void session.flush(),
   });
+  editorRef.current = editor;
 
-  // A refetch landed: apply it only if it differs from what we know and we have no edits pending.
-  useEffect(() => {
-    if (!editor || streaming) return;
-    const incoming = normalizeMarkdown(text);
-    if (incoming === autosave.known()) return;
-    if (autosave.isDirty()) return; // our pending save wins; it snapshots a version first
-    if (incoming === normalizeMarkdown(editor.getMarkdown())) {
-      autosave.setKnown(text);
-      return;
-    }
-    autosave.setKnown(text);
-    setBody(editor, text);
-    // An accepted AI edit: wash the changed sentences, then let the wash fade.
-    const phrases = useAiGlow.getState().take(note.id);
-    if (phrases) {
-      editor.commands.markRanges(rangesOf(editor.state.doc, phrases), "nt-ai-settle");
-      const t = setTimeout(() => editor.isDestroyed || editor.commands.clearStreamed(), 2200);
-      return () => clearTimeout(t);
-    }
-  }, [editor, note.id, text, streaming, autosave]);
-
+  // A summary streams in: preview it, then show the saved note with the new words washed
   useBackendEvent("note_body_stream", (event) => {
     if (!editor || event.note_id !== note.id) return;
-    if (!streamingRef.current) {
-      setStreaming(true);
-      editor.setEditable(false);
+    if (!event.done) {
+      if (streamed === null) {
+        editor.setEditable(false);
+        onStreamingChange?.(true);
+      }
+      setStreamed(bodyOf(event.body_md));
+      return;
     }
-    const before = editor.state.doc.content.size;
-    const streamed = bodyOf(event.body_md);
-    editor.commands.setContent(streamed, { contentType: "markdown", emitUpdate: false });
-    const after = editor.state.doc.content.size;
-    autosave.setKnown(streamed);
-    if (event.done) {
-      editor.commands.markStreamed(1, after, "nt-ai-settle");
+    const finish = () => {
+      setStreamed(null);
+      if (editor.isDestroyed) return;
       editor.setEditable(true);
-      setStreaming(false);
-      void queryClient.invalidateQueries({ queryKey: qk.note(note.id) });
-      void queryClient.invalidateQueries({ queryKey: qk.notes });
-      setTimeout(() => editor.isDestroyed || editor.commands.clearStreamed(), 2200);
-    } else if (after > before) {
-      editor.commands.markStreamed(Math.max(1, before - 2), after, "nt-stream-new");
-      // Follow the newest words, like a live transcript.
-      const dom = editor.view.dom.lastElementChild;
-      dom?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
+      onStreamingChange?.(false);
+      editor.commands.markStreamed(1, editor.state.doc.content.size, "nt-ai-settle");
+      setTimeout(() => editor.isDestroyed || editor.commands.clearStreamed(), SETTLE_MS);
+    };
+    // The summary is saved before `done`: catch up with it before the preview goes
+    void session.pull().finally(finish);
+    void queryClient.invalidateQueries({ queryKey: qk.note(note.id) });
+    void queryClient.invalidateQueries({ queryKey: qk.notes });
   });
 
   useImageFileDrop(editor);
@@ -188,16 +174,9 @@ export function NoteEditor({
     ref,
     () => ({
       editor,
-      flush: () => {
-        if (editor && !streaming) autosave.schedule(editor.getMarkdown());
-        return autosave.flush();
-      },
-      markdown: () => editor?.getMarkdown() ?? text,
-      replace: (markdown: string) => {
-        if (!editor) return;
-        autosave.setKnown(bodyOf(markdown));
-        setBody(editor, bodyOf(markdown));
-      },
+      flush: () => session.flush(),
+      markdown: () => editor?.getMarkdown() ?? bodyOf(note.body_md),
+      pull: () => session.pull(),
       focusStart: () => {
         if (!editor) return;
         // Synchronous focus (TipTap's focus command waits a frame).
@@ -205,13 +184,14 @@ export function NoteEditor({
         editor.view.focus();
       },
     }),
-    [editor, autosave, text, streaming],
+    [editor, session, note.body_md],
   );
 
   return (
     <>
       <CilicaAtWork editor={editor} noteId={note.id}>
-        <EditorContent editor={editor} className="nt-editor" />
+        {streamed !== null && <StreamPreview markdown={streamed} />}
+        <EditorContent editor={editor} className="nt-editor" hidden={streamed !== null} />
       </CilicaAtWork>
       <LinkSuggest editor={editor} handlers={suggest} excludeNoteId={note.id} />
       <InlineLinkHint editor={editor} handlers={linkHint} />
@@ -220,4 +200,35 @@ export function NoteEditor({
       <ImageViewerHost />
     </>
   );
+}
+
+/**
+ * A summary as it streams in, read-only. It is not the note's document: the summary is saved
+ * to the document once, when it is done, so the stream's drafts never become edits.
+ */
+function StreamPreview({ markdown }: { markdown: string }) {
+  const editor = useEditor({
+    extensions: noteExtensions(),
+    content: markdown,
+    contentType: "markdown",
+    editable: false,
+    immediatelyRender: true,
+    shouldRerenderOnTransaction: false,
+    editorProps: { attributes: { "aria-label": "Note body, being written" } },
+  });
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const before = editor.state.doc.content.size;
+    editor.commands.setContent(markdown, { contentType: "markdown", emitUpdate: false });
+    const after = editor.state.doc.content.size;
+    if (after > before) {
+      editor.commands.markStreamed(Math.max(1, before - 2), after, "nt-stream-new");
+      // Follow the newest words, like a live transcript.
+      const dom = editor.view.dom.lastElementChild;
+      dom?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [editor, markdown]);
+
+  return <EditorContent editor={editor} className="nt-editor" />;
 }

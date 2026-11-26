@@ -390,7 +390,7 @@ function LoadedNote({ note }: { note: Note }) {
             <HistoryView
               note={note}
               currentBody={markdown()}
-              onRestored={(md) => editorRef.current?.replace(md)}
+              onRestored={() => void editorRef.current?.pull()}
               onClose={() => setMode("view")}
             />
           </motion.div>

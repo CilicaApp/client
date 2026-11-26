@@ -9,10 +9,12 @@ import type { BackendEvent, Commands } from "@/ipc/types";
 import { accountCommands } from "./account";
 import { assistantCommands } from "./assistant";
 import { attachmentsCommands } from "./attachments";
+import { encryptionCommands } from "./encryption";
 import { homeCommands } from "./home";
 import { importsCommands } from "./imports";
 import { linksCommands } from "./links";
 import { nearCommands } from "./near";
+import { noteDocCommands } from "./notedocs";
 import { notesCommands, settingsCommands } from "./notes";
 import { recordingCommands } from "./recording";
 import { searchCommands } from "./search";
@@ -64,9 +66,16 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx);
   const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx);
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
-  const { dispose: disposeAccount, ...account } = accountCommands(ctx);
+  const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status) => follow(status));
+  const {
+    dispose: disposeEncryption,
+    follow,
+    ...encryption
+  } = encryptionCommands(ctx, account.accountStatus());
+  const notes = notesCommands(ctx);
   const impl: Impl = {
-    ...notesCommands(ctx),
+    ...notes,
+    ...noteDocCommands(ctx, notes.updateNoteBody),
     ...attachmentsCommands(ctx),
     ...linksCommands(ctx),
     ...homeCommands(ctx),
@@ -79,6 +88,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...tasks,
     ...imports,
     ...account,
+    ...encryption,
     ...windowCommands(),
     ...updatesCommands(ctx),
     getSynonyms: (text: string) => mockSynonyms(text),
@@ -115,6 +125,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       disposeTasks();
       disposeImports();
       disposeAccount();
+      disposeEncryption();
     },
   };
 }

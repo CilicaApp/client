@@ -405,8 +405,11 @@ pub async fn apply(notes: &dyn NoteStore, db: &Db, op: &WriteOp, action_id: Id) 
                     note.title_or_untitled()
                 ))
             })?;
+            // One Yjs transaction on the note's document, so it merges with typing in the editor
             notes.set_note_body(note.id, &new_body, Author::Ai, Some(action_id)).await?;
-            Some(UndoOp::RestoreBody { note_id: note.id, before_md: current.body_md, after_md: new_body })
+            // Undo compares against what the note now says, which the document derives
+            let after_md = notes.get_note(note.id).await?.body_md;
+            Some(UndoOp::RestoreBody { note_id: note.id, before_md: current.body_md, after_md })
         }
         WriteOp::RenameNote { note, new_title } => {
             let current = notes.get_note(note.id).await?;

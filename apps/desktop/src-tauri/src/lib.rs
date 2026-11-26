@@ -23,6 +23,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::notes::create_note,
             commands::notes::rename_note,
             commands::notes::update_note_body,
+            commands::notes::get_note_doc_update,
+            commands::notes::apply_note_doc_update,
             commands::notes::move_note,
             commands::notes::trash_note,
             commands::notes::restore_note,
@@ -165,7 +167,21 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::account::account_inspect_server,
             commands::account::account_start_sign_in,
             commands::account::account_cancel_sign_in,
-            commands::account::account_sign_out
+            commands::account::account_sign_out,
+            commands::encryption::encryption_status,
+            commands::encryption::encryption_refresh,
+            commands::encryption::encryption_set_up,
+            commands::encryption::encryption_request_approval,
+            commands::encryption::encryption_cancel_approval,
+            commands::encryption::encryption_recover,
+            commands::encryption::encryption_new_recovery_key,
+            commands::encryption::encryption_confirm_recovery_key,
+            commands::encryption::encryption_save_recovery_key,
+            commands::encryption::devices_list,
+            commands::encryption::devices_remove,
+            commands::encryption::devices_approvals,
+            commands::encryption::devices_approve,
+            commands::encryption::devices_deny
         ])
         .events(collect_events![events::BackendEvent])
 }
@@ -236,6 +252,7 @@ pub fn run() {
         commands::tasks::setup(&handle, &core)?;
         commands::import::setup(&handle, &core)?;
         commands::account::setup(&handle, &core)?;
+        commands::encryption::setup(&handle, &core)?;
         commands::updates::setup(&handle);
         app.manage(core);
         Ok(())
