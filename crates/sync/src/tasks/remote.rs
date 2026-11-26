@@ -14,13 +14,13 @@
 //!   only pending task proposals), written through the store like a local run, and then the
 //!   server is told it can drop it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cilica_crypto::{RunnerPublicIdentity, RunnerPublicKey, SigningPublicKey, SpaceEpoch, TaskKey};
 use cilica_domain::{
-    AccountStatus, AppEvent, DataScope, EncryptionStatus, Events, Id, ProviderKind, RemoteTaskInfo, RemoteTaskState, RemoteTasksInfo, ServerFeature, Task, TaskRun,
+    AccountStatus, AppEvent, DataScope, EncryptionStatus, Events, Id, ProviderKind, RemoteRunState, RemoteTaskInfo, RemoteTaskState, RemoteTasksInfo, ServerFeature, Task, TaskRun,
     TaskRunStatus, TaskSchedule, ToastAction, ToastKind, ToastRequest,
 };
 use cilica_store::Db;
@@ -35,6 +35,8 @@ use crate::tasks::TaskResult;
 
 /// Settings key for the pinned task runners, by server and account.
 const PINS_KEY: &str = "server_task_runners";
+/// Settings key for the tasks this computer last saw paused by the plan, so each pause is told once.
+const PAUSES_KEY: &str = "server_task_pauses";
 /// How often outcomes are collected while the app runs.
 const POLL_EVERY: Duration = Duration::from_secs(60);
 
@@ -125,6 +127,7 @@ impl RemoteTasks {
     /// Whether the server can run tasks, and how each task set to run there stands. No network
     /// beyond one request; signed out or locked reads as unavailable.
     pub async fn info(&self) -> SyncResult<RemoteTasksInfo> {
+        // A server that runs tasks still reports tasks paused by the plan
         let Some(server_name) = self.offered().await? else { return Ok(RemoteTasksInfo::default()) };
         let session = self.account.session().await?;
         let caller = self.caller(&session).await?;
@@ -137,7 +140,7 @@ impl RemoteTasks {
         let limit = self.limit().await;
         let tasks = self.db.list_tasks().await?.into_iter().filter(|task| task.runner.on_server).map(|task| self.state_of(&task, &wire)).collect();
         Ok(RemoteTasksInfo {
-            available: published.is_some(),
+            available: published.is_some() && self.entitled().await,
             server_name: Some(server_name),
             runner_changed: matches!((&published, &pinned), (Some(published), Some(pinned)) if published != pinned),
             limit,
@@ -150,18 +153,23 @@ impl RemoteTasks {
         let held = wire.tasks.iter().find(|held| held.task_id == task.id);
         let state = match held {
             Some(held) if held.status == "active" => RemoteTaskState::Ready,
+            Some(held) if held.status == "paused" => RemoteTaskState::Paused,
             Some(held) if held.reason.as_deref() == Some("space_key_rotated") => RemoteTaskState::WaitingForComputer,
             _ => RemoteTaskState::NeedsApproval,
         };
-        RemoteTaskInfo { task_id: task.id, state, next_run_at: held.filter(|_| state == RemoteTaskState::Ready).and_then(|held| held.next_run_at) }
+        let run = held.and_then(|held| held.active_run.as_ref()).map(|run| if run.status == "running" { RemoteRunState::Running } else { RemoteRunState::Queued });
+        RemoteTaskInfo { task_id: task.id, state, next_run_at: held.filter(|_| state == RemoteTaskState::Ready).and_then(|held| held.next_run_at), run }
     }
 
-    /// The server's name when it offers remote tasks and the plan includes them, as `/me` last
-    /// said; `None` otherwise.
+    /// The server's name when it runs scheduled tasks, as `/me` last said; `None` otherwise.
     async fn offered(&self) -> SyncResult<Option<String>> {
         let AccountStatus::SignedIn { connection, details: Some(details), .. } = self.account.status().await? else { return Ok(None) };
-        let offered = details.server.features.contains(&ServerFeature::RemoteTasks) && details.entitlements.features.contains(&ServerFeature::RemoteTasks);
-        Ok(offered.then_some(connection.server_name))
+        Ok(details.server.features.contains(&ServerFeature::RemoteTasks).then_some(connection.server_name))
+    }
+
+    /// Whether the plan includes server runs, as `/me` last said.
+    async fn entitled(&self) -> bool {
+        matches!(self.account.status().await, Ok(AccountStatus::SignedIn { details: Some(details), .. }) if details.entitlements.features.contains(&ServerFeature::RemoteTasks))
     }
 
     /// The plan's limit on server-run tasks, if any.
@@ -239,11 +247,24 @@ impl RemoteTasks {
         session.client.reschedule_remote_task(caller, task.id, &body).await
     }
 
+    // ---------- Run now ---------- //
+
+    /// Asks the server to run a task now, like a scheduled run. Returns the run's id; its result
+    /// is collected like any other. Refused while a run of the task is in progress.
+    pub async fn run_now(&self, task_id: Id) -> SyncResult<Id> {
+        let session = self.account.session().await?;
+        let caller = self.caller(&session).await?;
+        let run = session.client.run_remote_task(caller, task_id).await?;
+        tracing::info!("asked the server to run a task now");
+        Ok(run.run_id)
+    }
+
     // ---------- Collecting ---------- //
 
     /// Collects every run outcome waiting on the server, then hands over new keys for tasks whose
     /// key the account's key change made too old. Returns how many runs were new here.
     pub async fn poll(&self) -> SyncResult<u32> {
+        // Collected whenever the server runs tasks, even while the plan pauses them
         if self.offered().await?.is_none() {
             return Ok(0);
         }
@@ -270,6 +291,9 @@ impl RemoteTasks {
             }
             session.client.ack_remote_run(caller, run.run_id).await?;
         }
+
+        // Tasks the plan paused: say so once per pause
+        self.announce_pauses(&wire).await?;
 
         // Keys too old after the account's key changed: a new one for the same task and scope
         for held in wire.tasks.iter().filter(|held| held.status != "active" && held.reason.as_deref() == Some("space_key_rotated")) {
@@ -310,6 +334,30 @@ impl RemoteTasks {
             on_server: true,
         };
         Some(TaskResult::new(run.task_id, failed, Vec::new()))
+    }
+
+    /// Tells the person, once per pause, that a task stopped running on the server because the
+    /// plan no longer includes server runs. A task that resumes and pauses again is told again.
+    async fn announce_pauses(&self, wire: &RemoteTasksWire) -> SyncResult<()> {
+        let seen: BTreeSet<Uuid> = self.db.get_json(PAUSES_KEY).await?.unwrap_or_default();
+        let paused: BTreeSet<Uuid> = wire.tasks.iter().filter(|held| held.status == "paused").map(|held| held.task_id).collect();
+        for task_id in fresh_pauses(&seen, &paused) {
+            let Ok(task) = self.db.get_task(task_id).await else { continue };
+            self.events.emit(AppEvent::Toast {
+                toast: ToastRequest {
+                    kind: ToastKind::Info,
+                    title: format!("{} is paused", task.name),
+                    description: Some("Paused because your plan no longer includes server runs. It runs again by itself once your plan includes them.".into()),
+                    action_label: None,
+                    action: None,
+                },
+            });
+        }
+        if paused != seen {
+            self.db.set_json(PAUSES_KEY, &paused).await?;
+            self.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Tasks], note_id: None });
+        }
+        Ok(())
     }
 
     /// Tells the UI a server run arrived, the way a run on this computer does.
@@ -381,6 +429,11 @@ impl RemoteTasks {
     }
 }
 
+/// The paused tasks the person hasn't been told about: paused now, not paused when last seen.
+fn fresh_pauses(seen: &BTreeSet<Uuid>, paused: &BTreeSet<Uuid>) -> Vec<Uuid> {
+    paused.difference(seen).copied().collect()
+}
+
 /// The personal space's keys for every epoch, as one task key.
 async fn task_key(personal: &PersonalKey, session: &Session) -> SyncResult<TaskKey> {
     let mut task_key = TaskKey::default();
@@ -402,4 +455,21 @@ fn schedule_wire(schedule: &TaskSchedule) -> ScheduleWire {
 /// This computer's IANA time zone, which the schedule's wall-clock times are in.
 fn time_zone() -> String {
     iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_pause_is_told_once() {
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        let none = BTreeSet::new();
+        assert_eq!(fresh_pauses(&none, &BTreeSet::from([a])), vec![a]);
+        // Still paused: nothing new; another one pauses: only that one
+        assert!(fresh_pauses(&BTreeSet::from([a]), &BTreeSet::from([a])).is_empty());
+        assert_eq!(fresh_pauses(&BTreeSet::from([a]), &BTreeSet::from([a, b])), vec![b]);
+        // Resumed, then paused again: told again
+        assert_eq!(fresh_pauses(&none, &BTreeSet::from([a])), vec![a]);
+    }
 }

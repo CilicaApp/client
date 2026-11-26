@@ -145,6 +145,17 @@ pub struct RemoteTaskInfo {
     pub state: RemoteTaskState,
     /// When the server runs it next, if it will.
     pub next_run_at: Option<Timestamp>,
+    /// A run on the server that hasn't finished: a scheduled one, or Run now.
+    pub run: Option<RemoteRunState>,
+}
+
+/// A server run in progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteRunState {
+    /// Waiting for the server's task runner.
+    Queued,
+    Running,
 }
 
 /// Where a server-run task stands.
@@ -159,4 +170,7 @@ pub enum RemoteTaskState {
     /// The server has no key the person approved: it was turned off, or the server's task runner
     /// changed. It runs again once the person turns server runs on again.
     NeedsApproval,
+    /// The plan no longer includes server runs. The server keeps the key and runs it again by
+    /// itself once the plan includes them.
+    Paused,
 }

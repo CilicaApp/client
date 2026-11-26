@@ -81,12 +81,25 @@ pub(crate) struct RemoteTasksWire {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemoteTaskWire {
     pub task_id: Uuid,
-    /// `active`, or `needs_key` when the key can't be used any more.
+    /// `active`, `needs_key` when the key can't be used any more, or `paused` while the plan
+    /// doesn't include server runs.
     pub status: String,
-    /// Why the key can't be used: `space_key_rotated`, `runner_key_changed`, `refused`.
+    /// Why it doesn't run: `space_key_rotated`, `runner_key_changed`, `refused`, `plan_lapsed`.
     pub reason: Option<String>,
     pub key_epoch: u32,
     pub next_run_at: Option<cilica_domain::Timestamp>,
+    /// A run that hasn't finished.
+    #[serde(default)]
+    pub active_run: Option<ActiveRunWire>,
+}
+
+/// A run queued or running on the server; also what `POST /api/v1/tasks/remote/{task}/run` answers.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActiveRunWire {
+    pub run_id: Uuid,
+    /// `queued` or `running`.
+    pub status: String,
 }
 
 /// A run's outcome waiting for the account: the sealed result, or, when the runner couldn't write
@@ -132,6 +145,11 @@ impl ServerClient {
     /// The account's server-run tasks and the outcomes waiting to be collected.
     pub(crate) async fn remote_tasks(&self, caller: Caller<'_>) -> SyncResult<RemoteTasksWire> {
         self.call(Method::GET, "/api/v1/tasks/remote", caller, None::<&()>).await
+    }
+
+    /// Asks the server to run a task now, as if it were due.
+    pub(crate) async fn run_remote_task(&self, caller: Caller<'_>, task: Uuid) -> SyncResult<ActiveRunWire> {
+        self.call(Method::POST, &format!("/api/v1/tasks/remote/{task}/run"), caller, Some(&serde_json::json!({}))).await
     }
 
     /// Says a run's outcome was collected, so the server drops it.
