@@ -272,7 +272,7 @@ The tool registry lives in the `agent` crate and is the only write path for AI. 
 
 - A task has a name, prompt, scope (all notes, a category, or the last N days), schedule (every N days, weekly on a day, or daily at a time), and an on/off switch.
 - The runner lives in Rust: it stores `next_run_at` and runs missed tasks at the next launch. It never runs while recording.
-- **Runs on.** Tasks sync, so each one names the computer that runs it on schedule; the others skip it and show where it runs ("Runs on Studio iMac") instead of a next run. A task runs where it was made; one made while signed out keeps running here and is claimed by the first computer that syncs it. The task's settings offer the account's current computers ("This computer", "Studio iMac", …; shown once there is more than one). When that computer is removed from the account, the computer that notices first takes the task over and the settings say so ("Moved to this computer because Studio iMac was removed from your account."). Run now works on any computer. A later phase adds "Cilica server" (server-plan §12).
+- **Runs on.** Tasks sync, so each one names the computer that runs it on schedule; the others skip it and show where it runs ("Runs on Studio iMac") instead of a next run. A task runs where it was made; one made while signed out keeps running here and is claimed by the first computer that syncs it. The task's settings offer the account's current computers ("This computer", "Studio iMac", …; shown once there is more than one). When that computer is removed from the account, the computer that notices first takes the task over and the settings say so ("Moved to this computer because Studio iMac was removed from your account."). Run now works on any computer. **Cilica server** is one more choice when the signed-in server runs tasks and the plan includes them: it runs the task on schedule while every computer is off, and then no computer runs it on schedule, so it never runs twice. Choosing it (or turning such a task back on, or changing its scope) first asks: "The server will be able to read your notes while this task runs. It only looks at *Work*, and nothing it reads is kept." The app then hands the server's task runner a key to the personal space (server-plan §12, crypto.md §9). Turning the task off, deleting it, changing its scope or moving it to a computer destroys that key. The runner's key is pinned on first sight; if the server shows a different one, the agreement says so and asks for an explicit OK. After a device is removed, any of the account's computers hands over a new key by itself; until one does, the list says "Waiting for one of your computers to re-authorise it". A server run's suggestions arrive when the app next opens (a toast and the badge, as for a run here), and its report says "Ran on the Cilica server".
 
 - A finished run raises a toast and puts a badge on the task in the sidebar. Opening it shows the **report view**.
 
@@ -346,7 +346,7 @@ speakers         id, note_id, label("Person 2"), person_id?, embedding
 people           id, name, voiceprint (mean of samples), sample_count, created_at, is_self
 voice_samples    id, person_id, speaker_id?, embedding, created_at
 tasks            id, name, prompt, scope_json, schedule_json, next_run_at, enabled, is_default, runs_on, runs_on_name, moved_from
-task_runs        id, task_id, started_at, finished_at, status, report_json
+task_runs        id, task_id, started_at, finished_at, status, report_json, ran_on (server | null)
 proposals        id, source(chat|task), kind, payload_json, status(pending|applied|dismissed)
 ai_actions       id, thread_id, turn_id, tool, args_json, tier, status, undo_json, created_at
 threads/messages chat history per thread
@@ -382,6 +382,7 @@ crates/
   llm/                # Provider trait: anthropic, openai_compat, ollama, claude_code
   agent/              # tools, context builder, tiers, proposals, audit, undo
   scheduler/          # task runner, default Notes review
+  runner/             # the server's remote task runner (cilica-task-runner)
   mcp/                # exposes agent tools over MCP for the Claude Code bridge
   thesaurus/          # bundled synonyms (ABC Thesaurus, cleaned) for the selection toolbar
 ```

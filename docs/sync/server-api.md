@@ -64,3 +64,20 @@ Protobuf, device required. Envelope headers (crypto.md §7) must match the reque
 4. You receive `SpaceChanged` (pull changes), `DocUpdates` (apply; your own appends come back too, which is harmless for CRDT updates), `Presence` (encrypted awareness, never stored), `EntitlementsChanged` (fetch `/api/v1/me`), and `GoingAway { retry_after_ms }` before a server restart.
 5. `DocAppend` over the socket is acknowledged with `Ack { append }`, the same as an HTTP push. `Presence` needs a `presence` envelope (kind 4) for a note you follow.
 6. Rate limit: 50 frames a second. Reconnect with backoff and jitter, and pull on reconnect: the socket is a fast hint, the server's log is the source of truth.
+
+## Remote tasks (phase 9)
+
+A task the server runs (server plan §12, crypto.md §9). JSON, device required. The task key is sealed to the runner on the device; the server seals it again under its master key and only a runner process ever opens it.
+
+| | |
+| --- | --- |
+| `GET /api/v1/tasks/runner` | `{ runner: { id, keyId, encPk, signPk } \| null }`: the runner to seal task keys to, or `null` when the server doesn't run tasks or the plan doesn't include them (`features.remoteTasks` and `features.ai`). Pin it on first sight; never seal to a different one without asking the person. |
+| `PUT /api/v1/tasks/remote/{task}` | `{ runnerId, runnerKeyId, sealedKey, keyEpoch, scopeTag, schedule: { type: "daily" \| "weekly" \| "every_n_days", hour, minute, weekday?, days? }, timeZone, model? }` → the task's state. Replaces any key the task had. 409 `runner_key_changed` (not the active runner key), 409 `key_outdated` (`keyEpoch` isn't the personal space's current epoch), 402 `not_included`, 402 `quota_exceeded` (`quotas.remoteTasks`), 503 `remote_tasks_unavailable`. |
+| `PATCH /api/v1/tasks/remote/{task}` | `{ schedule, timeZone }`: a new schedule; the key stays. |
+| `DELETE /api/v1/tasks/remote/{task}` | Destroys the key. Send when the task is turned off, deleted, given a new scope or moved to a computer. 404 when the server holds none. |
+| `GET /api/v1/tasks/remote` | `{ tasks: [{ taskId, status: "active" \| "needs_key", reason: "space_key_rotated" \| "runner_key_changed" \| "refused" \| null, keyEpoch, nextRunAt, lastRunAt }], runs: [{ runId, taskId, status: "succeeded" \| "failed", startedAt, finishedAt, errorCode, envelope }] }`. `runs` are outcomes not collected yet: `envelope` is the sealed result (kind 5), or `null` when the runner couldn't write one and `errorCode` says why. A task whose scope changed, that was turned off or deleted, has its key destroyed by the server at its next run and drops out of `tasks`. |
+| `POST /api/v1/tasks/remote/runs/{run}/ack` | The outcome was collected and written here; the server drops the result. |
+
+Schedules are wall-clock times in `timeZone`, worked out like the app does, spread over up to five minutes of jitter. Each scheduled time runs at most once, on the server only: computers don't run a task whose runner is the server.
+
+**The runner's routes** (`/api/v1/runner/changes?since=&limit=`, `/api/v1/runner/docs/{doc}?after=`, protobuf like Sync) and the AI gateway accept a job token (`Authorization: Bearer cilica-run.…`, `X-Cilica-Device: <runner id>`) instead of a session, for the job account's personal space only and only while its run is running. AI use with a job token is metered to the task's owner.
