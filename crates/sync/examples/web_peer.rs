@@ -9,6 +9,8 @@
 //! password (as a person would in the browser), then reads commands:
 //!
 //! - `setup`: set up encryption as the account's first device; prints `RECOVERY <key>`
+//! - `join`: asks the account's devices to approve this one; prints `PAIRING <code>`, then `JOINED`
+//! - `recover <key>`: unlocks with the recovery key; prints `RECOVERED`
 //! - `status`: prints `STATUS <encryption status as JSON>`
 //! - `approve`: approves every device waiting; prints `APPROVED <name> <pairing code>`
 //! - `note <title>|<body>`: creates a note; `edit <title>|<body>` replaces its body
@@ -22,7 +24,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use cilica_domain::{AppEvent, EventSink, NoteKind, now};
+use cilica_domain::{AppEvent, EncryptionStatus, EventSink, NoteKind, now};
 use cilica_store::Db;
 use cilica_store::notes::NewNote;
 use cilica_sync::{Account, KeyEntry, KeyVault, Keys, SessionToken, SessionVault, SyncEngine, ThisDevice, VaultError};
@@ -156,9 +158,15 @@ async fn main() {
 
     // Sign in through device authorization
     let code = account.start_sign_in(server).await.expect("start sign-in");
-    if let Err(error) = approve_sign_in(server, email, password, &code.user_code).await {
-        println!("ERROR {error}");
-        std::process::exit(1);
+    // The server limits sign-ins; a busy test run waits its turn
+    let mut attempt = 0;
+    while let Err(error) = approve_sign_in(server, email, password, &code.user_code).await {
+        attempt += 1;
+        if attempt >= 6 || !error.contains("Too many requests") {
+            println!("ERROR {error}");
+            std::process::exit(1);
+        }
+        tokio::time::sleep(Duration::from_secs(20)).await;
     }
     for _ in 0..60 {
         if matches!(account.status().await, Ok(cilica_domain::AccountStatus::SignedIn { .. })) {
@@ -179,6 +187,32 @@ async fn main() {
                 Ok(key) => println!("RECOVERY {}", key.code),
                 Err(error) => println!("ERROR {error}"),
             },
+            "join" => {
+                let _ = keys.refresh().await;
+                match keys.request_approval().await {
+                    Ok(EncryptionStatus::AwaitingApproval { pairing_code, .. }) => {
+                        println!("PAIRING {pairing_code}");
+                        let mut joined = false;
+                        for _ in 0..240 {
+                            if matches!(keys.status(), EncryptionStatus::Ready { .. }) {
+                                joined = true;
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
+                        println!("{}", if joined { "JOINED" } else { "ERROR nobody approved this device" });
+                    }
+                    Ok(other) => println!("ERROR not waiting for approval: {}", serde_json::to_string(&other).unwrap_or_default()),
+                    Err(error) => println!("ERROR {error}"),
+                }
+            }
+            "recover" => {
+                let _ = keys.refresh().await;
+                match keys.recover(rest.trim()).await {
+                    Ok(_) => println!("RECOVERED"),
+                    Err(error) => println!("ERROR {error}"),
+                }
+            }
             "status" => println!("STATUS {}", serde_json::to_string(&keys.status()).unwrap_or_default()),
             "approve" => {
                 let _ = keys.refresh().await;
