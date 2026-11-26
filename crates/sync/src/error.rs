@@ -100,6 +100,16 @@ pub enum SyncError {
     #[error("Nobody approved this computer in time. Ask again, then approve it on your other device within 10 minutes.")]
     ApprovalExpired,
 
+    /// A sharing action on a note that isn't shared, or isn't here any more.
+    #[error("This note isn't shared. Share it first, then try again.")]
+    NotShared,
+    /// Only the owner decides who has access.
+    #[error("Only the note's owner can change who has access. Ask {owner} to do it.")]
+    NotOwner { owner: String },
+    /// Someone's keys changed in a way Cilica couldn't verify.
+    #[error("{name}'s encryption keys changed, so Cilica didn't share anything new with them. Compare safety codes with {name}, then confirm their new keys.")]
+    ContactKeysChanged { name: String },
+
     #[error("{server} doesn't run scheduled tasks for your account. Choose a computer to run this task instead.")]
     RemoteTasksUnavailable { server: String },
 
@@ -127,6 +137,9 @@ impl SyncError {
             | Self::ApprovalExpired
             | Self::ThisDevice => ErrorCode::Invalid,
             Self::RemoteTasksUnavailable { .. } => ErrorCode::Unavailable,
+            Self::NotShared => ErrorCode::NotFound,
+            Self::NotOwner { .. } => ErrorCode::PermissionDenied,
+            Self::ContactKeysChanged { .. } => ErrorCode::Conflict,
             Self::RunnerChanged { .. } => ErrorCode::Conflict,
             Self::UnknownDevice | Self::RequestEnded => ErrorCode::NotFound,
             Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Busy { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,

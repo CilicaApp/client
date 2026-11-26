@@ -13,6 +13,7 @@ mod engine;
 mod error;
 mod keys;
 pub mod proto;
+mod sharing;
 pub mod tasks;
 #[cfg(test)]
 mod testing;
@@ -22,4 +23,5 @@ pub use connection::SessionToken;
 pub use engine::SyncEngine;
 pub use error::{SyncError, SyncResult};
 pub use keys::{KeyEntry, KeyVault, Keys, ServiceAccess, ThisDevice};
+pub use sharing::Sharing;
 pub use tasks::{RemoteTasks, TaskResult};

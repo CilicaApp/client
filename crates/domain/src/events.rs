@@ -172,6 +172,18 @@ pub enum AppEvent {
     SyncChanged {
         status: SyncStatus,
     },
+    /// What's shared with the person, or who's in a shared note, changed: refetch the share
+    /// dialog (for `note_id`, or every note) and Shared with me.
+    SharingChanged {
+        note_id: Option<Id>,
+    },
+    /// Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
+    /// `author` is their device or guest id. Never stored.
+    Presence {
+        note_id: Id,
+        author: String,
+        update: String,
+    },
 }
 
 /// How crates talk to the UI without depending on Tauri. Cheap to clone behind an `Arc`.
