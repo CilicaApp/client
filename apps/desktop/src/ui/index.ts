@@ -50,6 +50,7 @@ export * from "./Setup";
 export * from "./Shell";
 export * from "./Skeleton";
 export * from "./Spinner";
+export * from "./SyncMark";
 export * from "./Squircle";
 export * from "./Status";
 export * from "./Swatch";

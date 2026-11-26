@@ -23,6 +23,21 @@ describe("live speakers", () => {
     expect(hasLiveSpeakers("open_ai")).toBe(false);
     expect(hasLiveSpeakers("open_ai_compatible")).toBe(false);
     expect(hasLiveSpeakers("whisper_local")).toBe(false);
+    // Cilica Cloud follows the provider behind the server
+    const relay = {
+      provider: "Soniox",
+      protocol: "soniox",
+      transport: "stream" as const,
+      live_speakers: true,
+    };
+    expect(hasLiveSpeakers("cilica_cloud")).toBe(false);
+    expect(hasLiveSpeakers("cilica_cloud", relay)).toBe(true);
+    expect(speakerLabels("service", "cilica_cloud", { ...relay, live_speakers: false })).toBe(
+      "local",
+    );
+    expect(speakerSourceHint("service", "cilica_cloud", relay)).toContain(
+      "Soniox labels each person",
+    );
   });
 
   it("falls back to this computer when the service can't label speakers", () => {

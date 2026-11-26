@@ -8,9 +8,11 @@
 //! database. The account's public keys are pinned on first sight (see [`trust`]): if a server
 //! ever hands out different ones, everything stops and the person is told plainly.
 
+mod access;
 mod approve;
 mod devices;
 mod join;
+mod material;
 mod store;
 mod trust;
 
@@ -26,11 +28,16 @@ use cilica_store::Db;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub use self::access::ServiceAccess;
 pub use self::store::{KeyEntry, KeyVault};
+pub(crate) use self::material::KeySource;
+#[cfg(test)]
+pub(crate) use self::material::PersonalKey;
+pub(crate) use self::store::{Identity, crypto_id};
 
 use self::approve::Incoming;
 use self::join::Joining;
-use self::store::{Identity, KeyStore, SpaceKeys};
+use self::store::{KeyStore, SpaceKeys};
 use self::trust::{TrustRecord, public_keys};
 use crate::account::{Account, Session};
 use crate::connection::{Caller, KeyStatusWire};

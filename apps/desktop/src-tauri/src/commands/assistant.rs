@@ -77,7 +77,7 @@ impl KeyStore {
         match kind {
             ProviderKind::Anthropic => Some("anthropic"),
             ProviderKind::OpenaiCompat => Some("openai_compat"),
-            ProviderKind::Ollama | ProviderKind::ClaudeCode => None,
+            ProviderKind::Ollama | ProviderKind::ClaudeCode | ProviderKind::Cilica => None,
         }
     }
 
@@ -119,6 +119,7 @@ impl KeyStore {
 
 /// Builds providers from settings and keychain keys; supplies the Claude Code bridge config.
 pub struct AppProviders {
+    app: AppHandle,
     db: Db,
     db_path: PathBuf,
     data_dir: PathBuf,
@@ -174,6 +175,10 @@ impl AppProviders {
                 let binary = claude_code::find_binary()
                     .ok_or_else(|| AppError::unavailable("Claude Code is not installed. Install it or pick another provider in Settings › Cilica."))?;
                 Arc::new(ClaudeCodeTextProvider { binary, cwd: self.data_dir.join("claude-bridge") })
+            }
+            ProviderKind::Cilica => {
+                let services = super::server_services::services(&self.app).ok_or_else(|| AppError::unavailable("Cilica is still starting. Try again in a moment."))?;
+                Arc::new(services.assistant_provider()?)
             }
         })
     }
@@ -236,7 +241,7 @@ pub fn agent(app: &AppHandle) -> Option<Agent> {
 /// Called once at startup, after the database is open. Create this area's services here and
 /// register them with `app.manage(...)`.
 pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
-    let providers = Arc::new(AppProviders { db: core.db.clone(), db_path: core.data_dir.join("cilica.db"), data_dir: core.data_dir.clone() });
+    let providers = Arc::new(AppProviders { app: app.clone(), db: core.db.clone(), db_path: core.data_dir.join("cilica.db"), data_dir: core.data_dir.clone() });
     let agent = Agent::new(core.db.clone(), Arc::new(DbNoteStore(core.db.clone())), core.events.clone(), providers.clone());
     // Models that can see images may look at the ones in notes (`view_images`).
     agent.set_image_store(cilica_attachments::ImageStore::new(core.data_dir.join(cilica_attachments::FOLDER)));
@@ -416,6 +421,13 @@ async fn status_for(providers: &AppProviders, kind: ProviderKind) -> ProviderSta
                 Ok(_) => (true, None),
             }
         }
+        ProviderKind::Cilica => match super::server_services::services(&providers.app) {
+            None => (false, Some("Cilica is still starting. Try again in a moment.".to_string())),
+            Some(services) => match services.assistant_problem() {
+                Some(problem) => (false, Some(problem)),
+                None => (true, None),
+            },
+        },
         ProviderKind::ClaudeCode => {
             let s = claude_code::detect(None).await;
             match (s.installed, s.signed_in) {

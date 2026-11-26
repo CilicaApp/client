@@ -12,3 +12,5 @@ pub mod import;
 pub mod thesaurus;
 pub mod account;
 pub mod encryption;
+pub mod sync;
+pub mod server_services;

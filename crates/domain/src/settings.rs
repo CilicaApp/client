@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::ProviderKind;
+use crate::{ProviderKind, TranscriptionService};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -176,6 +176,9 @@ pub enum SttEngine {
     OpenAi,
     /// Any service with an OpenAI-compatible `/audio/transcriptions` endpoint.
     OpenAiCompatible,
+    /// The signed-in Cilica server's cloud transcription, which relays to the provider its admin
+    /// set up (named in [`CloudSttSettings::relay`]).
+    CilicaCloud,
 }
 
 impl SttEngine {
@@ -184,7 +187,8 @@ impl SttEngine {
         self != SttEngine::WhisperLocal
     }
 
-    /// The service can say who is speaking while the meeting is live.
+    /// The service can say who is speaking while the meeting is live. Cilica Cloud depends on
+    /// the server's provider: see [`TranscriptionSettings::service_live_speakers`].
     pub fn has_live_speakers(self) -> bool {
         matches!(
             self,
@@ -218,6 +222,10 @@ pub struct CloudSttSettings {
     pub base_url: Option<String>,
     /// Model name for the OpenAI-compatible service (other providers use their own default).
     pub model: Option<String>,
+    /// Cilica Cloud: the signed-in server's transcription service as it last described it (who
+    /// does the work, how the app reaches it, whether it labels speakers live). Kept current by
+    /// the app while signed in; `None` when no server offers one.
+    pub relay: Option<Box<TranscriptionService>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -241,6 +249,9 @@ pub struct TranscriptionSettings {
     /// the meeting. Voiceprints stay on this computer.
     pub recognise_voices: bool,
     pub cloud: CloudSttSettings,
+    /// The engine in use before the person chose Cilica Cloud, restored when they sign out or
+    /// the server stops offering it.
+    pub engine_before_cilica: Option<SttEngine>,
 }
 
 impl TranscriptionSettings {
@@ -248,8 +259,17 @@ impl TranscriptionSettings {
     /// computer.
     pub fn speaker_labels(&self) -> SpeakerSource {
         match self.speaker_source {
-            SpeakerSource::Service if !self.engine.has_live_speakers() => SpeakerSource::Local,
+            SpeakerSource::Service if !self.service_live_speakers() => SpeakerSource::Local,
             source => source,
+        }
+    }
+
+    /// The chosen engine can say who is speaking while the meeting is live. For Cilica Cloud
+    /// that follows the provider behind the server.
+    pub fn service_live_speakers(&self) -> bool {
+        match self.engine {
+            SttEngine::CilicaCloud => self.cloud.relay.as_ref().is_some_and(|relay| relay.live_speakers),
+            engine => engine.has_live_speakers(),
         }
     }
 }
@@ -265,6 +285,7 @@ impl Default for TranscriptionSettings {
             speaker_model: DEFAULT_SPEAKER_MODEL.into(),
             recognise_voices: true,
             cloud: CloudSttSettings::default(),
+            engine_before_cilica: None,
         }
     }
 }
@@ -286,6 +307,33 @@ pub struct AiSettings {
     /// Suggest up to 3 things to do with the open note while Cilica is idle (prompt chips).
     /// Off: Cilica only calls the model when you ask it something.
     pub suggestions: bool,
+    /// The provider and models in use before the person chose Cilica's own, restored when they
+    /// sign out or the server stops offering it.
+    pub before_cilica: Option<Box<AiChoice>>,
+}
+
+/// A provider with the models and address chosen for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AiChoice {
+    pub provider: ProviderKind,
+    pub model: String,
+    pub fast_model: String,
+    pub base_url: Option<String>,
+}
+
+impl AiSettings {
+    /// The provider and models chosen now.
+    pub fn choice(&self) -> AiChoice {
+        AiChoice { provider: self.provider, model: self.model.clone(), fast_model: self.fast_model.clone(), base_url: self.base_url.clone() }
+    }
+
+    /// Switches to `choice`.
+    pub fn apply(&mut self, choice: AiChoice) {
+        self.provider = choice.provider;
+        self.model = choice.model;
+        self.fast_model = choice.fast_model;
+        self.base_url = choice.base_url;
+    }
 }
 
 impl Default for AiSettings {
@@ -298,6 +346,7 @@ impl Default for AiSettings {
             auto_apply_edits: false,
             conversation_retention_days: 7,
             suggestions: true,
+            before_cilica: None,
         }
     }
 }
@@ -420,6 +469,15 @@ impl Default for WritingSettings {
     }
 }
 
+/// Settings › Account and sync, for this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct SyncSettings {
+    /// Send this computer's meeting recordings to the server too. Off by default: they are large
+    /// and count toward the account's storage. Notes and transcripts sync either way.
+    pub back_up_recordings: bool,
+}
+
 /// App updates from GitHub Releases.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default)]
@@ -455,6 +513,7 @@ pub struct Settings {
     pub tabs: bool,
     pub onboarding_done: bool,
     pub updates: UpdateSettings,
+    pub sync: SyncSettings,
 }
 
 impl Settings {

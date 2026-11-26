@@ -5,7 +5,9 @@
  * approved by itself after a few seconds (declined when the address has "decline" in it).
  *
  * URL flags: `?signedIn` starts signed in to Cilica Cloud; `&plan=grace` or `&plan=lapsed`
- * shows a plan that has ended.
+ * shows a plan that has ended. Cilica Cloud offers its own models and cloud transcription
+ * (Soniox); the plan includes transcription, and the AI add-on with `&ai`. `&relay=file` makes
+ * the transcription provider a file-based one (OpenAI).
  */
 import type {
   AccountDetails,
@@ -45,6 +47,12 @@ function normalise(input: string): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
+/** A URL flag, when running in a browser. */
+function flag(name: string): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get(name);
+}
+
 /** The server the preview pretends lives at `url`. */
 function serverAt(url: string): ServerInfo {
   const host = new URL(url).host;
@@ -77,6 +85,33 @@ function serverAt(url: string): ServerInfo {
         }
       : { upgrade: null, billing: null, privacy: null, support: null },
     max_upload_bytes: 512 * 1024 * 1024,
+    ai_models: cloud
+      ? [
+          {
+            id: "cilica-sonnet",
+            display_name: "Claude Sonnet",
+            protocol: "anthropic",
+            context_window: 200_000,
+          },
+          {
+            id: "cilica-haiku",
+            display_name: "Claude Haiku",
+            protocol: "anthropic",
+            context_window: 200_000,
+          },
+          {
+            id: "open-weights",
+            display_name: "Qwen 3 (open weights)",
+            protocol: "openai",
+            context_window: 32_000,
+          },
+        ]
+      : [],
+    transcription: cloud
+      ? flag("relay") === "file"
+        ? { provider: "OpenAI", protocol: "openai", transport: "file", live_speakers: false }
+        : { provider: "Soniox", protocol: "soniox", transport: "stream", live_speakers: true }
+      : null,
   };
 }
 
@@ -90,13 +125,20 @@ function detailsFor(server: ServerInfo, state: EntitlementState): AccountDetails
       plan: cloud ? { id: "plus", name: "Cilica Plus" } : { id: "default", name: "Everyone" },
       addons: [],
       features: cloud
-        ? ["sync", "backup", "web_editor", "sharing", "transcription"]
+        ? [
+            "sync",
+            "backup",
+            "web_editor",
+            "sharing",
+            "transcription",
+            ...(flag("ai") !== null ? (["ai"] as const) : []),
+          ]
         : server.features,
       quotas: cloud
         ? {
             storage_bytes: 50 * 1024 ** 3,
             transcription_seconds_per_month: 20 * 3600,
-            ai_credits_per_month: null,
+            ai_credits_per_month: flag("ai") !== null ? 5000 : null,
             seats: null,
             remote_tasks: null,
           }
@@ -112,8 +154,23 @@ function detailsFor(server: ServerInfo, state: EntitlementState): AccountDetails
         state === "active" && !cloud
           ? null
           : iso(Date.now() + (state === "active" ? 30 : -3) * time.DAY),
+      usage: usageThisMonth(),
     },
     checked_at: iso(),
+  };
+}
+
+/** A little of this month's allowances used. */
+function usageThisMonth(): AccountDetails["entitlements"]["usage"] {
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return {
+    period_start: start.toISOString(),
+    period_end: end.toISOString(),
+    ai_credits: 1240,
+    transcription_seconds: 3 * 3600 + 20 * 60,
+    storage_bytes: 1.2 * 1024 ** 3,
   };
 }
 

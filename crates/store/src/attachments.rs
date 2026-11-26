@@ -5,7 +5,7 @@
 
 use cilica_domain::{Id, NoteKind};
 
-use crate::docs::{BodyEdit, edit_body, store_doc};
+use crate::docs::{BodyEdit, DocWrite, edit_body, store_doc};
 use crate::notes::{aliases_column, fetch_note, snippet_from_markdown};
 use crate::{Db, StoreResult, codec};
 
@@ -81,7 +81,7 @@ impl Db {
             .bind(codec::id(id))
             .execute(&mut *tx)
             .await?;
-        store_doc(&mut tx, id, &edited.doc).await?;
+        store_doc(&mut tx, id, &edited.doc, DocWrite::Updates(&edited.updates)).await?;
         tx.commit().await?;
 
         // Rebuild the search row from the new body

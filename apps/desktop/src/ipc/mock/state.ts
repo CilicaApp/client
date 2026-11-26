@@ -96,7 +96,8 @@ export function defaultSettings(onboardingDone: boolean): Settings {
       speaker_source: "local",
       speaker_model: "campplus",
       recognise_voices: true,
-      cloud: { base_url: null, model: null },
+      cloud: { base_url: null, model: null, relay: null },
+      engine_before_cilica: null,
     },
     ai: {
       provider: "anthropic",
@@ -106,6 +107,7 @@ export function defaultSettings(onboardingDone: boolean): Settings {
       auto_apply_edits: false,
       conversation_retention_days: 7,
       suggestions: true,
+      before_cilica: null,
     },
     sounds: {
       enabled: true,
@@ -130,6 +132,7 @@ export function defaultSettings(onboardingDone: boolean): Settings {
     tabs: false,
     onboarding_done: onboardingDone,
     updates: { auto_install: true },
+    sync: { back_up_recordings: false },
   };
 }
 

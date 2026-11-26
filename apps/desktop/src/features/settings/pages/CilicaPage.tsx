@@ -1,12 +1,17 @@
 /**
  * Settings › Cilica: which model provider answers, its API key (stored in the keychain, never shown
  * again), base URL and models, whether edits apply without asking, and the experimental Claude
- * Code bridge behind an opt-in with the policy warning (spec › AI providers and auth).
+ * Code bridge behind an opt-in with the policy warning (spec › AI providers and auth). When the
+ * signed-in server offers its own models, "Cilica" is a provider too: no key, the server's
+ * models, and this month's usage.
  */
 import { Check, CircleAlert, ShieldAlert, Terminal } from "lucide-react";
 import { useState } from "react";
+import { openInBrowser, useRefreshAccount } from "@/features/account/hooks";
 import { useProviderStatus } from "@/features/assistant/hooks";
-import type { ProviderKind } from "@/ipc/types";
+import { useChooseCilicaAssistant, useServerServices } from "@/features/services/hooks";
+import { aiUsage, isOffered, type ServerServices } from "@/features/services/offers";
+import type { AiSettings, ProviderKind } from "@/ipc/types";
 import {
   Button,
   Chip,
@@ -16,6 +21,7 @@ import {
   DialogSurface,
   DialogTitle,
   Icon,
+  Progress,
   SelectMenu,
   SettingsGroup,
   SettingsPage,
@@ -38,7 +44,7 @@ const CONVERSATION_RETENTION = [
 ] as const;
 type RetentionValue = (typeof CONVERSATION_RETENTION)[number]["value"];
 
-const PROVIDERS = [
+const PROVIDERS: readonly { value: ProviderKind; label: string; hint: string }[] = [
   { value: "anthropic", label: "Anthropic", hint: "Recommended. Your own API key." },
   {
     value: "openai_compat",
@@ -51,7 +57,7 @@ const PROVIDERS = [
     label: "Claude Code",
     hint: "Experimental. Uses your installed claude CLI.",
   },
-] as const satisfies readonly { value: ProviderKind; label: string; hint: string }[];
+];
 
 const NEEDS_KEY: ReadonlySet<ProviderKind> = new Set(["anthropic", "openai_compat"]);
 const NEEDS_URL: ReadonlySet<ProviderKind> = new Set(["openai_compat", "ollama"]);
@@ -65,12 +71,30 @@ export function CilicaPage() {
   const { patch } = useUpdateSettings();
   const { data: status, isFetching, error: statusError } = useProviderStatus();
   const [bridgeDialog, setBridgeDialog] = useState(false);
+  const services = useServerServices();
+  const chooseCilica = useChooseCilicaAssistant();
+  // This month's usage stays current while the page is open
+  useRefreshAccount(services.server !== null);
   if (!settings) return null;
   const ai = settings.ai;
+  const cilica = ai.provider === "cilica";
+  const providers =
+    cilica || isOffered(services.ai)
+      ? [
+          {
+            value: "cilica" as const,
+            label: "Cilica",
+            hint: `Models from ${services.server ?? "your Cilica server"}, in your plan. No key needed.`,
+          },
+          ...PROVIDERS,
+        ]
+      : PROVIDERS;
+  const upgrade = services.ai.kind === "not_included" ? services.ai.upgradeUrl : null;
 
   const choose = (provider: ProviderKind) => {
     if (provider === ai.provider) return;
-    if (provider === "claude_code") setBridgeDialog(true);
+    if (provider === "cilica") chooseCilica.mutate(null);
+    else if (provider === "claude_code") setBridgeDialog(true);
     // Ollama downloads nothing until the person asks, from the Local model list below.
     else patch("ai", { provider });
   };
@@ -83,12 +107,12 @@ export function CilicaPage() {
       <SettingsGroup title="Model provider">
         <SettingsRow
           label="Provider"
-          description={PROVIDERS.find((p) => p.value === ai.provider)?.hint}
+          description={providers.find((p) => p.value === ai.provider)?.hint}
           control={
             <SelectMenu
               label="Provider"
               value={ai.provider}
-              options={PROVIDERS}
+              options={providers}
               onChange={choose}
             />
           }
@@ -103,9 +127,16 @@ export function CilicaPage() {
                 Ready
               </Chip>
             ) : (
-              <Chip tone="warning" icon={CircleAlert}>
-                Not ready
-              </Chip>
+              <span className="nt-key-control">
+                {cilica && upgrade && (
+                  <Button size="sm" variant="secondary" onClick={() => openInBrowser(upgrade)}>
+                    Upgrade
+                  </Button>
+                )}
+                <Chip tone="warning" icon={CircleAlert}>
+                  Not ready
+                </Chip>
+              </span>
             )
           }
           description={
@@ -132,7 +163,14 @@ export function CilicaPage() {
           <ClaudeCodeRow onTurnOff={() => patch("ai", { provider: "anthropic" })} />
         )}
       </SettingsGroup>
-      {ai.provider === "ollama" ? (
+      {cilica ? (
+        <CilicaModels
+          ai={ai}
+          services={services}
+          onModel={(model) => chooseCilica.mutate(model)}
+          onFastModel={(fast_model) => patch("ai", { fast_model })}
+        />
+      ) : ai.provider === "ollama" ? (
         <LocalModelsGroup activeModel={ai.model} />
       ) : (
         <SettingsGroup title="Models" footer="Names as your provider lists them.">
@@ -210,6 +248,73 @@ export function CilicaPage() {
         }}
       />
     </SettingsPage>
+  );
+}
+
+/** Cilica's own models: the server's list for each use, and this month's usage. */
+function CilicaModels({
+  ai,
+  services,
+  onModel,
+  onFastModel,
+}: {
+  ai: AiSettings;
+  services: ServerServices;
+  onModel: (model: string) => void;
+  onFastModel: (model: string) => void;
+}) {
+  const options = services.models.map((m) => ({ value: m.id, label: m.display_name }));
+  // A model the server stopped offering still shows, so the choice reads true
+  const withCurrent = (id: string) =>
+    options.some((o) => o.value === id) ? options : [...options, { value: id, label: id }];
+  const usage = aiUsage(services);
+  return (
+    <>
+      <SettingsGroup title="Models" footer="The models your server offers.">
+        <SettingsRow
+          label="Assistant and summaries"
+          control={
+            <SelectMenu
+              label="Model for the assistant and summaries"
+              value={ai.model}
+              options={withCurrent(ai.model)}
+              onChange={onModel}
+            />
+          }
+        />
+        <SettingsRow
+          label="Titles and suggestions"
+          description="A small, fast model is enough."
+          control={
+            <SelectMenu
+              label="Model for titles and suggestions"
+              value={ai.fast_model}
+              options={withCurrent(ai.fast_model)}
+              onChange={onFastModel}
+            />
+          }
+        />
+      </SettingsGroup>
+      {usage && (
+        <SettingsGroup
+          title="Usage"
+          footer="Replies already started always finish. Cilica tells you when you're close to the limit."
+        >
+          <SettingsRow
+            label="Used this month"
+            description={usage.renews}
+            control={
+              <span className="nt-model-progress">
+                {usage.fraction !== null && (
+                  <Progress value={usage.fraction} label="Cilica usage this month" />
+                )}
+                <span className="nt-faint nt-tnum">{usage.used}</span>
+              </span>
+            }
+          />
+        </SettingsGroup>
+      )}
+    </>
   );
 }
 

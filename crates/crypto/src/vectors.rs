@@ -106,6 +106,7 @@ const FILES: &[(&str, &str)] = &[
         "pairing_code",
         include_str!("../tests/vectors/pairing_code.json"),
     ),
+    ("record_id", include_str!("../tests/vectors/record_id.json")),
 ];
 
 /// Regenerating every vector with the same seeds gives the committed bytes, and every
@@ -389,6 +390,16 @@ fn generate(name: &str) -> Value {
                 "code": PairingCode::new(id(1), id(2), &device).to_string(),
             })
         }
+        "record_id" => {
+            let account = AccountKeys::generate();
+            json!({
+                "account_keys": hex(*account.to_bytes()),
+                "account_id": hex(id(1).as_bytes()),
+                "collection": "note",
+                "local_id": "019a7c3e-5b1d-7c2a-9f00-1234567890ab",
+                "record_id": hex(account.record_id(id(1), "note", "019a7c3e-5b1d-7c2a-9f00-1234567890ab").as_bytes()),
+            })
+        }
         other => panic!("no generator for {other}"),
     };
     unseed();
@@ -564,6 +575,15 @@ fn check(name: &str, v: &Value) {
             let code =
                 PairingCode::new(id_field(v, "account_id"), id_field(v, "device_id"), &device);
             assert_eq!(code.to_string(), v["code"].as_str().unwrap());
+        }
+        "record_id" => {
+            let account = AccountKeys::from_bytes(&array(v, "account_keys"));
+            let id = account.record_id(
+                id_field(v, "account_id"),
+                v["collection"].as_str().unwrap(),
+                v["local_id"].as_str().unwrap(),
+            );
+            assert_eq!(hex(id.as_bytes()), v["record_id"].as_str().unwrap());
         }
         other => panic!("no checker for {other}"),
     }

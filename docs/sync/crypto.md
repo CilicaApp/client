@@ -179,6 +179,26 @@ code   = the first 4 bytes of digest as a big-endian u32, modulo 1,000,000, show
 
 The existing device computes it from the request the server relays; the new device computes it from its own keys. A server that swapped in keys of its own would make the codes differ, so approving a matching code means the account keys are sealed to the device the person is holding. The approving device must not offer an Approve button until the person has confirmed the codes match.
 
+### 14. Record ids
+
+A record's id on the server is derived from what it holds, so every device of the account names the same row the same way without asking, while the server can't tell which note, person or setting a record is:
+
+```
+okm = HKDF-SHA256(ikm = account_sign_seed || account_enc_secret, salt = account_id,
+                  info = "cilica/record-id/v1" || len(collection)(u8) || collection || local_id)
+id  = okm[0..16], with byte 6 = (byte 6 & 0x0f) | 0x80 (version 8) and byte 8 = (byte 8 & 0x3f) | 0x80 (RFC 9562 variant)
+```
+
+`collection` is the record's kind (`note`, `person`, `setting`, …, at most 255 bytes) and `local_id` the row's id in the app (or a fixed name such as `settings`), both UTF-8. A reader checks that a record's payload names the collection and id its record id derives from, and drops it otherwise. Shared spaces will need a key the members share instead of the account's; that is a new version.
+
+## Plaintexts
+
+What the envelopes of §7 carry, as the desktop app writes them:
+
+- **Framing.** Every plaintext starts with one byte: `0` means the rest is the content as it is, `1` that it is raw DEFLATE (RFC 1951) of the content. Writers deflate content of 256 bytes or more when that makes it smaller; readers refuse anything that inflates past 256 MiB and any other first byte.
+- **Document updates (kind 1) and snapshots (kind 2):** a Yjs update in v2 encoding. A snapshot holds the whole document as of its sequence number (it may hold more: updates commute).
+- **Records (kind 3):** UTF-8 JSON `{ "v": 1, "collection", "id", "fields": { name: [value, clock] }, "deleted": clock | null }`, where a clock is 24 lowercase hex digits (12 of Unix milliseconds, 4 of counter, 8 of the writing device's id) that compares as text. Blob values are unpadded base64url. A record for a file carries its blob's id and its 32-byte key (§8) in `fields`, which is the only place a blob key is stored.
+
 ## Test vectors
 
 `crates/crypto/tests/vectors/` holds JSON vectors for every construction above, generated with fixed inputs and randomness from ChaCha20 seeded with SHA-256 of the file's name. The test regenerates every vector and compares it byte for byte with the committed file, then opens each committed vector through the public API, as another implementation would. Large blobs are given as a plaintext pattern (byte `i` is `i mod 251`) with the ciphertext's length, first 64 bytes and SHA-256.

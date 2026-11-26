@@ -43,6 +43,21 @@ function join(dir: string, path: string): string {
   return `${dir}${sep}${path.slice("attachments/".length)}`;
 }
 
+const ensured = new Map<string, Promise<boolean>>();
+
+/**
+ * Makes sure an image's file is on this computer: when it isn't, sync fetches it from the
+ * account. Resolves true when it was downloaded just now (show it again). Asked once per image.
+ */
+export function ensureAttachment(path: string): Promise<boolean> {
+  if (!isTauri || !isAttachmentPath(path)) return Promise.resolve(false);
+  const known = ensured.get(path);
+  if (known) return known;
+  const next = api.syncFetchAttachment(path.slice("attachments/".length)).catch(() => false);
+  ensured.set(path, next);
+  return next;
+}
+
 let convert: ((path: string) => string) | null = null;
 
 /** A URL the webview can load, or null if this is not an attachment the app knows. */

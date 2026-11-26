@@ -20,7 +20,7 @@ use cilica_domain::{Author, Category, Id, Note, NoteKind, NoteQuery, NoteSummary
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqliteExecutor, Transaction};
 
-use crate::docs::{BodyEdit, edit_body, exact_body, new_body, store_doc};
+use crate::docs::{BodyEdit, DocWrite, edit_body, exact_body, new_body, store_doc};
 use crate::image_text::sync_note_image_text;
 use crate::{Db, StoreError, StoreResult, codec};
 
@@ -144,7 +144,7 @@ impl Db {
         .bind(&at)
         .execute(&mut *tx)
         .await?;
-        store_doc(&mut tx, id, &doc).await?;
+        store_doc(&mut tx, id, &doc, DocWrite::Whole).await?;
         sqlx::query("INSERT INTO notes_fts (note_id, title, body_md, transcript) VALUES (?, ?, ?, '')")
             .bind(codec::id(id))
             .bind(index_text(&title))
@@ -200,7 +200,7 @@ impl Db {
         let mut current = fetch_note(&mut *tx, id).await?;
         let edited = edit_body(&mut tx, &mut current, edit, client_id).await?;
         let body_md = edited.body_md.as_str();
-        if !edited.changed && current.body_md == body_md {
+        if !edited.changed() && current.body_md == body_md {
             let summary = fetch_summary(&mut *tx, id).await?;
             tx.commit().await?;
             return Ok((summary, current.body_md));
@@ -240,7 +240,7 @@ impl Db {
         }
 
         // The document itself, which may have changed without the Markdown showing it
-        store_doc(&mut tx, id, &edited.doc).await?;
+        store_doc(&mut tx, id, &edited.doc, DocWrite::Updates(&edited.updates)).await?;
         let summary = fetch_summary(&mut *tx, id).await?;
         tx.commit().await?;
         Ok((summary, edited.body_md))
@@ -526,7 +526,7 @@ impl Db {
     }
 
     /// Delete a recording (file or folder) under the data dir. Never touches anything outside it.
-    async fn remove_recording(&self, stored: &str) {
+    pub(crate) async fn remove_recording(&self, stored: &str) {
         let Some(path) = self.data_dir().and_then(|root| resolve_inside(root, stored)) else {
             if self.data_dir().is_some() {
                 tracing::warn!(path = stored, "not removing a recording path outside the data folder");
@@ -667,7 +667,7 @@ impl Db {
         let version = fetch_version(&mut *tx, version_id).await?;
         let mut current = fetch_note(&mut *tx, version.note_id).await?;
         let edited = edit_body(&mut tx, &mut current, BodyEdit::Markdown(&exact_body(&version.body_md)), client_id).await?;
-        if current.title != version.title || current.body_md != edited.body_md || edited.changed {
+        if current.title != version.title || current.body_md != edited.body_md || edited.changed() {
             let at = now();
             insert_version(&mut tx, &current, author, None, at).await?;
             let body_md = &edited.body_md;
@@ -685,7 +685,7 @@ impl Db {
                 .execute(&mut *tx)
                 .await?;
             fts_set_text(&mut tx, current.id, &version.title, body_md).await?;
-            store_doc(&mut tx, current.id, &edited.doc).await?;
+            store_doc(&mut tx, current.id, &edited.doc, DocWrite::Updates(&edited.updates)).await?;
             prune_versions(&mut *tx, current.id, at).await?;
         }
         let note = fetch_note(&mut *tx, version.note_id).await?;
@@ -729,17 +729,7 @@ impl Db {
     /// The recording pipeline calls this after a meeting. Contract.
     pub async fn reindex_note(&self, id: Id) -> StoreResult<()> {
         let mut tx = self.begin_write().await?;
-        let note = fetch_note(&mut *tx, id).await?;
-        let transcript = transcript_index_text(&mut *tx, id).await?;
-        sqlx::query("DELETE FROM notes_fts WHERE note_id = ?").bind(codec::id(id)).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO notes_fts (note_id, title, body_md, transcript) VALUES (?, ?, ?, ?)")
-            .bind(codec::id(id))
-            .bind(index_text(&note.title))
-            .bind(markdown_to_plain(&note.body_md))
-            .bind(transcript)
-            .execute(&mut *tx)
-            .await?;
-        sync_note_image_text(&mut tx, id, &note.body_md).await?;
+        reindex_in(&mut tx, id).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -937,6 +927,21 @@ pub(crate) async fn fts_set_text(tx: &mut Transaction<'static, Sqlite>, id: Id, 
     sync_note_image_text(tx, id, body_md).await
 }
 
+/// Rebuilds a note's search rows (title, body, transcript and image text) inside `tx`.
+pub(crate) async fn reindex_in(tx: &mut Transaction<'static, Sqlite>, id: Id) -> StoreResult<()> {
+    let note = fetch_note(&mut **tx, id).await?;
+    let transcript = transcript_index_text(&mut **tx, id).await?;
+    sqlx::query("DELETE FROM notes_fts WHERE note_id = ?").bind(codec::id(id)).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO notes_fts (note_id, title, body_md, transcript) VALUES (?, ?, ?, ?)")
+        .bind(codec::id(id))
+        .bind(index_text(&note.title))
+        .bind(markdown_to_plain(&note.body_md))
+        .bind(transcript)
+        .execute(&mut **tx)
+        .await?;
+    sync_note_image_text(tx, id, &note.body_md).await
+}
+
 /// Final segments of a note, one per line, read straight from the `segments` table.
 async fn transcript_index_text<'e>(ex: impl SqliteExecutor<'e>, note_id: Id) -> StoreResult<String> {
     let texts = sqlx::query_scalar::<_, String>("SELECT text FROM segments WHERE note_id = ? AND is_final = 1 ORDER BY start_ms ASC")
@@ -1110,7 +1115,7 @@ pub(crate) fn index_text(text: &str) -> String {
 }
 
 /// Whether a user edit replaced so much of the body that it deserves its own version.
-fn changed_a_lot(old: &str, new: &str) -> bool {
+pub(crate) fn changed_a_lot(old: &str, new: &str) -> bool {
     let (old_len, new_len) = (old.chars().count(), new.chars().count());
     let delta = old_len.abs_diff(new_len);
     if delta >= 400 {

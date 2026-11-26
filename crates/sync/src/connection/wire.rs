@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use cilica_domain::{
-    Entitlements, EntitlementState, OperatorLinks, PlanQuotas, PlanRef, ServerAccount, ServerFeature, ServerInfo, SignInMethods, SignUpPolicy, Timestamp,
+    AccountUsage, Entitlements, EntitlementState, GatewayModel, GatewayProtocol, OperatorLinks, PlanQuotas, PlanRef, RelayTransport, ServerAccount, ServerFeature,
+    ServerInfo, SignInMethods, SignUpPolicy, Timestamp, TranscriptionService,
 };
 use serde::Deserialize;
 
@@ -72,6 +73,8 @@ impl CapabilitiesDocument {
     /// The app's view of the document. Links that aren't safe web addresses are dropped.
     pub fn into_info(self, address: &ServerAddress) -> ServerInfo {
         let safe = |link: Option<String>| link.filter(|l| ServerAddress::is_safe_link(l));
+        let ai_models = self.features.get("ai").map(ai_models).unwrap_or_default();
+        let transcription = self.features.get("transcription").and_then(transcription_service);
         let name = self.name.trim();
         ServerInfo {
             url: address.to_string(),
@@ -92,8 +95,62 @@ impl CapabilitiesDocument {
                 support: safe(self.links.support),
             },
             max_upload_bytes: self.limits.max_upload_bytes,
+            ai_models,
+            transcription,
         }
     }
+}
+
+// ---------- Feature details ---------- //
+
+/// One model in `features.ai.details.models` or `GET /api/v1/ai/models`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GatewayModelWire {
+    pub id: String,
+    pub display_name: String,
+    pub protocol: GatewayProtocol,
+    #[serde(default)]
+    pub context_window: Option<f64>,
+}
+
+impl GatewayModelWire {
+    /// The app's view of the model.
+    pub fn into_domain(self) -> GatewayModel {
+        let display_name = if self.display_name.trim().is_empty() { self.id.clone() } else { self.display_name.trim().to_string() };
+        let context_window = self.context_window.filter(|n| n.is_finite() && *n > 0.0).map(|n| n.min(f64::from(u32::MAX)) as u32);
+        GatewayModel { id: self.id, display_name, protocol: self.protocol, context_window }
+    }
+}
+
+/// `features.transcription.details`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptionWire {
+    provider: String,
+    protocol: String,
+    transport: RelayTransport,
+    #[serde(default)]
+    live_speakers: bool,
+}
+
+/// The models in the `ai` feature's details. Models this app can't read are skipped.
+fn ai_models(feature: &serde_json::Value) -> Vec<GatewayModel> {
+    let Some(models) = feature.pointer("/details/models").and_then(serde_json::Value::as_array) else { return Vec::new() };
+    models.iter().filter_map(|model| serde_json::from_value::<GatewayModelWire>(model.clone()).ok()).map(GatewayModelWire::into_domain).collect()
+}
+
+/// The `transcription` feature's details, when the app can read them.
+fn transcription_service(feature: &serde_json::Value) -> Option<TranscriptionService> {
+    let details = feature.get("details")?;
+    let wire: TranscriptionWire = serde_json::from_value(details.clone()).ok()?;
+    let provider = wire.provider.trim();
+    Some(TranscriptionService {
+        provider: if provider.is_empty() { "the server's transcription service".into() } else { provider.to_string() },
+        protocol: wire.protocol,
+        transport: wire.transport,
+        live_speakers: wire.live_speakers,
+    })
 }
 
 // ---------- Device sign-in ---------- //
@@ -175,6 +232,28 @@ impl ErrorBody {
 pub(crate) struct MeWire {
     pub account: AccountWire,
     pub entitlements: EntitlementsWire,
+    #[serde(default)]
+    pub usage: Option<UsageWire>,
+}
+
+/// The usage part of `/me`: this period's metering.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UsageWire {
+    pub period: PeriodWire,
+    #[serde(default)]
+    pub ai_credits: f64,
+    #[serde(default)]
+    pub transcription_seconds: f64,
+    #[serde(default)]
+    pub storage_bytes: f64,
+}
+
+/// A metering period.
+#[derive(Debug, Deserialize)]
+pub(crate) struct PeriodWire {
+    pub start: Timestamp,
+    pub end: Timestamp,
 }
 
 /// The account part of `/me`.
@@ -241,6 +320,13 @@ impl MeWire {
             },
             state: e.state,
             valid_until: e.valid_until,
+            usage: self.usage.map(|u| AccountUsage {
+                period_start: u.period.start,
+                period_end: u.period.end,
+                ai_credits: u.ai_credits,
+                transcription_seconds: u.transcription_seconds,
+                storage_bytes: u.storage_bytes,
+            }),
         };
         (account, entitlements)
     }
@@ -290,6 +376,41 @@ mod tests {
         assert_eq!(info.links.upgrade.as_deref(), Some("https://example.com/up"));
         assert_eq!(info.links.support, None);
         assert_eq!(info.sign_up, SignUpPolicy::Invite);
+        assert!(info.ai_models.is_empty(), "models the app can't read are skipped");
+        assert_eq!(info.transcription, None);
+    }
+
+    #[test]
+    fn reads_the_ai_models_and_the_transcription_service() {
+        let doc: CapabilitiesDocument = serde_json::from_str(
+            r#"{"name":"Cloud","protocol":{"current":1,"minimum":1},"signIn":{},"signUp":"open",
+            "features":{"ai":{"details":{"models":[{"id":"sonnet","displayName":"Claude Sonnet","protocol":"anthropic"},
+            {"id":"qwen","displayName":"","protocol":"openai"},{"id":"odd","displayName":"Odd","protocol":"grpc"}]}},
+            "transcription":{"details":{"provider":"Soniox","protocol":"soniox","transport":"stream","liveSpeakers":true}}}}"#,
+        )
+        .unwrap();
+        let info = doc.into_info(&ServerAddress::parse("example.com").unwrap());
+        assert_eq!(info.ai_models.len(), 2);
+        assert_eq!(info.ai_models[0].protocol, GatewayProtocol::Anthropic);
+        assert_eq!(info.ai_models[1].display_name, "qwen");
+        let service = info.transcription.unwrap();
+        assert_eq!(service.provider, "Soniox");
+        assert_eq!(service.transport, RelayTransport::Stream);
+        assert!(service.live_speakers);
+    }
+
+    #[test]
+    fn reads_usage_from_me() {
+        let me: MeWire = serde_json::from_str(
+            r#"{"account":{"id":"u1","email":"a@b.c"},"entitlements":{"plan":{"id":"p","name":"P"},"state":"active","validUntil":null},
+            "usage":{"period":{"key":"2026-11","start":"2026-11-01T00:00:00.000Z","end":"2026-12-01T00:00:00.000Z"},"aiCredits":120,"transcriptionSeconds":3600,"storageBytes":5}}"#,
+        )
+        .unwrap();
+        let (_, entitlements) = me.into_domain();
+        let usage = entitlements.usage.unwrap();
+        assert_eq!(usage.ai_credits, 120.0);
+        assert_eq!(usage.transcription_seconds, 3600.0);
+        assert_eq!(usage.period_end.to_rfc3339(), "2026-12-01T00:00:00+00:00");
     }
 
     #[test]

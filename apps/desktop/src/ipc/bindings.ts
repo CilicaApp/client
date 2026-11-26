@@ -401,6 +401,31 @@ export const commands = {
 	devicesApprove: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_approve", { id }),
 	/**  Turn a new device down. */
 	devicesDeny: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_deny", { id }),
+	/**  Where sync stands, for the quiet indicator. No network. */
+	syncStatus: () => __TAURI_INVOKE<SyncStatus_Serialize>("sync_status"),
+	/**  Sync in full for Settings › Account and sync: status, last synced, storage, recordings. */
+	syncOverview: () => __TAURI_INVOKE<SyncOverview_Serialize>("sync_overview"),
+	/**  Sync now instead of at the next look (Settings, or the indicator's Try again). */
+	syncNow: () => __TAURI_INVOKE<null>("sync_now"),
+	/**  The notes open in the editor, so changes to them from other devices arrive live. */
+	syncFollowNotes: (noteIds: string[]) => __TAURI_INVOKE<null>("sync_follow_notes", { noteIds }),
+	/**
+	 *  Fetch an image this computer doesn't have yet from the account (`name` as in
+	 *  `attachments/<name>`). Returns true when it was downloaded just now.
+	 */
+	syncFetchAttachment: (name: string) => __TAURI_INVOKE<boolean>("sync_fetch_attachment", { name }),
+	/**  Turn "Back up recordings" on or off for this computer. */
+	syncSetBackUpRecordings: (on: boolean) => __TAURI_INVOKE<SyncOverview_Serialize>("sync_set_back_up_recordings", { on }),
+	/**
+	 *  Use Cilica's own models for the assistant (the person chose it), with `model` if given. The
+	 *  provider in use before is remembered and comes back on sign-out.
+	 */
+	chooseCilicaAssistant: (model: string | null) => __TAURI_INVOKE<Settings_Serialize>("choose_cilica_assistant", { model }),
+	/**
+	 *  Use Cilica Cloud for transcription (the person confirmed sending audio to the provider behind
+	 *  it). The engine in use before is remembered and comes back on sign-out.
+	 */
+	chooseCilicaTranscription: () => __TAURI_INVOKE<Settings_Serialize>("choose_cilica_transcription"),
 };
 
 /** Events */
@@ -465,6 +490,17 @@ details: AccountDetails_Serialize | null;
 /**  Why the latest check did not reach the server, for people. */
 problem: string | null };
 
+/**  What an account has used in one metering period (a calendar month in UTC on the server). */
+export type AccountUsage = {
+	/**  When the period started. */
+	period_start: string,
+	/**  When it ends, and the monthly allowances renew. */
+	period_end: string,
+	ai_credits: number | null,
+	transcription_seconds: number | null,
+	storage_bytes: number | null,
+};
+
 /**  One tool call by the assistant: the audit-log row. */
 export type AiAction = AiAction_Serialize | AiAction_Deserialize;
 
@@ -508,6 +544,25 @@ export type AiAction_Serialize = {
 	created_at: string,
 };
 
+/**  A provider with the models and address chosen for it. */
+export type AiChoice = AiChoice_Serialize | AiChoice_Deserialize;
+
+/**  A provider with the models and address chosen for it. */
+export type AiChoice_Deserialize = {
+	provider: ProviderKind,
+	model: string,
+	fast_model: string,
+	base_url?: string | null,
+};
+
+/**  A provider with the models and address chosen for it. */
+export type AiChoice_Serialize = {
+	provider: ProviderKind,
+	model: string,
+	fast_model: string,
+	base_url: string | null,
+};
+
 export type AiSettings = AiSettings_Serialize | AiSettings_Deserialize;
 
 export type AiSettings_Deserialize = {
@@ -527,6 +582,11 @@ export type AiSettings_Deserialize = {
 	 *  Off: Cilica only calls the model when you ask it something.
 	 */
 	suggestions?: boolean,
+	/**
+	 *  The provider and models in use before the person chose Cilica's own, restored when they
+	 *  sign out or the server stops offering it.
+	 */
+	before_cilica?: AiChoice_Deserialize | null,
 };
 
 export type AiSettings_Serialize = {
@@ -546,6 +606,11 @@ export type AiSettings_Serialize = {
 	 *  Off: Cilica only calls the model when you ask it something.
 	 */
 	suggestions: boolean,
+	/**
+	 *  The provider and models in use before the person chose Cilica's own, restored when they
+	 *  sign out or the server stops offering it.
+	 */
+	before_cilica: AiChoice_Serialize | null,
 };
 
 /**
@@ -598,7 +663,9 @@ export type AppEvent_Deserialize =
 /**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
 { type: "encryption_changed"; status: EncryptionStatus_Deserialize } | 
 /**  The new devices waiting for this one to approve them changed. Empty when none are. */
-{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] };
+{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
+/**  Where sync stands changed (the quiet indicator follows it). */
+{ type: "sync_changed"; status: SyncStatus_Deserialize };
 
 /**
  *  Everything the backend tells the UI. Crates emit these through an [`EventSink`];
@@ -635,7 +702,9 @@ export type AppEvent_Serialize =
 /**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
 { type: "encryption_changed"; status: EncryptionStatus_Serialize } | 
 /**  The new devices waiting for this one to approve them changed. Empty when none are. */
-{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] };
+{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
+/**  Where sync stands changed (the quiet indicator follows it). */
+{ type: "sync_changed"; status: SyncStatus_Serialize };
 
 /**  Facts about this build and machine that the UI needs to pick its chrome. */
 export type AppInfo = {
@@ -779,6 +848,12 @@ export type CloudSttSettings_Deserialize = {
 	base_url?: string | null,
 	/**  Model name for the OpenAI-compatible service (other providers use their own default). */
 	model?: string | null,
+	/**
+	 *  Cilica Cloud: the signed-in server's transcription service as it last described it (who
+	 *  does the work, how the app reaches it, whether it labels speakers live). Kept current by
+	 *  the app while signed in; `None` when no server offers one.
+	 */
+	relay?: TranscriptionService | null,
 };
 
 /**  Settings for cloud engines that need more than a key. */
@@ -787,6 +862,12 @@ export type CloudSttSettings_Serialize = {
 	base_url: string | null,
 	/**  Model name for the OpenAI-compatible service (other providers use their own default). */
 	model: string | null,
+	/**
+	 *  Cilica Cloud: the signed-in server's transcription service as it last described it (who
+	 *  does the work, how the app reaches it, whether it labels speakers live). Kept current by
+	 *  the app while signed in; `None` when no server offers one.
+	 */
+	relay: TranscriptionService | null,
 };
 
 /**  Which lists the UI should refetch. Coarse on purpose: the UI invalidates query keys. */
@@ -928,6 +1009,8 @@ export type Entitlements_Deserialize = {
 	state: EntitlementState,
 	/**  When the current plan ends, if it does. */
 	valid_until?: string | null,
+	/**  What the account has used this period, when the server says. */
+	usage?: AccountUsage | null,
 };
 
 /**  What the account can use right now. */
@@ -940,6 +1023,8 @@ export type Entitlements_Serialize = {
 	state: EntitlementState,
 	/**  When the current plan ends, if it does. */
 	valid_until: string | null,
+	/**  What the account has used this period, when the server says. */
+	usage: AccountUsage | null,
 };
 
 /**  Machine-readable error class. The UI switches on this; `message` is for people. */
@@ -948,6 +1033,36 @@ export type ErrorCode = "not_found" | "invalid" | "conflict" | "permission_denie
 "unavailable" | 
 /**  A provider or network call failed. */
 "upstream" | "cancelled" | "not_implemented" | "internal";
+
+/**  A model the server's AI gateway offers. */
+export type GatewayModel = GatewayModel_Serialize | GatewayModel_Deserialize;
+
+/**  A model the server's AI gateway offers. */
+export type GatewayModel_Deserialize = {
+	/**  The server's id for it, sent as the request's model. */
+	id: string,
+	display_name: string,
+	protocol: GatewayProtocol,
+	/**  Tokens the model reads at once, when the server says. */
+	context_window?: number | null,
+};
+
+/**  A model the server's AI gateway offers. */
+export type GatewayModel_Serialize = {
+	/**  The server's id for it, sent as the request's model. */
+	id: string,
+	display_name: string,
+	protocol: GatewayProtocol,
+	/**  Tokens the model reads at once, when the server says. */
+	context_window: number | null,
+};
+
+/**  The API a gateway model is reached through. The app speaks it with its own provider clients. */
+export type GatewayProtocol = 
+/**  The Anthropic Messages API. */
+"anthropic" | 
+/**  OpenAI Chat Completions (also how the server reaches Ollama models). */
+"openai";
 
 export type Ghostwriter = {
 	/**  0..=100. */
@@ -2321,7 +2436,9 @@ export type Proposal_Serialize = {
 
 export type ProviderKind = "anthropic" | "openai_compat" | "ollama" | 
 /**  Experimental: drives the user's installed `claude` CLI. */
-"claude_code";
+"claude_code" | 
+/**  The signed-in Cilica server's AI gateway: the server's models, no key of the person's own. */
+"cilica";
 
 export type ProviderStatus = ProviderStatus_Serialize | ProviderStatus_Deserialize;
 
@@ -2449,6 +2566,13 @@ export type RecoveryKey = {
 	/**  14 groups of four characters joined by hyphens. */
 	code: string,
 };
+
+/**  How the app sends audio to a server's transcription provider. */
+export type RelayTransport = 
+/**  A live WebSocket stream in the provider's own protocol (Soniox, Deepgram, AssemblyAI). */
+"stream" | 
+/**  One file per utterance, OpenAI-style. */
+"file";
 
 export type Role = "user" | "assistant";
 
@@ -2591,6 +2715,10 @@ export type ServerInfo_Deserialize = {
 	links: OperatorLinks_Deserialize,
 	/**  Largest single upload, in bytes. */
 	max_upload_bytes: number | null,
+	/**  The models the server's AI gateway offers, in the server's order (empty without `ai`). */
+	ai_models?: GatewayModel_Deserialize[],
+	/**  The cloud transcription service the server offers, if any. */
+	transcription?: TranscriptionService | null,
 };
 
 /**
@@ -2609,6 +2737,10 @@ export type ServerInfo_Serialize = {
 	links: OperatorLinks_Serialize,
 	/**  Largest single upload, in bytes. */
 	max_upload_bytes: number | null,
+	/**  The models the server's AI gateway offers, in the server's order (empty without `ai`). */
+	ai_models: GatewayModel_Serialize[],
+	/**  The cloud transcription service the server offers, if any. */
+	transcription: TranscriptionService | null,
 };
 
 /**  Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here. */
@@ -2635,6 +2767,7 @@ export type Settings_Deserialize = {
 	tabs?: boolean,
 	onboarding_done?: boolean,
 	updates?: UpdateSettings_Deserialize,
+	sync?: SyncSettings_Deserialize,
 };
 
 /**  Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here. */
@@ -2658,6 +2791,7 @@ export type Settings_Serialize = {
 	tabs: boolean,
 	onboarding_done: boolean,
 	updates: UpdateSettings_Serialize,
+	sync: SyncSettings_Serialize,
 };
 
 /**  A sign-in waiting for the person to approve it in their browser. */
@@ -2878,7 +3012,12 @@ export type StartRecordingOptions_Serialize = {
 
 export type SttEngine = "whisper_local" | "deepgram" | "soniox" | "assembly_ai" | "open_ai" | 
 /**  Any service with an OpenAI-compatible `/audio/transcriptions` endpoint. */
-"open_ai_compatible";
+"open_ai_compatible" | 
+/**
+ *  The signed-in Cilica server's cloud transcription, which relays to the provider its admin
+ *  set up (named in [`CloudSttSettings::relay`]).
+ */
+"cilica_cloud";
 
 /**  A local speech model that can be downloaded. */
 export type SttModel = {
@@ -3036,6 +3175,94 @@ export type SwearWord = {
 	root: string,
 	mild: boolean,
 };
+
+/**  Sync in full, for Settings › Account and sync. */
+export type SyncOverview = SyncOverview_Serialize | SyncOverview_Deserialize;
+
+/**  Sync in full, for Settings › Account and sync. */
+export type SyncOverview_Deserialize = {
+	status: SyncStatus_Deserialize,
+	/**  When this computer last finished a sync with nothing left to send. */
+	last_synced_at?: string | null,
+	/**  Bytes stored for the account on the server (ciphertext), when known. */
+	storage_used_bytes?: number | null,
+	/**  The plan's storage limit; `None` is unlimited or unknown. */
+	storage_quota_bytes?: number | null,
+	/**  Recordings go to the server too (Settings › Account and sync › Back up recordings). */
+	back_up_recordings: boolean,
+};
+
+/**  Sync in full, for Settings › Account and sync. */
+export type SyncOverview_Serialize = {
+	status: SyncStatus_Serialize,
+	/**  When this computer last finished a sync with nothing left to send. */
+	last_synced_at: string | null,
+	/**  Bytes stored for the account on the server (ciphertext), when known. */
+	storage_used_bytes: number | null,
+	/**  The plan's storage limit; `None` is unlimited or unknown. */
+	storage_quota_bytes: number | null,
+	/**  Recordings go to the server too (Settings › Account and sync › Back up recordings). */
+	back_up_recordings: boolean,
+};
+
+/**  What kind of problem stopped part of sync, so the UI can offer the right next step. */
+export type SyncProblem = 
+/**  The plan doesn't include sync: nothing new goes up, everything can still come down. */
+"plan_without_sync" | 
+/**  The account's storage is full: files wait, text keeps syncing. */
+"storage_full" | 
+/**  Something the server sent didn't verify, or another failure that doesn't pass on its own. */
+"failed";
+
+/**  Settings › Account and sync, for this computer. */
+export type SyncSettings = SyncSettings_Serialize | SyncSettings_Deserialize;
+
+/**  Settings › Account and sync, for this computer. */
+export type SyncSettings_Deserialize = {
+	/**
+	 *  Send this computer's meeting recordings to the server too. Off by default: they are large
+	 *  and count toward the account's storage. Notes and transcripts sync either way.
+	 */
+	back_up_recordings?: boolean,
+};
+
+/**  Settings › Account and sync, for this computer. */
+export type SyncSettings_Serialize = {
+	/**
+	 *  Send this computer's meeting recordings to the server too. Off by default: they are large
+	 *  and count toward the account's storage. Notes and transcripts sync either way.
+	 */
+	back_up_recordings: boolean,
+};
+
+/**  Where sync stands, for the one quiet indicator and Settings › Account and sync. */
+export type SyncStatus = SyncStatus_Serialize | SyncStatus_Deserialize;
+
+/**  Where sync stands, for the one quiet indicator and Settings › Account and sync. */
+export type SyncStatus_Deserialize = 
+/**  Not syncing: signed out, or this computer doesn't hold the account's keys. */
+{ type: "off" } | 
+/**  Everything here is on the server and everything there is here. */
+{ type: "synced" } | 
+/**  Sending or fetching changes. During a first sync `done` counts the items so far. */
+{ type: "syncing"; done?: number | null } | 
+/**  The server can't be reached. Changes are kept here and sent when it can. */
+{ type: "offline" } | 
+/**  Something needs the person: what went wrong and what to do next, for people. */
+{ type: "problem"; problem: SyncProblem; message: string };
+
+/**  Where sync stands, for the one quiet indicator and Settings › Account and sync. */
+export type SyncStatus_Serialize = 
+/**  Not syncing: signed out, or this computer doesn't hold the account's keys. */
+{ type: "off" } | 
+/**  Everything here is on the server and everything there is here. */
+{ type: "synced" } | 
+/**  Sending or fetching changes. During a first sync `done` counts the items so far. */
+{ type: "syncing"; done: number | null } | 
+/**  The server can't be reached. Changes are kept here and sent when it can. */
+{ type: "offline" } | 
+/**  Something needs the person: what went wrong and what to do next, for people. */
+{ type: "problem"; problem: SyncProblem; message: string };
 
 /**  Words that share one meaning of the looked-up word. */
 export type SynonymGroup = {
@@ -3338,6 +3565,20 @@ export type Transcript_Serialize = {
 	speaker_detection: SpeakerDetection | null,
 };
 
+/**
+ *  The cloud transcription service a server offers: who does the work behind it and how the
+ *  app reaches it. Named in the confirmation before any audio is sent.
+ */
+export type TranscriptionService = {
+	/**  The provider's name as the server's admin gave it ("Soniox"). */
+	provider: string,
+	/**  The provider's protocol: `soniox`, `deepgram`, `assemblyai`, `openai` or `openai_compat`. */
+	protocol: string,
+	transport: RelayTransport,
+	/**  The provider labels speakers while the meeting is live. */
+	live_speakers: boolean,
+};
+
 export type TranscriptionSettings = TranscriptionSettings_Serialize | TranscriptionSettings_Deserialize;
 
 export type TranscriptionSettings_Deserialize = {
@@ -3365,6 +3606,11 @@ export type TranscriptionSettings_Deserialize = {
 	 */
 	recognise_voices?: boolean,
 	cloud?: CloudSttSettings_Deserialize,
+	/**
+	 *  The engine in use before the person chose Cilica Cloud, restored when they sign out or
+	 *  the server stops offering it.
+	 */
+	engine_before_cilica?: SttEngine | null,
 };
 
 export type TranscriptionSettings_Serialize = {
@@ -3392,6 +3638,11 @@ export type TranscriptionSettings_Serialize = {
 	 */
 	recognise_voices: boolean,
 	cloud: CloudSttSettings_Serialize,
+	/**
+	 *  The engine in use before the person chose Cilica Cloud, restored when they sign out or
+	 *  the server stops offering it.
+	 */
+	engine_before_cilica: SttEngine | null,
 };
 
 /**

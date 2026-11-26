@@ -240,6 +240,10 @@ body {
 button.nt-chip { border: 0; cursor: pointer; }
 button.nt-chip:hover { background: var(--line-strong); color: var(--ink); }
 .nt-chip-accent { background: var(--accent-soft); color: var(--accent-text); }
+
+/* Sync mark: the one quiet place sync shows itself, at the end of the Settings row. */
+.nt-sync-mark { display: inline-flex; align-items: center; color: var(--ink-3); flex: none; }
+.nt-sync-mark-problem { color: var(--warning); }
 .nt-chip-rec { background: var(--rec-soft); color: var(--danger); }
 .nt-chip-success { background: var(--success-soft); color: var(--success); }
 .nt-chip-warning { background: var(--warning-soft); color: var(--warning); }

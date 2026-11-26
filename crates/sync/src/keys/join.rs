@@ -135,14 +135,20 @@ impl Keys {
         Ok(self.status())
     }
 
-    /// Stops waiting for approval. The request ends on the server by itself.
+    /// Stops waiting for approval and ends the request on the server, so the account's other
+    /// devices stop offering to approve it. A server that can't be reached lets it expire.
     pub async fn cancel_approval(&self) -> SyncResult<EncryptionStatus> {
         let _op = self.op.lock().await;
-        let has_recovery_key = match &self.live().phase {
-            Phase::Awaiting(joining) => joining.has_recovery_key,
+        let joining = match &self.live().phase {
+            Phase::Awaiting(joining) => Arc::clone(joining),
             _ => return Ok(self.status()),
         };
-        self.lock_down(Phase::NeedsUnlock { has_recovery_key, problem: None });
+        self.lock_down(Phase::NeedsUnlock { has_recovery_key: joining.has_recovery_key, problem: None });
+        if let Ok(session) = self.account.session().await
+            && let Err(error) = session.client.cancel_approval(Caller::session(&session.token), joining.approval_id).await
+        {
+            tracing::info!(code = ?error.code(), "could not end the approval request; it expires by itself");
+        }
         Ok(self.status())
     }
 

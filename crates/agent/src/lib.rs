@@ -180,6 +180,8 @@ impl Agent {
             ProviderKind::Anthropic => cilica_llm::anthropic::model_display_name(&settings.model),
             ProviderKind::Ollama => cilica_llm::ollama::display_name(&settings.model).map(str::to_string).unwrap_or_else(|| settings.model.clone()),
             ProviderKind::OpenaiCompat => settings.model.clone(),
+            // The server's ids are often Claude's own names; anything else reads as it is
+            ProviderKind::Cilica => cilica_llm::anthropic::model_display_name(&settings.model),
         };
         let sees_images = match settings.provider {
             // The CLI shows MCP image results to its Claude models.

@@ -25,6 +25,7 @@ const plan = (over: Partial<Entitlements> = {}): Entitlements => ({
   quotas: UNLIMITED,
   state: "active",
   valid_until: null,
+  usage: null,
   ...over,
 });
 

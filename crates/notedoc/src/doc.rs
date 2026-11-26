@@ -1,8 +1,7 @@
 //! [`NoteDoc`]: one note body as a Yjs document, with Markdown in and out and edits applied as
 //! Yjs transactions.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use yrs::updates::decoder::Decode;
@@ -154,6 +153,12 @@ impl NoteDoc {
         Ok(self.doc.transact().encode_state_as_update_v1(&sv))
     }
 
+    /// The changes a replica with `state_vector` (v1) has not seen yet, as a v2 update.
+    pub fn encode_diff_v2(&self, state_vector: &[u8]) -> Result<Vec<u8>, Error> {
+        let sv = StateVector::decode_v1(state_vector).map_err(|e| Error::Update(e.to_string()))?;
+        Ok(self.doc.transact().encode_state_as_update_v2(&sv))
+    }
+
     /// Applies a Yjs update from another replica (or from storage).
     pub fn apply_update(&self, update: &[u8]) -> Result<(), Error> {
         let update = Update::decode_v1(update).map_err(|e| Error::Update(e.to_string()))?;
@@ -172,18 +177,23 @@ impl NoteDoc {
             .map_err(|e| Error::Update(e.to_string()))
     }
 
-    /// Starts recording whether this document changes: any transaction that adds or deletes
-    /// something counts, whether it came from an edit or an update. Recording stops when the
-    /// returned [`Changes`] is dropped.
+    /// Starts recording what changes in this document: every transaction that adds or deletes
+    /// something, whether it came from an edit or an update, as the v2 update it produced (what
+    /// the sync engine sends to other devices). Recording stops when the returned [`Changes`] is
+    /// dropped.
     pub fn track_changes(&self) -> Result<Changes, Error> {
-        let changed = Arc::new(AtomicBool::new(false));
-        let flag = changed.clone();
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = updates.clone();
         let subscription = self
             .doc
-            .observe_update_v1(move |_, _| flag.store(true, Ordering::Relaxed))
+            .observe_update_v2(move |_, event| {
+                sink.lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(event.update.clone())
+            })
             .map_err(|e| Error::Update(e.to_string()))?;
         Ok(Changes {
-            changed,
+            updates,
             _subscription: subscription,
         })
     }
@@ -250,15 +260,27 @@ impl NoteDoc {
     }
 }
 
-/// Whether a document changed since [`NoteDoc::track_changes`] was called.
+/// What changed in a document since [`NoteDoc::track_changes`] was called.
 pub struct Changes {
-    changed: Arc<AtomicBool>,
+    updates: Arc<Mutex<Vec<Vec<u8>>>>,
     _subscription: Subscription,
 }
 
 impl Changes {
     /// True once any transaction has added or deleted something.
     pub fn any(&self) -> bool {
-        self.changed.load(Ordering::Relaxed)
+        !self.lock().is_empty()
+    }
+
+    /// The v2 updates recorded so far, one per transaction, oldest first, leaving none behind.
+    pub fn take(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut *self.lock())
+    }
+
+    /// The recorded updates. A panic elsewhere never makes them unreadable.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Vec<u8>>> {
+        self.updates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }

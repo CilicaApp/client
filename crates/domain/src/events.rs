@@ -3,7 +3,7 @@ use specta::Type;
 
 use crate::{
     AccountStatus, AppError, AssistantEvent, AudioLevels, DeviceApprovalRequest, EncryptionStatus, Id, ImageTextStatus,
-    ImportProgress, MeetingDetected, ModelDownloadProgress, RecordingState, Segment, Settings, TaskRun,
+    ImportProgress, MeetingDetected, ModelDownloadProgress, RecordingState, Segment, Settings, SyncStatus, TaskRun,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -167,6 +167,10 @@ pub enum AppEvent {
     /// The new devices waiting for this one to approve them changed. Empty when none are.
     DeviceApprovalsChanged {
         requests: Vec<DeviceApprovalRequest>,
+    },
+    /// Where sync stands changed (the quiet indicator follows it).
+    SyncChanged {
+        status: SyncStatus,
     },
 }
 

@@ -3,7 +3,8 @@
  * Cilica uses Cilica Cloud; Use my own server looks up an address and shows the server's name and
  * what it offers first. Both sign in through the browser while the code waits here. Once signed
  * in, the same step goes straight on to encryption: set it up on the account's first device, or
- * unlock this one, and save the recovery key. Nothing else is switched on.
+ * unlock this one, and save the recovery key. Then the plan's services (Cilica Cloud
+ * transcription, Cilica's own models) are offered as choices. Nothing is switched on unasked.
  */
 import { Check, CircleAlert, ExternalLink, Globe } from "lucide-react";
 import { useId, useState } from "react";
@@ -18,6 +19,7 @@ import {
 import { featureList, signUpLine } from "@/features/account/plan";
 import { isBusy, shownServer } from "@/features/account/signIn";
 import { useEncryptionFlow, useEncryptionStatus } from "@/features/account/useEncryption";
+import { SetupServiceOffers } from "@/features/services/ServiceOffers";
 import type { ServerConnection, ServerInfo } from "@/ipc/types";
 import {
   Button,
@@ -281,6 +283,9 @@ function SignedIn({
         />
       )}
       {encryption && <EncryptionFlow status={encryption} flow={flow} />}
+      {encryption?.type === "ready" && !flow.recoveryKey && (
+        <SetupServiceOffers device={THIS_DEVICE} />
+      )}
       <SetupNote>
         {pending
           ? "You can do this later in Settings › Account and sync."

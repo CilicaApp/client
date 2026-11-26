@@ -512,6 +512,7 @@ describe("speech engines", () => {
     expect(next.transcription.cloud).toEqual({
       base_url: "https://api.groq.com/openai/v1",
       model: "whisper-large-v3",
+      relay: null,
     });
     expect(next.transcription.refine_after_meeting).toBe(true);
   });

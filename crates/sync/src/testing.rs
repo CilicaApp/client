@@ -21,6 +21,8 @@ pub struct Request {
     /// Header names in lower case.
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// The body's bytes, for binary (protobuf) requests.
+    pub raw: Vec<u8>,
 }
 
 impl Request {
@@ -39,18 +41,23 @@ impl Request {
 pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
 }
 
 impl Reply {
     /// A JSON reply.
     pub fn json(status: u16, body: serde_json::Value) -> Self {
-        Self { status, headers: vec![("content-type".into(), "application/json".into())], body: body.to_string() }
+        Self { status, headers: vec![("content-type".into(), "application/json".into())], body: body.to_string().into_bytes() }
     }
 
     /// An empty reply with one header.
     pub fn with_header(status: u16, name: &str, value: &str) -> Self {
-        Self { status, headers: vec![(name.into(), value.into())], body: String::new() }
+        Self { status, headers: vec![(name.into(), value.into())], body: Vec::new() }
+    }
+
+    /// A binary reply (protobuf, blob bytes).
+    pub fn bytes(status: u16, content_type: &str, body: Vec<u8>) -> Self {
+        Self { status, headers: vec![("content-type".into(), content_type.into())], body }
     }
 }
 
@@ -119,10 +126,11 @@ async fn serve(mut socket: TcpStream, handler: Handler, seen: Arc<Mutex<Vec<Requ
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
+    let raw = buf[head_end..].to_vec();
+    let body = String::from_utf8_lossy(&raw).to_string();
 
     // Answer and record
-    let request = Request { method, path, headers, body };
+    let request = Request { method, path, headers, body, raw };
     let reply = handler(&request);
     seen.lock().unwrap().push(request);
     let mut out = format!("HTTP/1.1 {} X\r\nconnection: close\r\ncontent-length: {}\r\n", reply.status, reply.body.len());
@@ -130,8 +138,7 @@ async fn serve(mut socket: TcpStream, handler: Handler, seen: Arc<Mutex<Vec<Requ
         out.push_str(&format!("{name}: {value}\r\n"));
     }
     out.push_str("\r\n");
-    out.push_str(&reply.body);
-    let _ = socket.write_all(out.as_bytes()).await;
+    let _ = socket.write_all(&[out.as_bytes(), &reply.body].concat()).await;
     let _ = socket.shutdown().await;
 }
 

@@ -190,10 +190,20 @@ function handle(queryClient: QueryClient, event: BackendEvent) {
       break;
     case "account_changed":
       queryClient.setQueryData(qk.account, event.status);
+      // Storage use and the plan come with the account
+      void queryClient.invalidateQueries({ queryKey: qk.syncOverview });
+      // Cilica's own models depend on the account
+      void queryClient.invalidateQueries({ queryKey: qk.providerStatus });
       break;
     case "encryption_changed":
       queryClient.setQueryData(qk.encryption, event.status);
       void queryClient.invalidateQueries({ queryKey: qk.devices });
+      // Sync starts and stops with the keys
+      void queryClient.invalidateQueries({ queryKey: qk.sync });
+      break;
+    case "sync_changed":
+      queryClient.setQueryData(qk.sync, event.status);
+      void queryClient.invalidateQueries({ queryKey: qk.syncOverview });
       break;
     case "device_approvals_changed":
       queryClient.setQueryData(qk.deviceApprovals, event.requests);

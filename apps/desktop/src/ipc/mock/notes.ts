@@ -613,7 +613,16 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
           input.transcription.cloud && pick(current.transcription.cloud, input.transcription.cloud),
       },
     ),
-    ai: pick(current.ai, input.ai),
+    ai: pick(
+      current.ai,
+      input.ai && {
+        ...input.ai,
+        before_cilica: input.ai.before_cilica && {
+          ...input.ai.before_cilica,
+          base_url: input.ai.before_cilica.base_url ?? null,
+        },
+      },
+    ),
     sounds: pick(current.sounds, input.sounds),
     swear_jar: pick(current.swear_jar, input.swear_jar),
     writing: pick(current.writing, input.writing),
@@ -623,5 +632,6 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
     tabs: input.tabs ?? current.tabs,
     onboarding_done: input.onboarding_done ?? current.onboarding_done,
     updates: pick(current.updates, input.updates),
+    sync: pick(current.sync, input.sync),
   };
 }

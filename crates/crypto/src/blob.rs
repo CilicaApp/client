@@ -159,6 +159,13 @@ impl BlobSealer {
         }
     }
 
+    /// The size of a sealed blob of `plaintext` bytes: the header, the plaintext, and a tag per
+    /// chunk (every blob ends with a final chunk, empty when the size is a multiple of a chunk).
+    pub fn sealed_len(plaintext: u64) -> u64 {
+        let chunks = plaintext / CHUNK_SIZE as u64 + 1;
+        HEADER_LEN as u64 + plaintext + chunks * TAG_LEN as u64
+    }
+
     /// Encrypts the next piece of plaintext and returns the ciphertext ready so far. Fails
     /// only with [`Error::BlobTooLarge`], past 256 TiB.
     pub fn update(&mut self, mut data: &[u8]) -> Result<Vec<u8>> {

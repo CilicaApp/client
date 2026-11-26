@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use cilica_domain::*;
-use cilica_pipeline::{DeviceAudio, LocalModels, RecordingService, ServiceConfig, SpeechBackend, SttKeys, SummarizerProvider};
+use cilica_pipeline::{CilicaRelay, DeviceAudio, LocalModels, RecordingService, ServiceConfig, SpeechBackend, SttKeys, SummarizerProvider};
 use cilica_stt::ModelManager;
 use tauri::{AppHandle, Manager, State};
 
@@ -88,7 +88,7 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
         core.db.clone(),
         events,
         Arc::new(DeviceAudio),
-        Arc::new(LocalModels { models: models.clone(), keys: stt_keys() }),
+        Arc::new(LocalModels { models: models.clone(), keys: stt_keys(), relay: cilica_relay(app) }),
         summarizer,
         ServiceConfig::new(&core.data_dir),
         tauri::async_runtime::handle().inner().clone(),
@@ -285,6 +285,13 @@ fn stt_keys() -> SttKeys {
     Arc::new(read_stt_key)
 }
 
+/// How the pipeline reaches Cilica Cloud: through the signed-in server's services, looked up
+/// when a stream opens (they are set up after this area).
+fn cilica_relay(app: &AppHandle) -> CilicaRelay {
+    let app = app.clone();
+    Arc::new(move |service| super::server_services::services(&app)?.relay(service))
+}
+
 fn stt_status(engine: SttEngine, problem: Option<String>) -> SttProviderStatus {
     SttProviderStatus { engine, has_key: read_stt_key(engine).is_some(), problem }
 }
@@ -342,13 +349,13 @@ pub async fn clear_stt_provider_key(engine: SttEngine) -> AppResult<SttProviderS
 /// `transcription_test_progress` events. Takes about as long as the clip (11 s).
 #[tauri::command]
 #[specta::specta]
-pub async fn test_transcription(core: State<'_, Core>, area: State<'_, RecordingArea>) -> AppResult<TranscriptionTest> {
+pub async fn test_transcription(app: AppHandle, core: State<'_, Core>, area: State<'_, RecordingArea>) -> AppResult<TranscriptionTest> {
     if area.service.is_busy() {
         return Err(AppError::invalid("Finish the recording first, then run the test."));
     }
     let settings = core.db.get_settings().await?;
     let engine = settings.transcription.engine;
-    let speech = LocalModels { models: area.models.clone(), keys: stt_keys() };
+    let speech = LocalModels { models: area.models.clone(), keys: stt_keys(), relay: cilica_relay(&app) };
     let events = core.events.clone();
     blocking(move || {
         let transcriber = speech.transcriber(&settings)?;

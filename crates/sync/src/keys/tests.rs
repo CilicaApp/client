@@ -179,6 +179,10 @@ impl State {
                     .collect();
                 Reply::json(200, json!({ "approvals": approvals }))
             }
+            ("DELETE", ["api", "v1", "devices", "approvals", id]) => {
+                self.approvals.retain(|a| !(a.id.to_string() == *id && a.session == token));
+                Reply::with_header(204, "x-done", "1")
+            }
             ("GET", ["api", "v1", "devices", "approvals", id, "result"]) => {
                 let Some(index) = self.approvals.iter().position(|a| a.id.to_string() == *id && a.session == token) else {
                     return error(404, "not_found", "That request has ended. Start adding this device again.");
@@ -577,6 +581,24 @@ async fn a_denied_device_stays_locked_and_says_why() {
 }
 
 #[tokio::test]
+async fn cancelling_a_request_ends_it_on_the_server() {
+    let server = FakeServer::start().await;
+    let (first, _) = first_device(&server).await;
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    laptop.keys.refresh().await.unwrap();
+    laptop.keys.request_approval().await.unwrap();
+    assert_eq!(server.state().approvals.len(), 1);
+
+    // The other device stops being offered it
+    let status = laptop.keys.cancel_approval().await.unwrap();
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, problem: None });
+    assert!(server.state().approvals.is_empty());
+    assert_eq!(server.server.requests().iter().filter(|r| r.method == "DELETE" && r.path.starts_with("/api/v1/devices/approvals/")).count(), 1);
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(first.keys.approvals().is_empty());
+}
+
+#[tokio::test]
 async fn approved_keys_that_are_not_the_accounts_are_refused() {
     let server = FakeServer::start().await;
     let (_first, _) = first_device(&server).await;
@@ -717,4 +739,29 @@ async fn keys_for_another_account_are_not_used() {
     KeyStore::new(device.vault.clone()).save(&other, &SpaceKeys::new()).unwrap();
     assert_eq!(device.keys.refresh().await.unwrap(), EncryptionStatus::NeedsSetUp);
     assert!(device.vault.0.lock().unwrap().is_empty());
+}
+
+// ---------- Server-backed services ---------- //
+
+#[tokio::test]
+async fn services_get_access_only_once_this_computer_is_set_up() {
+    let server = FakeServer::start().await;
+    let device = Device::signed_in(&server, "Studio").await;
+
+    // Signed in but not set up: the server would refuse this device
+    assert_eq!(device.keys.refresh().await.unwrap(), EncryptionStatus::NeedsSetUp);
+    assert!(matches!(device.keys.service_access().await, Err(SyncError::Locked)));
+
+    // Set up: the server, the session and this device's id, with the token kept out of Debug
+    device.keys.set_up().await.unwrap();
+    let access = device.keys.service_access().await.unwrap();
+    let identity = device.kept(&server).unwrap().0;
+    assert_eq!(access.server_url, server.server.url);
+    assert_eq!(access.device_id, identity.device_id);
+    assert!(!access.token.expose().is_empty());
+    assert!(!format!("{access:?}").contains(access.token.expose()));
+
+    // Signed out: nothing
+    device.account.sign_out().await.unwrap();
+    assert!(matches!(device.keys.service_access().await, Err(SyncError::NotSignedIn)));
 }

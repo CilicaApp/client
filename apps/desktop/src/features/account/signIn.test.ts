@@ -18,6 +18,8 @@ const server: ServerInfo = {
   features: ["sync"],
   links: { upgrade: null, billing: null, privacy: null, support: null },
   max_upload_bytes: 1024,
+  ai_models: [],
+  transcription: null,
 };
 
 const code = (id: string): SignInCode => ({

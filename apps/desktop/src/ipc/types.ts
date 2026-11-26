@@ -9,7 +9,9 @@
 import type {
   AccountDetails_Serialize,
   AccountStatus_Serialize,
+  AccountUsage,
   AiAction_Serialize,
+  AiChoice_Serialize,
   AiSettings_Serialize,
   AppEvent_Serialize,
   AppearanceSettings_Serialize,
@@ -20,6 +22,7 @@ import type {
   commands,
   EncryptionStatus_Serialize,
   Entitlements_Serialize,
+  GatewayModel_Serialize,
   GraphNode_Serialize,
   HomeFace_Serialize,
   HomeGlance_Serialize,
@@ -70,6 +73,9 @@ import type {
   SwearJar_Serialize,
   SwearJarSettings_Serialize,
   SwearPerson_Serialize,
+  SyncOverview_Serialize,
+  SyncProblem,
+  SyncStatus_Serialize,
   TalkShare_Serialize,
   TalkSlice_Serialize,
   Task_Serialize,
@@ -106,6 +112,7 @@ export type {
   DeviceApprovalRequest,
   EntitlementState,
   ErrorCode,
+  GatewayProtocol,
   GraphEdge,
   GraphEdgeKind,
   GraphNodeKind,
@@ -139,6 +146,7 @@ export type {
   RecordingPhase,
   RecordingTrigger,
   RecoveryKey,
+  RelayTransport,
   Role,
   SearchFacets,
   SearchSource,
@@ -169,6 +177,7 @@ export type {
   TimeOfDay,
   ToastKind,
   ToolTier,
+  TranscriptionService,
   TrashScope,
   TurnEnd,
   UnsupportedItem,
@@ -261,6 +270,12 @@ export type Entitlements = Entitlements_Serialize;
 export type PlanQuotas = PlanQuotas_Serialize;
 export type SignInCode = SignInCode_Serialize;
 export type EncryptionStatus = EncryptionStatus_Serialize;
+export type SyncStatus = SyncStatus_Serialize;
+export type SyncOverview = SyncOverview_Serialize;
+export type { SyncProblem };
+export type GatewayModel = GatewayModel_Serialize;
+export type AiChoice = AiChoice_Serialize;
+export type { AccountUsage };
 
 export type ToastRequest = ToastRequest_Serialize;
 export type ToastAction = ToastAction_Serialize;

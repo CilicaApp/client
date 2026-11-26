@@ -91,7 +91,11 @@ function claudeName(model: string): string {
   return `Claude ${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}.${minor}`;
 }
 
-export function assistantCommands({ state, emit }: MockContext) {
+export function assistantCommands(
+  { state, emit }: MockContext,
+  /** Why Cilica's own models can't answer yet, from the account (see services.ts). */
+  cilicaProblem: () => string | null = () => null,
+) {
   const ollama = {
     running: false,
     pulls: new Map<string, ReturnType<typeof setInterval>>(),
@@ -195,6 +199,10 @@ export function assistantCommands({ state, emit }: MockContext) {
       }
       case "claude_code":
         return { kind, has_key: false, ready: true, problem: null };
+      case "cilica": {
+        const problem = cilicaProblem();
+        return { kind, has_key: false, ready: problem === null, problem };
+      }
     }
   };
 

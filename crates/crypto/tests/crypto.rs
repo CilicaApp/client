@@ -774,6 +774,7 @@ fn blob_round_trips_at_chunk_boundaries_in_any_pieces() {
         // Every chunk but the last is full, and the last is never full
         let chunks = len / CHUNK_SIZE + 1;
         assert_eq!(whole.len(), 36 + len + 16 * chunks);
+        assert_eq!(BlobSealer::sealed_len(len as u64), whole.len() as u64);
 
         // Whole or in odd-sized pieces, both ways
         assert_eq!(key.open(id(1), &whole).unwrap(), plaintext);

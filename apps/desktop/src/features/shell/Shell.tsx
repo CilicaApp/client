@@ -6,7 +6,9 @@
  * At launch the empty page holds the window alone for a moment, then the chrome comes in (intro.ts).
  */
 import { useEffect, useState } from "react";
+import { useRouter } from "@/app/router";
 import { themeOption } from "@/app/theme/themes";
+import { useFollowNotes } from "@/features/account/useSync";
 import { AssistantPanel } from "@/features/assistant/AssistantPanel";
 import { useCilicaFeed } from "@/features/assistant/feed";
 import { CheatSheet } from "@/features/palette/CheatSheet";
@@ -53,6 +55,9 @@ export function Shell() {
   const settings = useSettings().data;
   const scene = themeOption(settings?.appearance.theme).scene;
   useTabsFollowRouter(settings?.tabs);
+  // The open note's changes from other devices arrive live
+  const view = useRouter((s) => s.view);
+  useFollowNotes(view.name === "note" ? [view.noteId] : []);
 
   // Both panels and the canvas must fit: the panel opened earlier closes when they do not.
   useEffect(() => {

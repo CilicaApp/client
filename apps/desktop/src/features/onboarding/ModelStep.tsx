@@ -8,6 +8,8 @@ import { Check, CircleAlert, Download, Globe, KeyRound, ShieldAlert, Type } from
 import { type ReactNode, useId, useState } from "react";
 import { qk } from "@/app/queryKeys";
 import { useProviderStatus } from "@/features/assistant/hooks";
+import { useChooseCilicaAssistant, useServerServices } from "@/features/services/hooks";
+import { isOffered, serviceProblem } from "@/features/services/offers";
 import { useSettings, useUpdateSettings } from "@/features/settings/hooks";
 import {
   OLLAMA_APP,
@@ -71,6 +73,8 @@ export function ModelStep({ status, skipped, onNext, onReopen }: StepProps) {
   const { data: provider } = useProviderStatus();
   const downloads = useDownloads((s) => s.downloads);
   const { data: localModels } = useLocalModels(ai?.provider === "ollama");
+  const services = useServerServices();
+  const offersCilica = ai?.provider === "cilica" || isOffered(services.ai);
 
   const ready = Boolean(provider?.ready && provider.kind === ai?.provider);
   const pulling = ai?.provider === "ollama" ? downloads[OLLAMA_PREFIX + ai.model] : undefined;
@@ -80,15 +84,17 @@ export function ModelStep({ status, skipped, onNext, onReopen }: StepProps) {
 
   const summary = !configured
     ? "Skipped. Summaries wait until you add a model"
-    : ai?.provider === "anthropic"
-      ? "Anthropic connected · key in your keychain"
-      : ai?.provider === "openai_compat"
-        ? `Connected to ${hostOf(ai.base_url ?? "") ?? "your server"}`
-        : ai?.provider === "ollama"
-          ? pulling
-            ? `Ollama · downloading ${localName} ${Math.round((fraction(pulling) ?? 0) * 100)}%`
-            : `Ollama with ${localName}`
-          : "Claude Code connected";
+    : ai?.provider === "cilica"
+      ? `Cilica's own models from ${services.server ?? "your server"}`
+      : ai?.provider === "anthropic"
+        ? "Anthropic connected · key in your keychain"
+        : ai?.provider === "openai_compat"
+          ? `Connected to ${hostOf(ai.base_url ?? "") ?? "your server"}`
+          : ai?.provider === "ollama"
+            ? pulling
+              ? `Ollama · downloading ${localName} ${Math.round((fraction(pulling) ?? 0) * 100)}%`
+              : `Ollama with ${localName}`
+            : "Claude Code connected";
 
   return (
     <SetupStep
@@ -107,6 +113,15 @@ export function ModelStep({ status, skipped, onNext, onReopen }: StepProps) {
       }
     >
       <SetupChoices label="Model provider">
+        {offersCilica && (
+          <SetupChoice
+            title="Cilica"
+            badge={<Chip tone="accent">In your plan</Chip>}
+            description={`Models from ${services.server ?? "your server"}. No key.`}
+            checked={choice === "cilica"}
+            onSelect={() => setChoice("cilica")}
+          />
+        )}
         <SetupChoice
           title="Anthropic"
           description="Claude, with your API key."
@@ -134,6 +149,7 @@ export function ModelStep({ status, skipped, onNext, onReopen }: StepProps) {
           onSelect={() => setChoice("claude_code")}
         />
       </SetupChoices>
+      {choice === "cilica" && <CilicaModels active={ai?.provider === "cilica"} />}
       {settings && choice === "anthropic" && <AnthropicKey settings={settings} />}
       {settings && choice === "openai_compat" && <OpenAiServer settings={settings} />}
       {choice === "ollama" && (
@@ -141,6 +157,37 @@ export function ModelStep({ status, skipped, onNext, onReopen }: StepProps) {
       )}
       {choice === "claude_code" && <ClaudeCodeSetup active={ai?.provider === "claude_code"} />}
     </SetupStep>
+  );
+}
+
+/** Cilica's own models from the signed-in server: in use, or one click (the person's choice). */
+function CilicaModels({ active }: { active: boolean }) {
+  const services = useServerServices();
+  const choose = useChooseCilicaAssistant();
+  const problem = serviceProblem(services.ai, "Cilica's own models");
+  return (
+    <SetupCard
+      title="Cilica's own models"
+      badge={
+        active && (
+          <Chip tone="success" icon={Check}>
+            In use
+          </Chip>
+        )
+      }
+      description={
+        problem ??
+        `${services.models.map((m) => m.display_name).join(", ")}, through ${services.server ?? "your server"}. Usage counts toward your plan; your own key or a local model stays available in Settings › AI.`
+      }
+      action={
+        !active &&
+        !problem && (
+          <Button variant="primary" loading={choose.isPending} onClick={() => choose.mutate(null)}>
+            Use them
+          </Button>
+        )
+      }
+    />
   );
 }
 

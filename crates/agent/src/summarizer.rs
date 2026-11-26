@@ -151,7 +151,8 @@ impl Agent {
         // Large-context API models take long transcripts whole; small local models get map-reduce.
         let chunk_chars = match settings.provider {
             ProviderKind::Anthropic | ProviderKind::ClaudeCode => 600_000,
-            ProviderKind::OpenaiCompat => 200_000,
+            // The server's models vary: take the middle road
+            ProviderKind::OpenaiCompat | ProviderKind::Cilica => 200_000,
             ProviderKind::Ollama => 24_000,
         };
         let material = if transcript.len() > chunk_chars {

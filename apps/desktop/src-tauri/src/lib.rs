@@ -181,7 +181,15 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::encryption::devices_remove,
             commands::encryption::devices_approvals,
             commands::encryption::devices_approve,
-            commands::encryption::devices_deny
+            commands::encryption::devices_deny,
+            commands::sync::sync_status,
+            commands::sync::sync_overview,
+            commands::sync::sync_now,
+            commands::sync::sync_follow_notes,
+            commands::sync::sync_fetch_attachment,
+            commands::sync::sync_set_back_up_recordings,
+            commands::server_services::choose_cilica_assistant,
+            commands::server_services::choose_cilica_transcription
         ])
         .events(collect_events![events::BackendEvent])
 }
@@ -253,6 +261,8 @@ pub fn run() {
         commands::import::setup(&handle, &core)?;
         commands::account::setup(&handle, &core)?;
         commands::encryption::setup(&handle, &core)?;
+        commands::sync::setup(&handle, &core)?;
+        commands::server_services::setup(&handle, &core)?;
         commands::updates::setup(&handle);
         app.manage(core);
         Ok(())

@@ -221,6 +221,20 @@ struct SpacesWire {
     spaces: Vec<SpaceWire>,
 }
 
+/// One link of a space's epoch chain: the previous epoch's key, encrypted under `epoch`'s.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChainLinkWire {
+    pub epoch: u32,
+    pub wrapped_previous: Bytes,
+}
+
+/// `GET /api/v1/spaces/{id}/chain`.
+#[derive(Debug, Deserialize)]
+struct ChainWire {
+    chain: Vec<ChainLinkWire>,
+}
+
 /// A member's grant in a rotation.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -338,6 +352,25 @@ impl ServerClient {
     pub(crate) async fn spaces(&self, caller: Caller<'_>) -> SyncResult<Vec<SpaceWire>> {
         let wire: SpacesWire = self.call(Method::GET, "/api/v1/spaces", caller, None::<&()>).await?;
         Ok(wire.spaces)
+    }
+
+    /// A space's epoch chain, for reading what older keys encrypted.
+    pub(crate) async fn space_chain(&self, caller: Caller<'_>, space: Uuid) -> SyncResult<Vec<ChainLinkWire>> {
+        let wire: ChainWire = self.call(Method::GET, &format!("/api/v1/spaces/{space}/chain"), caller, None::<&()>).await?;
+        Ok(wire.chain)
+    }
+
+    /// Ends a request this device made to join the account, so it stops waiting on other devices.
+    pub(crate) async fn cancel_approval(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<()> {
+        let mut request = self.http.request(Method::DELETE, self.address().endpoint(&format!("/api/v1/devices/approvals/{id}"))).bearer_auth(caller.token.expose());
+        if let Some(device) = caller.device {
+            request = request.header("x-cilica-device", device.to_string());
+        }
+        let response = self.send(request).await?;
+        if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        Err(self.failure(response).await)
     }
 
     /// Moves a space to its next key epoch.

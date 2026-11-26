@@ -373,7 +373,7 @@ fn transcribe_channel(
                 failures += 1;
                 tracing::warn!(%error, ?channel, "transcription failed for a stretch of audio");
                 // A cloud service that rejects the key or cannot be reached: say so at once.
-                let cloud = matches!(error, SttError::Auth(_) | SttError::NotAllowed(_) | SttError::MissingKey(_) | SttError::Network(_) | SttError::Provider(_));
+                let cloud = matches!(error, SttError::Auth(_) | SttError::NotAllowed(_) | SttError::MissingKey(_) | SttError::Network(_) | SttError::Provider(_) | SttError::Refused(_));
                 if failures == 1 && cloud {
                     if notices.first("Live transcript stopped") {
                         toast(

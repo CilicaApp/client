@@ -6,6 +6,7 @@
 2. **Search**: a field-shaped button showing `⌘K`. It opens the command palette, which searches notes and transcripts; the sidebar has no search of its own.
 3. **Notes**: uncategorised notes first, with no heading. Then each category as a small `ink-3` heading (12px, weight 500) with a chevron after the name; a click folds it (200ms open, 160ms close, content fading with the height). Note rows are the title only; the date appears on the row you point at or focus; a recording note keeps its red dot. While a filed note is dragged, a drop zone appears at the top to take it out of its category.
 4. **Bottom rows**: Scheduled tasks (a plain number badge for waiting proposals), Saved people, Settings. Cilica activity and Trash are reached from Settings; Listening for meetings is in Settings › Recording.
+5. **Sync mark**: while signed in with this computer unlocked, the Settings row ends in a 16px cloud (`SyncMark`): `CloudCheck` synced, `CloudUpload` syncing, `CloudOff` offline, all `ink-3`; `CloudAlert` in `warning` when something needs the person. Its tooltip says what it means; while it is offline or has a problem, the row opens Settings › Account and sync. It never moves and never pops up: this is the one place sync shows itself.
 
 Renaming a note or category edits the name in place, in the same type, with an amber underline that hugs the text (no input box).
 

@@ -4,6 +4,7 @@
 mod address;
 mod client;
 mod keys;
+mod sync;
 mod wire;
 
 pub(crate) use address::ServerAddress;

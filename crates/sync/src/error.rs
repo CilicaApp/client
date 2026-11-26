@@ -50,6 +50,9 @@ pub enum SyncError {
     /// status and `code` the server's machine-readable reason, when it gave one.
     #[error("{message}")]
     Server { status: u16, code: Option<String>, message: String },
+    /// The server asked the app to wait before trying again (rate limits, incidents).
+    #[error("{message}")]
+    Busy { retry_after: std::time::Duration, message: String },
     /// The server answered with something the app doesn't understand.
     #[error("{host} sent an answer Cilica didn't understand. Try again, or check that the server is up to date.")]
     UnexpectedResponse { host: String },
@@ -118,7 +121,7 @@ impl SyncError {
             | Self::ApprovalExpired
             | Self::ThisDevice => ErrorCode::Invalid,
             Self::UnknownDevice | Self::RequestEnded => ErrorCode::NotFound,
-            Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,
+            Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Busy { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,
             Self::SessionEnded | Self::SignInDenied | Self::DeviceRemoved | Self::ApprovalDenied => ErrorCode::PermissionDenied,
             Self::KeysChanged { .. } | Self::AlreadySetUp => ErrorCode::Conflict,
             Self::Cancelled => ErrorCode::Cancelled,
@@ -131,6 +134,11 @@ impl SyncError {
     /// True for failures that may pass on their own (network blips), worth retrying while polling.
     pub fn is_transient(&self) -> bool {
         matches!(self, Self::Unreachable { .. } | Self::TimedOut { .. })
+    }
+
+    /// True when the server refused with this machine-readable reason (`storage_full`, …).
+    pub(crate) fn has_code(&self, wanted: &str) -> bool {
+        matches!(self, Self::Server { code: Some(code), .. } if code == wanted)
     }
 
     /// True when the server refused with this HTTP status.

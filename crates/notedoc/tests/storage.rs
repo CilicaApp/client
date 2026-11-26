@@ -81,6 +81,20 @@ fn changes_are_tracked_for_edits_and_updates() {
     assert!(!changes.any(), "an edit to the same text changes nothing");
     note.apply_markdown("").unwrap();
     assert!(changes.any(), "a deletion is a change");
+
+    // What was recorded brings another replica to the same document
+    let replica = NoteDoc::load(&NoteDoc::from_markdown("Same").encode_state_v2(), DEVICE + 2).unwrap();
+    let base = replica.encode_state_v2();
+    let fresh = NoteDoc::load(&base, DEVICE).unwrap();
+    let recorder = fresh.track_changes().unwrap();
+    fresh.apply_markdown("Same, longer").unwrap();
+    let updates = recorder.take();
+    assert_eq!(updates.len(), 1);
+    assert!(recorder.take().is_empty(), "taking leaves nothing behind");
+    for update in &updates {
+        replica.apply_update_v2(update).unwrap();
+    }
+    assert_eq!(replica.to_markdown().unwrap(), "Same, longer");
 }
 
 #[test]

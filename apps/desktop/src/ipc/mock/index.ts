@@ -19,8 +19,10 @@ import { notesCommands, settingsCommands } from "./notes";
 import { recordingCommands } from "./recording";
 import { searchCommands } from "./search";
 import { createState, type SeedKind } from "./seed";
+import { servicesCommands } from "./services";
 import type { MockContext } from "./state";
 import { swearCommands } from "./swears";
+import { syncCommands } from "./sync";
 import { tasksCommands } from "./tasks";
 import { mockSynonyms } from "./thesaurus";
 import { updatesCommands } from "./updates";
@@ -63,15 +65,28 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const ctx: MockContext = { state: createState(options.seed ?? "demo"), emit };
 
   const { dispose: disposeRecording, simulate, ...recording } = recordingCommands(ctx);
-  const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx);
+  const {
+    cilicaProblem,
+    follow: followServices,
+    ...services
+  } = servicesCommands(
+    ctx,
+    () => account.accountStatus(),
+    () => encryption.encryptionStatus(),
+  );
+  const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx, cilicaProblem);
   const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx);
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
-  const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status) => follow(status));
+  const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status) => {
+    follow(status);
+    followServices(status);
+  });
   const {
     dispose: disposeEncryption,
     follow,
     ...encryption
   } = encryptionCommands(ctx, account.accountStatus());
+  const { dispose: disposeSync, ...sync } = syncCommands(ctx, () => encryption.encryptionStatus());
   const notes = notesCommands(ctx);
   const impl: Impl = {
     ...notes,
@@ -89,6 +104,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...imports,
     ...account,
     ...encryption,
+    ...services,
+    ...sync,
     ...windowCommands(),
     ...updatesCommands(ctx),
     getSynonyms: (text: string) => mockSynonyms(text),
@@ -126,6 +143,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       disposeImports();
       disposeAccount();
       disposeEncryption();
+      disposeSync();
     },
   };
 }

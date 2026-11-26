@@ -32,6 +32,8 @@ use crate::{Db, StoreError, StoreResult, codec};
 
 /// Settings key holding this device's Yjs client ID.
 const CLIENT_ID_KEY: &str = "notes.doc_client_id";
+/// Settings key holding the encryption device the client ID was made for.
+const CLIENT_DEVICE_KEY: &str = "notes.doc_client_device";
 /// The copy of the database taken before notes are first converted into documents.
 pub const NOTE_DOCS_BACKUP: &str = "before-note-documents.db";
 
@@ -54,8 +56,27 @@ pub(crate) struct EditedBody {
     pub doc: NoteDoc,
     /// The Markdown derived from it, properties on top.
     pub body_md: String,
-    /// Whether the document changed at all (an update can change nothing the Markdown shows).
-    pub changed: bool,
+    /// The edit as v2 Yjs updates, one per transaction; empty when the document didn't change
+    /// at all (an update can also change nothing the Markdown shows).
+    pub updates: Vec<Vec<u8>>,
+}
+
+impl EditedBody {
+    /// Whether the document changed at all.
+    pub fn changed(&self) -> bool {
+        !self.updates.is_empty()
+    }
+}
+
+/// What a write did to a note's document, for the sync outbox.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DocWrite<'a> {
+    /// A new document (a new note, an import, a conversion): all of it is new.
+    Whole,
+    /// An edit to the stored document, as the v2 updates it produced.
+    Updates(&'a [Vec<u8>]),
+    /// Updates that came from the server: nothing to send back.
+    Synced,
 }
 
 /// `text` with the property block `yaml` on top; just `text` when there are no properties.
@@ -110,20 +131,21 @@ pub(crate) async fn edit_body(tx: &mut Transaction<'static, Sqlite>, note: &mut 
 
     // Derive the Markdown from the document, never from the input
     let body_md = with_properties(yaml.as_deref(), &doc.to_markdown()?);
-    let changed = changes.any();
+    let updates = changes.take();
     drop(changes);
-    Ok(EditedBody { doc, body_md, changed })
+    Ok(EditedBody { doc, body_md, updates })
 }
 
 // ---------- Stored documents ---------- //
 
 /// A note's stored document state (v2), if it has one.
-async fn fetch_state<'e>(ex: impl SqliteExecutor<'e>, note_id: Id) -> StoreResult<Option<Vec<u8>>> {
+pub(crate) async fn fetch_state<'e>(ex: impl SqliteExecutor<'e>, note_id: Id) -> StoreResult<Option<Vec<u8>>> {
     Ok(sqlx::query_scalar("SELECT state FROM note_docs WHERE note_id = ?").bind(codec::id(note_id)).fetch_optional(ex).await?)
 }
 
-/// Stores a note's document (creating or replacing its row).
-pub(crate) async fn store_doc(tx: &mut Transaction<'static, Sqlite>, note_id: Id, doc: &NoteDoc) -> StoreResult<()> {
+/// Stores a note's document (creating or replacing its row), and queues what `write` changed for
+/// sync while a server account is capturing changes (see `sync`).
+pub(crate) async fn store_doc(tx: &mut Transaction<'static, Sqlite>, note_id: Id, doc: &NoteDoc, write: DocWrite<'_>) -> StoreResult<()> {
     sqlx::query(
         "INSERT INTO note_docs (note_id, state, state_vector, updated_at) VALUES (?, ?, ?, ?) \
          ON CONFLICT(note_id) DO UPDATE SET state = excluded.state, state_vector = excluded.state_vector, updated_at = excluded.updated_at",
@@ -134,7 +156,16 @@ pub(crate) async fn store_doc(tx: &mut Transaction<'static, Sqlite>, note_id: Id
     .bind(codec::ts(now()))
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    match write {
+        DocWrite::Whole => crate::sync::queue_doc_update(tx, note_id, &doc.encode_state_v2()).await,
+        DocWrite::Updates(updates) => {
+            for update in updates {
+                crate::sync::queue_doc_update(tx, note_id, update).await?;
+            }
+            Ok(())
+        }
+        DocWrite::Synced => Ok(()),
+    }
 }
 
 /// Opens `note`'s document to edit as `client_id`, converting its Markdown first when it has none.
@@ -188,7 +219,9 @@ impl Difference {
 /// history. Returns the stored state and how the Markdown changed. Does not move `updated_at`.
 async fn convert_note(tx: &mut Transaction<'static, Sqlite>, note: &mut Note) -> StoreResult<(Vec<u8>, Difference)> {
     let (yaml, text) = properties::split(&note.body_md);
-    let doc = NoteDoc::from_update(&NoteDoc::import(text))?;
+    // An empty body is an empty document, so a note that arrives empty from sync and gets its
+    // text later never gains a stray empty paragraph
+    let doc = if text.trim().is_empty() { NoteDoc::new() } else { NoteDoc::from_update(&NoteDoc::import(text))? };
     let derived = doc.to_markdown()?;
     let body_md = with_properties(yaml, &derived);
 
@@ -202,7 +235,7 @@ async fn convert_note(tx: &mut Transaction<'static, Sqlite>, note: &mut Note) ->
     }
 
     // Store the document and the body derived from it
-    store_doc(tx, note.id, &doc).await?;
+    store_doc(tx, note.id, &doc, DocWrite::Whole).await?;
     if body_md != note.body_md {
         let snippet = match note.kind {
             NoteKind::Manual => snippet_from_markdown(&body_md),
@@ -300,36 +333,59 @@ impl Db {
 
 // ---------- The editor ---------- //
 
+/// A client ID yjs accepts that isn't the import's.
+fn valid_client_id(id: u64) -> bool {
+    id != 0 && id <= u64::from(u32::MAX) && id != IMPORT_CLIENT_ID
+}
+
+/// A new random client ID.
+fn fresh_client_id() -> u64 {
+    loop {
+        // The last bytes of a new id are random (the first carry the time)
+        let bytes = new_id().into_bytes();
+        let id = u64::from(u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]));
+        if valid_client_id(id) {
+            return id;
+        }
+    }
+}
+
 impl Db {
     /// This device's Yjs client ID for edits made in Rust: random, 32-bit (as yjs), made once
     /// and kept in settings, never the import's ID.
     pub(crate) async fn doc_client_id(&self) -> StoreResult<u64> {
-        if let Some(id) = self.doc_client.get() {
-            return Ok(*id);
+        if let Some(id) = *self.doc_client.lock().unwrap_or_else(|p| p.into_inner()) {
+            return Ok(id);
         }
-        let valid = |id: u64| id != 0 && id <= u64::from(u32::MAX) && id != IMPORT_CLIENT_ID;
         let id = match self.get_json::<u64>(CLIENT_ID_KEY).await? {
-            Some(id) if valid(id) => id,
+            Some(id) if valid_client_id(id) => id,
             _ => {
-                let fresh = loop {
-                    // The last bytes of a new id are random (the first carry the time)
-                    let bytes = new_id().into_bytes();
-                    let id = u64::from(u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]));
-                    if valid(id) {
-                        break id;
-                    }
-                };
                 // Another process (the assistant's tool server) may have made one meanwhile: keep the first
+                let fresh = fresh_client_id();
                 sqlx::query("INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO NOTHING")
                     .bind(CLIENT_ID_KEY)
                     .bind(fresh.to_string())
                     .execute(self.pool())
                     .await?;
-                self.get_json::<u64>(CLIENT_ID_KEY).await?.filter(|id| valid(*id)).unwrap_or(fresh)
+                self.get_json::<u64>(CLIENT_ID_KEY).await?.filter(|id| valid_client_id(*id)).unwrap_or(fresh)
             }
         };
-        let _ = self.doc_client.set(id);
+        *self.doc_client.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
         Ok(id)
+    }
+
+    /// Gives this device a fresh Yjs client ID the first time it syncs as `device` (an
+    /// encryption device id), so a database copied to another computer never edits documents
+    /// under the same ID as the original. Returns whether the ID changed.
+    pub async fn bind_doc_client_to_device(&self, device: &str) -> StoreResult<bool> {
+        if self.get_json::<String>(CLIENT_DEVICE_KEY).await?.as_deref() == Some(device) {
+            return Ok(false);
+        }
+        let fresh = fresh_client_id();
+        self.set_json(CLIENT_ID_KEY, &fresh).await?;
+        self.set_json(CLIENT_DEVICE_KEY, &device).await?;
+        *self.doc_client.lock().unwrap_or_else(|p| p.into_inner()) = Some(fresh);
+        Ok(true)
     }
 
     /// What a replica holding `state_vector` (v1) lacks of a note's document, as a v1 update; the
@@ -429,6 +485,15 @@ mod tests {
         assert_eq!(stored, Some(first));
         // A fresh handle (another process) reads the same one
         assert_eq!(Db { doc_client: Default::default(), ..db.clone() }.doc_client_id().await.unwrap(), first);
+
+        // Syncing as a device for the first time gives a new one, once per device
+        assert!(db.bind_doc_client_to_device("device-a").await.unwrap());
+        let bound = db.doc_client_id().await.unwrap();
+        assert_ne!(bound, first);
+        assert!(!db.bind_doc_client_to_device("device-a").await.unwrap());
+        assert_eq!(db.doc_client_id().await.unwrap(), bound);
+        assert!(db.bind_doc_client_to_device("device-b").await.unwrap(), "a copied database on another computer");
+        assert_ne!(db.doc_client_id().await.unwrap(), bound);
     }
 
     #[tokio::test]

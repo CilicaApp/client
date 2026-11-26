@@ -7,6 +7,7 @@
 import { Check, CircleAlert, ExternalLink, Globe, TriangleAlert, WifiOff } from "lucide-react";
 import { useId, useState } from "react";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
+import { SettingsServiceOffers } from "@/features/services/ServiceOffers";
 import type { AccountStatus, Entitlements, ServerInfo } from "@/ipc/types";
 import { toast } from "@/lib/toast";
 import {
@@ -31,7 +32,9 @@ import {
   useSignOut,
 } from "./hooks";
 import { featureList, operatorLinks, planLines, planState, seatsLine, signUpLine } from "./plan";
+import { SyncSettings } from "./SyncSettings";
 import { shownServer } from "./signIn";
+import { useEncryptionStatus } from "./useEncryption";
 
 const TITLE = "Account and sync";
 
@@ -58,6 +61,7 @@ function SignedIn({ status }: { status: SignedInStatus }) {
   const { connection, details, problem } = status;
   const name = connection.server_name;
   const links = details ? operatorLinks(details.server.links) : [];
+  const unlocked = useEncryptionStatus().data?.type === "ready";
 
   const leave = () =>
     signOut.mutate(undefined, { onSuccess: () => toast.success(`Signed out of ${name}`) });
@@ -116,6 +120,8 @@ function SignedIn({ status }: { status: SignedInStatus }) {
       </SettingsGroup>
 
       <EncryptionSettings />
+      {unlocked && <SyncSettings />}
+      {unlocked && <SettingsServiceOffers />}
 
       {details ? (
         <PlanGroup entitlements={details.entitlements} />

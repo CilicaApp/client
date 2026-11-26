@@ -9,12 +9,17 @@ publish.workspace = true
 base64ct = { version = "1.8.3", features = ["alloc"] }
 cilica-crypto = { path = "../crypto" }
 cilica-domain = { path = "../domain" }
+cilica-notedoc = { version = "0.11.0", path = "../notedoc" }
 cilica-store = { path = "../store" }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+flate2 = "1.1.11"
+futures-util = "0.3.34"
+prost = "0.14"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 tokio-util = "0.7.20"
 tracing = "0.1.44"
 url = "2.5.9"
@@ -22,4 +27,7 @@ uuid = "1.29.3"
 zeroize = "1.9.2"
 
 [dev-dependencies]
+prost-build = "0.14.6"
+protox = "0.10.0"
+tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["full"] }

@@ -41,6 +41,7 @@ mod search;
 pub mod notes;
 mod settings;
 mod swears;
+pub mod sync;
 mod tasks;
 mod transcripts;
 mod words;
@@ -144,7 +145,7 @@ pub struct Db {
     /// that is left instead of failing on a speaker that is gone.
     merged_speakers: Arc<std::sync::Mutex<std::collections::HashMap<Id, Id>>>,
     /// This device's Yjs client ID once read (see `docs`).
-    doc_client: Arc<std::sync::OnceLock<u64>>,
+    doc_client: Arc<std::sync::Mutex<Option<u64>>>,
 }
 
 impl Db {

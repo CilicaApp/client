@@ -233,7 +233,7 @@ impl ServerClient {
     }
 
     /// The error a failed response stands for.
-    async fn failure(&self, response: Response) -> SyncError {
+    pub(super) async fn failure(&self, response: Response) -> SyncError {
         let status = response.status();
         match response.bytes().await {
             Ok(bytes) => self.status_failure(status, &bytes),

@@ -84,7 +84,7 @@ impl Keys {
 
     /// The personal space and its current key: from the cache when it is current, otherwise
     /// opened from the newest grant after checking the granting device's certificate.
-    async fn personal_key(&self, session: &Session, identity: &Identity) -> SyncResult<(Uuid, CachedSpace)> {
+    pub(super) async fn personal_key(&self, session: &Session, identity: &Identity) -> SyncResult<(Uuid, CachedSpace)> {
         // Find the space; a cached key at its current epoch is all that's needed
         let caller = Caller::device(&session.token, identity.device_id);
         let spaces = self.settle(session.client.spaces(caller).await).await?;
@@ -232,7 +232,7 @@ impl Keys {
 // ---------- Verifying what the server lists ---------- //
 
 /// A listed device's keys, when its certificate verifies under the account's pinned key.
-fn certified_keys(account: Id, device: &DeviceRecordWire, pinned: &AccountPublicKeys) -> Option<DevicePublicKeys> {
+pub(super) fn certified_keys(account: Id, device: &DeviceRecordWire, pinned: &AccountPublicKeys) -> Option<DevicePublicKeys> {
     let keys = DevicePublicKeys {
         sign: SigningPublicKey::from_bytes(&device.sign_pk.array()?).ok()?,
         enc: EncryptionPublicKey::from_bytes(&device.enc_pk.array()?).ok()?,

@@ -71,6 +71,58 @@ pub struct ServerInfo {
     pub links: OperatorLinks,
     /// Largest single upload, in bytes.
     pub max_upload_bytes: f64,
+    /// The models the server's AI gateway offers, in the server's order (empty without `ai`).
+    #[serde(default)]
+    pub ai_models: Vec<GatewayModel>,
+    /// The cloud transcription service the server offers, if any.
+    #[serde(default)]
+    pub transcription: Option<TranscriptionService>,
+}
+
+// ---------- Server-backed services ---------- //
+
+/// The API a gateway model is reached through. The app speaks it with its own provider clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayProtocol {
+    /// The Anthropic Messages API.
+    Anthropic,
+    /// OpenAI Chat Completions (also how the server reaches Ollama models).
+    Openai,
+}
+
+/// A model the server's AI gateway offers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct GatewayModel {
+    /// The server's id for it, sent as the request's model.
+    pub id: String,
+    pub display_name: String,
+    pub protocol: GatewayProtocol,
+    /// Tokens the model reads at once, when the server says.
+    pub context_window: Option<u32>,
+}
+
+/// How the app sends audio to a server's transcription provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayTransport {
+    /// A live WebSocket stream in the provider's own protocol (Soniox, Deepgram, AssemblyAI).
+    Stream,
+    /// One file per utterance, OpenAI-style.
+    File,
+}
+
+/// The cloud transcription service a server offers: who does the work behind it and how the
+/// app reaches it. Named in the confirmation before any audio is sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct TranscriptionService {
+    /// The provider's name as the server's admin gave it ("Soniox").
+    pub provider: String,
+    /// The provider's protocol: `soniox`, `deepgram`, `assemblyai`, `openai` or `openai_compat`.
+    pub protocol: String,
+    pub transport: RelayTransport,
+    /// The provider labels speakers while the meeting is live.
+    pub live_speakers: bool,
 }
 
 // ---------- Accounts ---------- //
@@ -123,6 +175,30 @@ pub struct Entitlements {
     pub state: EntitlementState,
     /// When the current plan ends, if it does.
     pub valid_until: Option<Timestamp>,
+    /// What the account has used this period, when the server says.
+    #[serde(default)]
+    pub usage: Option<AccountUsage>,
+}
+
+/// The day this month's allowances renew, for messages ("1 December"): the first of next
+/// month in UTC, as servers meter by calendar month.
+pub fn allowance_renewal_day(now: Timestamp) -> String {
+    use chrono::Datelike;
+    let today = now.date_naive();
+    let (year, month) = if today.month() == 12 { (today.year() + 1, 1) } else { (today.year(), today.month() + 1) };
+    chrono::NaiveDate::from_ymd_opt(year, month, 1).map(|day| day.format("%-d %B").to_string()).unwrap_or_else(|| "the first of next month".into())
+}
+
+/// What an account has used in one metering period (a calendar month in UTC on the server).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct AccountUsage {
+    /// When the period started.
+    pub period_start: Timestamp,
+    /// When it ends, and the monthly allowances renew.
+    pub period_end: Timestamp,
+    pub ai_credits: f64,
+    pub transcription_seconds: f64,
+    pub storage_bytes: f64,
 }
 
 /// The server this app is signed in to, as kept in the database. Nothing here is secret: the
@@ -237,4 +313,60 @@ pub struct DeviceApprovalRequest {
     pub pairing_code: String,
     pub requested_at: Timestamp,
     pub expires_at: Timestamp,
+}
+
+// ---------- Sync ---------- //
+
+/// Where sync stands, for the one quiet indicator and Settings › Account and sync.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SyncStatus {
+    /// Not syncing: signed out, or this computer doesn't hold the account's keys.
+    Off,
+    /// Everything here is on the server and everything there is here.
+    Synced,
+    /// Sending or fetching changes. During a first sync `done` counts the items so far.
+    Syncing { done: Option<u32> },
+    /// The server can't be reached. Changes are kept here and sent when it can.
+    Offline,
+    /// Something needs the person: what went wrong and what to do next, for people.
+    Problem { problem: SyncProblem, message: String },
+}
+
+/// What kind of problem stopped part of sync, so the UI can offer the right next step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncProblem {
+    /// The plan doesn't include sync: nothing new goes up, everything can still come down.
+    PlanWithoutSync,
+    /// The account's storage is full: files wait, text keeps syncing.
+    StorageFull,
+    /// Something the server sent didn't verify, or another failure that doesn't pass on its own.
+    Failed,
+}
+
+/// Sync in full, for Settings › Account and sync.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct SyncOverview {
+    pub status: SyncStatus,
+    /// When this computer last finished a sync with nothing left to send.
+    pub last_synced_at: Option<Timestamp>,
+    /// Bytes stored for the account on the server (ciphertext), when known.
+    pub storage_used_bytes: Option<f64>,
+    /// The plan's storage limit; `None` is unlimited or unknown.
+    pub storage_quota_bytes: Option<f64>,
+    /// Recordings go to the server too (Settings › Account and sync › Back up recordings).
+    pub back_up_recordings: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowances_renew_on_the_first_of_next_month() {
+        let at = |s: &str| s.parse::<Timestamp>().unwrap();
+        assert_eq!(allowance_renewal_day(at("2026-11-26T10:00:00Z")), "1 December");
+        assert_eq!(allowance_renewal_day(at("2026-12-31T23:59:00Z")), "1 January");
+    }
 }
