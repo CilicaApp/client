@@ -5,19 +5,41 @@
 use std::sync::Arc;
 
 use cilica_domain::*;
-use cilica_sync::{Account, Keys, Sharing, SyncEngine};
+use cilica_sync::{Account, Keys, Sharing};
 use tauri::{AppHandle, Manager, State};
 
+use crate::commands::recording::AreaSink;
 use crate::core::Core;
 
 // ---------- Setup ---------- //
 
-/// Builds the sharing service (call after `sync::setup`), beside the account, keys and engine.
+/// Builds the sharing service (call after `encryption::setup`), beside the account and keys, and
+/// has it run while this computer holds the account's keys.
 pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
     let account = Arc::clone(app.state::<Arc<Account>>().inner());
     let keys = Arc::clone(app.state::<Arc<Keys>>().inner());
-    let engine = Arc::clone(app.state::<Arc<SyncEngine>>().inner());
-    app.manage(Sharing::new(account, keys, engine, core.db.clone()));
+    let events: Events = Arc::new(AreaSink { inner: core.events.clone(), app: app.clone() });
+    let sharing = Sharing::new(account, Arc::clone(&keys), core.db.clone(), events);
+
+    // Follow encryption and the account, as sync does
+    let follower = Arc::clone(&sharing);
+    core.on_event(move |event| {
+        let sharing = Arc::clone(&follower);
+        match event {
+            AppEvent::EncryptionChanged { status } => {
+                let status = status.clone();
+                tauri::async_runtime::spawn(async move { sharing.encryption_changed(&status) });
+            }
+            AppEvent::AccountChanged { status } => {
+                let status = status.clone();
+                tauri::async_runtime::spawn(async move { sharing.account_changed(&status) });
+            }
+            _ => {}
+        }
+    });
+    let starter = Arc::clone(&sharing);
+    tauri::async_runtime::spawn(async move { starter.encryption_changed(&keys.status()) });
+    app.manage(sharing);
     Ok(())
 }
 

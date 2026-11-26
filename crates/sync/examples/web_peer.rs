@@ -17,6 +17,14 @@
 //! - `show <title>`: prints `BODY <body as JSON>`
 //! - `wait <title>|<text>|<seconds>`: waits for a note with that title whose body contains the text
 //! - `sync`: syncs now
+//! - `share <title>|<email>|<viewer or editor>`: adds someone to a note (sharing it first); prints `SHARED`
+//! - `link <title>|<off, view or edit>`: sets general access; prints `LINK <url or none>`
+//! - `remove <title>|<email>`: removes someone from a note; prints `REMOVED`
+//! - `sharing <title>`: prints `SHARING <the share dialog as JSON>`
+//! - `shared`: prints `SHARED_WITH_ME <Shared with me as JSON>`
+//! - `follow <title>`: follows a note live, as the editor does when it's open
+//! - `presence <title>|<base64>`: sends presence in a shared note; others' arrive as `PRESENCE <note> <author> <base64>`
+//! - `devices`: prints `DEVICES <the account's devices as JSON>`; `removedevice <name>` removes one
 //!
 //! In bodies, `\n` stands for a line break. Replies start with a word in capitals; failures with
 //! `ERROR`.
@@ -24,10 +32,10 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use cilica_domain::{AppEvent, EncryptionStatus, EventSink, NoteKind, now};
+use cilica_domain::{AppEvent, EncryptionStatus, EventSink, LinkAccess, NoteKind, ShareRole, now};
 use cilica_store::Db;
 use cilica_store::notes::NewNote;
-use cilica_sync::{Account, KeyEntry, KeyVault, Keys, SessionToken, SessionVault, SyncEngine, ThisDevice, VaultError};
+use cilica_sync::{Account, KeyEntry, KeyVault, Keys, SessionToken, SessionVault, Sharing, SyncEngine, ThisDevice, VaultError};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use zeroize::Zeroizing;
 
@@ -72,6 +80,7 @@ impl KeyVault for SecretVault {
 struct Wiring {
     keys: OnceLock<Arc<Keys>>,
     engine: OnceLock<Arc<SyncEngine>>,
+    sharing: OnceLock<Arc<Sharing>>,
 }
 
 impl EventSink for Wiring {
@@ -83,16 +92,28 @@ impl EventSink for Wiring {
                 }
                 if let Some(engine) = self.engine.get() {
                     let engine = Arc::clone(engine);
+                    let status = status.clone();
                     tokio::spawn(async move { engine.account_changed(&status) });
+                }
+                if let Some(sharing) = self.sharing.get() {
+                    let sharing = Arc::clone(sharing);
+                    tokio::spawn(async move { sharing.account_changed(&status) });
                 }
             }
             AppEvent::EncryptionChanged { status } => {
                 println!("ENCRYPTION {}", serde_json::to_string(&status).unwrap_or_default());
                 if let Some(engine) = self.engine.get() {
                     let engine = Arc::clone(engine);
+                    let status = status.clone();
                     tokio::spawn(async move { engine.encryption_changed(&status) });
                 }
+                if let Some(sharing) = self.sharing.get() {
+                    let sharing = Arc::clone(sharing);
+                    tokio::spawn(async move { sharing.encryption_changed(&status) });
+                }
             }
+            AppEvent::Presence { note_id, author, update } => println!("PRESENCE {note_id} {author} {update}"),
+            AppEvent::SharingChanged { .. } => println!("SHARING_CHANGED"),
             AppEvent::SyncChanged { status } => println!("SYNC {}", serde_json::to_string(&status).unwrap_or_default()),
             _ => {}
         }
@@ -140,21 +161,27 @@ async fn find_note(db: &Db, title: &str) -> Option<cilica_domain::NoteSummary> {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, server, email, password] = args.as_slice() else {
-        eprintln!("usage: web_peer <server> <email> <password>");
-        std::process::exit(2);
+    let (server, email, password, name) = match args.as_slice() {
+        [_, server, email, password] => (server, email, password, "Test desktop".to_string()),
+        [_, server, email, password, name] => (server, email, password, name.clone()),
+        _ => {
+            eprintln!("usage: web_peer <server> <email> <password> [device name]");
+            std::process::exit(2);
+        }
     };
 
     // The app's services on an in-memory database
     let db = Db::open_in_memory().await.expect("in-memory database");
     let wiring = Arc::new(Wiring::default());
     let account = Account::new(db.clone(), Arc::new(TokenVault::default()), wiring.clone());
-    let device = ThisDevice { name: "Test desktop".into(), platform: "macos".into() };
+    let device = ThisDevice { name, platform: "macos".into() };
     let keys = Keys::new(Arc::clone(&account), db.clone(), Arc::new(SecretVault::default()), wiring.clone(), device);
     let data = std::env::temp_dir().join(format!("cilica-web-peer-{}", std::process::id()));
     let engine = SyncEngine::new(Arc::clone(&account), Arc::clone(&keys), db.clone(), wiring.clone(), data.clone(), data.join("attachments"));
     let _ = wiring.keys.set(Arc::clone(&keys));
     let _ = wiring.engine.set(Arc::clone(&engine));
+    let sharing = Sharing::new(Arc::clone(&account), Arc::clone(&keys), db.clone(), wiring.clone());
+    let _ = wiring.sharing.set(Arc::clone(&sharing));
 
     // Sign in through device authorization
     let code = account.start_sign_in(server).await.expect("start sign-in");
@@ -269,6 +296,84 @@ async fn main() {
             "sync" => {
                 engine.sync_now();
                 println!("OK");
+            }
+            "share" => match find_note(&db, parts[0]).await {
+                Some(note) => {
+                    let role = if parts.get(2) == Some(&"viewer") { ShareRole::Viewer } else { ShareRole::Editor };
+                    match sharing.add_person(note.id, parts.get(1).copied().unwrap_or(""), role).await {
+                        Ok(_) => println!("SHARED"),
+                        Err(error) => println!("ERROR {error}"),
+                    }
+                }
+                None => println!("ERROR no note called {}", parts[0]),
+            },
+            "link" => match find_note(&db, parts[0]).await {
+                Some(note) => {
+                    let access = match parts.get(1).copied() {
+                        Some("edit") => LinkAccess::Edit,
+                        Some("view") => LinkAccess::View,
+                        _ => LinkAccess::Off,
+                    };
+                    match sharing.set_link(note.id, access).await {
+                        Ok(dialog) => println!("LINK {}", dialog.link_url.unwrap_or_else(|| "none".into())),
+                        Err(error) => println!("ERROR {error}"),
+                    }
+                }
+                None => println!("ERROR no note called {}", parts[0]),
+            },
+            "remove" => match find_note(&db, parts[0]).await {
+                Some(note) => {
+                    let email = parts.get(1).copied().unwrap_or("");
+                    let person = sharing.get(note.id).await.ok().and_then(|dialog| dialog.people.into_iter().find(|p| p.email.as_deref() == Some(email)));
+                    match person {
+                        Some(person) => match sharing.remove_person(note.id, &person.user_id).await {
+                            Ok(_) => println!("REMOVED"),
+                            Err(error) => println!("ERROR {error}"),
+                        },
+                        None => println!("ERROR nobody with that email in the note"),
+                    }
+                }
+                None => println!("ERROR no note called {}", parts[0]),
+            },
+            "sharing" => match find_note(&db, parts[0]).await {
+                Some(note) => match sharing.get(note.id).await {
+                    Ok(dialog) => println!("SHARING {}", serde_json::to_string(&dialog).unwrap_or_default()),
+                    Err(error) => println!("ERROR {error}"),
+                },
+                None => println!("ERROR no note called {}", parts[0]),
+            },
+            "shared" => match sharing.shared_with_me().await {
+                Ok(notes) => println!("SHARED_WITH_ME {}", serde_json::to_string(&notes).unwrap_or_default()),
+                Err(error) => println!("ERROR {error}"),
+            },
+            "follow" => match find_note(&db, parts[0]).await {
+                Some(note) => {
+                    sharing.follow_notes(vec![note.id]);
+                    engine.follow_notes(vec![note.id]);
+                    println!("FOLLOWING {}", note.id);
+                }
+                None => println!("ERROR no note called {}", parts[0]),
+            },
+            "presence" => match find_note(&db, parts[0]).await {
+                Some(note) => match sharing.presence(note.id, parts.get(1).copied().unwrap_or("")).await {
+                    Ok(()) => println!("SENT"),
+                    Err(error) => println!("ERROR {error}"),
+                },
+                None => println!("ERROR no note called {}", parts[0]),
+            },
+            "devices" => match keys.devices().await {
+                Ok(devices) => println!("DEVICES {}", serde_json::to_string(&devices).unwrap_or_default()),
+                Err(error) => println!("ERROR {error}"),
+            },
+            "removedevice" => {
+                let devices = keys.devices().await.unwrap_or_default();
+                match devices.iter().find(|d| d.name == rest.trim()) {
+                    Some(device) => match keys.remove_device(&device.id).await {
+                        Ok(_) => println!("REMOVED_DEVICE"),
+                        Err(error) => println!("ERROR {error}"),
+                    },
+                    None => println!("ERROR no device called {}", rest.trim()),
+                }
             }
             "" => {}
             other => println!("ERROR unknown command {other}"),

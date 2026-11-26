@@ -364,15 +364,6 @@ pub(crate) struct MemberGrantWire {
     pub signature: Bytes,
 }
 
-/// `POST /api/v1/spaces/{id}/rotate`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RotateWire {
-    pub epoch: u32,
-    pub grants: Vec<MemberGrantWire>,
-    pub wrapped_previous: Bytes,
-}
-
 // ---------- Caller ---------- //
 
 /// Who is calling: the session, and for device routes this device's id (`X-Cilica-Device`).
@@ -505,7 +496,12 @@ impl ServerClient {
 
     /// This device stored the keys of `generation`.
     pub(crate) async fn collected_handoff(&self, caller: Caller<'_>, generation: u32) -> SyncResult<()> {
-        let mut request = self.http.request(Method::DELETE, self.address().endpoint(&format!("/api/v1/keys/handoff/{generation}"))).bearer_auth(caller.token.expose());
+        self.call_empty(Method::DELETE, &format!("/api/v1/keys/handoff/{generation}"), caller).await
+    }
+
+    /// Sends a request with no body whose answer has none either (204).
+    pub(crate) async fn call_empty(&self, method: Method, path: &str, caller: Caller<'_>) -> SyncResult<()> {
+        let mut request = self.http.request(method, self.address().endpoint(path)).bearer_auth(caller.token.expose());
         if let Some(device) = caller.device {
             request = request.header("x-cilica-device", device.to_string());
         }
@@ -516,13 +512,8 @@ impl ServerClient {
         Err(self.failure(response).await)
     }
 
-    /// Moves a space to its next key epoch.
-    pub(crate) async fn rotate(&self, caller: Caller<'_>, space: Uuid, body: &RotateWire) -> SyncResult<()> {
-        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/spaces/{space}/rotate"), caller, Some(body)).await.map(drop)
-    }
-
     /// Sends one JSON request as `caller` and reads the JSON answer.
-    pub(super) async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, caller: Caller<'_>, body: Option<&impl Serialize>) -> SyncResult<T> {
+    pub(crate) async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, caller: Caller<'_>, body: Option<&impl Serialize>) -> SyncResult<T> {
         let mut request: RequestBuilder = self.http.request(method, self.address().endpoint(path)).bearer_auth(caller.token.expose());
         if let Some(device) = caller.device {
             request = request.header("x-cilica-device", device.to_string());

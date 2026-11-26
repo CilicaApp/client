@@ -1,0 +1,108 @@
+//! One shared space as this computer works with it: its key at every epoch it can reach, its
+//! record-id key (crypto.md §14 v2), and its verified roster, which decides whose envelopes open.
+
+use std::collections::BTreeMap;
+
+use cilica_crypto::plaintext::{frame, unframe};
+use cilica_crypto::{Envelope, EnvelopeHeader, Kind, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey};
+use uuid::Uuid;
+
+use super::roster::VerifiedRoster;
+use crate::account::Session;
+use crate::connection::Caller;
+use crate::error::{SyncError, SyncResult};
+use crate::keys::{Identity, Keys, crypto_id};
+
+/// A shared space this computer holds a key for.
+pub(crate) struct Space {
+    pub id: Uuid,
+    /// The space's current epoch, and the key for every epoch reached through the chain.
+    pub epoch: u32,
+    keys: BTreeMap<u32, SpaceKey>,
+    record_key: Option<SpaceRecordKey>,
+    pub roster: VerifiedRoster,
+}
+
+impl Space {
+    /// Loads a space: verifies its roster, opens this account's grant at the current epoch (or
+    /// takes the key kept here), and walks the epoch chain back to epoch 0. `None` while this
+    /// account has no key it can open yet.
+    pub async fn load(keys: &Keys, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Option<Self>> {
+        let caller = Caller::device(&session.token, identity.device_id);
+        let roster = VerifiedRoster::verify(space, session.client.roster(caller, space).await?);
+        let epoch = roster.wire.space.epoch;
+        let me = identity.account_id.to_string();
+
+        // The current key: kept here, or opened from this account's grant
+        let current = match keys.cached_space(space).filter(|cached| cached.epoch == epoch) {
+            Some(cached) => cached.key,
+            None => {
+                let Some(key) = open_grant(&roster, identity, space, &me, epoch) else { return Ok(None) };
+                keys.remember_space(space, epoch, key.clone())?;
+                key
+            }
+        };
+
+        // Older keys through the chain, down to epoch 0 for record ids
+        let mut map = BTreeMap::from([(epoch, current.clone())]);
+        let links = session.client.share_chain(caller, space).await?;
+        let (mut key, mut at) = (current, epoch);
+        while at > 0 {
+            let Some(link) = links.iter().find(|link| link.epoch == at) else { break };
+            let Ok(previous) = key.open_previous(SpaceEpoch::new(crypto_id(space), at), &link.wrapped_previous.0) else { break };
+            map.insert(at - 1, previous.clone());
+            key = previous;
+            at -= 1;
+        }
+        let record_key = map.get(&0).map(|zero| SpaceRecordKey::derive(crypto_id(space), zero));
+        Ok(Some(Self { id: space, epoch, keys: map, record_key, roster }))
+    }
+
+    /// The current key.
+    pub fn current(&self) -> &SpaceKey {
+        &self.keys[&self.epoch]
+    }
+
+    /// The key at an epoch, if reached.
+    pub fn key(&self, epoch: u32) -> Option<&SpaceKey> {
+        self.keys.get(&epoch)
+    }
+
+    /// This account's verified role at the current epoch.
+    pub fn role(&self, account: Uuid) -> Option<Role> {
+        self.roster.roster.role(crypto_id(account), self.epoch)
+    }
+
+    /// A record's server id in this space (crypto.md §14 v2).
+    pub fn record_id(&self, collection: &str, local_id: &str) -> SyncResult<Uuid> {
+        let key = self.record_key.as_ref().ok_or(SyncError::NotShared)?;
+        Ok(Uuid::from_bytes(*key.record_id(crypto_id(self.id), collection, local_id).as_bytes()))
+    }
+
+    /// Opens an envelope of `kind` for `object` when the roster says its author may write it
+    /// (or, for presence, is in the space), signature first. Returns the author too.
+    pub fn open(&self, bytes: &[u8], kind: Kind, object: Uuid) -> Option<(Uuid, Vec<u8>)> {
+        let envelope = Envelope::parse(bytes).ok()?;
+        let header = envelope.header();
+        let author = header.author_device_id;
+        let sign = if kind == Kind::Presence { self.roster.roster.present(author).map(|author| author.sign) } else { self.roster.roster.writer(author, header.epoch).copied() }?;
+        let key = self.keys.get(&header.epoch)?;
+        let framed = envelope.open_signed(kind, crypto_id(self.id), crypto_id(object), &sign, key).ok()?;
+        Some((Uuid::from_bytes(*author.as_bytes()), unframe(&framed)?))
+    }
+
+    /// Seals `plaintext` as `kind` for `object` under the current epoch, signed by this device.
+    pub fn seal(&self, identity: &Identity, kind: Kind, object: Uuid, plaintext: &[u8]) -> Vec<u8> {
+        let header = EnvelopeHeader { kind, space_id: crypto_id(self.id), epoch: self.epoch, object_id: crypto_id(object), author_device_id: identity.device() };
+        identity.device.seal_envelope(&header, self.current(), &frame(plaintext))
+    }
+}
+
+/// Opens this account's grant at `epoch`, when the roster verified it and its granter.
+fn open_grant(roster: &VerifiedRoster, identity: &Identity, space: Uuid, me: &str, epoch: u32) -> Option<SpaceKey> {
+    roster.roster.role(identity.account(), epoch)?;
+    let (bytes, granter) = roster.grant(space, me, epoch)?;
+    let (_, granter_keys) = roster.devices.get(&granter)?;
+    let grant = SpaceKeyGrant::from_bytes(&bytes).ok()?;
+    grant.open(SpaceEpoch::new(crypto_id(space), epoch), identity.account(), &identity.bundle.keys, granter_keys).ok().map(|(key, _)| key)
+}

@@ -34,7 +34,8 @@ pub use self::store::{KeyEntry, KeyVault};
 pub(crate) use self::material::{AccountDevices, KeySource, PersonalKey};
 #[cfg(test)]
 pub(crate) use self::material::KnownDevice;
-pub(crate) use self::store::{Identity, crypto_id};
+pub(crate) use self::store::{CachedSpace, Identity, crypto_id};
+pub(crate) use self::history::account_history as account_history_of;
 
 use self::approve::Incoming;
 use self::join::Joining;
@@ -456,6 +457,42 @@ impl Keys {
     }
 
     // ---------- Helpers ---------- //
+
+    /// This computer's keys, when unlocked, for sharing.
+    pub(crate) fn unlocked(&self) -> SyncResult<Arc<Identity>> {
+        self.identity()
+    }
+
+    /// The newest key of a space kept here (a shared space's key survives this account's own
+    /// rotations this way, until the space's owner moves it on).
+    pub(crate) fn cached_space(&self, space: Uuid) -> Option<CachedSpace> {
+        self.live().spaces.get(&space).cloned()
+    }
+
+    /// Keeps a shared space's newest key in memory and in the keychain.
+    pub(crate) fn remember_space(&self, space: Uuid, epoch: u32, key: cilica_crypto::SpaceKey) -> SyncResult<()> {
+        let identity = self.identity()?;
+        let spaces = {
+            let mut live = self.live();
+            if live.spaces.get(&space).is_some_and(|cached| cached.epoch > epoch) {
+                return Ok(());
+            }
+            live.spaces.insert(space, CachedSpace { epoch, key, rotate: false });
+            live.spaces.clone()
+        };
+        self.store.save_spaces(identity.account_id, &spaces)
+    }
+
+    /// Forgets a shared space's key (it was left, removed or stopped).
+    pub(crate) fn forget_space(&self, space: Uuid) -> SyncResult<()> {
+        let identity = self.identity()?;
+        let spaces = {
+            let mut live = self.live();
+            live.spaces.remove(&space);
+            live.spaces.clone()
+        };
+        self.store.save_spaces(identity.account_id, &spaces)
+    }
 
     /// This computer's keys, when unlocked.
     fn identity(&self) -> SyncResult<Arc<Identity>> {
