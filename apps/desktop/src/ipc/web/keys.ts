@@ -1,7 +1,8 @@
 /**
  * End-to-end encryption in this browser (docs/sync/crypto.md, docs/proposals/server-plan.md §6),
  * the web counterpart of `crates/sync/src/keys`: the account's public keys pinned on first sight,
- * this browser unlocked by another device's approval (with the pairing code) or the recovery key,
+ * set up from this browser as the account's first device (keys, recovery key, personal space),
+ * or this browser unlocked by another device's approval (with the pairing code) or the recovery key,
  * the personal space's keys opened from grants by certified devices, approving new devices, and
  * removing this browser.
  *
@@ -9,7 +10,12 @@
  * already holds them, or from the recovery wrap. Secret keys live in the `Vault`, and in memory
  * while the page is open; they're never sent anywhere and never cross IPC.
  */
-import type { AccountDevice, DeviceApprovalRequest, EncryptionStatus } from "@/ipc/types";
+import type {
+  AccountDevice,
+  DeviceApprovalRequest,
+  EncryptionStatus,
+  RecoveryKey,
+} from "@/ipc/types";
 import {
   be32,
   concat,
@@ -119,6 +125,8 @@ export class Keys {
   private space: SpaceKeys | null = null;
   private pinned: PublicKeys | null = null;
   private joining: Joining | null = null;
+  /** A recovery key made here hasn't been confirmed as saved yet. */
+  private recoveryUnsaved = false;
   private poll: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<(status: EncryptionStatus) => void>();
 
@@ -164,12 +172,12 @@ export class Keys {
     } catch (error) {
       if (error instanceof ServerError && error.transient && this.identity && this.space) {
         this.client.deviceId = this.identity.deviceId;
-        return this.set({ type: "ready", recovery_key_saved: true });
+        return this.set(this.ready());
       }
       return this.set({ type: "unavailable", problem: messageOf(error) });
     }
 
-    // No keys on the account: the first device sets them up, and that's a computer
+    // No keys on the account: this is its first device, and setting up creates them
     if (!directory.account) {
       if (this.pinned) return this.keysChanged();
       await this.forgetIdentity();
@@ -213,11 +221,97 @@ export class Keys {
       await this.personalKeys();
     } catch (error) {
       if (error instanceof ServerError && error.transient && this.space) {
-        return this.set({ type: "ready", recovery_key_saved: true });
+        return this.set(this.ready());
       }
       return this.set({ type: "unavailable", problem: messageOf(error) });
     }
-    return this.set({ type: "ready", recovery_key_saved: true });
+    return this.set(this.ready());
+  }
+
+  // ---------- First device ---------- //
+
+  /**
+   * Sets up encryption for an account that has none, from this browser as its first device: the
+   * account's keys, this browser's keys and certificate, the recovery key and the personal space.
+   * Returns the recovery key to show once.
+   */
+  async setUp(): Promise<RecoveryKey> {
+    if (this.status.type !== "needs_set_up") {
+      throw new KeysError(
+        "conflict",
+        "Encryption is already set up for this account. Approve this browser from another device, or use your recovery key.",
+      );
+    }
+    const deviceId = newId();
+    const spaceId = newId();
+    const certifiedAtMs = Date.now();
+    const made = this.core.setUp({ accountId: this.accountId, deviceId, certifiedAtMs, spaceId });
+    const identity: Identity = {
+      accountId: this.accountId,
+      deviceId,
+      deviceSecret: made.deviceSecret,
+      accountSecret: made.accountSecret,
+    };
+
+    // Keep the keys before publishing them, so a lost answer can't leave the account with keys
+    // no device holds; until the recovery key is confirmed, it counts as unsaved
+    this.identity = identity;
+    this.space = { spaceId, epoch: 0, keys: new Map([[0, made.spaceKey]]) };
+    this.recoveryUnsaved = true;
+    await this.saveIdentity(identity);
+    await this.saveSpace();
+
+    // Publish. Only a refusal means it certainly didn't land; otherwise the next check finds out
+    try {
+      await this.client.initializeKeys({
+        signPk: toBase64Url(made.account.signPk),
+        encPk: toBase64Url(made.account.encPk),
+        recoveryWrap: toBase64Url(made.recoveryWrap),
+        device: {
+          ...this.introduce(deviceId, made.device),
+          certificate: toBase64Url(made.certificate),
+          certifiedAtMs,
+        },
+        personalSpace: {
+          id: spaceId,
+          grant: {
+            wrapped: toBase64Url(made.grant.wrapped),
+            signature: toBase64Url(made.grant.signature),
+          },
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof ServerError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        !error.sessionEnded
+      ) {
+        await this.forgetIdentity();
+        await this.check();
+      }
+      throw error;
+    }
+
+    await this.pin(made.account);
+    this.client.deviceId = deviceId;
+    this.set(this.ready());
+    return { code: made.recoveryCode };
+  }
+
+  /** Makes a new recovery key; the old one stops working. Returns the new key to show once. */
+  async newRecoveryKey(): Promise<RecoveryKey> {
+    const identity = this.requireUnlocked();
+    const { code, wrap } = this.core.newRecovery(identity.accountSecret, identity.accountId);
+    await this.client.replaceRecovery(toBase64Url(wrap));
+    await this.setRecoveryUnsaved(true);
+    return { code };
+  }
+
+  /** The person confirmed they saved the recovery key shown to them. */
+  async confirmRecoveryKey(): Promise<EncryptionStatus> {
+    await this.setRecoveryUnsaved(false);
+    return this.status;
   }
 
   // ---------- Approval from another device ---------- //
@@ -451,7 +545,7 @@ export class Keys {
       id: request.id,
       name: request.name,
       platform: request.platform,
-      pairing_code: this.core.pairingCode(this.accountId, request.id, listedKeys(request)),
+      pairing_code: this.core.pairingCode(this.accountId, request.deviceId, listedKeys(request)),
       requested_at: request.requestedAt ?? request.createdAt ?? new Date().toISOString(),
       expires_at: request.expiresAt,
     }));
@@ -468,7 +562,7 @@ export class Keys {
     const { sealed, certificate } = this.core.sealAccountKeys(
       identity.accountSecret,
       this.accountId,
-      request.id,
+      request.deviceId,
       listedKeys(request),
       certifiedAtMs,
     );
@@ -590,6 +684,31 @@ export class Keys {
   private async unlock(identity: Identity): Promise<void> {
     this.identity = identity;
     this.space = null;
+    this.recoveryUnsaved = false;
+    await this.saveIdentity(identity);
+    this.client.deviceId = identity.deviceId;
+    try {
+      await this.personalKeys();
+      this.set(this.ready());
+    } catch (error) {
+      this.set({ type: "unavailable", problem: messageOf(error) });
+    }
+  }
+
+  /** Ready, saying whether a recovery key made here still has to be confirmed as saved. */
+  private ready(): EncryptionStatus {
+    return { type: "ready", recovery_key_saved: !this.recoveryUnsaved };
+  }
+
+  /** Keeps whether a recovery key made here is unsaved, and says so while ready. */
+  private async setRecoveryUnsaved(unsaved: boolean): Promise<void> {
+    this.recoveryUnsaved = unsaved;
+    await this.vault.write([["keys:recovery-unsaved", unsaved]]);
+    if (this.status.type === "ready") this.set(this.ready());
+  }
+
+  /** Keeps this browser's identity (and drops the space keys of an earlier one). */
+  private async saveIdentity(identity: Identity): Promise<void> {
     const stored: StoredIdentity = {
       accountId: identity.accountId,
       deviceId: identity.deviceId,
@@ -599,23 +718,19 @@ export class Keys {
     await this.vault.write([
       ["keys:identity", stored],
       ["keys:space", null],
+      ["keys:recovery-unsaved", this.recoveryUnsaved],
     ]);
-    this.client.deviceId = identity.deviceId;
-    try {
-      await this.personalKeys();
-      this.set({ type: "ready", recovery_key_saved: true });
-    } catch (error) {
-      this.set({ type: "unavailable", problem: messageOf(error) });
-    }
   }
 
   /** Reads the pin, identity and space keys kept for this account. Another account's are wiped. */
   private async loadStored(): Promise<void> {
-    const [pin, stored, space] = await Promise.all([
+    const [pin, stored, space, unsaved] = await Promise.all([
       this.vault.get<StoredPin>("keys:pin"),
       this.vault.get<StoredIdentity>("keys:identity"),
       this.vault.get<StoredSpace>("keys:space"),
+      this.vault.get<boolean>("keys:recovery-unsaved"),
     ]);
+    this.recoveryUnsaved = unsaved === true;
     this.pinned =
       pin?.accountId === this.accountId
         ? { signPk: fromBase64Url(pin.signPk), encPk: fromBase64Url(pin.encPk) }
@@ -674,9 +789,11 @@ export class Keys {
     this.identity = null;
     this.space = null;
     this.client.deviceId = null;
+    this.recoveryUnsaved = false;
     await this.vault.write([
       ["keys:identity", null],
       ["keys:space", null],
+      ["keys:recovery-unsaved", null],
     ]);
   }
 

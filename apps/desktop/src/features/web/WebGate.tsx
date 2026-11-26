@@ -1,8 +1,9 @@
 /**
  * The web editor's way in. The server only serves it to someone signed in with a plan that
  * includes it, but signing in is not unlocking: until this browser holds the account's keys, it
- * shows how to unlock it (approval from another device, or the recovery key), with the same flow
- * as a new computer. Once unlocked, the notes open.
+ * shows the same flow as a new computer. On an account's first device it sets encryption up and
+ * shows the recovery key until the person confirms they saved it; otherwise it unlocks by approval
+ * from another device or the recovery key. Then the notes open.
  */
 import { CircleAlert, LockKeyhole, LogOut, RotateCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -30,7 +31,8 @@ export function WebGate({ children }: { children: ReactNode }) {
   const { data: status, error } = useEncryptionStatus();
   if (error) return <Problem message={errorMessage(error)} />;
   if (!status || status.type === "checking" || status.type === "off") return <Opening />;
-  if (status.type === "ready") return children;
+  // A recovery key made here is saved before the notes open
+  if (status.type === "ready" && status.recovery_key_saved) return children;
   return <Unlock status={status} />;
 }
 
@@ -88,31 +90,61 @@ function Problem({ message }: { message: string }) {
   );
 }
 
-/** Locked: unlock this browser, or explain why it can't be yet. */
+/** What the gate asks for, by where encryption stands. */
+function heading(status: EncryptionStatus): { band: string; title: string; description: string } {
+  if (status.type === "needs_set_up") {
+    return {
+      band: "Set up Cilica",
+      title: "Set up end-to-end encryption",
+      description: `This is the first device on your account. Cilica makes your encryption keys in ${THIS_DEVICE}, and a recovery key for you to keep. The server never sees either.`,
+    };
+  }
+  if (status.type === "ready") {
+    return {
+      band: "Set up Cilica",
+      title: "Save your recovery key",
+      description:
+        "Encryption is on. Keep your recovery key somewhere safe before you start: it's how you get back in when none of your devices is at hand.",
+    };
+  }
+  return {
+    band: "Unlock Cilica",
+    title: "Unlock your notes in this browser",
+    description:
+      "Your notes are encrypted on your devices before they reach the server. Signing in doesn't open them: one of your devices or your recovery key does.",
+  };
+}
+
+/** Set up, unlock or save the recovery key: everything before the notes open. */
 function Unlock({ status }: { status: EncryptionStatus }) {
   const flow = useEncryptionFlow();
   const account = useAccountStatus().data;
   const signOut = useSignOut();
   const connection = account?.type === "signed_in" ? account.connection : null;
   const summary = encryptionSummary(status, THIS_DEVICE);
+  const { band, title, description } = heading(status);
 
   return (
-    <GateFrame title="Unlock Cilica">
+    <GateFrame title={band}>
       <SetupStep
         id="unlock"
         status="active"
-        title="Unlock your notes in this browser"
+        title={title}
         summary=""
-        description="Your notes are encrypted on your devices before they reach the server. Signing in doesn't open them: one of your devices or your recovery key does."
+        description={description}
         actions={
-          <Button
-            variant="ghost"
-            icon={LogOut}
-            loading={signOut.isPending}
-            onClick={() => signOut.mutate()}
-          >
-            Sign out
-          </Button>
+          // Once set up here, this browser may hold the only copy of the keys: the recovery key
+          // is saved before signing out is offered
+          status.type === "ready" ? undefined : (
+            <Button
+              variant="ghost"
+              icon={LogOut}
+              loading={signOut.isPending}
+              onClick={() => signOut.mutate()}
+            >
+              Sign out
+            </Button>
+          )
         }
       >
         {connection && (
@@ -133,12 +165,12 @@ function Unlock({ status }: { status: EncryptionStatus }) {
             </Chip>
           }
           description={
-            status.type === "needs_set_up"
-              ? "Your account doesn't have encryption keys yet. Set up encryption in Cilica on your computer first, then come back here to unlock this browser."
+            flow.recoveryKey
+              ? "Encryption is on. Save your recovery key to finish."
               : summary.description
           }
         />
-        {status.type !== "needs_set_up" && <EncryptionFlow status={status} flow={flow} />}
+        <EncryptionFlow status={status} flow={flow} />
         <SetupNote>
           This browser keeps your keys and a copy of your notes, both encrypted. Signing out deletes
           them here.

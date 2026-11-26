@@ -121,7 +121,10 @@ export type ApprovalResultWire =
 
 /** A request waiting for this device to approve it. */
 export interface PendingApprovalWire {
+  /** The request's id, which approving and denying name. */
   id: string;
+  /** The new device's id, which its pairing code and certificate are for. */
+  deviceId: string;
   name: string;
   platform: string;
   signPk: string;
@@ -189,6 +192,22 @@ export class ServerClient {
   /** The account's key directory. */
   keyStatus(): Promise<KeyStatusWire> {
     return this.json("GET", "/api/v1/keys");
+  }
+
+  /** Sets up encryption for an account that has none, from this browser as its first device. */
+  async initializeKeys(body: {
+    signPk: string;
+    encPk: string;
+    recoveryWrap: string;
+    device: DeviceWire & { certificate: string; certifiedAtMs: number };
+    personalSpace: { id: string; grant: { wrapped: string; signature: string } };
+  }): Promise<void> {
+    await this.json("POST", "/api/v1/keys", { json: body });
+  }
+
+  /** Replaces the recovery wrap after making a new recovery key. */
+  async replaceRecovery(wrapped: string): Promise<void> {
+    await this.json("PUT", "/api/v1/keys/recovery", { device: true, json: { wrapped } });
   }
 
   /** Asks the account's devices to approve this one. */

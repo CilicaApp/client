@@ -39,7 +39,7 @@ export const can = {
   files: !isWeb,
   /** The swear jar, which counts on each computer. */
   swearJar: !isWeb,
-  /** Remove other devices and make a new recovery key: both change the account's keys. */
+  /** Remove other devices, which changes the personal space's key for the whole account. */
   manageKeys: !isWeb,
 } as const;
 

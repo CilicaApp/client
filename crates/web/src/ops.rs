@@ -8,7 +8,7 @@
 use cilica_crypto::plaintext::{frame, unframe};
 use cilica_crypto::{
     AccountKeys, AccountPublicKeys, BlobKey, DeviceCertificate, DeviceKeys, DevicePublicKeys,
-    EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind, PairingCode, RecoverySecret,
+    EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind, PairingCode, RecoverySecret, Role,
     SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant,
 };
 use cilica_notedoc::NoteDoc;
@@ -28,6 +28,8 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
     match op {
         // Device keys and joining an account
         "device_new" => device_new(),
+        "set_up" => set_up(args),
+        "new_recovery" => new_recovery(args),
         "public_keys" => public_keys(args),
         "pairing_code" => pairing_code(args),
         "open_approval" => open_approval(args),
@@ -62,6 +64,53 @@ fn device_new() -> OpResult {
     let device = DeviceKeys::generate();
     let public = device.public_keys();
     Ok(vec![device.to_bytes().to_vec(), public.sign.to_bytes().to_vec(), public.enc.to_bytes().to_vec()])
+}
+
+/// `(account_id, device_id, certified_at_ms, space_id)` → everything an account's first device
+/// makes (crypto.md §1, §3, §4): `[account_secret, account_sign_pk, account_enc_pk,
+/// device_secret, device_sign_pk, device_enc_pk, certificate, recovery_code, recovery_wrap,
+/// space_key, grant_wrapped, grant_signature]`. The personal space's epoch-0 key is granted to
+/// the account as owner and signed by the new device.
+fn set_up(args: &mut Args) -> OpResult {
+    let (account_id, device_id) = (id(args)?, id(args)?);
+    let certified_at_ms = args.u64()?;
+    let space_id = id(args)?;
+
+    // The account's keys, this device's keys and its certificate
+    let account = AccountKeys::generate();
+    let device = DeviceKeys::generate();
+    let certificate = account.certify_device(account_id, device_id, &device.public_keys(), certified_at_ms);
+
+    // The recovery key, and the personal space at epoch 0 granted to the account as owner
+    let recovery = RecoverySecret::generate();
+    let space_key = SpaceKey::generate();
+    let at = SpaceEpoch::new(space_id, 0);
+    let grant = device.grant_space_key(device_id, &space_key, at, account_id, &account.public_keys(), Role::Owner);
+
+    let (published, own) = (account.public_keys(), device.public_keys());
+    Ok(vec![
+        account.to_bytes().to_vec(),
+        published.sign.to_bytes().to_vec(),
+        published.enc.to_bytes().to_vec(),
+        device.to_bytes().to_vec(),
+        own.sign.to_bytes().to_vec(),
+        own.enc.to_bytes().to_vec(),
+        certificate.signature().to_vec(),
+        recovery.to_code().as_bytes().to_vec(),
+        account.wrap_for_recovery(account_id, &recovery),
+        space_key.to_bytes().to_vec(),
+        grant.wrapped().to_vec(),
+        grant.signature().to_vec(),
+    ])
+}
+
+/// `(account_secret, account_id)` → `[recovery_code, recovery_wrap]`: a new recovery key and the
+/// account keys wrapped by it (§3), replacing the old one.
+fn new_recovery(args: &mut Args) -> OpResult {
+    let account = account_keys(args)?;
+    let account_id = id(args)?;
+    let recovery = RecoverySecret::generate();
+    Ok(vec![recovery.to_code().as_bytes().to_vec(), account.wrap_for_recovery(account_id, &recovery)])
 }
 
 /// `(secret)` → `[sign_pk, enc_pk]` of a 64-byte device or account secret.

@@ -277,3 +277,169 @@ describe("Keys", { timeout: 10_000 }, () => {
     expect(again.current().type).toBe("off");
   });
 });
+
+/** What a first device publishes. */
+type InitBody = Parameters<ServerClient["initializeKeys"]>[0];
+
+/** A server for an account with no keys yet, which keeps what the first device publishes. */
+function freshServer() {
+  const ACCOUNT_ID = "019a0000-0000-7000-8000-00000000f1f1";
+  let init: InitBody | null = null;
+  const server = {
+    accountId: ACCOUNT_ID,
+    deviceId: null as string | null,
+    init: () => init,
+    approved: [] as Record<string, unknown>[],
+    pending: [] as Record<string, string>[],
+    recoveryWraps: [] as string[],
+    keyStatus: async () => ({
+      account: init ? { signPk: init.signPk, encPk: init.encPk } : null,
+      hasRecovery: init !== null,
+      devices: init ? [init.device] : [],
+      removedDevices: [],
+    }),
+    initializeKeys: async (body: InitBody) => {
+      init = body;
+    },
+    spaces: async () => ({
+      spaces: init
+        ? [
+            {
+              spaceId: init.personalSpace.id,
+              epoch: 0,
+              role: 3,
+              grantedBy: init.device.id,
+              wrapped: init.personalSpace.grant.wrapped,
+              signature: init.personalSpace.grant.signature,
+              kind: "personal",
+              currentEpoch: 0,
+              ownerId: ACCOUNT_ID,
+            },
+          ]
+        : [],
+    }),
+    pendingApprovals: async () => ({ approvals: server.pending }),
+    approve: async (id: string, body: Record<string, unknown>) =>
+      void server.approved.push({ id, ...body }),
+    replaceRecovery: async (wrapped: string) => void server.recoveryWraps.push(wrapped),
+  };
+  return server;
+}
+
+describe("Keys as the account's first device", () => {
+  it("sets up the account's keys, the recovery key and the personal space", async () => {
+    const server = freshServer();
+    const vault = await Vault.open(factory);
+    const keys = new Keys(
+      core,
+      server as unknown as ServerClient,
+      vault,
+      server.accountId,
+      "Chrome on macOS",
+      "Cilica",
+    );
+    expect((await keys.check()).type).toBe("needs_set_up");
+
+    const { code } = await keys.setUp();
+    expect(keys.current()).toEqual({ type: "ready", recovery_key_saved: false });
+    const init = server.init();
+    if (!init) throw new Error("nothing was published");
+    const published = { signPk: fromBase64Url(init.signPk), encPk: fromBase64Url(init.encPk) };
+    expect(init.device.platform).toBe("web");
+
+    // The certificate verifies under the published keys, the recovery key opens their wrap,
+    // and the personal space key opens from the owner grant
+    expect(
+      core.verifyCertificate({
+        accountId: server.accountId,
+        deviceId: init.device.id,
+        keys: {
+          signPk: fromBase64Url(init.device.signPk),
+          encPk: fromBase64Url(init.device.encPk),
+        },
+        certifiedAtMs: init.device.certifiedAtMs,
+        certificate: fromBase64Url(init.device.certificate),
+        pinned: published,
+      }),
+    ).toBe(true);
+    expect(
+      core.recoveryOpen(code, server.accountId, fromBase64Url(init.recoveryWrap), published),
+    ).toEqual(keys.unlocked()?.accountSecret);
+    expect((await keys.personalKeys()).epoch).toBe(0);
+
+    // Saved once confirmed, and the keys are in the vault for the next visit
+    await keys.confirmRecoveryKey();
+    expect(keys.current()).toEqual({ type: "ready", recovery_key_saved: true });
+    const again = new Keys(
+      core,
+      server as unknown as ServerClient,
+      vault,
+      server.accountId,
+      "Chrome on macOS",
+      "Cilica",
+    );
+    expect(await again.check()).toEqual({ type: "ready", recovery_key_saved: true });
+  });
+
+  it("approves a new device with the pairing code of that device's keys", async () => {
+    const server = freshServer();
+    const vault = await Vault.open(factory);
+    const keys = new Keys(
+      core,
+      server as unknown as ServerClient,
+      vault,
+      server.accountId,
+      "Chrome on macOS",
+      "Cilica",
+    );
+    await keys.check();
+    await keys.setUp();
+    const published = core.publicKeys(keys.unlocked()?.accountSecret ?? new Uint8Array());
+
+    // A computer asks to join: the request has its own id, the device another
+    const computer = core.deviceNew();
+    const deviceId = "019a0000-0000-7000-8000-00000000c0c0";
+    server.pending.push({
+      id: "019a0000-0000-7000-8000-00000000a0a0",
+      deviceId,
+      name: "Ada's Mac",
+      platform: "macos",
+      signPk: toBase64Url(computer.signPk),
+      encPk: toBase64Url(computer.encPk),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    const [request] = await keys.approvals();
+    expect(request?.pairing_code).toBe(core.pairingCode(server.accountId, deviceId, computer));
+
+    await keys.approve("019a0000-0000-7000-8000-00000000a0a0");
+    const answer = server.approved[0] as {
+      id: string;
+      sealedAccountKeys: string;
+      certificate: string;
+      certifiedAtMs: number;
+    };
+    expect(answer.id).toBe("019a0000-0000-7000-8000-00000000a0a0");
+    const opened = core.openApproval({
+      deviceSecret: computer.secret,
+      accountId: server.accountId,
+      deviceId,
+      sealed: fromBase64Url(answer.sealedAccountKeys),
+      certificate: fromBase64Url(answer.certificate),
+      certifiedAtMs: answer.certifiedAtMs,
+      pinned: published,
+    });
+    expect(opened).toEqual(keys.unlocked()?.accountSecret);
+
+    // A new recovery key replaces the wrap and has to be confirmed again
+    const { code } = await keys.newRecoveryKey();
+    expect(
+      core.recoveryOpen(
+        code,
+        server.accountId,
+        fromBase64Url(server.recoveryWraps[0] ?? ""),
+        published,
+      ),
+    ).toEqual(opened);
+    expect(keys.current()).toEqual({ type: "ready", recovery_key_saved: false });
+  });
+});

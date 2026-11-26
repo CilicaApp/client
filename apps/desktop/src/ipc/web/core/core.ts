@@ -103,6 +103,69 @@ export class WebCore {
     return { secret, signPk, encPk };
   }
 
+  /**
+   * Everything an account's first device makes: the account's and this device's keys, the
+   * device's certificate, the recovery key and its wrap, and the personal space's epoch-0 key
+   * granted to the account as owner.
+   */
+  setUp(input: { accountId: string; deviceId: string; certifiedAtMs: number; spaceId: string }) {
+    const values = this.run(
+      "set_up",
+      uuidBytes(input.accountId),
+      uuidBytes(input.deviceId),
+      be64(input.certifiedAtMs),
+      uuidBytes(input.spaceId),
+    );
+    const [
+      account,
+      signPk,
+      encPk,
+      device,
+      deviceSign,
+      deviceEnc,
+      certificate,
+      code,
+      wrap,
+      spaceKey,
+      wrapped,
+      signature,
+    ] = values;
+    if (
+      !account ||
+      !signPk ||
+      !encPk ||
+      !device ||
+      !deviceSign ||
+      !deviceEnc ||
+      !certificate ||
+      !code ||
+      !wrap ||
+      !spaceKey ||
+      !wrapped ||
+      !signature
+    ) {
+      throw new CoreError("empty_reply");
+    }
+    return {
+      accountSecret: account,
+      account: { signPk, encPk },
+      deviceSecret: device,
+      device: { signPk: deviceSign, encPk: deviceEnc },
+      certificate,
+      recoveryCode: fromUtf8(code),
+      recoveryWrap: wrap,
+      spaceKey,
+      grant: { wrapped, signature },
+    };
+  }
+
+  /** A new recovery key and the account keys wrapped by it. */
+  newRecovery(accountSecret: Uint8Array, accountId: string): { code: string; wrap: Uint8Array } {
+    const [code, wrap] = this.run("new_recovery", accountSecret, uuidBytes(accountId));
+    if (!code || !wrap) throw new CoreError("empty_reply");
+    return { code: fromUtf8(code), wrap };
+  }
+
   /** The public keys of a 64-byte device or account secret. */
   publicKeys(secret: Uint8Array): PublicKeys {
     const [signPk, encPk] = this.run("public_keys", secret);

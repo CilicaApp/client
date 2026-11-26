@@ -69,9 +69,7 @@ export function EncryptionSettings() {
         </SettingsRow>
       </SettingsGroup>
       {ready && <Devices />}
-      {ready && status.recovery_key_saved && !flow.recoveryKey && can.manageKeys && (
-        <RecoveryKeyGroup flow={flow} />
-      )}
+      {ready && status.recovery_key_saved && !flow.recoveryKey && <RecoveryKeyGroup flow={flow} />}
     </>
   );
 }

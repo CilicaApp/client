@@ -168,3 +168,26 @@ fn bad_requests_are_refused_without_panicking() {
     let reply = call(&[200, 1, 2]);
     assert_eq!(reply[0], 1, "a truncated request is an error, not a crash");
 }
+
+#[test]
+fn a_first_device_sets_up_keys_that_open_everywhere() {
+    let at = 1_700_000_000_000u64.to_be_bytes();
+    let made = run("set_up", &[&ACCOUNT, &DEVICE, &at, &SPACE]).unwrap();
+    let [account, sign, enc, device, device_sign, device_enc, certificate, code, wrap, space_key, wrapped, signature] = made.as_slice() else { panic!("twelve values") };
+
+    // The certificate verifies under the published keys, and the recovery key opens the wrap
+    run("verify_certificate", &[&ACCOUNT, &DEVICE, device_sign, device_enc, &at, certificate, sign, enc]).unwrap();
+    assert_eq!(&run("recovery_open", &[code, &ACCOUNT, wrap, sign, enc]).unwrap()[0], account);
+    assert_eq!(run("public_keys", &[device]).unwrap(), vec![device_sign.clone(), device_enc.clone()]);
+
+    // The grant opens as the account's owner key for epoch 0
+    let grant = [SPACE.as_slice(), &0u32.to_be_bytes(), &ACCOUNT, &[Role::Owner as u8], &DEVICE, wrapped, signature].concat();
+    let opened = run("open_grant", &[account, &ACCOUNT, &grant, device_sign, device_enc, &SPACE, &0u32.to_be_bytes()]).unwrap();
+    assert_eq!(&opened[0], space_key);
+    assert_eq!(opened[1], vec![Role::Owner as u8]);
+
+    // A new recovery key replaces the old one
+    let renewed = run("new_recovery", &[account, &ACCOUNT]).unwrap();
+    assert_ne!(&renewed[0], code);
+    assert_eq!(&run("recovery_open", &[&renewed[0], &ACCOUNT, &renewed[1], sign, enc]).unwrap()[0], account);
+}

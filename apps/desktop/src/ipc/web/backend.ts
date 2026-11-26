@@ -460,16 +460,12 @@ class WebBackendService {
       // Encryption and devices
       encryptionStatus: () => this.keys.current(),
       encryptionRefresh: () => this.keys.check(),
-      encryptionSetUp: () => {
-        throw appError(
-          "unavailable",
-          "Set up encryption in Cilica on your computer first, then come back here to unlock this browser.",
-        );
-      },
+      encryptionSetUp: () => this.keys.setUp(),
+      encryptionNewRecoveryKey: () => this.keys.newRecoveryKey(),
       encryptionRequestApproval: () => this.keys.requestApproval(),
       encryptionCancelApproval: () => this.keys.cancelApproval(),
       encryptionRecover: (recoveryKey) => this.keys.recover(recoveryKey),
-      encryptionConfirmRecoveryKey: () => this.keys.current(),
+      encryptionConfirmRecoveryKey: () => this.keys.confirmRecoveryKey(),
       devicesList: () => this.keys.devices(),
       devicesRemove: async (id) => {
         if (id !== this.keys.unlocked()?.deviceId) {
