@@ -14,6 +14,7 @@
 //! - `status`: prints `STATUS <encryption status as JSON>`
 //! - `approve`: approves every device waiting; prints `APPROVED <name> <pairing code>`
 //! - `note <title>|<body>`: creates a note; `edit <title>|<body>` replaces its body
+//! - `append <title>|<text>`: adds a paragraph at the end of its body
 //! - `show <title>`: prints `BODY <body as JSON>`
 //! - `wait <title>|<text>|<seconds>`: waits for a note with that title whose body contains the text
 //! - `sync`: syncs now
@@ -270,6 +271,20 @@ async fn main() {
                     }
                     Err(error) => println!("ERROR {error}"),
                 },
+                None => println!("ERROR no note called {}", parts[0]),
+            },
+            "append" => match find_note(&db, parts[0]).await {
+                Some(note) => {
+                    let body = db.get_note(note.id).await.map(|n| n.body_md).unwrap_or_default();
+                    let next = format!("{}\n\n{}", body.trim_end(), parts.get(1).copied().unwrap_or(""));
+                    match db.set_note_body(note.id, &next, cilica_domain::Author::User, None).await {
+                        Ok(_) => {
+                            engine.sync_now();
+                            println!("APPENDED");
+                        }
+                        Err(error) => println!("ERROR {error}"),
+                    }
+                }
                 None => println!("ERROR no note called {}", parts[0]),
             },
             "show" => match find_note(&db, parts[0]).await {

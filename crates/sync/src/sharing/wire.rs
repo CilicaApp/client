@@ -25,7 +25,6 @@ pub(crate) struct SharesWire {
 pub(crate) struct ShareWire {
     pub space_id: Uuid,
     pub role: u8,
-    pub epoch: u32,
     pub owner_id: String,
     #[serde(default)]
     pub owner_name: Option<String>,

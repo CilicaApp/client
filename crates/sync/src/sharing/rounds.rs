@@ -67,7 +67,7 @@ impl Sharing {
 
         // Each space with a key: in, then out
         for row in listed.iter().filter(|row| row.has_key) {
-            let space = match self.space(&session, &identity, row.space_id, row.epoch).await {
+            let space = match self.space(&session, &identity, row.space_id).await {
                 Ok(Some(space)) => space,
                 Ok(None) => continue,
                 Err(error) => {
@@ -102,12 +102,13 @@ impl Sharing {
         Ok(())
     }
 
-    /// A space's runtime, loaded once per epoch.
-    async fn space(&self, session: &Session, identity: &Identity, id: Uuid, epoch: u32) -> SyncResult<Option<Arc<Space>>> {
-        if let Some(space) = self.state().spaces.get(&id).filter(|space| space.epoch == epoch) {
-            return Ok(Some(Arc::clone(space)));
-        }
-        let Some(space) = Space::load(&self.keys, session, identity, id).await? else { return Ok(None) };
+    /// A space's runtime, loaded fresh each full round so new members and guests are known before
+    /// their envelopes are checked.
+    async fn space(&self, session: &Session, identity: &Identity, id: Uuid) -> SyncResult<Option<Arc<Space>>> {
+        let Some(space) = Space::load(&self.keys, session, identity, id).await? else {
+            self.state().spaces.remove(&id);
+            return Ok(None);
+        };
         let space = Arc::new(space);
         self.state().spaces.insert(id, Arc::clone(&space));
         Ok(Some(space))

@@ -437,7 +437,10 @@ export const commands = {
 	syncOverview: () => __TAURI_INVOKE<SyncOverview_Serialize>("sync_overview"),
 	/**  Sync now instead of at the next look (Settings, or the indicator's Try again). */
 	syncNow: () => __TAURI_INVOKE<null>("sync_now"),
-	/**  The notes open in the editor, so changes to them from other devices arrive live. */
+	/**
+	 *  The notes open in the editor, so changes to them from other devices (and, for shared notes,
+	 *  other people) arrive live.
+	 */
 	syncFollowNotes: (noteIds: string[]) => __TAURI_INVOKE<null>("sync_follow_notes", { noteIds }),
 	/**
 	 *  Fetch an image this computer doesn't have yet from the account (`name` as in

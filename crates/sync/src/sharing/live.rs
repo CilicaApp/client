@@ -165,7 +165,9 @@ async fn live_updates(sharing: &Sharing, note: Id, updates: Vec<proto::DocUpdate
             return Ok(false);
         }
         let object = Uuid::from_bytes(*note.as_bytes());
-        let opened: Vec<Vec<u8>> = fresh.iter().filter_map(|update| space.open(&update.envelope, Kind::DocumentUpdate, object).map(|(_, bytes)| bytes)).collect();
+        // All or nothing: one that doesn't open yet (a guest who just joined) waits for the round,
+        // which knows the roster afresh
+        let Some(opened) = fresh.iter().map(|update| space.open(&update.envelope, Kind::DocumentUpdate, object).map(|(_, bytes)| bytes)).collect::<Option<Vec<Vec<u8>>>>() else { return Ok(false) };
         if let cilica_store::sync::RemoteDoc::Changed { .. } = sharing.db.apply_remote_doc(note, &opened).await? {
             sharing.events.emit(AppEvent::DataChanged { scopes: vec![cilica_domain::DataScope::Notes], note_id: Some(note) });
         }
