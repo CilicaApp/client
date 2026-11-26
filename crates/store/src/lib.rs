@@ -161,12 +161,23 @@ impl Db {
         Self::migrate(pool).await
     }
 
-    /// A private in-memory database, for tests.
+    /// A private in-memory database, for tests and the server's task runner, which keeps a
+    /// task's scope only for as long as the run lasts.
     pub async fn open_in_memory() -> StoreResult<Self> {
         let options = SqliteConnectOptions::new().in_memory(true).foreign_keys(true);
         // One connection: every connection to `:memory:` is its own database.
         let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
         Self::migrate(pool).await
+    }
+
+    /// Closes every connection. An in-memory database is gone once it is closed.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    /// Whether [`Db::close`] was called.
+    pub fn is_closed(&self) -> bool {
+        self.pool.is_closed()
     }
 
     async fn migrate(pool: sqlx::SqlitePool) -> StoreResult<Self> {

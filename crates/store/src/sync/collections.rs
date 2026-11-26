@@ -238,7 +238,7 @@ static COLLECTIONS: &[Collection] = &[
         scope: Some(DataScope::Tasks),
         source: Source::Table(TableSpec {
             table: "task_runs",
-            columns: &[("task_id", Text), ("started_at", Text), ("finished_at", Text), ("status", Text), ("summary", Text), ("error", Text)],
+            columns: &[("task_id", Text), ("started_at", Text), ("finished_at", Text), ("status", Text), ("summary", Text), ("error", Text), ("ran_on", Text)],
             singleton: None,
             stamp: None,
             note_column: None,

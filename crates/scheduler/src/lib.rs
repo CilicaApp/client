@@ -6,7 +6,8 @@
 //!   recording starts (checked through the `is_recording` closure the shell supplies).
 //! - One run at a time; runs are cancellable.
 //! - Tasks sync, so each names the computer that runs it on schedule (`Task::runner`); the others
-//!   skip it and keep no next run. Run now works anywhere.
+//!   skip it and keep no next run. A task the Cilica server runs (`TaskRunner::on_server`) runs on
+//!   schedule on no computer at all, so it never runs twice. Run now works anywhere.
 //! - Runs use the agent in propose-only mode: every write becomes a `Proposal` linked to the run.
 //!   Finishing emits `TaskRunFinished` and a toast with `ToastAction::OpenTaskRun`.
 
@@ -187,6 +188,7 @@ impl Scheduler {
             status: TaskRunStatus::Running,
             summary: String::new(),
             error: None,
+            on_server: false,
         };
         self.inner.db.insert_task_run(&run).await?;
         self.inner.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Tasks], note_id: None });
@@ -286,6 +288,11 @@ impl Scheduler {
         Ok(self.inner.db.list_tasks().await?)
     }
 
+    /// One task.
+    pub async fn get_task(&self, task_id: Id) -> AppResult<Task> {
+        Ok(self.inner.db.get_task(task_id).await?)
+    }
+
     fn validate(draft: &TaskDraft) -> AppResult<()> {
         if draft.name.trim().is_empty() {
             return Err(AppError::invalid("Give the task a name."));
@@ -337,8 +344,8 @@ impl Scheduler {
     }
 
     /// Makes `device_id` (named `device_name`, one of the account's current devices, which the
-    /// caller checked) the computer that runs the task on schedule. Here it gets a next run;
-    /// anywhere else it has none here.
+    /// caller checked, or the server's marker) the runner of the task on schedule. Here it gets a
+    /// next run; anywhere else, the server included, it has none here.
     pub async fn set_runner(&self, task_id: Id, device_id: &str, device_name: &str) -> AppResult<Task> {
         let db = &self.inner.db;
         let task = db.set_task_runner(task_id, device_id, device_name).await?;

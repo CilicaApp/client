@@ -419,7 +419,7 @@ impl ServerClient {
     }
 
     /// Sends one JSON request as `caller` and reads the JSON answer.
-    async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, caller: Caller<'_>, body: Option<&impl Serialize>) -> SyncResult<T> {
+    pub(super) async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, caller: Caller<'_>, body: Option<&impl Serialize>) -> SyncResult<T> {
         let mut request: RequestBuilder = self.http.request(method, self.address().endpoint(path)).bearer_auth(caller.token.expose());
         if let Some(device) = caller.device {
             request = request.header("x-cilica-device", device.to_string());

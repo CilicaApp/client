@@ -2,18 +2,18 @@
 //! personal space's current key, and the account's devices whose certificates verify under the
 //! account's pinned key (the only authors whose content is accepted), current and removed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use cilica_crypto::{DevicePublicKeys, SpaceKey};
+use cilica_crypto::{AccountPublicKeys, DevicePublicKeys, SpaceEpoch, SpaceKey};
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
 use super::devices::certified_keys;
-use super::store::Identity;
+use super::store::{Identity, crypto_id};
 use super::{Keys, account_id, unverified};
 use crate::account::Session;
-use crate::connection::Caller;
+use crate::connection::{Caller, KeyStatusWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The personal space's current key, with this computer's identity.
@@ -22,6 +22,25 @@ pub(crate) struct PersonalKey {
     pub space_id: Uuid,
     pub epoch: u32,
     pub key: SpaceKey,
+}
+
+impl PersonalKey {
+    /// The space's key for every epoch reachable from the current one through the epoch chain
+    /// (crypto.md §5), the current one included. A link that is missing or doesn't open ends the
+    /// walk there, so older content stays closed rather than failing everything.
+    pub async fn with_history(&self, session: &Session) -> SyncResult<BTreeMap<u32, SpaceKey>> {
+        let links = session.client.space_chain(Caller::device(&session.token, self.identity.device_id), self.space_id).await?;
+        let mut keys = BTreeMap::from([(self.epoch, self.key.clone())]);
+        let (mut key, mut epoch) = (self.key.clone(), self.epoch);
+        while epoch > 0 {
+            let Some(link) = links.iter().find(|link| link.epoch == epoch) else { break };
+            let Ok(previous) = key.open_previous(SpaceEpoch::new(crypto_id(self.space_id), epoch), &link.wrapped_previous.0) else { break };
+            keys.insert(epoch - 1, previous.clone());
+            key = previous;
+            epoch -= 1;
+        }
+        Ok(keys)
+    }
 }
 
 /// One of the account's devices whose certificate verifies.
@@ -78,12 +97,18 @@ impl KeySource for Keys {
             let identity = self.identity()?;
             let directory = session.client.key_status(Caller::session(&session.token)).await?;
             let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
-            let known = |id: Uuid, name: &str, listed| certified_keys(identity.account(), listed, &pinned).map(|keys| (id, KnownDevice { name: name.to_string(), keys }));
-
-            // A device listed both ways counts as removed
-            let removed: HashMap<Uuid, KnownDevice> = directory.removed_devices.iter().filter_map(|device| known(device.id, &device.name, device.listed())).collect();
-            let current = directory.devices.iter().filter(|device| !removed.contains_key(&device.id)).filter_map(|device| known(device.id, &device.name, device.listed())).collect();
-            Ok(AccountDevices { current, removed })
+            Ok(AccountDevices::from_directory(identity.account(), &directory, &pinned))
         })
+    }
+}
+
+impl AccountDevices {
+    /// The devices in a key directory whose certificates verify under `pinned`, the account's
+    /// signing key. A device listed both ways counts as removed.
+    pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys) -> Self {
+        let known = |id: Uuid, name: &str, listed| certified_keys(account, listed, pinned).map(|keys| (id, KnownDevice { name: name.to_string(), keys }));
+        let removed: HashMap<Uuid, KnownDevice> = directory.removed_devices.iter().filter_map(|device| known(device.id, &device.name, device.listed())).collect();
+        let current = directory.devices.iter().filter(|device| !removed.contains_key(&device.id)).filter_map(|device| known(device.id, &device.name, device.listed())).collect();
+        Self { current, removed }
     }
 }

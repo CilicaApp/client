@@ -364,18 +364,7 @@ impl Worker {
     /// older ones from the epoch chain.
     async fn refresh_keys(&mut self) -> SyncResult<()> {
         let personal = self.shared.keys.personal(&self.session).await?;
-        let mut keys = std::collections::BTreeMap::new();
-        let links = self.session.client.space_chain(self.caller(), personal.space_id).await?;
-        let mut key = personal.key.clone();
-        let mut epoch = personal.epoch;
-        let at = |epoch: u32| cilica_crypto::SpaceEpoch::new(crate::keys::crypto_id(personal.space_id), epoch);
-        while epoch > 0 {
-            let Some(link) = links.iter().find(|link| link.epoch == epoch) else { break };
-            let Ok(previous) = key.open_previous(at(epoch), &link.wrapped_previous.0) else { break };
-            keys.insert(epoch - 1, previous.clone());
-            key = previous;
-            epoch -= 1;
-        }
+        let keys = personal.with_history(&self.session).await?;
         let mut keyring = Keyring::new(personal.identity, personal.space_id, personal.epoch, personal.key, self.keyring.devices().clone());
         keyring.add_keys(keys);
         self.keyring = keyring;

@@ -99,6 +99,12 @@ pub enum SyncError {
     /// Nobody approved the request in time.
     #[error("Nobody approved this computer in time. Ask again, then approve it on your other device within 10 minutes.")]
     ApprovalExpired,
+
+    #[error("{server} doesn't run scheduled tasks for your account. Choose a computer to run this task instead.")]
+    RemoteTasksUnavailable { server: String },
+
+    #[error("The task runner on {server} has a new key, so Cilica didn't hand it this task. Check with whoever runs the server, then allow the new key in the task's settings.")]
+    RunnerChanged { server: String },
 }
 
 /// Result type for everything in this crate.
@@ -120,6 +126,8 @@ impl SyncError {
             | Self::WrongRecoveryKey
             | Self::ApprovalExpired
             | Self::ThisDevice => ErrorCode::Invalid,
+            Self::RemoteTasksUnavailable { .. } => ErrorCode::Unavailable,
+            Self::RunnerChanged { .. } => ErrorCode::Conflict,
             Self::UnknownDevice | Self::RequestEnded => ErrorCode::NotFound,
             Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Busy { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,
             Self::SessionEnded | Self::SignInDenied | Self::DeviceRemoved | Self::ApprovalDenied => ErrorCode::PermissionDenied,

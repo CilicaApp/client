@@ -285,6 +285,7 @@ mod tests {
             status: cilica_domain::TaskRunStatus::Running,
             summary: String::new(),
             error: None,
+            on_server: false,
         };
         db.insert_task_run(&run).await.unwrap();
         let s = McpServer::new(runner, CallContext::propose_only(run.id));

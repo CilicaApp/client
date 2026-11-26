@@ -59,6 +59,19 @@ impl ServerClient {
         Err(self.refusal(response).await)
     }
 
+    // ---------- The task runner's reads ---------- //
+
+    /// For the server's task runner, with its job token: what changed in the job account's
+    /// personal space after `since`.
+    pub(crate) async fn runner_changes(&self, caller: Caller<'_>, since: u64, limit: u32) -> SyncResult<proto::Changes> {
+        self.proto(Method::GET, &format!("/api/v1/runner/changes?since={since}&limit={limit}"), caller, None::<&proto::Changes>).await
+    }
+
+    /// For the server's task runner: a note body's log in the job account's personal space.
+    pub(crate) async fn runner_doc_log(&self, caller: Caller<'_>, doc: Uuid, after: u64) -> SyncResult<proto::DocLog> {
+        self.proto(Method::GET, &format!("/api/v1/runner/docs/{doc}?after={after}"), caller, None::<&proto::DocLog>).await
+    }
+
     // ---------- Blobs ---------- //
 
     /// Where to upload an encrypted blob of `size` bytes.

@@ -30,15 +30,16 @@ use uuid::Uuid;
 
 pub use self::access::ServiceAccess;
 pub use self::store::{KeyEntry, KeyVault};
-pub(crate) use self::material::{AccountDevices, KeySource};
+pub(crate) use self::material::{AccountDevices, KeySource, PersonalKey};
 #[cfg(test)]
-pub(crate) use self::material::{KnownDevice, PersonalKey};
+pub(crate) use self::material::KnownDevice;
 pub(crate) use self::store::{Identity, crypto_id};
 
 use self::approve::Incoming;
 use self::join::Joining;
 use self::store::{KeyStore, SpaceKeys};
-use self::trust::{TrustRecord, public_keys};
+pub(crate) use self::trust::public_keys;
+use self::trust::TrustRecord;
 use crate::account::{Account, Session};
 use crate::connection::{Caller, KeyStatusWire};
 use crate::error::{SyncError, SyncResult};

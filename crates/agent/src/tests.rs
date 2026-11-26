@@ -681,7 +681,7 @@ async fn task_run(e: &Env) -> (cilica_domain::Task, TaskRun) {
         enabled: true,
     };
     let task = e.agent.db().insert_task(&draft, true, None).await.unwrap();
-    let run = TaskRun { id: new_id(), task_id: task.id, started_at: now(), finished_at: None, status: TaskRunStatus::Running, summary: String::new(), error: None };
+    let run = TaskRun { id: new_id(), task_id: task.id, started_at: now(), finished_at: None, status: TaskRunStatus::Running, summary: String::new(), error: None, on_server: false };
     e.agent.db().insert_task_run(&run).await.unwrap();
     (task, run)
 }

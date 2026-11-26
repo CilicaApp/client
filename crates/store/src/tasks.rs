@@ -4,9 +4,11 @@
 //! schedule (`runs_on`, a device id in the account). A task made while syncing runs where it was
 //! made; one made while signed out has no runner, runs here, and is claimed by the first computer
 //! that syncs it ([`Db::claim_unassigned_tasks`]). When the runner leaves the account, the computer
-//! that notices first takes the task over ([`Db::take_over_tasks`]).
+//! that notices first takes the task over ([`Db::take_over_tasks`]). A task the Cilica server runs
+//! names [`SERVER_RUNNER`] instead: no computer runs it on schedule, nobody takes it over, and its
+//! runs arrive from the server ([`Db::import_server_run`]).
 
-use cilica_domain::{Id, Task, TaskDraft, TaskRun, TaskRunStatus, TaskRunner, Timestamp};
+use cilica_domain::{Id, Proposal, ProposalSource, ProposalStatus, SERVER_RUNNER, Task, TaskDraft, TaskRun, TaskRunStatus, TaskRunner, Timestamp};
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 
@@ -23,8 +25,12 @@ fn run_from(row: &SqliteRow) -> StoreResult<TaskRun> {
         status: enum_from::<TaskRunStatus>(row.try_get("status")?)?,
         summary: row.try_get("summary")?,
         error: row.try_get("error")?,
+        on_server: row.try_get::<Option<String>, _>("ran_on")?.as_deref() == Some(RAN_ON_SERVER),
     })
 }
+
+/// `task_runs.ran_on` for a run that happened on the server.
+const RAN_ON_SERVER: &str = "server";
 
 // ---------- This computer ---------- //
 
@@ -39,12 +45,15 @@ const THIS_DEVICE_NAME: &str = "(SELECT NULLIF(device_name, '') FROM sync_state 
 /// Who runs a task, as this computer sees it.
 fn runner_from(row: &SqliteRow, this: &SyncDevice) -> StoreResult<TaskRunner> {
     let device_id: Option<String> = row.try_get("runs_on")?;
+    let on_server = device_id.as_deref() == Some(SERVER_RUNNER);
     let here = match (&device_id, this) {
+        // The server runs it, so no computer does, signed in or not
+        _ if on_server => false,
         (Some(runner), Some((device, _))) => runner == device,
         // Unclaimed, or this computer isn't syncing: it runs here, as before sync
         _ => true,
     };
-    Ok(TaskRunner { device_id, device_name: row.try_get("runs_on_name")?, here, moved_from: row.try_get("moved_from")? })
+    Ok(TaskRunner { device_id, device_name: row.try_get("runs_on_name")?, here, on_server, moved_from: row.try_get("moved_from")? })
 }
 
 impl Db {
@@ -196,9 +205,9 @@ impl Db {
             return Ok(0);
         }
 
-        // Tasks run by a device that isn't there any more
+        // Tasks run by a device that isn't there any more (the server is never one of them)
         let rows: Vec<(String, String, Option<String>)> =
-            sqlx::query_as("SELECT id, runs_on, runs_on_name FROM tasks WHERE runs_on IS NOT NULL").fetch_all(self.pool()).await?;
+            sqlx::query_as("SELECT id, runs_on, runs_on_name FROM tasks WHERE runs_on IS NOT NULL AND runs_on != ?").bind(SERVER_RUNNER).fetch_all(self.pool()).await?;
         let mut moved = 0;
         for (id, runner, runner_name) in rows.into_iter().filter(|(_, runner, _)| !current.contains(runner)) {
             let from = removed.iter().find(|(removed_id, _)| *removed_id == runner).map(|(_, name)| name.clone()).or(runner_name);
@@ -218,7 +227,7 @@ impl Db {
     // ── Runs ─────────────────────────────────────────────────────────────
 
     pub async fn insert_task_run(&self, run: &TaskRun) -> StoreResult<()> {
-        sqlx::query("INSERT INTO task_runs (id, task_id, started_at, finished_at, status, summary, error) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO task_runs (id, task_id, started_at, finished_at, status, summary, error, ran_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(run.id.to_string())
             .bind(run.task_id.to_string())
             .bind(ts(run.started_at))
@@ -226,9 +235,35 @@ impl Db {
             .bind(enum_str(&run.status))
             .bind(&run.summary)
             .bind(&run.error)
+            .bind(run.on_server.then_some(RAN_ON_SERVER))
             .execute(self.pool())
             .await?;
         Ok(())
+    }
+
+    /// Writes a run the server finished, with its proposals, as this computer's own rows so they
+    /// sync to the account's other computers like any run. Every proposal must be a pending task
+    /// proposal of that run. Writing the same run twice (another computer collected it first, or
+    /// the server sent it again) changes nothing. Returns whether the run was new here; a run for
+    /// a task this computer doesn't have is left out.
+    pub async fn import_server_run(&self, run: &TaskRun, proposals: &[Proposal]) -> StoreResult<bool> {
+        // Only what a server run can make
+        let foreign = proposals.iter().any(|p| p.source != ProposalSource::Task || p.task_run_id != Some(run.id) || p.thread_id.is_some() || p.status != ProposalStatus::Pending);
+        if foreign || run.status == TaskRunStatus::Running {
+            return Err(StoreError::Invalid("A run from the server held something a server run can't make.".into()));
+        }
+        let task: Option<String> = sqlx::query_scalar("SELECT id FROM tasks WHERE id = ?").bind(run.task_id.to_string()).fetch_optional(self.pool()).await?;
+        let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM task_runs WHERE id = ?)").bind(run.id.to_string()).fetch_one(self.pool()).await?;
+        if task.is_none() || seen {
+            return Ok(false);
+        }
+
+        // The run, then what it proposed
+        self.insert_task_run(&TaskRun { on_server: true, ..run.clone() }).await?;
+        for proposal in proposals {
+            self.insert_proposal(proposal, None).await?;
+        }
+        Ok(true)
     }
 
     pub async fn finish_task_run(&self, id: Id, status: TaskRunStatus, summary: &str, error: Option<&str>) -> StoreResult<TaskRun> {
@@ -282,7 +317,7 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
-    use cilica_domain::{NoteRef, Proposal, ProposalKind, ProposalSource, ProposalStatus, TaskSchedule, TaskScope, ToolTier, new_id, now};
+    use cilica_domain::{NoteRef, ProposalKind, TaskSchedule, TaskScope, ToolTier, new_id, now};
 
     use super::*;
 
@@ -312,6 +347,7 @@ mod tests {
             status: TaskRunStatus::Running,
             summary: String::new(),
             error: None,
+            on_server: false,
         };
         db.insert_task_run(&run).await.unwrap();
         let p = Proposal {
@@ -355,6 +391,7 @@ mod tests {
             status: TaskRunStatus::Running,
             summary: String::new(),
             error: None,
+            on_server: false,
         };
         db.insert_task_run(&run).await.unwrap();
         assert_eq!(db.fail_interrupted_task_runs().await.unwrap(), 1);
@@ -375,7 +412,7 @@ mod tests {
     async fn a_task_made_while_signed_out_runs_here_until_claimed() {
         let db = Db::open_in_memory().await.unwrap();
         let t = db.insert_task(&draft(), false, None).await.unwrap();
-        assert_eq!(t.runner, TaskRunner { device_id: None, device_name: None, here: true, moved_from: None });
+        assert_eq!(t.runner, TaskRunner { device_id: None, device_name: None, here: true, on_server: false, moved_from: None });
         assert_eq!(db.claim_unassigned_tasks().await.unwrap(), 0, "nothing to claim for while signed out");
 
         // Signing in and syncing claims it for this computer
@@ -436,5 +473,63 @@ mod tests {
     /// The task that moved from `name`.
     async fn gone_id(db: &Db, name: &str) -> Id {
         db.list_tasks().await.unwrap().into_iter().find(|t| t.runner.moved_from.as_deref() == Some(name)).unwrap().id
+    }
+
+    #[tokio::test]
+    async fn a_server_task_runs_on_no_computer_and_is_never_taken_over() {
+        let db = syncing().await;
+        let t = db.insert_task(&draft(), false, None).await.unwrap();
+        let on_server = db.set_task_runner(t.id, SERVER_RUNNER, "Cilica server").await.unwrap();
+        assert!(on_server.runner.on_server && !on_server.runner.here);
+
+        // Not one of the account's devices, but nobody takes it over
+        assert_eq!(db.take_over_tasks(&["a".to_string()], &[]).await.unwrap(), 0);
+        assert!(db.get_task(t.id).await.unwrap().runner.on_server);
+
+        // And a signed-out computer doesn't run it either
+        db.sync_stop().await.unwrap();
+        assert!(!db.get_task(t.id).await.unwrap().runner.here);
+    }
+
+    #[tokio::test]
+    async fn server_runs_are_written_once_with_their_proposals() {
+        let db = syncing().await;
+        let t = db.insert_task(&draft(), false, None).await.unwrap();
+        let run = TaskRun {
+            id: new_id(),
+            task_id: t.id,
+            started_at: now(),
+            finished_at: Some(now()),
+            status: TaskRunStatus::Succeeded,
+            summary: "1 suggestion".into(),
+            error: None,
+            on_server: false,
+        };
+        let proposal = Proposal {
+            id: new_id(),
+            source: ProposalSource::Task,
+            thread_id: None,
+            task_run_id: Some(run.id),
+            tier: ToolTier::Destructive,
+            kind: ProposalKind::TrashNotes { notes: vec![NoteRef { id: new_id(), title: "x".into() }] },
+            reason: String::new(),
+            status: ProposalStatus::Pending,
+            created_at: now(),
+            resolved_at: None,
+        };
+
+        // Written once, marked as a server run, and its proposal waits
+        assert!(db.import_server_run(&run, std::slice::from_ref(&proposal)).await.unwrap());
+        assert!(!db.import_server_run(&run, std::slice::from_ref(&proposal)).await.unwrap(), "a second copy changes nothing");
+        let stored = db.get_task_run(run.id).await.unwrap();
+        assert!(stored.on_server);
+        assert_eq!(db.get_task(t.id).await.unwrap().pending_count, 1);
+
+        // Nothing a server run can't make, and nothing for a task that isn't here
+        let applied = Proposal { id: new_id(), status: ProposalStatus::Applied, ..proposal.clone() };
+        assert!(db.import_server_run(&TaskRun { id: new_id(), ..run.clone() }, &[applied]).await.is_err());
+        let chat = Proposal { id: new_id(), source: ProposalSource::Chat, ..proposal.clone() };
+        assert!(db.import_server_run(&TaskRun { id: new_id(), ..run.clone() }, &[chat]).await.is_err());
+        assert!(!db.import_server_run(&TaskRun { id: new_id(), task_id: new_id(), ..run.clone() }, &[]).await.unwrap());
     }
 }
