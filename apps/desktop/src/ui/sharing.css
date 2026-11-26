@@ -1,0 +1,290 @@
+/* Sharing and editing together: the share dialog (Share.tsx), notices (Notice.tsx), who else is
+   in a note and their carets (Presence.tsx), and Shared with me's waiting rows. Tokens only. */
+
+/* ───────── Notice ───────── */
+.nt-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink);
+}
+.nt-notice > .nt-ico {
+  flex: none;
+  margin-top: 1px;
+}
+.nt-notice-info {
+  background: var(--info-soft);
+}
+.nt-notice-info > .nt-ico {
+  color: var(--info);
+}
+.nt-notice-warning {
+  background: var(--warning-soft);
+}
+.nt-notice-warning > .nt-ico {
+  color: var(--warning);
+}
+.nt-notice-body {
+  flex: 1;
+  min-width: 0;
+}
+.nt-notice-action {
+  flex: none;
+  align-self: center;
+}
+
+/* ───────── Share dialog ───────── */
+.nt-dialog.nt-share-dialog {
+  width: min(520px, 100%);
+  overflow-y: auto;
+}
+.nt-share-dialog h2 {
+  overflow-wrap: anywhere;
+}
+.nt-share-body {
+  display: grid;
+  gap: var(--space-5);
+  margin: var(--space-4) 0 var(--space-5);
+}
+.nt-share-loading {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-4) 0 var(--space-5);
+}
+.nt-share-section {
+  display: grid;
+  gap: var(--space-2);
+}
+.nt-share-heading {
+  margin: 0;
+  font: 500 12px / 16px var(--font-sans);
+  color: var(--ink-3);
+}
+.nt-share-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nt-share-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-control-lg);
+}
+.nt-share-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.nt-share-name {
+  overflow: hidden;
+  font: 500 14px / 20px var(--font-sans);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-share-meta {
+  font: 450 12px / 16px var(--font-sans);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.nt-share-meta-warning {
+  color: var(--warning);
+}
+.nt-share-trail {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+.nt-share-role {
+  padding: 0 var(--space-2);
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink-2);
+}
+/* Under a row, lined up with the name (24px avatar + the row's gap). */
+.nt-share-below {
+  padding: var(--space-1) 0 var(--space-2) calc(24px + var(--space-3));
+}
+.nt-share-add {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.nt-share-add-field {
+  flex: 1;
+  min-width: 0;
+}
+.nt-share-add > .nt-btn {
+  margin-top: 2px;
+}
+.nt-share-access {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.nt-share-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-sunken);
+  color: var(--ink-2);
+}
+.nt-share-access-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Ghost pickers line their text up with the rows' names. */
+.nt-share-access-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: calc(-1 * var(--space-2));
+}
+.nt-share-access-label {
+  font: 500 14px / 20px var(--font-sans);
+  color: var(--ink);
+}
+.nt-share-dialog .nt-dialog-actions .nt-share-end {
+  margin-right: auto;
+}
+
+/* ───────── Safety code ───────── */
+.nt-safety {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: calc(var(--radius-md) * var(--sq));
+  background: var(--bg-sunken);
+}
+.nt-safety-code {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: var(--space-1) var(--space-4);
+  font: 450 13px / 18px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.nt-dialog .nt-safety-hint {
+  margin: 0;
+  font: 450 12px / 16px var(--font-sans);
+  color: var(--ink-2);
+}
+.nt-safety-action {
+  display: flex;
+}
+
+/* ───────── The Share button ───────── */
+@container band (max-width: 640px) {
+  .nt-share-btn {
+    width: var(--size-control-sm);
+    padding: 0;
+  }
+  .nt-share-btn-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* ───────── Who else is here ───────── */
+.nt-presence {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-right: var(--space-1);
+}
+.nt-presence-line {
+  overflow: hidden;
+  font: 450 12px / 16px var(--font-sans);
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-presence-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.nt-presence-face + .nt-presence-face {
+  margin-left: -4px;
+}
+.nt-presence-hit {
+  display: grid;
+  border-radius: var(--radius-pill);
+}
+.nt-presence-face .nt-avatar {
+  outline: 2px solid var(--bg-canvas);
+}
+.nt-presence-more {
+  margin-left: var(--space-1);
+  font: 500 11px / 16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+@container band (max-width: 760px) {
+  .nt-presence-line {
+    display: none;
+  }
+}
+
+/* Someone's caret: a 2px bar in their colour, their name above it, fading once they pause. */
+.nt-collab-caret {
+  position: relative;
+  margin-right: -1px;
+  margin-left: -1px;
+  border-left: 2px solid var(--c);
+  pointer-events: none;
+  word-break: normal;
+}
+.nt-collab-caret-label {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs) var(--radius-xs) var(--radius-xs) 0;
+  border-left: 2px solid var(--c);
+  background: var(--s);
+  font: 500 11px / 16px var(--font-sans);
+  font-style: normal;
+  color: var(--ink);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: nt-collab-label 2.6s var(--ease-in) both;
+}
+@keyframes nt-collab-label {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.nt-collab-selection {
+  background: var(--s);
+}
+
+/* ───────── Shared with me ───────── */
+.nt-row.nt-row-waiting {
+  color: var(--ink-3);
+}
+.nt-row.nt-row-waiting:hover {
+  background: transparent;
+}

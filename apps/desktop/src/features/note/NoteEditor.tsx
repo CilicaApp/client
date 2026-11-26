@@ -4,6 +4,9 @@
  * a restore) are pulled in as updates, so they merge with what is being typed and never move the
  * caret more than the edit itself. Undo only undoes this editor's own changes. While a meeting
  * summary streams in (`note_body_stream`), a read-only preview stands in for the editor.
+ *
+ * In a shared note, `presence` shows who else is here (their carets and selections, through
+ * `features/collab`), and a viewer's editor is read-only.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/core";
@@ -13,6 +16,12 @@ import { useBackendEvent } from "@/app/backendEvents";
 import { useAction } from "@/app/keybinds";
 import { qk } from "@/app/queryKeys";
 import { openGraph } from "@/app/router";
+import {
+  type Collaborator,
+  type PresenceTransport,
+  type PresenceUser,
+  usePresence,
+} from "@/features/collab";
 import { useLinkResolverSync, useOpenLink } from "@/features/links/hooks";
 import { resolveLink, useLinkResolver } from "@/features/links/resolver";
 import { useSwearTyping } from "@/features/swearjar/hooks";
@@ -56,6 +65,12 @@ interface NoteEditorProps {
   onStreamingChange?: (streaming: boolean) => void;
   /** Plain text of the body, on mount and after every edit (for the word count). */
   onTextChange?: (text: string) => void;
+  /** A viewer of a shared note: the body can't be changed. */
+  readOnly?: boolean;
+  /** A shared note: who this person is to the others, and how presence travels. */
+  presence?: { me: PresenceUser; transport: PresenceTransport } | null;
+  /** Who else is in the note, whenever that changes. */
+  onCollaborators?: (people: Collaborator[]) => void;
   ref?: Ref<NoteEditorHandle>;
 }
 
@@ -84,6 +99,9 @@ function BoundEditor({
   editorRef,
   onStreamingChange,
   onTextChange,
+  readOnly = false,
+  presence,
+  onCollaborators,
   ref,
 }: NoteEditorProps & {
   session: NoteDocSession;
@@ -101,9 +119,12 @@ function BoundEditor({
   const suggest = useRef<SuggestHandlers | null>(null);
   const linkHint = useRef<InlineLinkHandlers | null>(null);
   const matchTitle = useInlineLinkMatcher(note);
+  const readOnlyNow = useRef(readOnly);
+  readOnlyNow.current = readOnly;
   const editor = useEditor({
     // ProseMirror's base styles are in ui/prosemirror.css, so no <style> is injected
     injectCSS: false,
+    editable: !readOnly,
     extensions: noteExtensions({
       placeholder: "Start writing",
       onWordEnd,
@@ -141,6 +162,23 @@ function BoundEditor({
   });
   editorRef.current = editor;
 
+  // A viewer reads; their role can change while the note is open
+  useEffect(() => {
+    if (editor && !editor.isDestroyed && streamed === null) editor.setEditable(!readOnly);
+  }, [editor, readOnly, streamed]);
+
+  // Who else is here, in a shared note
+  const collaborators = usePresence({
+    doc: session.doc,
+    editor,
+    me: presence?.me ?? null,
+    transport: presence?.transport ?? null,
+  });
+  const reportCollaborators = useRef(onCollaborators);
+  reportCollaborators.current = onCollaborators;
+  useEffect(() => reportCollaborators.current?.(collaborators), [collaborators]);
+  useEffect(() => () => reportCollaborators.current?.([]), []);
+
   // A summary streams in: preview it, then show the saved note with the new words washed
   useBackendEvent("note_body_stream", (event) => {
     if (!editor || event.note_id !== note.id) return;
@@ -155,7 +193,7 @@ function BoundEditor({
     const finish = () => {
       setStreamed(null);
       if (editor.isDestroyed) return;
-      editor.setEditable(true);
+      editor.setEditable(!readOnlyNow.current);
       onStreamingChange?.(false);
       editor.commands.markStreamed(1, editor.state.doc.content.size, "nt-ai-settle");
       setTimeout(() => editor.isDestroyed || editor.commands.clearStreamed(), SETTLE_MS);

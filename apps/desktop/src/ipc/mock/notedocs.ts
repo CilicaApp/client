@@ -7,6 +7,10 @@
  *
  * The editor's schema is loaded on first use, so the mock stays light for tests that never open
  * a note.
+ *
+ * `docs` lets other mock modules write to a document directly, as someone else in a shared note
+ * would (sharing.ts): `open` hands over the document, `commit` brings what was written into the
+ * note's body and tells the editor to catch up.
  */
 import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
@@ -76,6 +80,19 @@ export function noteDocCommands(
   }
 
   return {
+    docs: {
+      async open(noteId: string): Promise<Y.Doc> {
+        return (await entryFor(noteId)).doc;
+      },
+      async commit(noteId: string): Promise<void> {
+        const entry = await entryFor(noteId);
+        const { read } = await loadCodec();
+        saveBody(noteId, read(entry.doc.getXmlFragment(FRAGMENT)));
+        entry.body = requireNote(ctx.state, noteId).body_md;
+        ctx.emit({ type: "data_changed", scopes: ["notes"], note_id: noteId });
+      },
+    },
+
     async getNoteDocUpdate(noteId: string, stateVector: string | null): Promise<string> {
       const { doc } = await entryFor(noteId);
       const update = stateVector

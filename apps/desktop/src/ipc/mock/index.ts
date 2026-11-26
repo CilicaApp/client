@@ -3,7 +3,8 @@
  *
  * It implements every command in bindings.ts against stateful seed data and emits the same
  * backend events the Rust side does. See README-style notes at the top of each module:
- * notes.ts (notes, categories, versions, Trash, search, settings), recording.ts, assistant.ts, tasks.ts.
+ * notes.ts (notes, categories, versions, Trash, search, settings), recording.ts, assistant.ts, tasks.ts,
+ * sharing.ts (the share dialog, Shared with me, a pretend collaborator in shared notes).
  */
 import type { BackendEvent, Commands } from "@/ipc/types";
 import { accountCommands } from "./account";
@@ -20,6 +21,7 @@ import { recordingCommands } from "./recording";
 import { searchCommands } from "./search";
 import { createState, type SeedKind } from "./seed";
 import { servicesCommands } from "./services";
+import { sharingCommands } from "./sharing";
 import type { MockContext } from "./state";
 import { swearCommands } from "./swears";
 import { syncCommands } from "./sync";
@@ -103,9 +105,15 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   } = encryptionCommands(ctx, account.accountStatus());
   const { dispose: disposeSync, ...sync } = syncCommands(ctx, () => encryption.encryptionStatus());
   const notes = notesCommands(ctx);
+  const { docs: noteDocs, ...noteDocCmds } = noteDocCommands(ctx, notes.updateNoteBody);
+  const { dispose: disposeSharing, ...sharing } = sharingCommands(
+    ctx,
+    options.seed ?? "demo",
+    noteDocs,
+  );
   const impl: Impl = {
     ...notes,
-    ...noteDocCommands(ctx, notes.updateNoteBody),
+    ...noteDocCmds,
     ...attachmentsCommands(ctx),
     ...linksCommands(ctx),
     ...homeCommands(ctx),
@@ -121,6 +129,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...encryption,
     ...services,
     ...sync,
+    ...sharing,
     ...windowCommands(),
     ...updatesCommands(ctx),
     getSynonyms: (text: string) => mockSynonyms(text),
@@ -159,6 +168,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       disposeAccount();
       disposeEncryption();
       disposeSync();
+      disposeSharing();
     },
   };
 }

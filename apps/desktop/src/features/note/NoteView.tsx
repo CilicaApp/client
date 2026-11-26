@@ -1,6 +1,8 @@
 /**
  * The note view: editable title, Notes ⇄ Transcript (⌘E), the Markdown editor, find (⌘F),
- * history, and the overflow menu (insert image, export, copy, history, move, Trash).
+ * history, and the overflow menu (insert image, export, copy, history, move, Trash). Share opens
+ * the share dialog; in a shared note the title band shows who else is here, and a viewer reads
+ * without editing.
  */
 
 import {
@@ -10,6 +12,7 @@ import {
   Copy,
   Download,
   Ellipsis,
+  Eye,
   Folder,
   FolderInput,
   History,
@@ -20,12 +23,14 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useBackendEvent } from "@/app/backendEvents";
 import { runAction, useAction, useShortcut } from "@/app/keybinds";
 import { reducedTransition, springs, tweens } from "@/app/motion";
 import { can } from "@/app/platform";
 import { useRouter } from "@/app/router";
+import { type Collaborator, editingLine, firstName, presenceLabel } from "@/features/collab";
+import { ipcPresenceTransport } from "@/features/collab/ipcTransport";
 import { Connections } from "@/features/links/Connections";
 import { LinkSuggestions } from "@/features/links/LinkSuggestions";
 import {
@@ -39,6 +44,9 @@ import {
 import { useHasSelection } from "@/features/notes/selection";
 import { isLive, useRecordingState } from "@/features/recorder/hooks";
 import { RecordingChip } from "@/features/recorder/RecordingChip";
+import { useNoteSharing } from "@/features/sharing/hooks";
+import { canEdit } from "@/features/sharing/model";
+import { ShareButton } from "@/features/sharing/ShareButton";
 import { CanvasBand } from "@/features/shell/CanvasBand";
 import { usePanels } from "@/features/shell/panels";
 import { useTranscript } from "@/features/transcript/hooks";
@@ -62,12 +70,14 @@ import {
   MenuSub,
   MenuTrigger,
   PageColumn,
+  PresenceBar,
   ScrollArea,
   SegmentedControl,
   Shimmer,
   Skeleton,
   SkeletonText,
   TitleInput,
+  Tooltip,
   ViewLayer,
 } from "@/ui";
 import { useBandSlot } from "./bandSlot";
@@ -147,6 +157,26 @@ function LoadedNote({ note }: { note: Note }) {
   const trash = useTrashNote();
   const { data: transcript } = useTranscript(note.id, note.kind === "meeting" && can.record);
   const category = categories.find((c) => c.id === note.category_id);
+
+  // Sharing: who else is here, and whether this person may edit
+  const { data: sharing } = useNoteSharing(note.id);
+  const shared = sharing?.shared ?? false;
+  const readOnly = !canEdit(sharing?.role);
+  const you = sharing?.people.find((p) => p.is_you);
+  const youId = you?.user_id;
+  const youName = you?.name;
+  const me = useMemo(
+    () => (youId && youName ? { id: youId, name: youName } : null),
+    [youId, youName],
+  );
+  const transport = useMemo(
+    () => (shared ? ipcPresenceTransport(note.id) : null),
+    [shared, note.id],
+  );
+  const presence = useMemo(() => (me && transport ? { me, transport } : null), [me, transport]);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another note starts with nobody
+  useEffect(() => setCollaborators([]), [note.id]);
   // With Cilica's panel shut, Connections moves beside the note when the canvas is wide enough
   // (see .nt-note-shell in links.css).
   const asideConnections = !usePanels((s) => s.assistantOpen);
@@ -294,88 +324,102 @@ function LoadedNote({ note }: { note: Note }) {
               Close history
             </Button>
           ) : (
-            <Menu>
-              <MenuTrigger asChild>
-                <IconButton icon={Ellipsis} label="More" />
-              </MenuTrigger>
-              <MenuContent>
-                {panel === "notes" && can.files && (
-                  <>
+            <>
+              {collaborators.length > 0 && (
+                <PresenceBar
+                  people={collaborators.map((c) => ({
+                    key: c.id,
+                    name: c.name,
+                    color: c.colorIndex,
+                    label: presenceLabel(c),
+                  }))}
+                  line={editingLine(collaborators)}
+                />
+              )}
+              <ShareButton noteId={note.id} title={title} shared={shared} />
+              <Menu>
+                <MenuTrigger asChild>
+                  <IconButton icon={Ellipsis} label="More" />
+                </MenuTrigger>
+                <MenuContent>
+                  {panel === "notes" && can.files && !readOnly && (
+                    <>
+                      <MenuItem
+                        icon={ImagePlus}
+                        shortcut={keys.insertImage}
+                        onSelect={() => runAction("note.insertImage")}
+                      >
+                        Insert image…
+                      </MenuItem>
+                      <MenuSeparator />
+                    </>
+                  )}
+                  <MenuItem icon={Download} iconMotion="up" onSelect={() => void exportMarkdown()}>
+                    Export as Markdown…
+                  </MenuItem>
+                  <MenuItem icon={Copy} iconMotion="copy" onSelect={() => void copyMarkdown()}>
+                    Copy as Markdown
+                  </MenuItem>
+                  {can.history && (
                     <MenuItem
-                      icon={ImagePlus}
-                      shortcut={keys.insertImage}
-                      onSelect={() => runAction("note.insertImage")}
+                      icon={History}
+                      iconMotion="clock"
+                      shortcut={keys.history}
+                      onSelect={() => {
+                        void flush();
+                        setMode("history");
+                      }}
                     >
-                      Insert image…
+                      Show history
                     </MenuItem>
-                    <MenuSeparator />
-                  </>
-                )}
-                <MenuItem icon={Download} iconMotion="up" onSelect={() => void exportMarkdown()}>
-                  Export as Markdown…
-                </MenuItem>
-                <MenuItem icon={Copy} iconMotion="copy" onSelect={() => void copyMarkdown()}>
-                  Copy as Markdown
-                </MenuItem>
-                {can.history && (
-                  <MenuItem
-                    icon={History}
-                    iconMotion="clock"
-                    shortcut={keys.history}
-                    onSelect={() => {
-                      void flush();
-                      setMode("history");
-                    }}
-                  >
-                    Show history
-                  </MenuItem>
-                )}
-                <MenuSub label="Move to" icon={FolderInput} iconMotion="arrow">
-                  <MenuItem
-                    icon={Inbox}
-                    disabled={!note.category_id}
-                    onSelect={() =>
-                      move.mutate({
-                        noteId: note.id,
-                        categoryId: null,
-                        position: null,
-                        announce: "Notes",
-                      })
-                    }
-                  >
-                    Notes
-                  </MenuItem>
-                  {categories.map((c) => (
+                  )}
+                  <MenuSub label="Move to" icon={FolderInput} iconMotion="arrow">
                     <MenuItem
-                      key={c.id}
-                      icon={Folder}
-                      iconMotion="folder"
-                      disabled={note.category_id === c.id}
+                      icon={Inbox}
+                      disabled={!note.category_id}
                       onSelect={() =>
                         move.mutate({
                           noteId: note.id,
-                          categoryId: c.id,
+                          categoryId: null,
                           position: null,
-                          announce: c.name,
+                          announce: "Notes",
                         })
                       }
                     >
-                      {c.name}
+                      Notes
                     </MenuItem>
-                  ))}
-                </MenuSub>
-                <MenuSeparator />
-                <MenuItem
-                  icon={Trash2}
-                  iconMotion="trash"
-                  danger
-                  shortcut={keys.trash}
-                  onSelect={() => trash.mutate(note.id)}
-                >
-                  Move to Trash
-                </MenuItem>
-              </MenuContent>
-            </Menu>
+                    {categories.map((c) => (
+                      <MenuItem
+                        key={c.id}
+                        icon={Folder}
+                        iconMotion="folder"
+                        disabled={note.category_id === c.id}
+                        onSelect={() =>
+                          move.mutate({
+                            noteId: note.id,
+                            categoryId: c.id,
+                            position: null,
+                            announce: c.name,
+                          })
+                        }
+                      >
+                        {c.name}
+                      </MenuItem>
+                    ))}
+                  </MenuSub>
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={Trash2}
+                    iconMotion="trash"
+                    danger
+                    shortcut={keys.trash}
+                    onSelect={() => trash.mutate(note.id)}
+                  >
+                    Move to Trash
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </>
           )
         }
       />
@@ -414,12 +458,22 @@ function LoadedNote({ note }: { note: Note }) {
                     <article className="nt-note" data-streaming={streaming || undefined}>
                       <TitleInput
                         ref={titleRef}
+                        readOnly={readOnly}
                         value={title}
                         onChange={setTitle}
                         onCommit={commitTitle}
                         onExit={() => editorRef.current?.focusStart()}
                       />
                       <div className="nt-note-meta">
+                        {readOnly && sharing && (
+                          <Tooltip
+                            label={`${firstName(sharing.owner_name)} shared this note for you to read. Ask them if you need to edit it.`}
+                          >
+                            <Chip icon={Eye} tabIndex={0}>
+                              View only
+                            </Chip>
+                          </Tooltip>
+                        )}
                         <Chip icon={Calendar}>
                           {dayAndTime(note.started_at ?? note.created_at)}
                         </Chip>
@@ -482,7 +536,9 @@ function LoadedNote({ note }: { note: Note }) {
                         </Menu>
                         <LinkSuggestions
                           noteId={note.id}
-                          enabled={!streaming && !isRecordingHere && !!note.title.trim()}
+                          enabled={
+                            !streaming && !isRecordingHere && !readOnly && !!note.title.trim()
+                          }
                         />
                       </div>
                       {streaming && (
@@ -495,6 +551,9 @@ function LoadedNote({ note }: { note: Note }) {
                         note={note}
                         onStreamingChange={setStreaming}
                         onTextChange={(text) => setWords(countWords(text))}
+                        readOnly={readOnly}
+                        presence={presence}
+                        onCollaborators={setCollaborators}
                       />
                     </article>
                     {!streaming && (note.title.trim() || note.body_md.trim()) && (

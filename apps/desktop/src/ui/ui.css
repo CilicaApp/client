@@ -352,8 +352,9 @@ mark {
 }
 
 /* ───────── Menus ───────── */
+/* Above dialogs too: a menu opened from a dialog (a role picker in Share) must not hide behind it. */
 .nt-menu-layer {
-  z-index: var(--z-popover);
+  z-index: calc(var(--z-overlay) + 1);
   outline: none;
   max-height: var(--radix-dropdown-menu-content-available-height, 70vh);
   overflow-y: auto;
