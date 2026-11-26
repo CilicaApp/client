@@ -31,11 +31,6 @@ pub enum Error {
     /// Account keys couldn't be opened, or didn't match the account's published keys.
     #[error("The account keys couldn't be unlocked.")]
     AccountKeys,
-    /// There wasn't enough memory for Argon2id's 64 MiB.
-    #[error(
-        "There isn't enough memory to check the passphrase. Close other tabs or apps and try again."
-    )]
-    OutOfMemory,
     /// A space-key grant didn't verify or couldn't be opened.
     #[error("The space key grant couldn't be opened.")]
     SpaceKeyGrant,

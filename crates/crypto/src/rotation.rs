@@ -164,7 +164,7 @@ impl AccountBundle {
 
     /// Restores a bundle from a decrypted plaintext of either version and checks its keys are the
     /// account's at `generation`. A v1 plaintext is the bare 64-byte account keys of generation 0.
-    fn from_plaintext(account_id: Id, plaintext: &[u8], expected: &AccountPublicKeys, generation: u32, recovery: Option<EncryptionPublicKey>) -> Result<Self> {
+    pub(crate) fn from_plaintext(account_id: Id, plaintext: &[u8], expected: &AccountPublicKeys, generation: u32, recovery: Option<EncryptionPublicKey>) -> Result<Self> {
         let bundle = if plaintext.len() == 64 {
             let keys: Zeroizing<[u8; 64]> = Zeroizing::new(plaintext.try_into().map_err(|_| Error::AccountKeys)?);
             AccountBundle::first(account_id, AccountKeys::from_bytes(&keys), recovery)

@@ -2,6 +2,7 @@
 //! construction, through the public API only.
 
 use cilica_crypto::{
+    AccountBundle, PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, passkey_prf_salt,
     AccountKeys, AccountPublicKeys, BlobKey, BlobOpener, BlobSealer, CHUNK_SIZE, DeviceCertificate,
     DeviceKeys, EncryptionPublicKey, Envelope, EnvelopeHeader, Error, Id, Kind, LinkSecret,
     RecoverySecret, Role, RunnerIdentity, RunnerKeys, SafetyCode, SigningPublicKey, SpaceEpoch, SpaceKey,
@@ -341,44 +342,68 @@ fn recovery_wrap_round_trips_and_rejects_wrong_context() {
     }
 }
 
-// ---------- §11 Vault ---------- //
+// ---------- §11 Passkey unlock ---------- //
 
-/// Vault round trips and rejects wrong passphrases.
+/// A passkey's wrap opens with the same PRF output, for the account and generation it was made
+/// for, and its certificate binds the account, the credential and the key.
 #[test]
-fn vault_round_trips_and_rejects_wrong_passphrases() {
-    let account = AccountKeys::generate();
-    let expected = account.public_keys();
-    let wrap = account
-        .wrap_with_passphrase(id(1), "caf\u{e9} au lait at noon")
-        .unwrap();
+fn passkey_wrap_and_certificate_round_trip() {
+    let bundle = AccountBundle::first(id(1), AccountKeys::generate(), None);
+    let expected = bundle.keys.public_keys();
+    let prf = PasskeySecret::from_prf(&[5; 32]);
+    let cert = bundle.keys.certify_passkey(id(1), "credential-a", prf.public_key(id(1)), 1);
+    let wrap = bundle.wrap_for_passkey(id(1), &cert);
 
-    // The same passphrase in decomposed form opens it
-    let opened =
-        AccountKeys::open_with_passphrase(id(1), "cafe\u{301} au lait at noon", &wrap, &expected)
-            .unwrap();
-    assert_eq!(*opened.to_bytes(), *account.to_bytes());
+    // The same passkey opens it
+    let opened = prf.open_bundle(id(1), &wrap, &expected, 0).unwrap();
+    assert_eq!(*opened.to_bytes(), *bundle.to_bytes());
 
-    // A wrong passphrase or account
-    let open = |account_id, passphrase, wrap: &[u8]| {
-        AccountKeys::open_with_passphrase(account_id, passphrase, wrap, &expected).err()
-    };
-    assert_eq!(
-        open(id(1), "cafe au lait at noon", &wrap),
-        Some(Error::AccountKeys)
-    );
-    assert_eq!(
-        open(id(2), "caf\u{e9} au lait at noon", &wrap),
-        Some(Error::AccountKeys)
-    );
+    // Another passkey, account or generation doesn't
+    let other = PasskeySecret::from_prf(&[6; 32]);
+    assert_eq!(other.open_bundle(id(1), &wrap, &expected, 0).err(), Some(Error::AccountKeys));
+    assert_eq!(prf.open_bundle(id(2), &wrap, &expected, 0).err(), Some(Error::AccountKeys));
+    assert_eq!(prf.open_bundle(id(1), &wrap, &expected, 1).err(), Some(Error::AccountKeys));
+    assert_eq!(prf.open_bundle(id(1), &wrap, &AccountKeys::generate().public_keys(), 0).err(), Some(Error::AccountKeys));
+    for flipped in bit_flips(&wrap).step_by(13) {
+        assert!(prf.open_bundle(id(1), &flipped, &expected, 0).is_err());
+    }
 
-    // A flipped bit in the salt, the nonce and the ciphertext
-    for byte in [0, 16, wrap.len() - 1] {
-        let mut flipped = wrap.clone();
-        flipped[byte] ^= 1;
-        assert_eq!(
-            open(id(1), "caf\u{e9} au lait at noon", &flipped),
-            Some(Error::AccountKeys)
-        );
+    // The certificate verifies only for its account, credential and signer
+    let bytes = cert.to_bytes();
+    assert_eq!(PasskeyCertificate::verify(&bytes, id(1), "credential-a", &expected).unwrap(), cert);
+    assert_eq!(PasskeyCertificate::verify(&bytes, id(2), "credential-a", &expected).err(), Some(Error::Certificate));
+    assert_eq!(PasskeyCertificate::verify(&bytes, id(1), "credential-b", &expected).err(), Some(Error::Certificate));
+    assert_eq!(PasskeyCertificate::verify(&bytes, id(1), "credential-a", &AccountKeys::generate().public_keys()).err(), Some(Error::Certificate));
+    for flipped in bit_flips(&bytes).step_by(7) {
+        assert!(PasskeyCertificate::verify(&flipped, id(1), "credential-a", &expected).is_err());
+    }
+}
+
+/// The PRF salt is fixed, so every browser asks a passkey the same question.
+#[test]
+fn passkey_prf_salt_is_fixed() {
+    assert_eq!(passkey_prf_salt(), passkey_prf_salt());
+    assert_ne!(PasskeySecret::from_prf(&[1; 32]).public_key(id(1)), PasskeySecret::from_prf(&[1; 32]).public_key(id(2)));
+}
+
+// ---------- §18 Key relay ---------- //
+
+/// A relayed bundle opens only with its key, relay, account and purpose.
+#[test]
+fn relay_binds_its_key_relay_account_and_purpose() {
+    let bundle = AccountBundle::first(id(1), AccountKeys::generate(), None);
+    let expected = bundle.keys.public_keys();
+    let key = RelayKey::generate();
+    let sealed = key.seal_bundle(id(1), id(9), RelayPurpose::Unlock, &bundle);
+    assert_eq!(*key.open_bundle(id(1), id(9), RelayPurpose::Unlock, &sealed, &expected, 0).unwrap().to_bytes(), *bundle.to_bytes());
+
+    let open = |key: &RelayKey, account, relay, purpose, sealed: &[u8]| key.open_bundle(account, relay, purpose, sealed, &expected, 0).err();
+    assert_eq!(open(&RelayKey::generate(), id(1), id(9), RelayPurpose::Unlock, &sealed), Some(Error::AccountKeys));
+    assert_eq!(open(&key, id(2), id(9), RelayPurpose::Unlock, &sealed), Some(Error::AccountKeys));
+    assert_eq!(open(&key, id(1), id(8), RelayPurpose::Unlock, &sealed), Some(Error::AccountKeys));
+    assert_eq!(open(&key, id(1), id(9), RelayPurpose::AddPasskey, &sealed), Some(Error::AccountKeys));
+    for flipped in bit_flips(&sealed).step_by(11) {
+        assert!(open(&key, id(1), id(9), RelayPurpose::Unlock, &flipped).is_some());
     }
 }
 

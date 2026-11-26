@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     AccountBundle, AccountRotation, GuestCertificate, LinkCertificate, SpaceRecordKey, link_session_message,
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
-    EnvelopeHeader, Id, Kind, LinkSecret, PairingCode, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
+    EnvelopeHeader, Id, Kind, LinkSecret, PairingCode, PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, passkey_prf_salt, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
     RunnerIdentity, RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
 };
 
@@ -82,7 +82,6 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../tests/vectors/account_keys_to_device.json"),
     ),
     ("recovery", include_str!("../tests/vectors/recovery.json")),
-    ("vault", include_str!("../tests/vectors/vault.json")),
     (
         "space_key_grant",
         include_str!("../tests/vectors/space_key_grant.json"),
@@ -117,6 +116,8 @@ const FILES: &[(&str, &str)] = &[
     ("recovery_v2", include_str!("../tests/vectors/recovery_v2.json")),
     ("space_record_id", include_str!("../tests/vectors/space_record_id.json")),
     ("link_identity", include_str!("../tests/vectors/link_identity.json")),
+    ("passkey", include_str!("../tests/vectors/passkey.json")),
+    ("relay", include_str!("../tests/vectors/relay.json")),
 ];
 
 /// Regenerating every vector with the same seeds gives the committed bytes, and every
@@ -230,18 +231,6 @@ fn generate(name: &str) -> Value {
                 "account_id": hex(id(1).as_bytes()),
                 "recovery_code": secret.to_code().as_str(),
                 "wrap": hex(account.wrap_for_recovery(id(1), &secret)),
-            })
-        }
-        "vault" => {
-            let account = AccountKeys::generate();
-            // A decomposed "é", which NFC normalization composes
-            let passphrase = "correct horse battery stage\u{0301}";
-            json!({
-                "account_keys": hex(*account.to_bytes()),
-                "account_id": hex(id(1).as_bytes()),
-                "passphrase": passphrase,
-                "passphrase_nfc": "correct horse battery stag\u{00e9}",
-                "wrap": hex(account.wrap_with_passphrase(id(1), passphrase).expect("memory")),
             })
         }
         "space_key_grant" => {
@@ -487,6 +476,34 @@ fn generate(name: &str) -> Value {
                 "record_id": hex(SpaceRecordKey::derive(id(3), &key).record_id(id(3), "note", "019a7c3e-5b1d-7c2a-9f00-1234567890ab").as_bytes()),
             })
         }
+        "passkey" => {
+            let prf = PasskeySecret::from_prf(&[7; 32]);
+            let bundle = AccountBundle::first(id(1), AccountKeys::generate(), None);
+            let credential = "S2V5LWJvdW5kIGNyZWRlbnRpYWw";
+            let cert = bundle.keys.certify_passkey(id(1), credential, prf.public_key(id(1)), 1_700_000_000_000);
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "prf_salt": hex(passkey_prf_salt()),
+                "prf_output": hex([7u8; 32]),
+                "credential_id": credential,
+                "passkey_pk": hex(prf.public_key(id(1)).to_bytes()),
+                "certificate": hex(cert.to_bytes()),
+                "bundle": hex(&*bundle.to_bytes()),
+                "wrap": hex(bundle.wrap_for_passkey(id(1), &cert)),
+            })
+        }
+        "relay" => {
+            let key = RelayKey::generate();
+            let bundle = AccountBundle::first(id(1), AccountKeys::generate(), None);
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "relay_id": hex(id(9).as_bytes()),
+                "relay_key": hex(*key.to_bytes()),
+                "bundle": hex(&*bundle.to_bytes()),
+                "unlock": hex(key.seal_bundle(id(1), id(9), RelayPurpose::Unlock, &bundle)),
+                "add_passkey": hex(key.seal_bundle(id(1), id(9), RelayPurpose::AddPasskey, &bundle)),
+            })
+        }
         "link_identity" => {
             let owner = DeviceKeys::generate();
             let secret = LinkSecret::generate();
@@ -560,19 +577,6 @@ fn check(name: &str, v: &Value) {
                 )
                 .expect("recovery opens");
             assert_eq!(*opened.to_bytes(), *expected.to_bytes());
-        }
-        "vault" => {
-            let expected = account_keys(v, "account_keys");
-            for field in ["passphrase", "passphrase_nfc"] {
-                let opened = AccountKeys::open_with_passphrase(
-                    id_field(v, "account_id"),
-                    v[field].as_str().unwrap(),
-                    &bytes(v, "wrap"),
-                    &expected.public_keys(),
-                )
-                .expect("vault opens");
-                assert_eq!(*opened.to_bytes(), *expected.to_bytes());
-            }
         }
         "space_key_grant" => {
             let granter = DeviceKeys::from_bytes(&array(v, "granter_device_keys")).public_keys();
@@ -747,6 +751,27 @@ fn check(name: &str, v: &Value) {
             let key = SpaceRecordKey::derive(id_field(v, "space_id"), &SpaceKey::from_bytes(&array(v, "epoch_zero_key")));
             let record = key.record_id(id_field(v, "space_id"), v["collection"].as_str().unwrap(), v["local_id"].as_str().unwrap());
             assert_eq!(hex(record.as_bytes()), v["record_id"].as_str().unwrap());
+        }
+        "passkey" => {
+            let account = id_field(v, "account_id");
+            assert_eq!(hex(passkey_prf_salt()), v["prf_salt"].as_str().unwrap());
+            let prf = PasskeySecret::from_prf(&array(v, "prf_output"));
+            assert_eq!(hex(prf.public_key(account).to_bytes()), v["passkey_pk"].as_str().unwrap());
+            let bundle = AccountBundle::from_bytes(&bytes(v, "bundle")).expect("bundle parses");
+            let expected = bundle.keys.public_keys();
+            let cert = PasskeyCertificate::verify(&bytes(v, "certificate"), account, v["credential_id"].as_str().unwrap(), &expected).expect("certificate verifies");
+            assert_eq!(cert.public_key(), prf.public_key(account));
+            let opened = prf.open_bundle(account, &bytes(v, "wrap"), &expected, bundle.generation).expect("wrap opens");
+            assert_eq!(hex(&*opened.to_bytes()), v["bundle"].as_str().unwrap());
+        }
+        "relay" => {
+            let (account, relay) = (id_field(v, "account_id"), id_field(v, "relay_id"));
+            let key = RelayKey::from_bytes(&array(v, "relay_key"));
+            let bundle = AccountBundle::from_bytes(&bytes(v, "bundle")).expect("bundle parses");
+            for (field, purpose) in [("unlock", RelayPurpose::Unlock), ("add_passkey", RelayPurpose::AddPasskey)] {
+                let opened = key.open_bundle(account, relay, purpose, &bytes(v, field), &bundle.keys.public_keys(), bundle.generation).expect("relay opens");
+                assert_eq!(hex(&*opened.to_bytes()), v["bundle"].as_str().unwrap());
+            }
         }
         "link_identity" => {
             let (space, link_id) = (id_field(v, "space_id"), id_field(v, "link_id"));

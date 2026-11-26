@@ -1,7 +1,7 @@
 //! Cilica's end-to-end encryption, format v1.
 //!
 //! Implements every construction in `docs/sync/crypto.md`: device certificates, account keys
-//! sealed to a device, recovery and vault wraps, space-key grants, the epoch chain, link wraps
+//! sealed to a device, recovery and passkey wraps, the key relay, space-key grants, the epoch chain, link wraps
 //! and link-session proofs, the content envelope, streaming blob encryption, task keys, safety codes,
 //! device rebind signatures, pairing codes and record ids, account key rotation and the bundle
 //! devices hold, shared spaces' record ids, and link and guest certificates, plus the plaintext
@@ -22,6 +22,7 @@ mod id;
 mod keys;
 mod link;
 mod pairing;
+mod passkey;
 pub mod plaintext;
 mod primitives;
 mod record;
@@ -32,7 +33,6 @@ mod safety;
 mod shared;
 mod space;
 mod task;
-mod vault;
 
 #[cfg(test)]
 mod vectors;
@@ -47,6 +47,7 @@ pub use keys::{
     SigningPublicKey,
 };
 pub use link::LinkSecret;
+pub use passkey::{PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, passkey_prf_salt};
 pub use pairing::{PairingCode, REBIND_CHALLENGE_LEN};
 pub use recovery::RecoverySecret;
 pub use roster::{AccountHistory, Author, Roster, RosterPerson};
