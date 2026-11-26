@@ -122,7 +122,7 @@ pub enum Role {
 
 impl Role {
     /// The role for its wire byte.
-    fn from_byte(byte: u8) -> Option<Self> {
+    pub fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             1 => Some(Self::Viewer),
             2 => Some(Self::Editor),

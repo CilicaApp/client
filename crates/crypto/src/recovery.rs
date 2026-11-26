@@ -101,6 +101,12 @@ impl RecoverySecret {
         AccountKeys::from_plaintext(&plaintext, expected, Error::AccountKeys)
     }
 
+    /// The X25519 secret for §3 v2: `HKDF-SHA256(ikm = secret, salt = account_id, info =
+    /// "cilica/recovery-kem/v1")`.
+    pub(crate) fn kem_secret(&self, account_id: Id) -> Zeroizing<[u8; 32]> {
+        hkdf(self.0.as_ref(), account_id.as_bytes(), b"cilica/recovery-kem/v1")
+    }
+
     /// `HKDF-SHA256(ikm = secret, salt = account_id, info = "cilica/recovery/v1")`.
     fn wrap_key(&self, account_id: Id) -> Zeroizing<[u8; 32]> {
         hkdf(self.0.as_ref(), account_id.as_bytes(), CONTEXT)
