@@ -117,7 +117,7 @@ impl Db {
         sqlx::query(
             "INSERT INTO note_shares (space_id, note_id, role, owner_id, owner_name, waiting, shared_at) VALUES (?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT(space_id) DO UPDATE SET note_id = coalesce(excluded.note_id, note_shares.note_id), role = excluded.role, owner_id = excluded.owner_id, \
-             owner_name = excluded.owner_name, waiting = excluded.waiting",
+             owner_name = excluded.owner_name, waiting = excluded.waiting, shared_at = excluded.shared_at",
         )
         .bind(&share.space_id)
         .bind(share.note_id.map(codec::id))

@@ -226,3 +226,18 @@ async fn personal_settings_apply_and_device_ones_stay() {
     assert_eq!(after.transcription.model_id, "small", "not a personal setting");
     assert!(after.sounds.enabled, "a value that doesn't fit is dropped");
 }
+
+// ---------- Shared notes ---------- //
+
+#[tokio::test]
+async fn a_share_saved_again_takes_the_server_listing_as_it_is() {
+    let db = db().await;
+    let mut share = NoteShare { space_id: "space".into(), note_id: None, role: 3, owner_id: "owner".into(), owner_name: "Ada".into(), waiting: false, shared_at: cilica_domain::now() };
+    db.save_share(&share).await.unwrap();
+
+    // The server's own date replaces the one this computer set when it shared the note, so the
+    // next round finds nothing changed
+    share.shared_at = share.shared_at - chrono::TimeDelta::seconds(5);
+    db.save_share(&share).await.unwrap();
+    assert_eq!(db.shared_spaces().await.unwrap(), vec![share]);
+}
