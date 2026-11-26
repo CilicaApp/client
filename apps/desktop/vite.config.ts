@@ -43,7 +43,18 @@ function portInUseHint(): Plugin {
 
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig({
+/**
+ * The web editor (`bun run build:web`, mode `web`): the same app built to dist-web/ for a Cilica
+ * server to serve at /app, with its own backend (src/ipc/web). Assets are never inlined as data:
+ * URLs, so the server's Content-Security-Policy can stay strict.
+ */
+const webEditor = (mode: string) =>
+  mode === "web"
+    ? { base: "/app/", build: { outDir: "dist-web", assetsInlineLimit: 0 } }
+    : { base: "/", build: {} };
+
+export default defineConfig(({ mode }) => ({
+  base: webEditor(mode).base,
   plugins: [portInUseHint(), react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   clearScreen: false,
@@ -54,12 +65,17 @@ export default defineConfig({
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
   },
-  build: { target: "safari16", sourcemap: !!process.env.TAURI_ENV_DEBUG },
+  build: {
+    target: "safari16",
+    sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    ...webEditor(mode).build,
+  },
   test: {
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    globalSetup: ["./src/test/globalSetup.ts"],
     css: false,
     passWithNoTests: true,
   },
-});
+}));

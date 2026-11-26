@@ -5,6 +5,7 @@
  */
 import { CircleCheck, KeyRound, LockKeyhole, ShieldAlert, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { can } from "@/app/platform";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import type { AccountDevice } from "@/ipc/types";
 import { toast } from "@/lib/toast";
@@ -84,7 +85,11 @@ function Devices() {
   return (
     <SettingsGroup
       title="Devices"
-      footer="Removing a device signs it out and changes your encryption key, so it can't read anything new. Notes already on it stay there."
+      footer={
+        can.manageKeys
+          ? "Removing a device signs it out and changes your encryption key, so it can't read anything new. Notes already on it stay there."
+          : "To remove another device, use Cilica on your computer: it also changes your encryption key. Signing out here removes this browser."
+      }
     >
       {!devices ? (
         <SettingsRow
@@ -118,7 +123,8 @@ function Devices() {
                 : `${deviceLine(device)} None of your devices approved it. Remove it unless you know why it's here.`
             }
             control={
-              device.this_device ? null : (
+              // The web editor removes only itself, by signing out
+              device.this_device || !can.manageKeys ? null : (
                 <Button
                   size="sm"
                   variant="ghost"

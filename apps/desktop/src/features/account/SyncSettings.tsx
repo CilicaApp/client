@@ -3,7 +3,9 @@
  * going and when it last finished (with Sync now), storage used against the plan's limit, and
  * Back up recordings for this computer.
  */
+
 import { CircleCheck, RefreshCw, TriangleAlert } from "lucide-react";
+import { can } from "@/app/platform";
 import { Button, Chip, Progress, SettingsGroup, SettingsRow, SkeletonText, Switch } from "@/ui";
 import { storageFraction, storageLine, syncStatusRow } from "./sync";
 import { useBackUpRecordings, useSyncNow, useSyncOverview } from "./useSync";
@@ -74,19 +76,21 @@ export function SyncSettings() {
           {fraction !== null && <Progress value={fraction} label={`Storage used: ${storage}`} />}
         </SettingsRow>
       )}
-      <SettingsRow
-        id="back-up-recordings-label"
-        label="Back up recordings"
-        description="Also send this computer's meeting recordings, so they're on your other devices and kept if this one is lost. They're large and count toward your storage. Notes and transcripts sync either way."
-        control={
-          <Switch
-            aria-labelledby="back-up-recordings-label"
-            checked={overview.back_up_recordings}
-            disabled={backUp.isPending}
-            onCheckedChange={(on) => backUp.mutate(on)}
-          />
-        }
-      />
+      {can.record && (
+        <SettingsRow
+          id="back-up-recordings-label"
+          label="Back up recordings"
+          description="Also send this computer's meeting recordings, so they're on your other devices and kept if this one is lost. They're large and count toward your storage. Notes and transcripts sync either way."
+          control={
+            <Switch
+              aria-labelledby="back-up-recordings-label"
+              checked={overview.back_up_recordings}
+              disabled={backUp.isPending}
+              onCheckedChange={(on) => backUp.mutate(on)}
+            />
+          }
+        />
+      )}
     </SettingsGroup>
   );
 }

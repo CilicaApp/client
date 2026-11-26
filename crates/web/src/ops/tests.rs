@@ -1,0 +1,193 @@
+//! The operations through the same framing the browser uses.
+
+use cilica_crypto::{AccountKeys, DeviceKeys, Id, RecoverySecret, Role, SpaceEpoch, SpaceKey};
+use cilica_notedoc::NoteDoc;
+
+use super::call;
+
+/// Frames a request.
+fn request(op: &str, args: &[&[u8]]) -> Vec<u8> {
+    let mut out = vec![u8::try_from(op.len()).unwrap()];
+    out.extend_from_slice(op.as_bytes());
+    out.extend_from_slice(&u16::try_from(args.len()).unwrap().to_be_bytes());
+    for arg in args {
+        out.extend_from_slice(&u32::try_from(arg.len()).unwrap().to_be_bytes());
+        out.extend_from_slice(arg);
+    }
+    out
+}
+
+/// Runs `op` and splits the reply: the values, or the error code.
+fn run(op: &str, args: &[&[u8]]) -> Result<Vec<Vec<u8>>, String> {
+    let reply = call(&request(op, args));
+    let mut at = 3;
+    let mut values = Vec::new();
+    for _ in 0..u16::from_be_bytes([reply[1], reply[2]]) {
+        let len = u32::from_be_bytes(reply[at..at + 4].try_into().unwrap()) as usize;
+        values.push(reply[at + 4..at + 4 + len].to_vec());
+        at += 4 + len;
+    }
+    assert_eq!(at, reply.len(), "the reply is exactly its values");
+    match reply[0] {
+        0 => Ok(values),
+        _ => Err(String::from_utf8(values.remove(0)).unwrap()),
+    }
+}
+
+const ACCOUNT: [u8; 16] = [1; 16];
+const DEVICE: [u8; 16] = [2; 16];
+const SPACE: [u8; 16] = [3; 16];
+const NOTE: [u8; 16] = [4; 16];
+
+#[test]
+fn a_new_device_is_approved_and_opens_the_account_keys() {
+    let account = AccountKeys::generate();
+    let published = account.public_keys();
+    let (pin_sign, pin_enc) = (published.sign.to_bytes(), published.enc.to_bytes());
+
+    // The browser makes its keys and both sides compute the same pairing code
+    let keys = run("device_new", &[]).unwrap();
+    let (secret, sign_pk, enc_pk) = (&keys[0], &keys[1], &keys[2]);
+    assert_eq!(run("public_keys", &[secret]).unwrap(), vec![sign_pk.clone(), enc_pk.clone()]);
+    let code = run("pairing_code", &[&ACCOUNT, &DEVICE, sign_pk, enc_pk]).unwrap();
+    let device = DeviceKeys::from_bytes(secret.as_slice().try_into().unwrap());
+    let expected = cilica_crypto::PairingCode::new(Id::from_bytes(ACCOUNT), Id::from_bytes(DEVICE), &device.public_keys());
+    assert_eq!(String::from_utf8(code[0].clone()).unwrap(), expected.to_string());
+
+    // An existing device approves it; the browser opens what it was sent
+    let at = 1_700_000_000_000u64.to_be_bytes();
+    let secret_bytes = account.to_bytes();
+    let approved = run("seal_account_keys", &[secret_bytes.as_slice(), &ACCOUNT, &DEVICE, sign_pk, enc_pk, &at]).unwrap();
+    let opened = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &pin_sign, &pin_enc]).unwrap();
+    assert_eq!(opened[0], secret_bytes.to_vec());
+    run("verify_certificate", &[&ACCOUNT, &DEVICE, sign_pk, enc_pk, &at, &approved[1], &pin_sign, &pin_enc]).unwrap();
+
+    // Keys that aren't the pinned ones, or a certificate for another time, are refused
+    let other = AccountKeys::generate().public_keys();
+    let refused = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &other.sign.to_bytes(), &other.enc.to_bytes()]);
+    assert_eq!(refused.unwrap_err(), "account_keys");
+    let later = 1_700_000_000_001u64.to_be_bytes();
+    assert_eq!(run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &later, &pin_sign, &pin_enc]).unwrap_err(), "certificate");
+}
+
+#[test]
+fn the_recovery_key_unlocks_and_a_typo_is_caught_first() {
+    let account = AccountKeys::generate();
+    let recovery = RecoverySecret::generate();
+    let wrap = account.wrap_for_recovery(Id::from_bytes(ACCOUNT), &recovery);
+    let published = account.public_keys();
+    let (sign, enc) = (published.sign.to_bytes(), published.enc.to_bytes());
+    let code = recovery.to_code();
+
+    let opened = run("recovery_open", &[code.as_bytes(), &ACCOUNT, &wrap, &sign, &enc]).unwrap();
+    assert_eq!(opened[0], account.to_bytes().to_vec());
+    let typo = code.replacen(&code[..1], if code.starts_with('0') { "1" } else { "0" }, 1);
+    assert_eq!(run("recovery_open", &[typo.as_bytes(), &ACCOUNT, &wrap, &sign, &enc]).unwrap_err(), "recovery_typo");
+    let other = RecoverySecret::generate().to_code();
+    assert_eq!(run("recovery_open", &[other.as_bytes(), &ACCOUNT, &wrap, &sign, &enc]).unwrap_err(), "account_keys");
+}
+
+#[test]
+fn grants_and_the_epoch_chain_open_for_the_member() {
+    let account = AccountKeys::generate();
+    let granter = DeviceKeys::generate();
+    let (first, second) = (SpaceKey::generate(), SpaceKey::generate());
+    let at = SpaceEpoch::new(Id::from_bytes(SPACE), 1);
+    let grant = granter.grant_space_key(Id::from_bytes(DEVICE), &second, at, Id::from_bytes(ACCOUNT), &account.public_keys(), Role::Owner);
+    let link = second.chain_previous(at, &first);
+    let public = granter.public_keys();
+    let epoch = 1u32.to_be_bytes();
+
+    let opened = run("open_grant", &[account.to_bytes().as_slice(), &ACCOUNT, &grant.to_bytes(), &public.sign.to_bytes(), &public.enc.to_bytes(), &SPACE, &epoch]).unwrap();
+    assert_eq!(opened[0], second.to_bytes().to_vec());
+    assert_eq!(opened[1], vec![Role::Owner as u8]);
+    let previous = run("open_chain", &[&opened[0], &SPACE, &epoch, &link]).unwrap();
+    assert_eq!(previous[0], first.to_bytes().to_vec());
+
+    // Asked for another epoch, the grant doesn't open
+    let wrong = run("open_grant", &[account.to_bytes().as_slice(), &ACCOUNT, &grant.to_bytes(), &public.sign.to_bytes(), &public.enc.to_bytes(), &SPACE, &0u32.to_be_bytes()]);
+    assert_eq!(wrong.unwrap_err(), "space_key_grant");
+}
+
+#[test]
+fn envelopes_round_trip_framed_and_refuse_tampering() {
+    let device = run("device_new", &[]).unwrap();
+    let key = SpaceKey::generate();
+    let key = key.to_bytes();
+    let epoch = 7u32.to_be_bytes();
+    let content = "the same words again and again ".repeat(40).into_bytes();
+    let sealed = run("seal", &[&device[0], &[3], &SPACE, &epoch, &NOTE, &DEVICE, key.as_slice(), &content, &[1]]).unwrap().remove(0);
+
+    // The header routes it; opening checks everything and unframes
+    let header = run("header", &[&sealed]).unwrap();
+    assert_eq!(header, vec![vec![3], SPACE.to_vec(), epoch.to_vec(), NOTE.to_vec(), DEVICE.to_vec()]);
+    let opened = run("open", &[&sealed, &[3], &SPACE, &NOTE, &device[1], &device[2], key.as_slice(), &[1]]).unwrap();
+    assert_eq!(opened[0], content);
+
+    // Another kind, another object, a flipped byte or another author: all refused the same way
+    let other = run("device_new", &[]).unwrap();
+    let mut flipped = sealed.clone();
+    flipped[60] ^= 1;
+    for (envelope, kind, object, author) in [(&sealed, 1u8, NOTE, &device), (&sealed, 3, SPACE, &device), (&flipped, 3, NOTE, &device), (&sealed, 3, NOTE, &other)] {
+        let refused = run("open", &[envelope, &[kind], &SPACE, &object, &author[1], &author[2], key.as_slice(), &[1]]);
+        assert_eq!(refused.unwrap_err(), "envelope");
+    }
+}
+
+#[test]
+fn record_ids_match_the_crypto_crate() {
+    let account = AccountKeys::generate();
+    let id = run("record_id", &[account.to_bytes().as_slice(), &ACCOUNT, b"note", b"019a"]).unwrap();
+    assert_eq!(id[0], account.record_id(Id::from_bytes(ACCOUNT), "note", "019a").as_bytes().to_vec());
+}
+
+#[test]
+fn markdown_comes_from_the_document() {
+    let doc = NoteDoc::from_markdown("# Plan\n\nShip the **web editor**.");
+    let markdown = run("markdown", &[&doc.encode_state_v2()]).unwrap();
+    assert_eq!(String::from_utf8(markdown[0].clone()).unwrap(), doc.to_markdown().unwrap());
+    assert_eq!(run("markdown", &[b"not an update"]).unwrap_err(), "document");
+
+    // An edit as Markdown comes back as updates that merge into the document
+    let edit = run("apply_markdown", &[&doc.encode_state_v2(), b"# Plan\n\nShip the **web editor** today.", &7u32.to_be_bytes()]).unwrap();
+    assert!(!edit.is_empty());
+    let mut all = vec![doc.encode_state_v2()];
+    all.extend(edit);
+    let refs: Vec<&[u8]> = all.iter().map(Vec::as_slice).collect();
+    let merged = run("markdown", &refs).unwrap();
+    assert_eq!(String::from_utf8(merged[0].clone()).unwrap(), "# Plan\n\nShip the **web editor** today.");
+    let none = run("apply_markdown", &[&doc.encode_state_v2(), doc.to_markdown().unwrap().as_bytes(), &7u32.to_be_bytes()]).unwrap();
+    assert!(none.is_empty(), "nothing to change");
+}
+
+#[test]
+fn bad_requests_are_refused_without_panicking() {
+    assert_eq!(run("open", &[b"short"]).unwrap_err(), "malformed");
+    assert_eq!(run("pairing_code", &[&ACCOUNT]).unwrap_err(), "bad_request");
+    assert_eq!(run("nothing", &[]).unwrap_err(), "unknown_op");
+    let reply = call(&[200, 1, 2]);
+    assert_eq!(reply[0], 1, "a truncated request is an error, not a crash");
+}
+
+#[test]
+fn a_first_device_sets_up_keys_that_open_everywhere() {
+    let at = 1_700_000_000_000u64.to_be_bytes();
+    let made = run("set_up", &[&ACCOUNT, &DEVICE, &at, &SPACE]).unwrap();
+    let [account, sign, enc, device, device_sign, device_enc, certificate, code, wrap, space_key, wrapped, signature] = made.as_slice() else { panic!("twelve values") };
+
+    // The certificate verifies under the published keys, and the recovery key opens the wrap
+    run("verify_certificate", &[&ACCOUNT, &DEVICE, device_sign, device_enc, &at, certificate, sign, enc]).unwrap();
+    assert_eq!(&run("recovery_open", &[code, &ACCOUNT, wrap, sign, enc]).unwrap()[0], account);
+    assert_eq!(run("public_keys", &[device]).unwrap(), vec![device_sign.clone(), device_enc.clone()]);
+
+    // The grant opens as the account's owner key for epoch 0
+    let grant = [SPACE.as_slice(), &0u32.to_be_bytes(), &ACCOUNT, &[Role::Owner as u8], &DEVICE, wrapped, signature].concat();
+    let opened = run("open_grant", &[account, &ACCOUNT, &grant, device_sign, device_enc, &SPACE, &0u32.to_be_bytes()]).unwrap();
+    assert_eq!(&opened[0], space_key);
+    assert_eq!(opened[1], vec![Role::Owner as u8]);
+
+    // A new recovery key replaces the old one
+    let renewed = run("new_recovery", &[account, &ACCOUNT]).unwrap();
+    assert_ne!(&renewed[0], code);
+    assert_eq!(&run("recovery_open", &[&renewed[0], &ACCOUNT, &renewed[1], sign, enc]).unwrap()[0], account);
+}

@@ -15,7 +15,6 @@ cilica-crypto = { path = "../crypto" }
 cilica-domain = { path = "../domain" }
 cilica-notedoc = { version = "0.11.0", path = "../notedoc" }
 cilica-store = { path = "../store" }
-flate2 = "1.1.11"
 futures-util = "0.3.34"
 iana-time-zone = "0.1.65"
 prost = "0.14"

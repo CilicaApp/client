@@ -2,8 +2,8 @@
 import { RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
-  ACTIONS,
   type ActionDef,
+  AVAILABLE_ACTIONS,
   effectiveKeys,
   eventToAccelerator,
   findConflict,
@@ -133,7 +133,7 @@ export function KeybindsPage() {
         </div>
       )}
       {GROUPS.map((group) => {
-        const actions = ACTIONS.filter((a) => a.group === group && isRebindable(a));
+        const actions = AVAILABLE_ACTIONS.filter((a) => a.group === group && isRebindable(a));
         if (actions.length === 0) return null;
         return (
           <SettingsGroup key={group} title={group}>

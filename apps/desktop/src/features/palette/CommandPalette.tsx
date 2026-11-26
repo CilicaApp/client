@@ -45,8 +45,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ACTIONS,
   type ActionId,
+  AVAILABLE_ACTIONS,
   canRunAction,
   effectiveKeys,
   eventToAccelerator,
@@ -220,7 +220,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       : [];
   const actions = details
     ? []
-    : ACTIONS.filter(
+    : AVAILABLE_ACTIONS.filter(
         (a) => "inPalette" in a && a.inPalette && canRunAction(a.id) && (!q || matches(a.label, q)),
       );
   const pages = details

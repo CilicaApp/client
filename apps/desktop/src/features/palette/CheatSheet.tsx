@@ -1,7 +1,7 @@
 /** ⌘/: every shortcut, generated from the keybind registry (so rebinds show up here). */
 import { Keyboard } from "lucide-react";
 import {
-  ACTIONS,
+  AVAILABLE_ACTIONS,
   effectiveKeys,
   formatAccelerator,
   type KeybindGroup,
@@ -43,7 +43,7 @@ export function CheatSheet() {
           </div>
           <div className="nt-cheats">
             {GROUPS.map((group) => {
-              const actions = ACTIONS.filter(
+              const actions = AVAILABLE_ACTIONS.filter(
                 (a) => a.group === group && effectiveKeys(a, overrides),
               );
               if (actions.length === 0) return null;

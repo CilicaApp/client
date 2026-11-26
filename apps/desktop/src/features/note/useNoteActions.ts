@@ -29,7 +29,7 @@ export function useNoteActions(
         await api.exportNoteMarkdown(noteId, path);
         toast.success(`Exported ${displayTitle(title)}`, { description: path });
       } else {
-        // Browser preview: hand the file to the browser.
+        // In a browser (the web editor, the preview): hand the file to the browser
         const url = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown" }));
         const a = Object.assign(document.createElement("a"), {
           href: url,

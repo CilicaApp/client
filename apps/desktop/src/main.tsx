@@ -16,7 +16,23 @@ function showWhenRendered(show: () => Promise<unknown>, name: string) {
   }, 0);
 }
 
-if (isInstaller) {
+if (import.meta.env.MODE === "web") {
+  // The web editor, served by a Cilica server at /app (src/ipc/web). A literal at build time, so
+  // its bundle leaves out the windows below
+  void import("@/app/trustedTypes")
+    .then(({ installTrustedTypes }) => {
+      // Before anything renders: every HTML string from here on goes through the policy
+      installTrustedTypes();
+      return import("@/app/WebApp");
+    })
+    .then(({ WebApp }) => {
+      root.render(
+        <React.StrictMode>
+          <WebApp />
+        </React.StrictMode>,
+      );
+    });
+} else if (isInstaller) {
   // Cilica Setup's window on Windows (apps/setup), a separate program with its own commands.
   void Promise.all([
     import("@/features/installer/InstallerWindow"),

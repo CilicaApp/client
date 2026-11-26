@@ -1,6 +1,6 @@
+import { makeExcerpt } from "@/ipc/local/notes";
 import type { AppError, BackendEvent, BackendEventOf } from "@/ipc/types";
 import { createMockBackend, type MockBackend } from "./index";
-import { makeExcerpt } from "./notes";
 
 let backend: MockBackend;
 let events: BackendEvent[];

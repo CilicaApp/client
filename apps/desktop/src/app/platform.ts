@@ -9,3 +9,46 @@ export function detectOs(userAgent: string = globalThis.navigator?.userAgent ?? 
 
 export const os: Os = detectOs();
 export const isMac = os === "macos";
+
+/** True when Vite builds the web editor (mode `web`). A literal at build time, so the code the
+ * web editor never runs (the mock, the setup windows) is left out of its bundle. */
+const WEB_EDITOR = import.meta.env.MODE === "web";
+
+/**
+ * The web editor: this app in a browser, served by a Cilica server at /app with its own backend
+ * (src/ipc/web). It has no windows, recorder, local models, assistant, imports or files of its
+ * own, so the parts of the UI built on them stay out.
+ */
+export const isWeb: boolean = WEB_EDITOR;
+
+/** What this build can do, for the parts of the UI that depend on the computer it runs on. */
+export const can = {
+  /** Draw window chrome (traffic lights, window controls) and use window shortcuts. */
+  windowChrome: !isWeb,
+  /** Record meetings and work with transcripts, speakers and voices. */
+  record: !isWeb,
+  /** Cilica's assistant, scheduled tasks and its activity log (they run on a computer). */
+  assistant: !isWeb,
+  /** Saved people and voiceprints. */
+  people: !isWeb,
+  /** Imports from other apps, which read this computer's files. */
+  imports: !isWeb,
+  /** A note's version history (kept on each computer). */
+  history: !isWeb,
+  /** Add images to notes, save files, export. */
+  files: !isWeb,
+  /** The swear jar, which counts on each computer. */
+  swearJar: !isWeb,
+  /** Remove other devices, which changes the personal space's key for the whole account. */
+  manageKeys: !isWeb,
+} as const;
+
+/**
+ * The nonce the server put in the web editor's page for the few `<style>` elements libraries add
+ * at run time (scroll locking under dialogs, layout animations). The page's Content-Security-Policy
+ * allows inline styles only with it. `undefined` outside the web editor.
+ */
+export const styleNonce: string | undefined = isWeb
+  ? (document.querySelector<HTMLMetaElement>('meta[name="cilica-style-nonce"]')?.content ??
+    undefined)
+  : undefined;

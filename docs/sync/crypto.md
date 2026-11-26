@@ -201,7 +201,7 @@ id  = okm[0..16], with byte 6 = (byte 6 & 0x0f) | 0x80 (version 8) and byte 8 = 
 
 What the envelopes of §7 carry, as the desktop app writes them:
 
-- **Framing.** Every plaintext starts with one byte: `0` means the rest is the content as it is, `1` that it is raw DEFLATE (RFC 1951) of the content. Writers deflate content of 256 bytes or more when that makes it smaller; readers refuse anything that inflates past 256 MiB and any other first byte.
+- **Framing** (`cilica_crypto::plaintext`). Every plaintext starts with one byte: `0` means the rest is the content as it is, `1` that it is raw DEFLATE (RFC 1951) of the content. Writers deflate content of 256 bytes or more when that makes it smaller; readers refuse anything that inflates past 256 MiB and any other first byte.
 - **Document updates (kind 1) and snapshots (kind 2):** a Yjs update in v2 encoding. A snapshot holds the whole document as of its sequence number (it may hold more: updates commute).
 - **Records (kind 3):** UTF-8 JSON `{ "v": 1, "collection", "id", "fields": { name: [value, clock] }, "deleted": clock | null }`, where a clock is 24 lowercase hex digits (12 of Unix milliseconds, 4 of counter, 8 of the writing device's id) that compares as text. Blob values are unpadded base64url. A record for a file carries its blob's id and its 32-byte key (§8) in `fields`, which is the only place a blob key is stored.
 
@@ -209,4 +209,4 @@ What the envelopes of §7 carry, as the desktop app writes them:
 
 `crates/crypto/tests/vectors/` holds JSON vectors for every construction above, generated with fixed inputs and randomness from ChaCha20 seeded with SHA-256 of the file's name. The test regenerates every vector and compares it byte for byte with the committed file, then opens each committed vector through the public API, as another implementation would. Large blobs are given as a plaintext pattern (byte `i` is `i mod 251`) with the ciphertext's length, first 64 bytes and SHA-256.
 
-The native and WASM builds run the same vectors. To run the tests as WebAssembly without extra tooling, build them for `wasm32-wasip1` (`cargo test -p cilica-crypto --target wasm32-wasip1 --no-run`) and run each test binary under Node's `node:wasi`. Any change to a layout is a new version, never an edit to v1: `CILICA_UPDATE_VECTORS=1` regenerates the files only when adding vectors.
+The native and WASM builds run the same vectors. The web editor's core (`crates/web`, the crate as the browser runs it) opens every committed vector in `apps/desktop/src/ipc/web/core/core.test.ts`, which the app's vitest suite runs against the real WebAssembly. To run the crate's own tests as WebAssembly without extra tooling, build them for `wasm32-wasip1` (`cargo test -p cilica-crypto --target wasm32-wasip1 --no-run`) and run each test binary under Node's `node:wasi`. Any change to a layout is a new version, never an edit to v1: `CILICA_UPDATE_VECTORS=1` regenerates the files only when adding vectors.

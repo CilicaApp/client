@@ -1,7 +1,7 @@
 import { FolderPlus, PanelLeft, SquarePen } from "lucide-react";
 import { LayoutGroup } from "motion/react";
 import { runAction, useShortcut } from "@/app/keybinds";
-import { isMac } from "@/app/platform";
+import { can, isMac } from "@/app/platform";
 import { usePanels } from "@/features/shell/panels";
 import { isTauri } from "@/ipc/client";
 import { IconButton, SearchButton, TitleBand, TrafficLightsSpace } from "@/ui";
@@ -24,7 +24,7 @@ export function Sidebar() {
     <LayoutGroup id="sidebar">
       <div className="nt-sidebar-inner" data-sidebar>
         <TitleBand className="nt-sidebar-band">
-          {isMac && <TrafficLightsSpace preview={!isTauri} />}
+          {isMac && can.windowChrome && <TrafficLightsSpace preview={!isTauri} />}
           {isMac && <span className="nt-band-spacer" data-tauri-drag-region />}
           <IconButton
             icon={FolderPlus}

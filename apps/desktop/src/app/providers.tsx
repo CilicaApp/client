@@ -5,6 +5,7 @@ import { Toaster } from "@/lib/toast";
 import { TooltipProvider } from "@/ui";
 import { useBackendEventBridge } from "./backendEvents";
 import { useKeybindDispatcher } from "./keybinds";
+import { styleNonce } from "./platform";
 import { createQueryClient } from "./queryClient";
 import { ThemeController } from "./theme/ThemeController";
 
@@ -39,7 +40,7 @@ export function Providers({
 }) {
   return (
     <QueryClientProvider client={client}>
-      <MotionConfig reducedMotion="user">
+      <MotionConfig reducedMotion="user" nonce={styleNonce}>
         <TooltipProvider>
           {keybinds ? <AppEffects /> : <WindowEffects />}
           {children}

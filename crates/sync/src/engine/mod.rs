@@ -38,7 +38,8 @@ use cilica_store::Db;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use self::keyring::{Opener, Unopened, frame, unframe};
+pub(crate) use self::keyring::{Opener, Unopened};
+pub(crate) use cilica_crypto::plaintext::{frame, unframe};
 pub(crate) use self::record::Payload;
 use self::realtime::Live;
 use crate::account::Account;

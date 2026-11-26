@@ -24,6 +24,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useBackendEvent } from "@/app/backendEvents";
 import { runAction, useAction, useShortcut } from "@/app/keybinds";
 import { reducedTransition, springs, tweens } from "@/app/motion";
+import { can } from "@/app/platform";
 import { useRouter } from "@/app/router";
 import { Connections } from "@/features/links/Connections";
 import { LinkSuggestions } from "@/features/links/LinkSuggestions";
@@ -130,7 +131,8 @@ function LoadedNote({ note }: { note: Note }) {
   const recording = useRecordingState();
   const isRecordingHere = isLive(recording) && recording.note_id === note.id;
   const [panel, setPanel] = useState<NotePanel>(
-    routePanel ?? (isRecordingHere ? "transcript" : "notes"),
+    // Transcripts don't open in the web editor: always the notes there
+    (can.record && routePanel) || (isRecordingHere ? "transcript" : "notes"),
   );
   const [mode, setMode] = useState<"view" | "history">("view");
   const [find, setFind] = useState<{ open: boolean; tick: number }>({ open: false, tick: 0 });
@@ -143,7 +145,7 @@ function LoadedNote({ note }: { note: Note }) {
   const rename = useRenameNote();
   const move = useMoveNote();
   const trash = useTrashNote();
-  const { data: transcript } = useTranscript(note.id, note.kind === "meeting");
+  const { data: transcript } = useTranscript(note.id, note.kind === "meeting" && can.record);
   const category = categories.find((c) => c.id === note.category_id);
   // With Cilica's panel shut, Connections moves beside the note when the canvas is wide enough
   // (see .nt-note-shell in links.css).
@@ -262,7 +264,7 @@ function LoadedNote({ note }: { note: Note }) {
         center={
           mode === "history" ? (
             <span className="nt-band-title">History</span>
-          ) : (
+          ) : !can.record ? undefined : (
             <SegmentedControl
               label="Note panel"
               options={PANELS}
@@ -275,7 +277,7 @@ function LoadedNote({ note }: { note: Note }) {
         trail={
           mode === "history" ? undefined : (
             <>
-              <RecordingChip noteId={note.id} />
+              {can.record && <RecordingChip noteId={note.id} />}
               <span ref={setBandSlot} className="nt-band-slot" />
             </>
           )
@@ -297,7 +299,7 @@ function LoadedNote({ note }: { note: Note }) {
                 <IconButton icon={Ellipsis} label="More" />
               </MenuTrigger>
               <MenuContent>
-                {panel === "notes" && (
+                {panel === "notes" && can.files && (
                   <>
                     <MenuItem
                       icon={ImagePlus}
@@ -315,17 +317,19 @@ function LoadedNote({ note }: { note: Note }) {
                 <MenuItem icon={Copy} iconMotion="copy" onSelect={() => void copyMarkdown()}>
                   Copy as Markdown
                 </MenuItem>
-                <MenuItem
-                  icon={History}
-                  iconMotion="clock"
-                  shortcut={keys.history}
-                  onSelect={() => {
-                    void flush();
-                    setMode("history");
-                  }}
-                >
-                  Show history
-                </MenuItem>
+                {can.history && (
+                  <MenuItem
+                    icon={History}
+                    iconMotion="clock"
+                    shortcut={keys.history}
+                    onSelect={() => {
+                      void flush();
+                      setMode("history");
+                    }}
+                  >
+                    Show history
+                  </MenuItem>
+                )}
                 <MenuSub label="Move to" icon={FolderInput} iconMotion="arrow">
                   <MenuItem
                     icon={Inbox}

@@ -1,10 +1,14 @@
 {
   "name": "cilica",
   "private": true,
-  "workspaces": ["apps/*"],
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
     "dev": "bun run --cwd apps/desktop tauri dev",
     "dev:web": "bun run --cwd apps/desktop dev",
+    "web-core": "bun tools/build-web-core.ts",
+    "build:web": "bun run --cwd apps/desktop build:web",
     "build": "bun run --cwd apps/desktop tauri build",
     "typecheck": "bun run --cwd apps/desktop typecheck",
     "test": "bun run --cwd apps/desktop test && cargo test --workspace",

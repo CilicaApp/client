@@ -1,4 +1,7 @@
 /** Demo data: a small product team's notes, two recorded meetings, people, a thread and tasks. */
+
+import { snippetFrom } from "@/ipc/local/notes";
+import { defaultSettings } from "@/ipc/local/settings";
 import type {
   AiAction,
   Category,
@@ -14,15 +17,9 @@ import type {
   Thread,
   Transcript,
 } from "@/ipc/types";
-import {
-  defaultSettings,
-  defaultSpeakerModels,
-  defaultSttModels,
-  idleRecording,
-  type MockState,
-} from "./state";
+import { defaultSpeakerModels, defaultSttModels, idleRecording, type MockState } from "./state";
 import { weekStart } from "./swears";
-import { ago, iso, snippetFrom, time } from "./util";
+import { ago, iso, time } from "./util";
 
 export type SeedKind = "demo" | "empty";
 

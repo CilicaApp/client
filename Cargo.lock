@@ -1009,6 +1009,7 @@ dependencies = [
  "chacha20",
  "chacha20poly1305",
  "ed25519-dalek",
+ "flate2",
  "getrandom 0.4.3",
  "hex",
  "hkdf",
@@ -1336,7 +1337,6 @@ dependencies = [
  "cilica-domain",
  "cilica-notedoc",
  "cilica-store",
- "flate2",
  "futures-util",
  "iana-time-zone",
  "prost",
@@ -1362,6 +1362,16 @@ version = "0.11.0"
 dependencies = [
  "cilica-domain",
  "flate2",
+]
+
+[[package]]
+name = "cilica-web"
+version = "0.11.0"
+dependencies = [
+ "cilica-crypto",
+ "cilica-notedoc",
+ "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]
