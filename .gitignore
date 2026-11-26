@@ -7,3 +7,6 @@ target/
 /models/
 /apps/desktop/src-tauri/gen/schemas/
 /apps/setup/gen/schemas/
+/apps/desktop/src/ipc/web/core/wasm/cilica_web*
+!/apps/desktop/src/ipc/web/core/wasm/cilica_web.d.ts
+/apps/desktop/dist-web/

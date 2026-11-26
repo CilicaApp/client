@@ -3,7 +3,7 @@
 //! Implements every construction in `docs/sync/crypto.md`: device certificates, account keys
 //! sealed to a device, recovery and vault wraps, space-key grants, the epoch chain, link and
 //! invite wraps, the content envelope, streaming blob encryption, task keys, safety codes, device
-//! rebind signatures, pairing codes and record ids.
+//! rebind signatures, pairing codes and record ids, plus the plaintext framing inside envelopes.
 //!
 //! The crate is pure Rust and builds natively and for `wasm32-unknown-unknown`. All randomness
 //! comes from the operating system's CSPRNG. Secret types zeroize on drop and never print their
@@ -20,6 +20,7 @@ mod id;
 mod keys;
 mod link;
 mod pairing;
+pub mod plaintext;
 mod primitives;
 mod record;
 mod recovery;
