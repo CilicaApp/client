@@ -116,6 +116,49 @@ Images are files, never data inside the note's text.
 - **Moving old notes over.** At startup and after an import, the backend rewrites inline (`data:`) images in notes and their versions as attachments, in place (no new version, `updated_at` kept), then refreshes snippets, search and links. A body saved with inline images is converted before it is stored. At startup, files nothing refers to any more (notes, Trash, versions, proposals, Cilica's undo data and chat history) are deleted once they are a day old.
 
 
+### Tabs
+
+Off by default; Settings › Tabs › Open notes in tabs turns them on. The bar runs along the bottom of the canvas on the sidebar's ground, so the sidebar and the bar frame the page. The selected tab is part of the page (Fold): the page's bottom edge turns down into it through concave fillets, and the selection travels from tab to tab. Home is the first tab. While Graph, Settings, People and the other views are on screen no tab is selected.
+
+**What a tab is.** A place you are working in, not a copy of a file: one note (or a New tab), the panel it shows (Notes or Transcript) and its own Back and Forward (`⌘[` / `⌘]`; the band's back arrow follows the tab's trail). A note is never open in two tabs on a desk: opening it again selects its tab.
+
+**How notes open** (`OpenHow` in `app/router.ts`, rules in `features/tabs/model.ts`):
+
+| You do this | What happens |
+| --- | --- |
+| Click a note in the sidebar, palette, graph, Home or a citation | It takes the one preview tab, its title in italics; the next note you look at takes its place. With Share one tab for notes you only look at off, it gets a tab of its own. |
+| Type in a note, rename it, record into it, or double-click its tab | Its tab is kept: the title straightens out of italics. |
+| Click a link in a note (or a backlink) | The tab you are in goes there. Back returns. |
+| `⌘`-click or middle-click a link | A kept tab right of the current one, in the background. It pulses once. |
+| `⌘⇧`-click a link | The same, and you go to it. |
+| `⇧`-click a link, drag a tab up into the page, or Open beside | It opens beside the current note (two panes). |
+| New note, start a recording, Create note | A kept tab of its own right of the current one. |
+| In the sidebar (`⌘` and `⇧` select there) | Middle-click opens a tab behind; `⌥`-click opens beside; the row's menu has Open in new tab and Open beside. |
+
+**New tab (`⌘T`).** A search that stays put: type to find a note by title or by what it says. When no note has the title you typed, the first row is Create note “…” and Enter makes it in that tab. With nothing typed it lists recent notes, Recently closed and Earlier. There is no + button. The `⌘K` palette offers the same Create note row.
+
+**Closing and reopening.** The close button, middle-click or `⌘W`. Closing the tab on screen goes back to the tab that opened it if it is still open, else the tab to its right, then its left, then Home. After closing with the pointer the other tabs keep their widths until the pointer leaves the bar, so the next close button is under it. `⌘⇧T` brings back the last of 20 closed tabs in its old place, with its trail. Pinned tabs sit at the left, show no close button and `⌘W` moves on from them; Close other tabs and Close tabs to the right leave them alone. Closing the recording's tab keeps recording, and a toast says so with Show. A note moved to Trash or deleted closes its tabs. While tabs are on, macOS's Window › Close Window moves to `⌘⇧W` so `⌘W` reaches the tab.
+
+**No hard limit.** Tabs shrink from 188 to 96 px, then the bar scrolls sideways (the wheel scrolls it too) with soft edges. Two tabs with the same title add their category after it. Under 420 px the bar folds into one pill with the selected title and the count; clicking it opens the switcher.
+
+**Earlier.** A tab you only looked at (never typed in, not pinned, not the recording, not a note Cilica is working in, not on screen) moves to Earlier when it has gone unopened for Move them after (default 3 hours; minutes, hours or days). Earlier lets a tab go after Let them go after (default 7 days, or never). The Earlier chip at the end of the bar counts them; its menu brings one or all back, or clears it. Tidy now (`⌘⌥E`) moves every such tab at once. Settings › Tabs › Move tabs you only looked at to Earlier turns it off.
+
+**Cilica and tabs.** While Cilica edits a note in the background, its tab shows Cilica's pen writing in Cilica blue and the title shimmers. When it is done and you have not looked, the close button becomes a blue dot until you open the tab. The tab's peek says “Changed by Cilica since you looked”. With Let Cilica see your open tabs on (default), each turn's view context lists the notes open in tabs (`open_tabs`), so “my tabs” means something; the context line adds “3 other tabs”.
+
+**Recordings and tabs.** The recording's tab carries a red microphone. Tabs opened while it runs are tied to it (a waveform glyph). When it stops, a toast offers to close them (with Undo), or with desks on to save them as a desk.
+
+**Side by side.** Two tabs can share the canvas. The side you last clicked answers the keyboard, holds the band's player and is what Cilica sees; the other's band steps back. Each side keeps its own band, with the sidebar's controls on the left and Cilica's on the right. `⌘⌥\` shows one at a time again, or puts the current tab beside the one before it.
+
+**Switcher (`⌃Tab`, Ctrl+Tab on Windows and Linux).** Every open tab as a card (a miniature of the page, its title, category and states), most recently used first. Hold `⌃` and press Tab to move, `⇧` to go back, and let go to open; a quick tap swaps with the previous tab. Arrows, Enter, a click and Esc work too. `⌘⇧A` lists every tab, Earlier and Recently closed in one searchable list.
+
+**Peek.** Resting on a tab for 550 ms raises a card with its title, category, date and first lines. Settings › Tabs › Show a preview when you rest on a tab turns it off.
+
+**Desks (experimental, off by default).** Separate sets of tabs, each with its own Earlier and switcher order. The desk button at the end of the bar switches, adds (`⌘⌥N`), renames and removes them (their tabs go to Recently closed); `⌘⌥→` / `⌘⌥←` move between them; a tab's menu moves it to another desk. Turning desks off moves every desk's tabs onto the current one. Settings marks the feature as experimental and says it may be removed.
+
+**Remembered.** Tabs, desks, trails, Earlier and Recently closed are UI state kept in the webview's local storage (not SQLite). Cilica opens on the tab you left. Notes deleted while Cilica was closed are dropped on load.
+
+**Keyboard and screen readers.** The bar is a tablist with one tab stop; `⌃F6` moves focus to it. ←/→, Home and End move; Enter opens; Delete closes; `⌥←` / `⌥→` move the tab; Shift+F10 opens its menu. Each tab's label carries its state (“preview, recording, changed by Cilica”).
+
 ### Right sidebar: assistant
 
 - Toggled with `⌘J`; the panel animates in and pushes the editor (it does not overlay it). It is the only place Cilica lives; there is no floating bar.
@@ -205,7 +248,7 @@ Based on Anarlog's `audio-actual` and `detect` crates. Every platform branch liv
 
 ### Context, without being told
 
-Each turn starts with a compact `` block built by the frontend: open note id and title, active panel, selected text, selected category, search query, recording state. Larger content (note bodies, transcripts) is fetched by the model through tools, so turns stay cheap.
+Each turn starts with a compact `` block built by the frontend: open note id and title, active panel, selected text, selected category, search query, recording state and, with tabs on and shared (Settings › Tabs), the other notes open in tabs (at most 20). Larger content (note bodies, transcripts) is fetched by the model through tools, so turns stay cheap.
 
 ### Tools
 
@@ -287,7 +330,24 @@ The tool registry lives in the `agent` crate and is the only write path for AI. 
 | `⌘Z` / `⌘⇧Z` | Undo / redo, including whole AI turns |
 | `⌘⌫` | Move note to Trash |
 | `⌘,` / `⌘/` | Settings / keybind cheat sheet |
+| `⌘[` / `⌘]` | Back / forward (Alt+← / Alt+→ on Windows and Linux); in a tab, along that tab's trail |
 | `Esc` | Close the topmost layer |
+
+With tabs on (Settings › Tabs):
+
+| Keys | Action |
+| --- | --- |
+| `⌘T` / `⌘W` / `⌘⇧T` | New tab / close tab / reopen closed tab |
+| `⌃Tab` / `⌃⇧Tab` | Tab switcher, most recent first (Ctrl+Tab on Windows and Linux) |
+| `⌘⇧]` / `⌘⇧[` | Next / previous tab (Ctrl+PageDown / Ctrl+PageUp on Windows and Linux) |
+| `⌘1` to `⌘8`, `⌘9` | Go to that tab; `⌘9` is always the last |
+| `⌘⌥P` / `⌘⌥K` | Pin or unpin / keep a preview tab |
+| `⌘⌥\` | Open beside, or show one at a time |
+| `⌘⌥W` | Close other tabs |
+| `⌘⇧A` | Every tab, Earlier and Recently closed |
+| `⌘⌥E` | Move tabs you only looked at to Earlier |
+| `⌃F6` | Move focus to the tab bar |
+| `⌘⌥N` / `⌘⌥→` / `⌘⌥←` | New desk / next desk / previous desk (desks on) |
 
 ## Toasts
 
@@ -339,7 +399,7 @@ apps/desktop/
 apps/setup/           # Cilica Setup: the Windows install and uninstall window around Tauri's NSIS installer
   src/
     app/              # root layout, providers, keybind registry, motion presets
-    features/         # sidebar, note, transcript, assistant, people, tasks, activity, trash, settings
+    features/         # sidebar, note, tabs, transcript, assistant, people, tasks, activity, trash, settings
     ui/               # design-system components (the only place raw styling lives)
     lib/toast/        # in-house toast library
     ipc/              # generated by tauri-specta, never edited by hand

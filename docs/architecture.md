@@ -24,7 +24,7 @@ apps/desktop/
       thumbbar.rs     Windows only: thumbnail toolbar buttons (ITaskbarList3)
   src/
     app/              root layout, providers, keybind registry, motion presets
-    features/         sidebar, note, transcript, recorder, assistant, people, tasks, activity, trash, settings, onboarding, palette, import, installer
+    features/         sidebar, note, tabs, transcript, recorder, assistant, people, tasks, activity, trash, settings, onboarding, palette, import, installer
     ui/               design-system components (the only place raw styling lives)
     lib/toast/        in-house toast library
     ipc/              bindings.ts (generated) + client.ts (real or mock backend) + event bus; installer/ is the same for Cilica Setup
