@@ -118,7 +118,7 @@ Images are files, never data inside the note's text.
 
 ### Tabs
 
-Off by default; Settings › Tabs › Open notes in tabs turns them on. The bar runs along the bottom of the canvas on the sidebar's ground, so the sidebar and the bar frame the page. The selected tab is part of the page (Fold): the page's bottom edge turns down into it through concave fillets, and the selection travels from tab to tab. Home is the first tab. While Graph, Settings, People and the other views are on screen no tab is selected.
+Off by default; Settings › Tabs › Use tabs turns them on. The bar runs along the bottom of the canvas on the sidebar's ground, so the sidebar and the bar frame the page. The selected tab is part of the page (Fold): the page's bottom edge turns down into it through concave fillets, and the selection travels from tab to tab. Home is the first tab. While Graph, Settings, People and the other views are on screen no tab is selected.
 
 **What a tab is.** A place you are working in, not a copy of a file: one note (or a New tab), the panel it shows (Notes or Transcript) and its own Back and Forward (`⌘[` / `⌘]`; the band's back arrow follows the tab's trail). A note is never open in two tabs on a desk: opening it again selects its tab.
 
@@ -126,7 +126,7 @@ Off by default; Settings › Tabs › Open notes in tabs turns them on. The bar 
 
 | You do this | What happens |
 | --- | --- |
-| Click a note in the sidebar, palette, graph, Home or a citation | It takes the one preview tab, its title in italics; the next note you look at takes its place. With Share one tab for notes you only look at off, it gets a tab of its own. |
+| Click a note in the sidebar, palette, graph, Home or a citation | It takes the one preview tab, its title in italics; the next note you look at takes its place. With Preview tab off, it gets a tab of its own. |
 | Type in a note, rename it, record into it, or double-click its tab | Its tab is kept: the title straightens out of italics. |
 | Click a link in a note (or a backlink) | The tab you are in goes there. Back returns. |
 | `⌘`-click or middle-click a link | A kept tab right of the current one, in the background. It pulses once. |
@@ -141,9 +141,9 @@ Off by default; Settings › Tabs › Open notes in tabs turns them on. The bar 
 
 **No hard limit.** Tabs shrink from 188 to 96 px, then the bar scrolls sideways (the wheel scrolls it too) with soft edges. Two tabs with the same title add their category after it. Under 420 px the bar folds into one pill with the selected title and the count; clicking it opens the switcher.
 
-**Earlier.** A tab you only looked at (never typed in, not pinned, not the recording, not a note Cilica is working in, not on screen) moves to Earlier when it has gone unopened for Move them after (default 3 hours; minutes, hours or days). Earlier lets a tab go after Let them go after (default 7 days, or never). The Earlier chip at the end of the bar counts them; its menu brings one or all back, or clears it. Tidy now (`⌘⌥E`) moves every such tab at once. Settings › Tabs › Move tabs you only looked at to Earlier turns it off.
+**Earlier.** A tab you only looked at (never typed in, not pinned, not the recording, not a note Cilica is working in, not on screen) moves to Earlier when it has gone unopened for Move to Earlier after (default 3 hours; minutes, hours or days). Earlier closes a tab after Close from Earlier after (default 7 days, or never). The Earlier chip at the end of the bar counts them; its menu brings one or all back, or clears it. Tidy now (`⌘⌥E`) moves every such tab at once. Settings › Tabs › Move idle tabs to Earlier turns it off.
 
-**Cilica and tabs.** While Cilica edits a note in the background, its tab shows Cilica's pen writing in Cilica blue and the title shimmers. When it is done and you have not looked, the close button becomes a blue dot until you open the tab. The tab's peek says “Changed by Cilica since you looked”. With Let Cilica see your open tabs on (default), each turn's view context lists the notes open in tabs (`open_tabs`), so “my tabs” means something; the context line adds “3 other tabs”.
+**Cilica and tabs.** While Cilica edits a note in the background, its tab shows Cilica's pen writing in Cilica blue and the title shimmers. When it is done and you have not looked, the close button becomes a blue dot until you open the tab. The tab's peek says “Changed by Cilica since you looked”. With Share open tabs with Cilica on (default), each turn's view context lists the notes open in tabs (`open_tabs`), so “my tabs” means something; the context line adds “3 other tabs”.
 
 **Recordings and tabs.** The recording's tab carries a red microphone. Tabs opened while it runs are tied to it (a waveform glyph). When it stops, a toast offers to close them (with Undo), or with desks on to save them as a desk.
 
@@ -151,7 +151,7 @@ Off by default; Settings › Tabs › Open notes in tabs turns them on. The bar 
 
 **Switcher (`⌃Tab`, Ctrl+Tab on Windows and Linux).** Every open tab as a card (a miniature of the page, its title, category and states), most recently used first. Hold `⌃` and press Tab to move, `⇧` to go back, and let go to open; a quick tap swaps with the previous tab. Arrows, Enter, a click and Esc work too. `⌘⇧A` lists every tab, Earlier and Recently closed in one searchable list.
 
-**Peek.** Resting on a tab for 550 ms raises a card with its title, category, date and first lines. Settings › Tabs › Show a preview when you rest on a tab turns it off.
+**Peek.** Resting on a tab for 550 ms raises a card with its title, category, date and first lines. Settings › Tabs › Preview on hover turns it off.
 
 **Desks (experimental, off by default).** Separate sets of tabs, each with its own Earlier and switcher order. The desk button at the end of the bar switches, adds (`⌘⌥N`), renames and removes them (their tabs go to Recently closed); `⌘⌥→` / `⌘⌥←` move between them; a tab's menu moves it to another desk. Turning desks off moves every desk's tabs onto the current one. Settings marks the feature as experimental and says it may be removed.
 
@@ -345,7 +345,7 @@ With tabs on (Settings › Tabs):
 | `⌘⌥\` | Open beside, or show one at a time |
 | `⌘⌥W` | Close other tabs |
 | `⌘⇧A` | Every tab, Earlier and Recently closed |
-| `⌘⌥E` | Move tabs you only looked at to Earlier |
+| `⌘⌥E` | Move idle tabs to Earlier |
 | `⌃F6` | Move focus to the tab bar |
 | `⌘⌥N` / `⌘⌥→` / `⌘⌥←` | New desk / next desk / previous desk (desks on) |
 

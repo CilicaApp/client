@@ -422,7 +422,7 @@ export const ACTIONS = [
   },
   {
     id: "tab.tidy",
-    label: "Move tabs I only looked at to Earlier",
+    label: "Move idle tabs to Earlier",
     group: "Tabs",
     defaultKeys: "Mod+Alt+E",
     scope: "app",
@@ -647,13 +647,13 @@ export function isValidBinding(accelerator: string): boolean {
 
 // ───────── Bindings ─────────
 
-/** The accelerator an action is bound to after overrides ("" or null when unbound). */
 /** An action's default accelerator on this platform. */
 export function defaultKeysOf(action: ActionDef, mac: boolean = isMac): string | null {
   const keys = !mac && action.pcKeys ? action.pcKeys : action.defaultKeys;
   return keys ? normalizeAccelerator(keys) : null;
 }
 
+/** The accelerator an action is bound to after overrides ("" or null when unbound). */
 export function effectiveKeys(action: ActionDef, overrides: Overrides): string | null {
   if (isRebindable(action) && Object.hasOwn(overrides, action.id)) {
     const value = overrides[action.id];

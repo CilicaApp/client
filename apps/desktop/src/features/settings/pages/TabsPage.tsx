@@ -3,7 +3,7 @@ import { Clock, Keyboard } from "lucide-react";
 import { useShortcut } from "@/app/keybinds";
 import { openSettings } from "@/app/router";
 import { tidyNow } from "@/features/tabs/store";
-import { Button, Chip, SettingsGroup, SettingsPage, SettingsRow, Switch } from "@/ui";
+import { Button, Chip, SettingsGroup, SettingsPage, SettingsRow, Switch, Tooltip } from "@/ui";
 import { DurationSetting } from "../fields";
 import { useSettings, useUpdateSettings } from "../hooks";
 
@@ -17,13 +17,13 @@ export function TabsPage() {
   return (
     <SettingsPage
       title="Tabs"
-      description="Keep several notes open in a bar along the bottom of the window and move between them without losing your place."
+      description="Keep several notes open at once and switch between them from a bar at the bottom of the window."
     >
       <SettingsGroup>
         <SettingsRow
           id="tabs-on-label"
-          label="Open notes in tabs"
-          description={`Each tab keeps its own Back and Forward, and the panel you had open. ${newTab || "New tab"} opens a New tab where you can find a note or make one.`}
+          label="Use tabs"
+          description={`Show open notes as tabs. Each tab remembers its own Back and Forward.${newTab ? ` ${newTab} opens a new tab.` : ""}`}
           control={
             <Switch
               aria-labelledby="tabs-on-label"
@@ -33,11 +33,11 @@ export function TabsPage() {
           }
         />
       </SettingsGroup>
-      <SettingsGroup title="Opening notes">
+      <SettingsGroup title="Tab bar">
         <SettingsRow
           id="tabs-preview-label"
-          label="Share one tab for notes you only look at"
-          description="A note you open to read borrows the preview tab, shown in italics, and the next one takes its place. Typing in it or double-clicking its tab keeps it. Off, every note gets a tab of its own."
+          label="Preview tab"
+          description="Notes you only look at share one tab, shown in italics. Type in the note or double-click its tab to keep it open. Off, every note opens in a new tab."
           control={
             <Switch
               aria-labelledby="tabs-preview-label"
@@ -49,8 +49,8 @@ export function TabsPage() {
         />
         <SettingsRow
           id="tabs-peek-label"
-          label="Show a preview when you rest on a tab"
-          description="The note’s first lines, and whether Cilica changed it since you looked."
+          label="Preview on hover"
+          description="Show the start of a note when you hold the pointer over its tab."
           control={
             <Switch
               aria-labelledby="tabs-peek-label"
@@ -62,8 +62,8 @@ export function TabsPage() {
         />
         <SettingsRow
           id="tabs-cilica-label"
-          label="Let Cilica see your open tabs"
-          description="Cilica is told which notes you have open, so you can ask about “my tabs”. It reads one only when it needs to."
+          label="Share open tabs with Cilica"
+          description="Cilica knows which notes are open, so you can ask about “my tabs”."
           control={
             <Switch
               aria-labelledby="tabs-cilica-label"
@@ -76,12 +76,12 @@ export function TabsPage() {
       </SettingsGroup>
       <SettingsGroup
         title="Earlier"
-        footer="Pinned tabs, tabs you wrote in, the recording and notes Cilica is working in always stay in the bar."
+        footer="Pinned tabs, tabs you’ve typed in, the note being recorded and notes Cilica is editing never move."
       >
         <SettingsRow
           id="tabs-earlier-label"
-          label="Move tabs you only looked at to Earlier"
-          description="They leave the bar after a while without being opened and wait in Earlier, at the end of the bar."
+          label="Move idle tabs to Earlier"
+          description="Tabs you haven’t opened for a while leave the bar and wait in Earlier, at its end."
           control={
             <Switch
               aria-labelledby="tabs-earlier-label"
@@ -92,42 +92,44 @@ export function TabsPage() {
           }
         />
         <DurationSetting
-          label="Move them after"
-          description="How long a tab can go unopened before it moves."
+          label="Move to Earlier after"
+          description="How long a tab sits unopened before it moves."
           minutes={t.earlier_after_minutes}
           disabled={off || !t.earlier}
           onChange={(earlier_after_minutes) => patch("tabs", { earlier_after_minutes })}
         />
         <DurationSetting
-          label="Let them go after"
-          description="How long a tab waits in Earlier before it is closed. You can still reopen it from Recently closed."
+          label="Close from Earlier after"
+          description="How long a tab stays in Earlier before it closes. You can reopen it from Recently closed."
           minutes={t.forget_after_minutes}
           allowNever
           disabled={off || !t.earlier}
           onChange={(forget_after_minutes) => patch("tabs", { forget_after_minutes })}
         />
         <SettingsRow
-          label="Tidy the bar now"
-          description="Move every tab you only looked at to Earlier."
+          label="Tidy up now"
+          description="Move idle tabs to Earlier right away."
           control={
             <Button size="sm" variant="secondary" icon={Clock} disabled={off} onClick={tidyNow}>
-              Move now
+              Tidy up
             </Button>
           }
         />
       </SettingsGroup>
-      <SettingsGroup
-        title="Experimental"
-        footer="Experimental features may change, or be removed in a later version."
-      >
+      <SettingsGroup>
         <SettingsRow
           id="tabs-desks-label"
           label={
             <span className="nt-label-with-chip">
-              Desks <Chip tone="warning">Experimental</Chip>
+              Desks
+              <Tooltip label="Experimental features may change, or be removed in a later version.">
+                <Chip tone="warning" tabIndex={0}>
+                  Experimental
+                </Chip>
+              </Tooltip>
             </span>
           }
-          description="Keep separate sets of tabs, one per project, and switch between them from the bar. Turning desks off moves every desk’s tabs onto the one you are on."
+          description="Keep a separate set of tabs for each project. Turning desks off puts all tabs back in one bar."
           control={
             <Switch
               aria-labelledby="tabs-desks-label"
@@ -140,8 +142,8 @@ export function TabsPage() {
       </SettingsGroup>
       <SettingsGroup>
         <SettingsRow
-          label="Tab shortcuts"
-          description="New tab, close, reopen, the switcher, Back and Forward and the rest."
+          label="Keyboard shortcuts"
+          description="Change the keys for new tab, close, the switcher and more."
           control={
             <Button
               size="sm"
@@ -149,7 +151,7 @@ export function TabsPage() {
               icon={Keyboard}
               onClick={() => openSettings("keybinds")}
             >
-              Change shortcuts
+              Edit shortcuts
             </Button>
           }
         />
