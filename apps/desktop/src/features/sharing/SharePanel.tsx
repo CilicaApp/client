@@ -1,10 +1,12 @@
 /**
- * The share dialog: add people by name or email with a role (people in your organisations are
- * suggested as you type; someone with no account is offered the note's link instead), everyone
- * who has access (the owner, you, people added, invites waiting to be taken up), each person's
- * safety code to compare in person, General access (only people added, or anyone with the link who can view or edit) with Copy
- * link, and Stop sharing or Leave. Only the owner changes anything; everyone else sees who has
- * access. When the server or plan doesn't allow a part, it says why and that part is off.
+ * The share panel, a dropdown under the note's Share button. It leads with what most people want:
+ * Copy link (when the note has a link) and a field to add people by name or email with a role
+ * (people in your organisations are suggested as you type; someone with no account is offered the
+ * note's link instead). Below: everyone who has access (the owner, you, people added, invites
+ * waiting to be taken up) with each person's safety code to compare in person, General access
+ * (only people added, or anyone with the link who can view or edit), and Stop sharing or Leave.
+ * Only the owner changes anything; everyone else sees who has access. When the server or plan
+ * doesn't allow a part, it says why and that part is off.
  */
 import {
   Crown,
@@ -36,14 +38,11 @@ import {
   Button,
   Collapse,
   ConfirmDialog,
-  DialogActions,
-  DialogRoot,
-  DialogSurface,
-  DialogTitle,
   Field,
   MenuItem,
   MenuSeparator,
   Notice,
+  PopoverContent,
   SafetyCode,
   SelectMenu,
   ShareGlyph,
@@ -95,21 +94,20 @@ const LINK_ROLES = [
   { value: "edit", label: "Can edit" },
 ] as const satisfies readonly { value: Exclude<LinkAccess, "off">; label: string }[];
 
-export function ShareDialog({
+/** The panel's content, for a `Popover` whose trigger is the Share button. */
+export function SharePanel({
   noteId,
   title,
-  open,
-  onOpenChange,
+  onClose,
 }: {
   noteId: string;
   title: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
 }) {
   return (
-    <DialogRoot open={open} onOpenChange={onOpenChange}>
-      {open && <ShareBody noteId={noteId} title={title} onClose={() => onOpenChange(false)} />}
-    </DialogRoot>
+    <PopoverContent align="end" label={`Share “${displayTitle(title)}”`} className="nt-share-panel">
+      <ShareBody noteId={noteId} title={title} onClose={onClose} />
+    </PopoverContent>
   );
 }
 
@@ -129,33 +127,50 @@ function ShareBody({
   onClose: () => void;
 }) {
   const { data: sharing, isLoading, error } = useNoteSharing(noteId);
-  const name = displayTitle(title);
-  return (
-    <DialogSurface className="nt-dialog-wide nt-share-dialog">
-      <DialogTitle>Share “{name}”</DialogTitle>
-      {isLoading ? (
+  if (isLoading) {
+    return (
+      <>
+        <ShareHeader title={title} />
         <div className="nt-share-loading" aria-busy>
           <Skeleton />
           <Skeleton />
           <Skeleton className="nt-skel-short" />
         </div>
-      ) : !sharing ? (
+      </>
+    );
+  }
+  if (!sharing) {
+    return (
+      <>
+        <ShareHeader title={title} />
         <Notice tone="warning">
           Sharing for this note couldn't be loaded.{" "}
           {(error as { message?: string } | null)?.message ??
             "Check your connection and try again."}
         </Notice>
-      ) : (
-        <ShareContent sharing={sharing} noteId={noteId} title={title} onClose={onClose} />
+      </>
+    );
+  }
+  return <ShareContent sharing={sharing} noteId={noteId} title={title} onClose={onClose} />;
+}
+
+/** The note's name, and Copy link beside it once the note has a link: one click to share. */
+function ShareHeader({ title, linkUrl }: { title: string; linkUrl?: string | null }) {
+  return (
+    <div className="nt-share-header">
+      <h2 className="nt-share-title">Share “{displayTitle(title)}”</h2>
+      {linkUrl && (
+        <Button
+          variant="primary"
+          size="sm"
+          icon={Link}
+          iconMotion="copy"
+          onClick={() => void copyLink(linkUrl)}
+        >
+          Copy link
+        </Button>
       )}
-      {!sharing && (
-        <DialogActions>
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
-        </DialogActions>
-      )}
-    </DialogSurface>
+    </div>
   );
 }
 
@@ -185,6 +200,7 @@ function ShareContent({
 
   return (
     <>
+      <ShareHeader title={title} linkUrl={sharing.link_url} />
       <div className="nt-share-body">
         {sharing.waiting_for_key && (
           <Notice icon={ShieldAlert}>
@@ -220,32 +236,27 @@ function ShareContent({
         <GeneralAccessSection sharing={sharing} changes={changes} />
       </div>
 
-      <DialogActions>
-        {manage && sharing.shared && (
-          <Button
-            variant="ghost"
-            icon={UserMinus}
-            className="nt-share-end"
-            onClick={() => ask({ kind: "stop" })}
-          >
-            Stop sharing
-          </Button>
-        )}
-        {!manage && (
-          <Button
-            variant="ghost"
-            icon={LogOut}
-            className="nt-share-end"
-            onClick={() => ask({ kind: "leave" })}
-          >
-            Leave
-          </Button>
-        )}
-        <Button variant="primary" onClick={onClose}>
-          Done
-        </Button>
-      </DialogActions>
+      {(sharing.shared || !manage) && (
+        <div className="nt-share-footer">
+          {manage ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={UserMinus}
+              onClick={() => ask({ kind: "stop" })}
+            >
+              Stop sharing
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" icon={LogOut} onClick={() => ask({ kind: "leave" })}>
+              Leave
+            </Button>
+          )}
+        </div>
+      )}
 
+      {/* While a question is open the panel steps back, so only the question shows */}
+      {confirmOpen && <span className="nt-share-asking" hidden />}
       {confirming && (
         <ConfirmDialog
           open={confirmOpen}
@@ -384,7 +395,7 @@ function AddPeople({
       event.preventDefault();
       pick(Math.min(active, found.length - 1));
     } else if (event.key === "Escape") {
-      // Closes the list, not the dialog
+      // Closes the list, not the panel
       event.preventDefault();
       event.stopPropagation();
       setListClosed(true);
@@ -755,17 +766,6 @@ function GeneralAccessSection({ sharing, changes }: { sharing: NoteSharing; chan
           )}
           <span className="nt-share-meta">{accessLine(sharing.link)}</span>
         </div>
-        {sharing.link_url && (
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={Link}
-            iconMotion="copy"
-            onClick={() => sharing.link_url && void copyLink(sharing.link_url)}
-          >
-            Copy link
-          </Button>
-        )}
       </div>
     </ShareSection>
   );

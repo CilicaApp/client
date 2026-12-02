@@ -33,7 +33,7 @@ export function SelectMenu<V extends string>({
   label: string;
   disabled?: boolean;
   className?: string;
-  /** `ghost` for a choice inside a row (a person's role in the share dialog). */
+  /** `ghost` for a choice inside a row (a person's role in the share panel). */
   variant?: "secondary" | "ghost";
   /** Which edge of the trigger the menu lines up with. */
   align?: "start" | "end";

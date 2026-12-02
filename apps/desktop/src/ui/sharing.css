@@ -1,4 +1,4 @@
-/* Sharing and editing together: the share dialog (Share.tsx), notices (Notice.tsx), who else is
+/* Sharing and editing together: the share panel (Share.tsx), notices (Notice.tsx), who else is
    in a note and their carets (Presence.tsx), and Shared with me's waiting rows. Tokens only. */
 
 /* ───────── Notice ───────── */
@@ -36,23 +36,53 @@
   align-self: center;
 }
 
-/* ───────── Share dialog ───────── */
-.nt-dialog.nt-share-dialog {
-  width: min(520px, 100%);
+/* ───────── Share panel ─────────
+   A dropdown under the Share button: wider than other popovers so a person's row fits, and
+   scrolling inside when the window is short. */
+.nt-popover.nt-share-panel {
+  width: min(420px, calc(100vw - var(--space-4)));
+  max-width: none;
+  max-height: min(640px, var(--radix-popover-content-available-height));
   overflow-y: auto;
+  padding: var(--space-3);
+  gap: 0;
 }
-.nt-share-dialog h2 {
-  overflow-wrap: anywhere;
+.nt-popover.nt-share-panel:has(> .nt-share-asking) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.nt-share-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-control-sm);
+}
+.nt-share-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 600 14px / 20px var(--font-sans);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .nt-share-body {
   display: grid;
-  gap: var(--space-5);
-  margin: var(--space-4) 0 var(--space-5);
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+.nt-share-footer {
+  display: flex;
+  margin: var(--space-3) calc(-1 * var(--space-1)) calc(-1 * var(--space-1));
+  padding-top: var(--space-2);
+  border-top: 0.5px solid var(--line);
 }
 .nt-share-loading {
   display: grid;
   gap: var(--space-3);
-  margin: var(--space-4) 0 var(--space-5);
+  margin-top: var(--space-3);
 }
 .nt-share-section {
   display: grid;
@@ -124,7 +154,7 @@
 .nt-share-add > .nt-btn {
   margin-top: 2px;
 }
-/* People suggested while typing: inline under the field, so nothing hangs past the dialog. */
+/* People suggested while typing: inline under the field, so nothing hangs past the panel. */
 .nt-share-suggest {
   display: grid;
   gap: 1px;
@@ -171,7 +201,7 @@
   gap: var(--space-1);
   min-width: 0;
 }
-/* Two classes, so the dialog's own paragraph spacing doesn't apply */
+/* Two classes, so the panel's own paragraph spacing doesn't apply */
 .nt-share-offer .nt-share-offer-title {
   margin: 0;
   font: 500 13px / 18px var(--font-sans);
@@ -220,9 +250,6 @@
   font: 500 14px / 20px var(--font-sans);
   color: var(--ink);
 }
-.nt-share-dialog .nt-dialog-actions .nt-share-end {
-  margin-right: auto;
-}
 
 /* ───────── Safety code ───────── */
 .nt-safety {
@@ -243,7 +270,7 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.nt-dialog .nt-safety-hint {
+.nt-safety-hint {
   margin: 0;
   font: 450 12px / 16px var(--font-sans);
   color: var(--ink-2);
@@ -253,18 +280,9 @@
 }
 
 /* ───────── The Share button ───────── */
-@container band (max-width: 640px) {
-  .nt-share-btn {
-    width: var(--size-control-sm);
-    padding: 0;
-  }
-  .nt-share-btn-text {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+/* A shared note's Share icon takes the accent, so it says at a glance that others have access. */
+.nt-share-btn[data-shared] {
+  color: var(--accent-text);
 }
 
 /* ───────── Who else is here ───────── */

@@ -1,7 +1,7 @@
 /**
- * Sharing's queries and changes: the share dialog's state for a note (`qk.sharing`), what others
- * shared with this person (`qk.sharedWithMe`), and every change the dialog makes. Each change
- * returns the dialog's new state, which replaces the cached one; `sharing_changed` refetches
+ * Sharing's queries and changes: the share panel's state for a note (`qk.sharing`), what others
+ * shared with this person (`qk.sharedWithMe`), and every change the panel makes. Each change
+ * returns the panel's new state, which replaces the cached one; `sharing_changed` refetches
  * both (app/backendEvents.ts).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,7 +14,7 @@ import { displayTitle } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { LINK_OFF_LINE, searchQuery } from "./model";
 
-/** The note's sharing, for the dialog and for presence and read-only. */
+/** The note's sharing, for the panel and for presence and read-only. */
 export function useNoteSharing(noteId: string | null) {
   return useQuery({
     queryKey: qk.sharing(noteId ?? ""),
@@ -79,7 +79,7 @@ type Change =
   | { kind: "transfer"; userId: string }
   | { kind: "trust"; userId: string };
 
-/** What a change did: the dialog's new state, and for an add, whether nobody had that email. */
+/** What a change did: the panel's new state, and for an add, whether nobody had that email. */
 export interface ChangeResult {
   sharing: NoteSharing;
   noAccount: NoAccount | null;
@@ -118,7 +118,7 @@ function sendChange(
   }
 }
 
-/** Every change the share dialog makes to one note. Errors are toasts unless the caller handles them. */
+/** Every change the share panel makes to one note. Errors are toasts unless the caller handles them. */
 export function useShareChanges(noteId: string) {
   const queryClient = useQueryClient();
   const change = useMutation({

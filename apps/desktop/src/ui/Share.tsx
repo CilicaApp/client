@@ -1,5 +1,5 @@
 /**
- * The share dialog's parts: sections with a small heading, rows for each person or invite (an
+ * The share panel's parts: sections with a small heading, rows for each person or invite (an
  * avatar, a name, a line under it, a control at the end, and room below for their safety code),
  * the safety code itself, the general access line with its icon, people suggested while typing,
  * and the offer shown when someone has no account.
@@ -10,7 +10,7 @@ import { Collapse } from "./Collapse";
 import { cn } from "./cn";
 import { Icon } from "./Icon";
 
-/** A part of the dialog under a small heading. */
+/** A part of the panel under a small heading. */
 export function ShareSection({
   title,
   children,
@@ -178,7 +178,7 @@ export function ShareSuggestions({
   );
 }
 
-/** A short offer in the dialog: what happened, what can be done instead, and the buttons for it. */
+/** A short offer in the panel: what happened, what can be done instead, and the buttons for it. */
 export function ShareOffer({
   icon,
   title,

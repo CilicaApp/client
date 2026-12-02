@@ -1,5 +1,5 @@
 /**
- * What the share dialog and Shared with me say and allow, worked out from `NoteSharing` and
+ * What the share panel and Shared with me say and allow, worked out from `NoteSharing` and
  * `SharedNote` (crates/domain/src/sharing.rs). Pure, so it is tested without a window.
  *
  * Rules (from the product owner): only the owner manages sharing (people, roles, the link,
@@ -206,7 +206,7 @@ export function offeredAccess(link: LinkAccess, picked: ShareRole): Exclude<Link
   return picked === "viewer" ? "view" : "edit";
 }
 
-/** What the dialog says when nobody has that email, and what it offers instead. */
+/** What the panel says when nobody has that email, and what it offers instead. */
 export function noAccountCopy(
   noAccount: NoAccount,
   sharing: NoteSharing,

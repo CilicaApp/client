@@ -1,7 +1,7 @@
 /**
  * The note view: editable title, Notes ⇄ Transcript (⌘E), the Markdown editor, find (⌘F),
  * history, and the overflow menu (insert image, export, copy, history, move, Trash). Share opens
- * the share dialog; in a shared note the title band shows who else is here, and a viewer reads
+ * the share panel; in a shared note the title band shows who else is here, and a viewer reads
  * without editing.
  */
 

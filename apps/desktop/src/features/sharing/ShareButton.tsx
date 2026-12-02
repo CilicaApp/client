@@ -1,8 +1,8 @@
-/** The Share button in a note's title band, and the share dialog it opens. */
+/** The Share button in a note's title band: an icon, like More beside it, that opens the share panel. */
 import { Users } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/ui";
-import { ShareDialog } from "./ShareDialog";
+import { IconButton, Popover, PopoverTrigger } from "@/ui";
+import { SharePanel } from "./SharePanel";
 
 export function ShareButton({
   noteId,
@@ -15,19 +15,17 @@ export function ShareButton({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <>
-      <Button
-        variant="secondary"
-        size="sm"
-        icon={Users}
-        iconMotion="users"
-        className="nt-share-btn"
-        aria-label={shared ? "Shared: see who has access" : "Share this note"}
-        onClick={() => setOpen(true)}
-      >
-        <span className="nt-share-btn-text">{shared ? "Shared" : "Share"}</span>
-      </Button>
-      <ShareDialog noteId={noteId} title={title} open={open} onOpenChange={setOpen} />
-    </>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <IconButton
+          icon={Users}
+          iconMotion="users"
+          label={shared ? "Shared: see who has access" : "Share"}
+          className="nt-share-btn"
+          data-shared={shared ? "" : undefined}
+        />
+      </PopoverTrigger>
+      <SharePanel noteId={noteId} title={title} onClose={() => setOpen(false)} />
+    </Popover>
   );
 }
