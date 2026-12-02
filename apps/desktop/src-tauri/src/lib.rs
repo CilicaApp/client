@@ -7,6 +7,7 @@ pub mod events;
 pub mod keychain;
 pub mod legacy;
 pub mod shell;
+pub mod text_recognition;
 
 use tauri::Manager;
 use tauri_specta::{collect_commands, collect_events, Builder};

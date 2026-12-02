@@ -234,8 +234,9 @@ function downloadedLabel({ downloaded, total }: UpdateProgress): string {
 }
 
 /**
- * "Find text in images": macOS reads the words in every note image on this Mac, so search and
- * Cilica find them. Hidden where the system has no text recognition. Shows the work in progress
+ * "Find text in images": the system's own text recognition (macOS, Windows) reads the words in
+ * every note image on this computer, so search and Cilica find them. Hidden where the system has
+ * none. Shows the work in progress
  * after an import or on first run.
  */
 function ImageTextRow({
@@ -255,8 +256,8 @@ function ImageTextRow({
       label="Find text in images"
       description={
         <>
-          Reads the words in your images on this Mac, so search and Cilica can find them. Nothing
-          leaves your computer.
+          Reads the words in your images, so search and Cilica can find them. Nothing leaves your
+          computer.
           {line && (
             <>
               <br />

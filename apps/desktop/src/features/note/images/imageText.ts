@@ -1,6 +1,7 @@
 /**
- * Text found in images (macOS): the indexing progress Settings › General shows, kept fresh by
- * the backend's progress events, and whether Cilica can read that text at all on this machine.
+ * Text found in images (macOS and Windows): the indexing progress Settings › General shows, kept
+ * fresh by the backend's progress events, and whether Cilica can read that text at all on this
+ * machine.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBackendEvent } from "@/app/backendEvents";

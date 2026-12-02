@@ -341,18 +341,7 @@ impl ModelImage {
 /// `max_side` (never enlarged), re-encoded as JPEG or as PNG when it has transparency. Animated
 /// images give their first frame. AVIF can't be decoded here and is refused.
 pub fn for_model(bytes: &[u8], max_side: u32) -> AppResult<ModelImage> {
-    if bytes.len() > MAX_INPUT_BYTES {
-        return Err(AppError::invalid("That image is larger than 40 MB."));
-    }
-    let format = match Sniffed::of(bytes) {
-        Sniffed::Stored(format) => format,
-        _ => return Err(not_readable()),
-    };
-    let decoder_format = format
-        .decoder_format()
-        .ok_or_else(|| AppError::invalid("Cilica can't show AVIF images to the model. Save it as PNG or JPEG to let Cilica see it."))?;
-    let mut image = decode(bytes, decoder_format)?;
-    check_size(image.width(), image.height())?;
+    let mut image = decode_stored(bytes, "Cilica can't show AVIF images to the model. Save it as PNG or JPEG to let Cilica see it.")?;
     if image.width().max(image.height()) > max_side {
         image = image.resize(max_side, max_side, FilterType::Lanczos3);
     }
@@ -362,6 +351,63 @@ pub fn for_model(bytes: &[u8], max_side: u32) -> AppResult<ModelImage> {
     } else {
         ModelImage { media_type: "image/jpeg", bytes: encode_jpeg(&image)?, width, height }
     })
+}
+
+// ---------- For text recognizers ---------- //
+
+/// An image ready for a text recognizer: upright, opaque, as tightly packed 8-bit BGRA rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextImage {
+    pub width: u32,
+    pub height: u32,
+    /// `width × height` pixels, four bytes each (blue, green, red, alpha = 255), row by row.
+    pub bgra: Vec<u8>,
+}
+
+impl TextImage {
+    /// The pixels of rows `top..top + height`, packed like [`TextImage::bgra`].
+    pub fn rows(&self, top: u32, height: u32) -> &[u8] {
+        let stride = self.width as usize * 4;
+        &self.bgra[top as usize * stride..(top + height) as usize * stride]
+    }
+}
+
+/// Turn stored bytes into what a text recognizer reads: decoded with limits, turned upright,
+/// no wider than `max_width` (never enlarged; height in proportion, so tall screenshots stay
+/// legible and can be read in strips), and laid on white so dark text on a see-through
+/// background stays readable. Animated images give their first frame. AVIF can't be decoded here
+/// and is refused.
+pub fn for_text(bytes: &[u8], max_width: u32) -> AppResult<TextImage> {
+    let mut image = decode_stored(bytes, "Cilica can't read text in AVIF images on this computer.")?;
+    if image.width() > max_width {
+        image = image.resize(max_width, u32::MAX, FilterType::Lanczos3);
+    }
+    let (width, height) = (image.width(), image.height());
+
+    // RGBA to opaque BGRA in place, so a big image is held once
+    let mut bgra = image.into_rgba8().into_raw();
+    for pixel in bgra.chunks_exact_mut(4) {
+        let (r, g, b, a) = (pixel[0], pixel[1], pixel[2], u32::from(pixel[3]));
+        let on_white = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
+        pixel.copy_from_slice(&[on_white(b), on_white(g), on_white(r), u8::MAX]);
+    }
+    Ok(TextImage { width, height, bgra })
+}
+
+/// Sniff, decode upright and size-check stored bytes. `avif` is the error for AVIF, which the
+/// decoders here can't read.
+fn decode_stored(bytes: &[u8], avif: &str) -> AppResult<DynamicImage> {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(AppError::invalid("That image is larger than 40 MB."));
+    }
+    let format = match Sniffed::of(bytes) {
+        Sniffed::Stored(format) => format,
+        _ => return Err(not_readable()),
+    };
+    let decoder_format = format.decoder_format().ok_or_else(|| AppError::invalid(avif))?;
+    let image = decode(bytes, decoder_format)?;
+    check_size(image.width(), image.height())?;
+    Ok(image)
 }
 
 /// Fit the image inside [`SHRINK_TO`] (Lanczos3) and re-encode: JPEG when every pixel is opaque,
@@ -451,6 +497,29 @@ pub(crate) mod tests {
         assert_eq!((small.media_type, small.width, small.height), ("image/png", 10, 8));
 
         assert!(for_model(b"not an image", MODEL_MAX_SIDE).is_err());
+    }
+
+    #[test]
+    fn images_for_text_are_narrowed_opaque_bgra() {
+        // A wide image is narrowed to the limit, keeping its shape; pixels come out as BGRA
+        let wide = for_text(&encoded(3000, 1500, ImageFormat::Png), 1000).unwrap();
+        assert_eq!((wide.width, wide.height), (1000, 500));
+        assert_eq!(wide.bgra.len(), 1000 * 500 * 4);
+        assert_eq!(&wide.bgra[..4], &[50, 100, 200, 255]);
+
+        // A tall one only narrows when it is too wide, so it can be read in strips
+        let tall = for_text(&encoded(400, 9000, ImageFormat::Png), 1000).unwrap();
+        assert_eq!((tall.width, tall.height), (400, 9000));
+        assert_eq!(tall.rows(10, 2).len(), 400 * 2 * 4);
+
+        // See-through pixels are laid on white; black text on a clear background stays black
+        let mut rgba = RgbaImage::from_pixel(2, 1, Rgba([0, 0, 0, 0]));
+        rgba.put_pixel(1, 0, Rgba([0, 0, 0, 255]));
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(rgba).write_to(&mut png, ImageFormat::Png).unwrap();
+        assert_eq!(for_text(png.get_ref(), 1000).unwrap().bgra, vec![255, 255, 255, 255, 0, 0, 0, 255]);
+
+        assert!(for_text(b"not an image", 1000).is_err());
     }
 
     #[test]
