@@ -2013,6 +2013,8 @@ mark {
 }
 .nt-editor {
   display: block;
+  /* A tab indents by four characters, not the browser's eight. */
+  tab-size: 4;
 }
 .nt-stream-new {
   animation: nt-word-in var(--dur-slow) var(--ease-out) both;

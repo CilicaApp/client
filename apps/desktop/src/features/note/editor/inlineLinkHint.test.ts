@@ -92,14 +92,15 @@ describe("linking a title as you type it", () => {
   });
 
   it("goes away when you keep typing, and the text is untouched", () => {
-    const { type, press, hint, md } = mount();
+    const { e, type, press, hint, md } = mount();
     type("The cytoplasm ");
     expect(hint()).not.toBeNull();
     type("i");
     expect(hint()).toBeNull();
     type("s full of water. ");
-    // Tab is not taken once the hint has gone.
-    expect(press("Tab")).toBe(false);
+    // Once the hint has gone, Tab types a tab instead of linking.
+    press("Tab");
+    expect(e.state.doc.textContent).toBe("The cytoplasm is full of water. \t");
     expect(md()).toBe("The cytoplasm is full of water.");
   });
 

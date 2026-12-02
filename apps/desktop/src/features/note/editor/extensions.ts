@@ -11,12 +11,15 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { TableKit } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
+import Typography from "@tiptap/extension-typography";
 import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { common, createLowlight } from "lowlight";
+import { BlockMove } from "./blockMove";
 import { FindInNote } from "./findInNote";
 import { NoteImage } from "./image";
 import { ImageInput, type ImageSaver } from "./imageInput";
+import { Indent, IndentedParagraph } from "./indent";
 import {
   type InlineLinkHandlers,
   InlineLinkHintExtension,
@@ -53,6 +56,8 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
+      // Replaced below by the one that saves its indent.
+      paragraph: false,
       // Replaced below by the block that colours its code.
       codeBlock: false,
       // Markdown has no underline; keep the schema to what the file format can store.
@@ -64,11 +69,40 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
       // Code is not prose: Check spelling leaves it alone.
       code: { HTMLAttributes: { spellcheck: "false" } },
     }),
+    IndentedParagraph,
     CodeBlockLowlight.configure({
       lowlight,
       defaultLanguage: null,
       HTMLAttributes: { spellcheck: "false" },
+      // Tab and Shift+Tab indent and outdent code instead of leaving the note.
+      enableTabIndentation: true,
     }),
+    // Dashes, ellipses and arrows as you type (Backspace straight after puts the characters back).
+    // Code is left alone. Curly quotes are off: titles in `[[links]]` and search match straight
+    // quotes. The rest of the rules turn ordinary text, such as "(c)" in a list, into symbols.
+    Typography.configure({
+      openDoubleQuote: false,
+      closeDoubleQuote: false,
+      openSingleQuote: false,
+      closeSingleQuote: false,
+      copyright: false,
+      trademark: false,
+      servicemark: false,
+      registeredTrademark: false,
+      oneHalf: false,
+      oneQuarter: false,
+      threeQuarters: false,
+      plusMinus: false,
+      notEqual: false,
+      laquo: false,
+      raquo: false,
+      multiplication: false,
+      // `^2^` is superscript in a note; these would eat the first caret.
+      superscriptTwo: false,
+      superscriptThree: false,
+    }),
+    BlockMove,
+    Indent,
     Superscript,
     Subscript,
     MathInline.configure({ handlers: options.math ?? (() => null) }),
