@@ -15,6 +15,10 @@ import { initialSignIn, signInReducer } from "./signIn";
  * to point the app at another hosted server.
  */
 export const CILICA_CLOUD_URL = "https://cloud.cilica.si";
+/** Cilica Cloud's plans, for people deciding whether to sign in to it. */
+export const CILICA_PLANS_URL = "https://cilica.si/pricing";
+/** How to run a Cilica server of your own, for people choosing to self-host. */
+export const CILICA_SELF_HOST_URL = "https://cilica.si/self-host";
 
 /** How the app is used: just this computer, or signed in to a server. No network. */
 export function useAccountStatus() {

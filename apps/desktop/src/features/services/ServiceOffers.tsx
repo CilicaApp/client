@@ -8,16 +8,7 @@
 import { AudioLines, Bot, Check } from "lucide-react";
 import { useState } from "react";
 import { useSettings } from "@/features/settings/hooks";
-import {
-  Button,
-  Chip,
-  ConfirmDialog,
-  Icon,
-  SettingsGroup,
-  SettingsRow,
-  SetupCard,
-  SetupList,
-} from "@/ui";
+import { Button, Chip, ConfirmDialog, Icon, SettingsRow, SetupCard, SetupList } from "@/ui";
 import { useChooseCilicaAssistant, useChooseCilicaTranscription, useServerServices } from "./hooks";
 import { relayConsent, relayProvider } from "./offers";
 
@@ -127,15 +118,16 @@ export function SetupServiceOffers({ device }: { device: string }) {
   );
 }
 
-/** In Settings › Account and sync: a group with one row per offer. */
-export function SettingsServiceOffers() {
+/** What choosing an offer means, under wherever the offers are shown in Settings. */
+export const OFFERS_FOOTER =
+  "Each is your choice. Signing out switches back to what you used before.";
+
+/** In Settings › Account and sync's Plan group: one row per offer, or nothing. */
+export function ServiceOfferRows() {
   const { offers, dialog } = useOffers("this computer");
   if (offers.length === 0) return null;
   return (
-    <SettingsGroup
-      title="Included in your plan"
-      footer="Each is your choice. Signing out switches back to what you used before."
-    >
+    <>
       {offers.map((offer) => (
         <SettingsRow
           key={offer.key}
@@ -145,6 +137,6 @@ export function SettingsServiceOffers() {
         />
       ))}
       {dialog}
-    </SettingsGroup>
+    </>
   );
 }

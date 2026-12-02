@@ -18,19 +18,25 @@ import type { MockContext } from "./state";
 import { appError, clone } from "./util";
 
 /** What the backend says when Cilica's own models can't answer yet, or null when they can. */
-export function cilicaProblem(account: AccountStatus, encryption: EncryptionStatus): string | null {
+export function cilicaProblem(
+  account: AccountStatus,
+  encryption: EncryptionStatus,
+): string | null {
   if (account.type === "local")
     return "Sign in to a Cilica server in Settings › Account and sync to use Cilica's own models.";
   const details = account.details;
   if (!details) return null;
-  if (!details.server.features.includes("ai") || details.server.ai_models.length === 0)
+  if (
+    !details.server.features.includes("ai") ||
+    details.server.ai_models.length === 0
+  )
     return `${account.connection.server_name} doesn't offer its own models. Choose another provider.`;
   if (!details.entitlements.features.includes("ai"))
     return details.server.links.upgrade
       ? `Cilica's own models aren't included in your plan. Add them at ${details.server.links.upgrade.replace(/^https?:\/\//, "")}, or choose another provider in Settings › AI.`
       : "Cilica's own models aren't included in your plan on this server. Choose another provider in Settings › AI.";
   if (encryption.type !== "ready")
-    return "This computer isn't set up for your account yet. Set it up in Settings › Account and sync, then try again.";
+    return "This computer can't open your notes yet. Unlock it in Settings › Account and sync, then try again.";
   return null;
 }
 
@@ -39,11 +45,17 @@ function offers(account: AccountStatus): {
   models: GatewayModel[] | null;
   relay: TranscriptionService | null;
 } {
-  if (account.type === "local" || !account.details) return { models: null, relay: null };
+  if (account.type === "local" || !account.details)
+    return { models: null, relay: null };
   const server = account.details.server;
   return {
-    models: server.features.includes("ai") && server.ai_models.length ? server.ai_models : null,
-    relay: server.features.includes("transcription") ? server.transcription : null,
+    models:
+      server.features.includes("ai") && server.ai_models.length
+        ? server.ai_models
+        : null,
+    relay: server.features.includes("transcription")
+      ? server.transcription
+      : null,
   };
 }
 
@@ -85,7 +97,10 @@ export function servicesCommands(
       const problem = cilicaProblem(account(), encryption());
       const models = offers(account()).models;
       if (problem || !models)
-        throw appError("unavailable", problem ?? "The server doesn't offer its own models.");
+        throw appError(
+          "unavailable",
+          problem ?? "The server doesn't offer its own models.",
+        );
       const ai = state.settings.ai;
       const main =
         models.find((m) => m.id === model)?.id ??
@@ -93,8 +108,10 @@ export function servicesCommands(
         models[0]?.id ??
         "";
       const fast =
-        models.find((m) => m.id !== main && /haiku|mini|fast|small|lite|flash/i.test(m.id))?.id ??
-        main;
+        models.find(
+          (m) =>
+            m.id !== main && /haiku|mini|fast|small|lite|flash/i.test(m.id),
+        )?.id ?? main;
       state.settings = {
         ...state.settings,
         ai: {
@@ -119,13 +136,18 @@ export function servicesCommands(
 
     chooseCilicaTranscription(): Settings {
       const relay = offers(account()).relay;
-      if (!relay) throw appError("unavailable", "This server doesn't offer cloud transcription.");
+      if (!relay)
+        throw appError(
+          "unavailable",
+          "This server doesn't offer cloud transcription.",
+        );
       const t = state.settings.transcription;
       state.settings = {
         ...state.settings,
         transcription: {
           ...t,
-          engine_before_cilica: t.engine === "cilica_cloud" ? t.engine_before_cilica : t.engine,
+          engine_before_cilica:
+            t.engine === "cilica_cloud" ? t.engine_before_cilica : t.engine,
           engine: "cilica_cloud",
           cloud: { ...t.cloud, relay },
         },
@@ -175,7 +197,10 @@ export function servicesCommands(
           fast_model: "claude-haiku-5-5",
           base_url: null,
         };
-        state.settings = { ...state.settings, ai: { ...ai, ...back, before_cilica: null } };
+        state.settings = {
+          ...state.settings,
+          ai: { ...ai, ...back, before_cilica: null },
+        };
         note(
           "Cilica is back on your earlier provider",
           `${why} Check the provider in Settings › AI.`,

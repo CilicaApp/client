@@ -25,6 +25,9 @@ export const FEATURE_LABELS: Record<ServerFeature, string> = {
   passkey_unlock: "Unlock with a passkey",
 };
 
+/** Every feature a server can offer, in the order the app lists them. */
+export const SERVER_FEATURES = Object.keys(FEATURE_LABELS) as ServerFeature[];
+
 /** The features in running text: "sync across your devices, sharing and cloud transcription". */
 export function featureList(features: readonly ServerFeature[]): string {
   // Lower-case each label, except the ones that start with a name

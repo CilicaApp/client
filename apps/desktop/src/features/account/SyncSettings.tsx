@@ -1,28 +1,30 @@
 /**
- * Settings › Account and sync, once this computer can unlock the account's notes: how sync is
- * going and when it last finished (with Sync now), storage used against the plan's limit, and
- * Back up recordings for this computer.
+ * Settings › Account and sync, once this computer can unlock the account's notes: the Sync
+ * group's rows after encryption. How sync is going and when it last finished (with Sync now),
+ * storage used against the plan's limit, and Back up recordings for this computer.
  */
 
 import { CircleCheck, RefreshCw, TriangleAlert } from "lucide-react";
 import { can } from "@/app/platform";
-import { Button, Chip, Progress, SettingsGroup, SettingsRow, SkeletonText, Switch } from "@/ui";
+import { Button, Chip, Progress, SettingsRow, SkeletonText, Switch } from "@/ui";
 import { storageFraction, storageLine, syncStatusRow } from "./sync";
 import { useBackUpRecordings, useSyncNow, useSyncOverview } from "./useSync";
 
-export function SyncSettings() {
+/** What sync does with your notes, under the Sync group once this computer is unlocked. */
+export const SYNC_FOOTER =
+  "Everything is encrypted on this computer before it's sent. The server stores it but can't read it.";
+
+export function SyncRows() {
   const { data: overview, isError } = useSyncOverview();
   const syncNow = useSyncNow();
   const backUp = useBackUpRecordings();
 
   if (!overview) {
     return (
-      <SettingsGroup title="Sync">
-        <SettingsRow
-          label={isError ? "Cilica couldn't read how sync is going" : "Checking sync…"}
-          description={isError ? "Open this page again in a moment." : <SkeletonText lines={1} />}
-        />
-      </SettingsGroup>
+      <SettingsRow
+        label={isError ? "Cilica couldn't read how sync is going" : "Checking sync…"}
+        description={isError ? "Open this page again in a moment." : <SkeletonText lines={1} />}
+      />
     );
   }
   const row = syncStatusRow(overview);
@@ -31,10 +33,7 @@ export function SyncSettings() {
   const syncing = overview.status.type === "syncing";
 
   return (
-    <SettingsGroup
-      title="Sync"
-      footer="Everything is encrypted on this computer before it's sent. The server stores it but can't read it."
-    >
+    <>
       <SettingsRow
         label={
           <span className="nt-settings-label-chips">
@@ -91,6 +90,6 @@ export function SyncSettings() {
           }
         />
       )}
-    </SettingsGroup>
+    </>
   );
 }

@@ -6,7 +6,7 @@ import { qk } from "@/app/queryKeys";
 import { api } from "@/ipc/client";
 import { defaultSettings } from "@/ipc/local/settings";
 import { READY, signedIn } from "./fixtures";
-import { SettingsServiceOffers } from "./ServiceOffers";
+import { ServiceOfferRows } from "./ServiceOffers";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -21,7 +21,7 @@ function setup() {
     .mockResolvedValue(defaultSettings(true));
   render(
     <QueryClientProvider client={queryClient}>
-      <SettingsServiceOffers />
+      <ServiceOfferRows />
     </QueryClientProvider>,
   );
   return { choose, user: userEvent.setup() };
