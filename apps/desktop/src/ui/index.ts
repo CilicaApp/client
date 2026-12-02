@@ -34,6 +34,8 @@ export * from "./Page";
 export * from "./Palette";
 export * from "./People";
 export * from "./PermissionRow";
+export * from "./PixelArt";
+export * from "./PixelLoader";
 export * from "./Playback";
 export * from "./Popover";
 export * from "./Presence";
