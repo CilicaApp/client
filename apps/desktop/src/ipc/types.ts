@@ -77,7 +77,6 @@ import type {
   ShareInvite,
   SharePerson_Serialize,
   SharingOffer_Serialize,
-  SignInCode_Serialize,
   Silence_Serialize,
   SoundSettings_Serialize,
   Speaker_Serialize,
