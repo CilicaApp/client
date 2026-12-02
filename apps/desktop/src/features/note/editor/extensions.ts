@@ -30,6 +30,7 @@ import { MathBlock, MathEscape, type MathHandlers, MathInline } from "./math";
 import { Subscript, Superscript } from "./scripts";
 import { StreamHighlight } from "./streamHighlight";
 import { type OnWordEnd, SwearWatch } from "./swearWatch";
+import { TableSelection } from "./tableSelection";
 import { Tags } from "./tags";
 import { WikiLink, type WikiLinkOptions } from "./wikiLink";
 import { type SuggestHandlers, WikiSuggest } from "./wikiSuggest";
@@ -113,6 +114,8 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
     TaskList,
     TaskItem.configure({ nested: true }),
     TableKit.configure({ table: { resizable: false } }),
+    // Keeps a selection dragged into, out of or across a table.
+    TableSelection,
     Markdown.configure({ indentation: { style: "space", size: 2 } }),
     Placeholder.configure({ placeholder: options.placeholder ?? "Start writing" }),
     MarkdownPaste,
