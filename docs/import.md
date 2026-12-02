@@ -8,7 +8,7 @@ Switching to Cilica should take one click and a minute. The user should never ha
 
 Built on 12 Nov 2026 (`crates/import`, Settings › Import).
 
-- **The picker covers 45 apps.** Every app in the tables below that has a route is in Settings › Import's searchable picker, with its steps and with lists of what comes across and what doesn't.
+- **The picker covers 46 apps** (`IMPORT_APP_COUNT` in `providers.ts`, which the picker and setup's welcome screen show). Every app in the tables below that has a route is in Settings › Import's searchable picker, with its steps and with lists of what comes across and what doesn't.
 - **On-this-computer reading:**
   - Obsidian vaults, found through Obsidian's own `obsidian.json`.
   - Anarlog and Hyprnote, read from their database. Checked against a real install: meetings, summaries, notes, named speakers and timed transcripts.

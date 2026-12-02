@@ -25,7 +25,7 @@ I wanted something like Granola or Anarlog. Granola is a paid subscription, and 
 - **Private by default.** Notes, audio and transcripts stay on your computer, and API keys are stored in the OS keychain.
 - **Search everything** with ⌘K, across notes and transcripts, or ask Cilica straight from the search bar
 - **Saved people.** Cilica learns voices and suggests who is speaking in future meetings.
-- **Import from 45 other apps**, including Obsidian, Notion, Apple Notes, Granola, Otter and Fireflies. Importing again only brings in what changed, and any import can be undone.
+- **Import from 46 other apps**, including Obsidian, Notion, Apple Notes, Granola, Otter and Fireflies. Importing again skips notes you already have, and any import can be undone.
 
 <table>
   <tr>

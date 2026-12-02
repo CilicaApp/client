@@ -1172,6 +1172,9 @@ export const PROVIDERS: readonly ImportProvider[] = CATALOGUE.map((p) => ({
   glyph: p.id === "files" ? FolderOpen : undefined,
 }));
 
+/** How many apps the picker covers ("Files from another app" isn't one). */
+export const IMPORT_APP_COUNT = PROVIDERS.filter((p) => p.id !== "files").length;
+
 export function providerById(id: string): ImportProvider | undefined {
   return PROVIDERS.find((p) => p.id === id);
 }
