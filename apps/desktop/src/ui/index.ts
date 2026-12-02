@@ -1,3 +1,4 @@
+export * from "./Achievements";
 export * from "./Avatar";
 export * from "./Band";
 export * from "./Button";

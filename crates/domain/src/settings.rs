@@ -591,6 +591,8 @@ pub struct Settings {
     pub safe_for_work: bool,
     pub onboarding_done: bool,
     pub updates: UpdateSettings,
+    /// Settings › Achievements.
+    pub achievements: crate::AchievementSettings,
 }
 
 impl Settings {

@@ -19,6 +19,7 @@ export type SettingsPageId =
   | "cilica"
   | "sounds"
   | "swear_jar"
+  | "achievements"
   | "tabs";
 
 export type View =

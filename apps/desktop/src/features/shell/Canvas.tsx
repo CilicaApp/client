@@ -9,6 +9,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ReactNode } from "react";
 import { reducedTransition, springs, tweens } from "@/app/motion";
 import { useRouter, type View } from "@/app/router";
+import { AchievementsLayer } from "@/features/achievements/AchievementsLayer";
 import { ActivityView } from "@/features/activity/ActivityView";
 import { HomeView } from "@/features/home/HomeView";
 import { GraphView } from "@/features/links/GraphView";
@@ -116,6 +117,7 @@ export function Canvas() {
         </motion.div>
       </AnimatePresence>
       <SwearJarLayer />
+      <AchievementsLayer />
     </>
   );
 }

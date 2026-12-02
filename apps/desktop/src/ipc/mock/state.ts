@@ -140,6 +140,7 @@ export function defaultSettings(onboardingDone: boolean): Settings {
     safe_for_work: false,
     onboarding_done: onboardingDone,
     updates: { auto_install: true },
+    achievements: { toasts: true },
   };
 }
 

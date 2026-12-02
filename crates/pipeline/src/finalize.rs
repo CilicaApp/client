@@ -47,6 +47,7 @@ pub(crate) async fn finalize(inner: &Arc<Inner>, epoch: u64, mut job: Job) {
         if let Err(error) = inner.db.set_note_meeting_times(note_id, Some(started_at), Some(job.ended_at)).await {
             tracing::warn!(%error, "could not record the meeting times");
         }
+        count_transcribed(inner, &job).await;
         advance(&job.files, &mut job.sidecar, Stage::Captured);
         inner.data_changed(&[DataScope::Notes, DataScope::Transcript], note_id);
     }
@@ -91,6 +92,22 @@ pub(crate) async fn finalize(inner: &Arc<Inner>, epoch: u64, mut job: Job) {
         advance(&job.files, &mut job.sidecar, Stage::Summarized);
     }
     job.files.remove_working_files();
+}
+
+/// Add this recording's length to the audio transcribed so far (Settings › Transcription), under
+/// the engine that listened to it: this computer's, or a cloud service.
+async fn count_transcribed(inner: &Arc<Inner>, job: &Job) {
+    let ms = (job.ended_at - job.sidecar.started_at).num_milliseconds().clamp(0, i64::from(u32::MAX)) as u32;
+    let cloud = match inner.db.get_settings().await {
+        Ok(settings) => settings.transcription.engine.is_cloud(),
+        Err(error) => {
+            tracing::warn!(%error, "could not count the recording as transcribed");
+            return;
+        }
+    };
+    if let Err(error) = inner.db.add_transcribed(cloud, ms).await {
+        tracing::warn!(%error, "could not count the recording as transcribed");
+    }
 }
 
 fn advance(files: &RecordingFiles, sidecar: &mut Sidecar, stage: Stage) {

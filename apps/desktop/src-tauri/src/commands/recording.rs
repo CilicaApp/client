@@ -280,6 +280,11 @@ fn read_stt_key(engine: SttEngine) -> Option<String> {
     crate::keychain::read(&stt_account(engine)).ok().flatten().filter(|k| !k.trim().is_empty())
 }
 
+/// Whether a key is kept for a cloud speech service.
+pub(crate) fn has_stt_key(engine: SttEngine) -> bool {
+    read_stt_key(engine).is_some()
+}
+
 /// How the pipeline reads keys: from the keychain, each time a stream opens.
 fn stt_keys() -> SttKeys {
     Arc::new(read_stt_key)

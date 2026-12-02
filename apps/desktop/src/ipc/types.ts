@@ -7,6 +7,7 @@
  * arguments going to it use the Deserialize shape.
  */
 import type {
+  Achievement_Serialize,
   AiAction_Serialize,
   AiSettings_Serialize,
   AppEvent_Serialize,
@@ -81,6 +82,8 @@ import type {
 } from "./bindings";
 
 export type {
+  AchievementGroup,
+  AchievementId,
   AiActionStatus,
   AppError,
   AppInfo,
@@ -152,6 +155,7 @@ export type {
   TimeOfDay,
   ToastKind,
   ToolTier,
+  TranscriptionTotals,
   TrashScope,
   TurnEnd,
   UnsupportedItem,
@@ -200,6 +204,7 @@ export type TalkSlice = TalkSlice_Serialize;
 export type Pace = Pace_Serialize;
 export type Silence = Silence_Serialize;
 export type SwearJar = SwearJar_Serialize;
+export type Achievement = Achievement_Serialize;
 export type SwearPerson = SwearPerson_Serialize;
 export type Segment = Segment_Serialize;
 export type Speaker = Speaker_Serialize;

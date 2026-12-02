@@ -7,6 +7,7 @@ import { Check, CircleAlert, Cloud, Download, Laptop, Trash2, UserX, X } from "l
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { tweens } from "@/app/motion";
+import { KeptOnThisComputer } from "@/features/achievements/KeptOnThisComputer";
 import { toAppError } from "@/ipc/client";
 import type { SpeakerModel, SpeakerSource, SttEngine, SttModel } from "@/ipc/types";
 import {
@@ -113,6 +114,7 @@ export function TranscriptionPage() {
           : `Speech is sent to ${providerName(t.engine)} to be turned into text, with your own key. Recordings and notes stay on this computer.`
       }
     >
+      <KeptOnThisComputer />
       <SettingsGroup
         title="Live transcription"
         footer={

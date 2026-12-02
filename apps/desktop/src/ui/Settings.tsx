@@ -27,16 +27,19 @@ export function SettingsGroup({
   footer,
   children,
   className,
+  bare = false,
 }: {
   title?: string;
   footer?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Children bring their own cards (plan cards, place choices), so the group adds none. */
+  bare?: boolean;
 }) {
   return (
     <section className={cn("nt-settings-group", className)}>
       {title && <h2 className="nt-settings-group-title">{title}</h2>}
-      <div className="nt-card nt-settings-card">{children}</div>
+      {bare ? children : <div className="nt-card nt-settings-card">{children}</div>}
       {footer && <p className="nt-settings-foot">{footer}</p>}
     </section>
   );

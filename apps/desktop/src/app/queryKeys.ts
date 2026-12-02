@@ -58,6 +58,8 @@ export const qk = {
   homeGlance: ["home_glance"] as const,
   swearJar: ["swear_jar"] as const,
   swearWords: ["swear_words"] as const,
+  achievements: ["achievements"] as const,
+  transcriptionTotals: ["transcription_totals"] as const,
   links: ["links"] as const,
   linkGraph: (focus: string | null, depth: number) =>
     ["links", "graph", focus ?? "all", depth] as const,

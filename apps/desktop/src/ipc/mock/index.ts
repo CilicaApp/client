@@ -6,6 +6,7 @@
  * notes.ts (notes, categories, versions, Trash, search, settings), recording.ts, assistant.ts, tasks.ts.
  */
 import type { BackendEvent, Commands } from "@/ipc/types";
+import { achievementCommands } from "./achievements";
 import { assistantCommands } from "./assistant";
 import { attachmentsCommands } from "./attachments";
 import { homeCommands } from "./home";
@@ -72,6 +73,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...searchCommands(ctx),
     ...settingsCommands(ctx),
     ...swearCommands(ctx),
+    ...achievementCommands(ctx),
     ...recording,
     ...assistant,
     ...tasks,

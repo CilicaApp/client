@@ -7,6 +7,7 @@ import {
   Coins,
   FolderInput,
   Keyboard,
+  Medal,
   Mic,
   Palette,
   PanelBottom,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { SettingsPageId } from "@/app/router";
+import { AchievementsPage } from "@/features/achievements/AchievementsPage";
 import { ImportPage } from "@/features/import/ImportPage";
 import { AppearancePage } from "./pages/AppearancePage";
 import { CilicaPage } from "./pages/CilicaPage";
@@ -122,6 +124,13 @@ export const DATA_PAGES: readonly SettingsPageDef[] = [
     icon: Coins,
     keywords: ["swearing", "swears", "profanity", "coins", "jar"],
     component: SwearJarPage,
+  },
+  {
+    id: "achievements",
+    label: "Achievements",
+    icon: Medal,
+    keywords: ["achievements", "milestones", "badges", "earned", "progress"],
+    component: AchievementsPage,
   },
 ];
 

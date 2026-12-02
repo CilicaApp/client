@@ -284,6 +284,16 @@ export const commands = {
 	addSwearCoin: (noteId: string | null, word: string) => __TAURI_INVOKE<null>("add_swear_coin", { noteId, word }),
 	/**  Empty this week's jar. Past weeks keep their coins. */
 	emptySwearJar: () => __TAURI_INVOKE<null>("empty_swear_jar"),
+	/**  How much audio this computer has transcribed, and whether any of it left the computer. */
+	transcriptionTotals: () => __TAURI_INVOKE<TranscriptionTotals>("transcription_totals"),
+	/**
+	 *  Every achievement with its earned date or how far along it is. Counting records the ones
+	 *  newly earned; those come back `unseen` until [`mark_achievements_seen`]. Clean week is left
+	 *  out while the swear jar is off or Safe for work is on.
+	 */
+	listAchievements: () => __TAURI_INVOKE<Achievement_Serialize[]>("list_achievements"),
+	/**  The toasts for these achievements were shown (or toasts are off), so they are not new any more. */
+	markAchievementsSeen: (ids: AchievementId[]) => __TAURI_INVOKE<null>("mark_achievements_seen", { ids }),
 	/**  Ask GitHub whether a newer version exists. Returns `None` when Cilica is up to date. */
 	checkForUpdate: () => __TAURI_INVOKE<UpdateInfo_Serialize | null>("check_for_update"),
 	/**
@@ -341,6 +351,89 @@ export const events = {
 };
 
 /* Types */
+/**  One achievement as Settings shows it: earned with its date, or how far along it is. */
+export type Achievement = Achievement_Serialize | Achievement_Deserialize;
+
+export type AchievementGroup = "writing" | "meetings" | "time";
+
+/**  Every achievement there is. The UI owns each one's name, picture and wording. */
+export type AchievementId = 
+/**  Wrote a note. */
+"first_note" | 
+/**  Wrote 100 notes. */
+"hundred" | 
+/**  Wrote 10,000 words in one month. */
+"ten_thousand_words" | 
+/**  Linked 50 notes together. */
+"joined_up" | 
+/**  Sat through a 3 hour meeting. */
+"marathon" | 
+/**  Spoke for under a fifth of a meeting. */
+"good_listener" | 
+/**  Recorded a meeting with 8 people. */
+"full_house" | 
+/**  A week of meetings with an empty swear jar. */
+"clean_week" | 
+/**  Transcribed 100 hours on this computer. */
+"off_the_record" | 
+/**  Wrote after midnight on 10 nights. */
+"night_owl" | 
+/**  Wrote before 6 am on 10 mornings. */
+"early_bird" | 
+/**  Used Cilica for a year. */
+"year_in";
+
+/**  Settings › Achievements. */
+export type AchievementSettings = AchievementSettings_Serialize | AchievementSettings_Deserialize;
+
+/**  Settings › Achievements. */
+export type AchievementSettings_Deserialize = {
+	/**  Show a toast when one is earned. Off keeps the shelf and stays quiet. */
+	toasts?: boolean,
+};
+
+/**  Settings › Achievements. */
+export type AchievementSettings_Serialize = {
+	/**  Show a toast when one is earned. Off keeps the shelf and stays quiet. */
+	toasts: boolean,
+};
+
+/**  One achievement as Settings shows it: earned with its date, or how far along it is. */
+export type Achievement_Deserialize = {
+	id: AchievementId,
+	group: AchievementGroup,
+	/**  When it was earned; `None` while it is still ahead. */
+	earned_at?: string | null,
+	/**  Earned and not yet shown as a toast. */
+	unseen: boolean,
+	/**
+	 *  How far along it is, in the achievement's own unit (notes, nights, minutes, links, words,
+	 *  hours, people, days; for Good listener the smallest share of a meeting spoken so far, in
+	 *  percent). `None` when there is nothing to count yet.
+	 */
+	current?: number | null,
+	/**  What `current` has to reach (for Good listener, get under). */
+	target: number,
+};
+
+/**  One achievement as Settings shows it: earned with its date, or how far along it is. */
+export type Achievement_Serialize = {
+	id: AchievementId,
+	group: AchievementGroup,
+	/**  When it was earned; `None` while it is still ahead. */
+	earned_at: string | null,
+	/**  Earned and not yet shown as a toast. */
+	unseen: boolean,
+	/**
+	 *  How far along it is, in the achievement's own unit (notes, nights, minutes, links, words,
+	 *  hours, people, days; for Good listener the smallest share of a meeting spoken so far, in
+	 *  percent). `None` when there is nothing to count yet.
+	 */
+	current: number | null,
+	/**  What `current` has to reach (for Good listener, get under). */
+	target: number,
+};
+
 /**  One tool call by the assistant: the audit-log row. */
 export type AiAction = AiAction_Serialize | AiAction_Deserialize;
 
@@ -2240,6 +2333,8 @@ export type Settings_Deserialize = {
 	safe_for_work?: boolean,
 	onboarding_done?: boolean,
 	updates?: UpdateSettings_Deserialize,
+	/**  Settings › Achievements. */
+	achievements?: AchievementSettings_Deserialize,
 };
 
 /**  Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here. */
@@ -2262,6 +2357,8 @@ export type Settings_Serialize = {
 	safe_for_work: boolean,
 	onboarding_done: boolean,
 	updates: UpdateSettings_Serialize,
+	/**  Settings › Achievements. */
+	achievements: AchievementSettings_Serialize,
 };
 
 export type Silence = Silence_Serialize | Silence_Deserialize;
@@ -3042,6 +3139,21 @@ export type TranscriptionTest_Serialize = {
 	first_words_ms: number | null,
 	/**  The whole test; the clip plays in real time, as a meeting would. */
 	took_ms: number,
+};
+
+/**  How much audio this computer has turned into text, for Settings › Transcription. */
+export type TranscriptionTotals = {
+	/**  Minutes transcribed on this computer. */
+	local_minutes: number,
+	/**  Minutes a cloud service transcribed. */
+	cloud_minutes: number,
+	/**  Minutes recorded before Cilica kept count, when it can't tell which engine did them. */
+	unknown_minutes: number,
+	/**
+	 *  True only when no audio has gone to a service and none can now: nothing counted as cloud
+	 *  or unknown, and the engine in use is the one on this computer.
+	 */
+	nothing_sent: boolean,
 };
 
 /**  Whether a search looks at notes in Trash. */

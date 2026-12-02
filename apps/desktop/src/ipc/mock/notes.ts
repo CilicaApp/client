@@ -623,5 +623,6 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
     safe_for_work: input.safe_for_work ?? current.safe_for_work,
     onboarding_done: input.onboarding_done ?? current.onboarding_done,
     updates: pick(current.updates, input.updates),
+    achievements: pick(current.achievements, input.achievements),
   };
 }

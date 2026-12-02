@@ -14,6 +14,7 @@
 //! | `near`        | reads segments for close search matches (none) |
 //! | `written`     | reads notes and versions for Home (no tables)  |
 //! | `swears`      | swear_coins, swear_jar_emptied; reads segments |
+//! | `achievements`| achievements; the transcription totals (a key) |
 //! | `imports`     | writes imported notes (import_* on notes)      |
 //! | `links`       | note_links (the link index behind the graph)   |
 //! | `welcome`     | writes the welcome note after setup (none)     |
@@ -27,6 +28,7 @@ use std::sync::Arc;
 use cilica_domain::{AppError, ErrorCode, Id, Timestamp};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+mod achievements;
 mod assistant;
 mod attachments;
 mod home;
@@ -45,6 +47,7 @@ mod words;
 mod welcome;
 mod written;
 
+pub use achievements::{AchievementFacts, Standing, TranscribedTotals, evaluate as evaluate_achievements};
 pub use image_text::{ImageTextBacklog, image_names};
 pub use imports::{ImportSegment, ImportSpeaker, ImportWrite};
 pub use notes::NewNote;
