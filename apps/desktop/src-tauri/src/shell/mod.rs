@@ -138,6 +138,10 @@ pub fn setup(app: &AppHandle, core: &Core) -> cilica_domain::AppResult<()> {
         thumbbar::install(&window);
     }
     hotkey::sync(app, &settings);
+    #[cfg(target_os = "macos")]
+    if settings.tabs.enabled {
+        menu::sync(app, true);
+    }
     // Keep the login item pointing at this copy of the app. Skipped in debug builds so a dev
     // run never registers a target/debug binary.
     if cfg!(not(debug_assertions)) {
@@ -157,9 +161,24 @@ pub fn setup(app: &AppHandle, core: &Core) -> cilica_domain::AppResult<()> {
             if id == menu::RELOAD_ID {
                 reload_focused_window(app);
             }
+            #[cfg(target_os = "macos")]
+            if id == menu::CLOSE_ID {
+                close_focused_window(app);
+            }
         }
     });
     Ok(())
+}
+
+/// Window > Close Window: close whichever window has focus, as the standard item does.
+#[cfg(target_os = "macos")]
+fn close_focused_window(app: &AppHandle) {
+    let focused = app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false));
+    if let Some(window) = focused
+        && let Err(error) = window.close()
+    {
+        tracing::warn!(%error, label = window.label(), "could not close the window");
+    }
 }
 
 /// Dev-only View > Reload: reload whichever window has focus.
@@ -211,6 +230,10 @@ fn apply_settings(app: &AppHandle, new: &Settings) {
     }
     if old.recording.auto_detect != new.recording.auto_detect {
         tray::set_listening(app, new.recording.auto_detect);
+    }
+    #[cfg(target_os = "macos")]
+    if old.tabs.enabled != new.tabs.enabled {
+        menu::sync(app, new.tabs.enabled);
     }
 }
 

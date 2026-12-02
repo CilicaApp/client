@@ -2217,6 +2217,7 @@ export type Settings_Deserialize = {
 	sounds?: SoundSettings_Deserialize,
 	swear_jar?: SwearJarSettings_Deserialize,
 	writing?: WritingSettings_Deserialize,
+	tabs?: TabSettings_Deserialize,
 	/**  Overrides of the default keybinds: action id → accelerator ("Mod+Shift+R"). */
 	keybinds?: { [key in string]: string },
 	launch_at_login?: boolean,
@@ -2238,6 +2239,7 @@ export type Settings_Serialize = {
 	sounds: SoundSettings_Serialize,
 	swear_jar: SwearJarSettings_Serialize,
 	writing: WritingSettings_Serialize,
+	tabs: TabSettings_Serialize,
 	/**  Overrides of the default keybinds: action id → accelerator ("Mod+Shift+R"). */
 	keybinds: { [key in string]: string },
 	launch_at_login: boolean,
@@ -2597,6 +2599,49 @@ export type Synonyms = {
 	/**  The form looked up: "run" for "running". Empty when nothing was found. */
 	word: string,
 	groups: SynonymGroup[],
+};
+
+/**  Settings › Tabs. */
+export type TabSettings = TabSettings_Serialize | TabSettings_Deserialize;
+
+/**  Settings › Tabs. */
+export type TabSettings_Deserialize = {
+	/**  Keep notes open as tabs in a bar along the bottom of the window. */
+	enabled?: boolean,
+	/**  A note you only look at borrows one shared preview tab instead of getting its own. */
+	preview?: boolean,
+	/**  Tabs you only looked at move to Earlier once you have not opened them for a while. */
+	earlier?: boolean,
+	/**  How long a tab you only looked at stays in the bar before it moves to Earlier. */
+	earlier_after_minutes?: number,
+	/**  How long a tab stays in Earlier before it is let go. 0 keeps it until you close it. */
+	forget_after_minutes?: number,
+	/**  Show a preview of the note when you rest the pointer on its tab. */
+	peek?: boolean,
+	/**  Tell Cilica which notes you have open, so "my tabs" means something to it. */
+	share_with_cilica?: boolean,
+	/**  Experimental: keep separate sets of tabs (desks) and switch between them. */
+	desks?: boolean,
+};
+
+/**  Settings › Tabs. */
+export type TabSettings_Serialize = {
+	/**  Keep notes open as tabs in a bar along the bottom of the window. */
+	enabled: boolean,
+	/**  A note you only look at borrows one shared preview tab instead of getting its own. */
+	preview: boolean,
+	/**  Tabs you only looked at move to Earlier once you have not opened them for a while. */
+	earlier: boolean,
+	/**  How long a tab you only looked at stays in the bar before it moves to Earlier. */
+	earlier_after_minutes: number,
+	/**  How long a tab stays in Earlier before it is let go. 0 keeps it until you close it. */
+	forget_after_minutes: number,
+	/**  Show a preview of the note when you rest the pointer on its tab. */
+	peek: boolean,
+	/**  Tell Cilica which notes you have open, so "my tabs" means something to it. */
+	share_with_cilica: boolean,
+	/**  Experimental: keep separate sets of tabs (desks) and switch between them. */
+	desks: boolean,
 };
 
 export type TalkShare = TalkShare_Serialize | TalkShare_Deserialize;
@@ -3090,6 +3135,11 @@ export type ViewContext_Deserialize = {
 	category_id?: string | null,
 	search_query?: string | null,
 	is_recording: boolean,
+	/**
+	 *  The other notes open in tabs, in bar order, when tabs are on and you let Cilica see them
+	 *  (Settings › Tabs). Empty otherwise.
+	 */
+	open_tabs?: NoteRef[],
 };
 
 /**
@@ -3104,6 +3154,11 @@ export type ViewContext_Serialize = {
 	category_id: string | null,
 	search_query: string | null,
 	is_recording: boolean,
+	/**
+	 *  The other notes open in tabs, in bar order, when tabs are on and you let Cilica see them
+	 *  (Settings › Tabs). Empty otherwise.
+	 */
+	open_tabs: NoteRef[],
 };
 
 /**  One sample: binned like the voiceprint, and placed on a 2D map around it (0, 0). */

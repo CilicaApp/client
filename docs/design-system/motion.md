@@ -36,7 +36,7 @@ Linear timing is only for continuous things: progress, level meters, the shimmer
 4. **Lists reorder, they don't jump.** Use Motion `layout` on sidebar rows, toasts and transcript speakers so siblings slide when one is added, removed or dragged.
 5. **Frequent actions stay fast.** Things you do dozens of times a minute (palette highlight, menu highlight, typing) use 80–140ms tweens with no bounce. Bounce is for moments: starting a recording, a drop landing, a toast arriving.
 6. **Stagger sparingly.** Up to 6 items, 24ms apart, total under 150ms. Never stagger content you are trying to read.
-7. **Transform and opacity only.** Animate `transform` and `opacity`; animate height through Motion `layout` or `grid-template-rows`. Never animate `backdrop-filter` blur radius: fade a pre-blurred layer instead. Apply `will-change` only while a gesture is active.
+7. **Transform and opacity only.** Animate `transform` and `opacity`; animate height through Motion `layout` or `grid-template-rows`. Never animate `backdrop-filter` blur radius: fade a pre-blurred layer instead. Apply `will-change` only while a gesture is active. Two agreed exceptions: the tab bar animates its height as it appears and leaves, so the page above takes up the space, and the title of a tab Cilica is editing moves its shimmer gradient (`background-position`).
 8. **Gestures follow the finger.** Dragging (sidebar rows, toasts, panel resize) tracks the pointer 1:1, then hands its velocity to a spring on release.
 9. **Reduce motion** replaces travel with 120ms crossfades and keeps all feedback.
 
@@ -46,4 +46,6 @@ Linear timing is only for continuous things: progress, level meters, the shimmer
 - **Stop recording**: the chip reads "Writing notes…" in shimmer, the note's summary streams in word by word, then the notes-ready sound plays and the chip fades out.
 - **AI edit accepted**: the diff card lifts away, the changed sentence glows `accent-soft` and fades over 2s, and an Undo toast springs in.
 - **Drop a note into a category**: the row lands with `bouncy`, the category count ticks up with a vertical number roll, and a macOS trackpad gives an alignment haptic.
+- **Switch tabs**: the selected tab travels along the bar. Its leading edge moves on `smooth` and its trailing edge on the same spring 20% longer with no bounce, so it stretches about 10% in the direction of travel and settles as one piece; the page fades and slides 8px in from the side it came from. Hovering another tab leans the selection 4px towards it (`snappy`).
+- **Cilica edits a note in the background**: its tab's pen writes in `cilica-glow` and the title shimmers; when it is done the close button becomes a blue dot until you look.
 - **Notes ⇄ Transcript (⌘E)**: the segmented thumb slides; the outgoing view fades and shifts 8px away; the incoming one slides in from the other side (`gentle`).

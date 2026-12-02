@@ -617,6 +617,7 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
     sounds: pick(current.sounds, input.sounds),
     swear_jar: pick(current.swear_jar, input.swear_jar),
     writing: pick(current.writing, input.writing),
+    tabs: pick(current.tabs, input.tabs),
     keybinds: input.keybinds ? { ...input.keybinds } : { ...current.keybinds },
     launch_at_login: input.launch_at_login ?? current.launch_at_login,
     safe_for_work: input.safe_for_work ?? current.safe_for_work,

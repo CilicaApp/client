@@ -1,6 +1,7 @@
 /**
  * The assistant's view context (spec › "Context, without being told"): what is open, which
- * panel, the selected text, the category, the search query and whether Cilica is recording.
+ * panel, the selected text, the category, the search query, whether Cilica is recording and,
+ * with tabs on and shared (Settings › Tabs), the other notes open in tabs.
  * Built from app state on every turn and shown as the context line ("Viewing: Acme kickoff ·
  * Transcript").
  */
@@ -17,6 +18,8 @@ export interface ContextInputs {
   /** The sidebar search, when it is open. */
   searchQuery: string | null;
   recording: Pick<RecordingState, "phase">;
+  /** Notes open in tabs, in bar order (empty unless tabs are on and shared with Cilica). */
+  openTabs?: readonly { id: string; title: string }[];
 }
 
 export function buildViewContext(inputs: ContextInputs): ViewContext {
@@ -32,6 +35,9 @@ export function buildViewContext(inputs: ContextInputs): ViewContext {
     category_id: onNote ? note.category_id : null,
     search_query: search || null,
     is_recording: inputs.recording.phase === "starting" || inputs.recording.phase === "recording",
+    open_tabs: (inputs.openTabs ?? [])
+      .filter((t) => !(onNote && t.id === note.id))
+      .map((t) => ({ id: t.id, title: displayTitle(t.title) })),
   };
 }
 
@@ -60,6 +66,8 @@ export function contextLabel(context: ViewContext, view: View): string {
     parts.push(VIEW_LABELS[view.name] ?? "All notes");
   }
   if (context.is_recording) parts.push("Recording");
+  const tabs = context.open_tabs?.length ?? 0;
+  if (tabs > 0) parts.push(tabs === 1 ? "1 other tab" : `${tabs} other tabs`);
   return `Viewing: ${parts.join(" · ")}`;
 }
 

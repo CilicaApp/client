@@ -434,6 +434,43 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Settings › Tabs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct TabSettings {
+    /// Keep notes open as tabs in a bar along the bottom of the window.
+    pub enabled: bool,
+    /// A note you only look at borrows one shared preview tab instead of getting its own.
+    pub preview: bool,
+    /// Tabs you only looked at move to Earlier once you have not opened them for a while.
+    pub earlier: bool,
+    /// How long a tab you only looked at stays in the bar before it moves to Earlier.
+    pub earlier_after_minutes: u32,
+    /// How long a tab stays in Earlier before it is let go. 0 keeps it until you close it.
+    pub forget_after_minutes: u32,
+    /// Show a preview of the note when you rest the pointer on its tab.
+    pub peek: bool,
+    /// Tell Cilica which notes you have open, so "my tabs" means something to it.
+    pub share_with_cilica: bool,
+    /// Experimental: keep separate sets of tabs (desks) and switch between them.
+    pub desks: bool,
+}
+
+impl Default for TabSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            preview: true,
+            earlier: true,
+            earlier_after_minutes: 180,
+            forget_after_minutes: 7 * 24 * 60,
+            peek: true,
+            share_with_cilica: true,
+            desks: false,
+        }
+    }
+}
+
 /// Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, Type)]
 #[serde(default)]
@@ -445,6 +482,7 @@ pub struct Settings {
     pub sounds: SoundSettings,
     pub swear_jar: SwearJarSettings,
     pub writing: WritingSettings,
+    pub tabs: TabSettings,
     /// Overrides of the default keybinds: action id → accelerator ("Mod+Shift+R").
     pub keybinds: BTreeMap<String, String>,
     pub launch_at_login: bool,
@@ -502,6 +540,15 @@ mod tests {
         };
         assert!(settings.swear_jar.enabled);
         assert!(!settings.swear_jar_on());
+    }
+
+    #[test]
+    fn tabs_are_off_until_turned_on_and_desks_stay_experimental() {
+        let settings: Settings = serde_json::from_str(r#"{"launch_at_login":true}"#).unwrap();
+        assert!(!settings.tabs.enabled);
+        assert!(!settings.tabs.desks);
+        assert!(settings.tabs.preview);
+        assert_eq!(settings.tabs.earlier_after_minutes, 180);
     }
 
     #[test]

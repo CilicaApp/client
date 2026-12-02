@@ -1,11 +1,22 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { Folder, FolderInput, Inbox, Mic, PenLine, Sparkles, Trash2 } from "lucide-react";
+import {
+  AppWindow,
+  Columns2,
+  Folder,
+  FolderInput,
+  Inbox,
+  Mic,
+  PenLine,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, memo, useCallback } from "react";
 import { useShortcut } from "@/app/keybinds";
 import { isMac } from "@/app/platform";
 import { openNote } from "@/app/router";
 import { useMoveNote, useRenameNote, useTrashNote } from "@/features/notes/hooks";
 import { type ClickKind, clickKind, countNotes } from "@/features/notes/selection";
+import { useTabsOn } from "@/features/tabs/store";
 import type { Category, NoteSummary } from "@/ipc/types";
 import { displayTitle, relativeDate } from "@/lib/format";
 import {
@@ -113,6 +124,7 @@ export const NoteRow = memo(function NoteRow({
   const renaming = useSidebarUi((s) => s.renaming?.kind === "note" && s.renaming.id === note.id);
   const setRenaming = useSidebarUi((s) => s.setRenaming);
   const rename = useRenameNote();
+  const tabs = useTabsOn();
   const move = useMoveNote();
   const trash = useTrashNote();
   const trashKeys = useShortcut("note.trash");
@@ -161,11 +173,12 @@ export const NoteRow = memo(function NoteRow({
   // The date shows only on the row you point at (see `.nt-note-row` in ui.css).
   const meta = <span>{relativeDate(note.updated_at)}</span>;
 
+  // ⌘ and ⇧ select notes here, so ⌥-click opens beside and middle-click opens a tab behind.
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     if (renaming) return;
     const kind = clickKind(event, isMac);
     onSelect(note, kind);
-    if (kind === "plain") openNote(note.id);
+    if (kind === "plain") openNote(note.id, { how: tabs && event.altKey ? "beside" : "look" });
   };
 
   const row = (
@@ -203,8 +216,12 @@ export const NoteRow = memo(function NoteRow({
       }
       meta={renaming ? undefined : meta}
       onClick={onClick}
-      // Shift-click selects notes, not the text of the rows in between.
-      onMouseDown={(event) => event.shiftKey && event.preventDefault()}
+      onAuxClick={(event: MouseEvent<HTMLDivElement>) => {
+        if (tabs && event.button === 1 && !renaming) openNote(note.id, { how: "background" });
+      }}
+      // Shift-click selects notes, not the text of the rows in between; middle-click must not
+      // start the browser's autoscroll.
+      onMouseDown={(event) => (event.shiftKey || event.button === 1) && event.preventDefault()}
       onDoubleClick={() => setRenaming({ kind: "note", id: note.id })}
       onKeyDown={onKeyDown}
     />
@@ -231,6 +248,23 @@ export const NoteRow = memo(function NoteRow({
             <BulkMenuItems categories={categories} />
           ) : (
             <>
+              {tabs && (
+                <>
+                  <ContextMenuItem
+                    icon={AppWindow}
+                    onSelect={() => openNote(note.id, { how: "focus" })}
+                  >
+                    Open in new tab
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    icon={Columns2}
+                    onSelect={() => openNote(note.id, { how: "beside" })}
+                  >
+                    Open beside
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                </>
+              )}
               <ContextMenuItem
                 icon={PenLine}
                 onSelect={() => setRenaming({ kind: "note", id: note.id })}

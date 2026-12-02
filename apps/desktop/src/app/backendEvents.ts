@@ -49,6 +49,7 @@ export function useBackendEvent<T extends BackendEventType>(
 const SETTINGS_PAGES: readonly string[] = [
   "general",
   "appearance",
+  "tabs",
   "keybinds",
   "recording",
   "transcription",

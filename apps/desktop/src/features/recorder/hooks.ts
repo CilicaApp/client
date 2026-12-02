@@ -108,7 +108,7 @@ export function useStartRecording() {
         const next = await api.startRecording({ note_id: noteId, meeting_app: null, trigger });
         queryClient.setQueryData(qk.recording, next);
         void queryClient.invalidateQueries({ queryKey: qk.notes });
-        if (next.note_id) openNote(next.note_id, { panel: "transcript" });
+        if (next.note_id) openNote(next.note_id, { panel: "transcript", how: "work" });
       } catch (error) {
         startFailed(error);
       }
@@ -273,7 +273,7 @@ export function useRecordingEffects() {
     if ((to === "starting" || to === "recording") && from === "idle" && state.note_id) {
       const view = useRouter.getState().view;
       if (view.name !== "note" || view.noteId !== state.note_id) {
-        openNote(state.note_id, { panel: "transcript" });
+        openNote(state.note_id, { panel: "transcript", how: "work" });
       }
     }
     if (from === "recording" && to === "stopping") {
