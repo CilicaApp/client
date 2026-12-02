@@ -214,6 +214,18 @@
 .nt-setup-steps::-webkit-scrollbar {
   display: none;
 }
+/* The browser pages' ask column (ScenePage) has no band: the column sits in the middle of the page while it
+   fits, and auto margins (not justify-content) let a taller one scroll from its top */
+.nt-setup-steps[data-centred] {
+  padding-top: var(--space-10);
+  padding-bottom: var(--space-10);
+}
+.nt-setup-steps[data-centred] > :first-child {
+  margin-top: auto;
+}
+.nt-setup-steps[data-centred] > :last-child {
+  margin-bottom: auto;
+}
 @keyframes nt-setup-in {
   from {
     opacity: 0;
@@ -499,93 +511,6 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   gap: var(--space-2);
 }
 
-/* One large icon for a step, in a soft circle. */
-.nt-setup-hero {
-  width: 56px;
-  height: 56px;
-  border-radius: var(--radius-pill);
-  display: grid;
-  place-items: center;
-  background: var(--fill-press);
-  color: var(--ink-2);
-  animation: nt-setup-hero-in var(--spring-bouncy-dur) var(--spring-bouncy) both;
-}
-.nt-setup-hero .nt-ico {
-  width: 26px;
-  height: 26px;
-}
-.nt-setup-hero[data-tone="accent"] {
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: var(--shadow-float);
-}
-.nt-setup-hero[data-tone="success"] {
-  background: color-mix(in srgb, var(--success) 16%, transparent);
-  color: var(--success);
-}
-.nt-setup-hero[data-tone="danger"] {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-}
-@keyframes nt-setup-hero-in {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* A small heading over a group inside a step. */
-.nt-setup-sublabel {
-  margin: var(--space-1) 0 calc(var(--space-1) * -1);
-  font-size: 12.5px;
-  font-weight: 560;
-  color: var(--ink-2);
-}
-
-/* Numbered things to do, in order. */
-.nt-setup-howto {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: nt-howto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-.nt-setup-howto-step {
-  counter-increment: nt-howto;
-  display: flex;
-  gap: var(--space-3);
-  align-items: flex-start;
-}
-.nt-setup-howto-num {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-pill);
-  display: grid;
-  place-items: center;
-  background: var(--fill-press);
-  color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 560;
-  font-variant-numeric: tabular-nums;
-}
-.nt-setup-howto-num::before {
-  content: counter(nt-howto);
-}
-.nt-setup-howto-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 1px;
-}
 .nt-setup-howto-body > .nt-signin-code {
   margin-top: var(--space-2);
   align-self: flex-start;
@@ -614,21 +539,6 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   align-items: center;
   gap: 6px;
   text-align: center;
-}
-.nt-setup-keypath-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-pill);
-  display: grid;
-  place-items: center;
-  background: var(--bg-canvas);
-  box-shadow: 0 0 0 0.5px var(--line-strong);
-  color: var(--ink-2);
-}
-.nt-setup-keypath-stop[data-here] .nt-setup-keypath-icon {
-  color: var(--ink);
-  outline: 1.5px dashed var(--accent);
-  outline-offset: 3px;
 }
 .nt-setup-keypath-title {
   font-size: 13px;
@@ -916,6 +826,369 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   }
 }
 
+/* ───────── Browser pages (ScenePage) ───────── */
+
+/* Pixel illustrations (PixelArt): 24×20 art pixels at whole multiples, never smoothed */
+.nt-pixel-art,
+.nt-pixel-loader {
+  display: block;
+  flex: none;
+  image-rendering: pixelated;
+}
+.nt-pixel-art[data-size="lg"] {
+  width: 96px;
+  height: 80px;
+}
+.nt-pixel-art[data-size="md"] {
+  width: 48px;
+  height: 40px;
+}
+.nt-pixel-art[data-size="sm"] {
+  width: 24px;
+  height: 20px;
+}
+.nt-pixel-loader[data-kind="assemble"] {
+  width: 336px;
+  height: 224px;
+}
+.nt-pixel-loader[data-kind="decrypt"] {
+  width: 288px;
+  height: 240px;
+}
+
+/* Stops and faults quiet the scene: the sun sits low (SceneArt) and the art dims */
+.nt-setup[data-ready]:is([data-kind="stop"], [data-kind="fault"]) .nt-setup-art canvas {
+  opacity: 0.5;
+  filter: saturate(0.5);
+}
+
+/* Wait, done, stop and fault pages: one short column in the middle of the page */
+.nt-scene-centre {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--space-10) var(--space-5);
+  scrollbar-width: none;
+  animation: nt-setup-in var(--spring-gentle-dur) var(--spring-gentle);
+}
+.nt-scene-centre > * {
+  margin-block: auto;
+}
+
+.nt-scene-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+.nt-scene-wait .nt-pixel-loader {
+  margin-bottom: var(--space-4);
+}
+.nt-scene-wait-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.nt-scene-wait-line {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.nt-scene-message {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: center;
+}
+/* A single-action ask (the passkey page) sits in the middle of the steps column */
+.nt-setup-steps > .nt-scene-message {
+  align-self: center;
+}
+.nt-scene-message > .nt-pixel-art {
+  margin-bottom: var(--space-2);
+}
+.nt-scene-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.nt-scene-line {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  text-wrap: pretty;
+}
+.nt-scene-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* Details for support: collapsed under a fault, a code, the time and the address */
+.nt-scene-details {
+  width: 100%;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 0.5px solid var(--line-strong);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.nt-scene-details summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nt-scene-details summary::-webkit-details-marker {
+  display: none;
+}
+.nt-scene-details summary::before {
+  content: "›";
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.nt-scene-details[open] summary::before {
+  transform: rotate(90deg);
+}
+.nt-scene-details dl {
+  margin: var(--space-3) 0 var(--space-2);
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.nt-scene-details dl > div {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: var(--space-3);
+}
+.nt-scene-details dt {
+  color: var(--ink-3);
+}
+.nt-scene-details dd {
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* Signing out of the last copy of the keys: art beside the title, then the two fixes */
+.nt-signout-dialog {
+  max-width: 460px;
+}
+.nt-signout-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.nt-signout-head .nt-pixel-art {
+  flex: none;
+}
+.nt-signout-fixes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-block: var(--space-3) var(--space-1);
+}
+
+/* The quiet way out under the unlock choices */
+.nt-unlock-lost {
+  margin: var(--space-1) 0 0;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.nt-text-link {
+  all: unset;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.nt-text-link:hover {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+.nt-text-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Starting over: one card of what goes and what stays, the phrase, and one button */
+.nt-start-over {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  margin-top: var(--space-2);
+  text-align: left;
+}
+.nt-start-over-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  border: 0.5px solid var(--line-strong);
+}
+.nt-start-over-card section {
+  padding: var(--space-4);
+}
+.nt-start-over-card section + section {
+  border-top: 0.5px solid var(--line);
+}
+.nt-start-over-card h2 {
+  margin: 0 0 var(--space-2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.nt-start-over-card [data-tone="danger"] h2 {
+  color: var(--danger);
+}
+.nt-start-over-card [data-tone="success"] h2 {
+  color: var(--success);
+}
+.nt-start-over-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.nt-start-over-card li {
+  display: grid;
+  grid-template-columns: 6px 1fr;
+  align-items: baseline;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.nt-start-over-card li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  transform: translateY(-1px);
+}
+.nt-start-over-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.nt-start-over-confirm label {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.nt-start-over-confirm label b {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--ink);
+}
+.nt-start-over-confirm .nt-btn {
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+/* Starting over when something still unlocks: the devices, then the two ways on */
+.nt-start-over-devices {
+  width: 100%;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  border: 0.5px solid var(--line-strong);
+}
+.nt-start-over-devices li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  font-size: 13px;
+}
+.nt-start-over-devices li + li {
+  border-top: 0.5px solid var(--line);
+}
+.nt-start-over-devices li span:last-child {
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.nt-start-over-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Where an ask page is in its flow */
+.nt-scene-track {
+  margin: 0 0 calc(var(--space-1) * -1);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.nt-scene-track-bars {
+  display: flex;
+  gap: 4px;
+}
+.nt-scene-track-bars i {
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--fill-press);
+}
+.nt-scene-track-bars i[data-on] {
+  background: var(--ink-2);
+}
+
+/* The foot on every page: Cilica, this server's address, and Sign out where it applies */
+.nt-scene-foot {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-3) var(--space-5) var(--space-4);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.nt-scene-foot-mark {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.nt-scene-foot .nt-btn {
+  color: var(--ink-3);
+}
+
 @media (max-width: 520px) {
   .nt-setup-welcome,
   .nt-setup-steps {
@@ -942,7 +1215,7 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   }
   .nt-setup-keypath-link {
     flex: none;
-    width: 40px;
+    width: 48px;
     height: 28px;
   }
   .nt-setup-keypath-link::before,
@@ -959,6 +1232,14 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
     top: auto;
     bottom: 0;
   }
+  .nt-pixel-loader[data-kind="assemble"] {
+    width: 240px;
+    height: 160px;
+  }
+  .nt-pixel-loader[data-kind="decrypt"] {
+    width: 216px;
+    height: 180px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -967,8 +1248,8 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
     transition: opacity 120ms linear;
   }
   .nt-setup-steps,
-  .nt-setup-pill,
-  .nt-setup-hero {
+  .nt-scene-centre,
+  .nt-setup-pill {
     animation-duration: 1ms;
   }
   .nt-setup-ring[data-unknown] {

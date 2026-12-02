@@ -6,10 +6,10 @@
  * the flow and talks to the backend.
  */
 import { ArrowRight, Check, ChevronRight, type LucideIcon } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cn } from "./cn";
 import { Icon } from "./Icon";
-import { SceneArt } from "./SceneArt";
+import { PixelArt, type PixelArtName } from "./PixelArt";
 
 // ───────── Frame ─────────
 
@@ -22,12 +22,14 @@ export interface SetupFrameProps {
   band: ReactNode;
   /** Pills for work that keeps going in the background. */
   tray?: ReactNode;
+  /** A browser page's kind (ScenePage), which quiets the art for stops and faults. */
+  kind?: string;
   children: ReactNode;
 }
 
-export function SetupFrame({ phase, ready, art, band, tray, children }: SetupFrameProps) {
+export function SetupFrame({ phase, ready, art, band, tray, kind, children }: SetupFrameProps) {
   return (
-    <div className="nt-setup" data-phase={phase} data-ready={ready || undefined}>
+    <div className="nt-setup" data-phase={phase} data-kind={kind} data-ready={ready || undefined}>
       <div className="nt-setup-art" aria-hidden>
         {art}
         <div className="nt-setup-veil-blur" />
@@ -39,29 +41,6 @@ export function SetupFrame({ phase, ready, art, band, tray, children }: SetupFra
         {tray}
       </div>
     </div>
-  );
-}
-
-/**
- * A browser page before the app opens (the web editor's gate, a shared link, the passkey page):
- * the setup scene with a title band and one column of steps. The art rises in once the first frame
- * is on screen.
- */
-export function SetupScene({ band, children }: { band: string; children: ReactNode }) {
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(true), 30);
-    return () => clearTimeout(timer);
-  }, []);
-  return (
-    <SetupFrame
-      phase="steps"
-      ready={ready}
-      art={<SceneArt />}
-      band={<SetupBand start={<span />} title={band} />}
-    >
-      <SetupSteps>{children}</SetupSteps>
-    </SetupFrame>
   );
 }
 
@@ -142,13 +121,16 @@ export function SetupWelcome({
 
 export function SetupSteps({
   children,
+  centred,
   ref,
 }: {
   children: ReactNode;
+  /** Centres the column top to bottom while it fits (the browser pages); a taller one scrolls. */
+  centred?: boolean;
   ref?: React.Ref<HTMLDivElement>;
 }) {
   return (
-    <div className="nt-setup-steps" ref={ref}>
+    <div className="nt-setup-steps" data-centred={centred || undefined} ref={ref}>
       {children}
     </div>
   );
@@ -495,10 +477,12 @@ export function SetupWarning({ icon, children }: { icon: LucideIcon; children: R
 
 /**
  * A way forward the person picks from (Approve from another device, Use your recovery key): the
- * permission button's shape without its granted state. `primary` takes the accent.
+ * permission button's shape without its granted state. `primary` takes the accent. `art`, on the
+ * browser pages, draws a pixel illustration in place of the icon.
  */
 export function SetupOption({
   icon,
+  art,
   title,
   description,
   tag,
@@ -507,6 +491,7 @@ export function SetupOption({
   onClick,
 }: {
   icon: LucideIcon;
+  art?: PixelArtName;
   title: string;
   description: string;
   /** A word beside the title ("Quickest"). */
@@ -523,9 +508,13 @@ export function SetupOption({
       aria-busy={busy || undefined}
       onClick={busy ? undefined : onClick}
     >
-      <span className="nt-setup-perm-icon">
-        <Icon icon={icon} size="sm" />
-      </span>
+      {art ? (
+        <PixelArt name={art} size="md" />
+      ) : (
+        <span className="nt-setup-perm-icon">
+          <Icon icon={icon} size="sm" />
+        </span>
+      )}
       <span className="nt-setup-perm-text">
         <span className="nt-setup-perm-title">
           {title}
@@ -535,26 +524,6 @@ export function SetupOption({
       </span>
       <Icon icon={ArrowRight} size="sm" className="nt-setup-perm-go" />
     </button>
-  );
-}
-
-/**
- * One large icon that says at a glance what a step is about (a key to touch, a tick when done), in
- * a soft circle that springs in. `tone` colours it.
- */
-export function SetupHero({
-  icon,
-  tone = "neutral",
-  label,
-}: {
-  icon: LucideIcon;
-  tone?: "neutral" | "accent" | "success" | "danger";
-  label: string;
-}) {
-  return (
-    <span className="nt-setup-hero" data-tone={tone} role="img" aria-label={label}>
-      <Icon icon={icon} />
-    </span>
   );
 }
 
@@ -589,13 +558,11 @@ export function SetupHowToStep({
   );
 }
 
-/** A place in `SetupKeyPath`: what it is, and what it holds (a chip). */
+/** A place in `SetupKeyPath`: its illustration, what it is, and what it holds (a chip). */
 export interface SetupKeyStop {
-  icon: LucideIcon;
+  art: PixelArtName;
   title: string;
   state: ReactNode;
-  /** The stop the page is about: drawn with a dashed accent ring. */
-  here?: boolean;
 }
 
 /**
@@ -622,10 +589,8 @@ export function SetupKeyPath({
               <Icon icon={link} size="sm" />
             </span>
           )}
-          <div className="nt-setup-keypath-stop" data-here={stop.here || undefined}>
-            <span className="nt-setup-keypath-icon">
-              <Icon icon={stop.icon} />
-            </span>
+          <div className="nt-setup-keypath-stop">
+            <PixelArt name={stop.art} size="md" />
             <span className="nt-setup-keypath-title">{stop.title}</span>
             {stop.state}
           </div>

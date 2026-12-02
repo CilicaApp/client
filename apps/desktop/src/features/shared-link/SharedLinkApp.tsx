@@ -4,17 +4,23 @@
  * own root: no account, no vault, nothing kept once the page closes.
  *
  * It opens the link (a link turned off says so plainly), asks someone editing for the name others
- * see, then shows the note in the app's editor, read-only for a view link. "Open in Cilica" hands
- * the same link to the desktop app, and "Report this link" tells whoever runs the server.
+ * see, then shows the note in the app's editor, read-only for a view link. Before the note, each
+ * screen is a browser page of one kind (ScenePage): a wait while the note is decrypted, stops for a
+ * link that's incomplete or turned off, a fault when it can't open, and an ask for the name. "Open in Cilica" hands
+ * the same link to the desktop app.
  */
 import { QueryClientProvider } from "@tanstack/react-query";
 import { setNonce } from "get-nonce";
-import { Flag, Link2Off, RotateCw, SquareArrowOutUpRight } from "lucide-react";
+import { RotateCw, SquareArrowOutUpRight } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { os, styleNonce } from "@/app/platform";
 import { createQueryClient } from "@/app/queryClient";
-import { type Collaborator, editingLine, presenceLabel } from "@/features/collab";
+import {
+  type Collaborator,
+  editingLine,
+  presenceLabel,
+} from "@/features/collab";
 import {
   appLink,
   type LinkAddress,
@@ -27,23 +33,26 @@ import {
   CanvasBandLayout,
   CanvasSheet,
   Chip,
+  DecryptLoader,
+  faultDetails,
   Crumb,
   Field,
   PageColumn,
   PresenceBar,
+  SceneDetails,
+  SceneMessage,
+  ScenePage,
+  SceneWait,
   ScrollArea,
   SetupField,
   SetupFieldRow,
   SetupNote,
-  SetupScene,
   SetupStep,
-  Spinner,
   TitleInput,
   Toolbar,
   TooltipProvider,
   WindowFrame,
 } from "@/ui";
-import { ReportDialog } from "./ReportDialog";
 import { SharedNoteEditor } from "./SharedNoteEditor";
 import { useSharedLink } from "./useSharedLink";
 
@@ -79,85 +88,110 @@ function SharedLinkPage() {
   switch (state.type) {
     case "opening":
       return (
-        <SetupScene band="Shared note">
-          <SetupStep id="opening" status="active" title="Opening the note" summary="">
-            <p className="nt-signin-wait">
-              <Spinner />
-              Checking the link…
-            </p>
-          </SetupStep>
-        </SetupScene>
+        <ScenePage kind="wait" title="Opening…">
+          <SceneWait
+            loader={<DecryptLoader art="note" />}
+            title="Opening the note"
+            line="It's decrypted here, in this browser. The server can't read it."
+          />
+        </ScenePage>
       );
     case "incomplete":
       return (
-        <SetupScene band="Shared note">
-          <SetupStep
-            id="incomplete"
-            status="active"
-            title="This link is incomplete"
-            summary=""
-            description="Part of the link is missing, so the note can't be opened. Copy the whole link again, or ask whoever shared it to send it again."
-          />
-        </SetupScene>
+        <ScenePage kind="stop" title="Link incomplete">
+          <SceneMessage
+            art="linkOff"
+            title="Part of this link is missing"
+            actions={<GoHome />}
+          >
+            So the note can't be opened. Copy the whole link again, or ask
+            whoever shared it to send it again.
+          </SceneMessage>
+        </ScenePage>
       );
     case "off":
       return (
-        <SetupScene band="Shared note">
-          <SetupStep
-            id="off"
-            status="active"
+        <ScenePage kind="stop" title="Link turned off">
+          <SceneMessage
+            art="linkOff"
             title="This link was turned off"
-            summary=""
-            description="Whoever shared this note turned the link off, so it doesn't open any more. Ask them for a new link if you still need it."
+            actions={<GoHome />}
           >
-            <SetupNote>
-              <Chip icon={Link2Off}>Link off</Chip>
-            </SetupNote>
-          </SetupStep>
-        </SetupScene>
+            Whoever shared this note turned the link off, so it doesn't open any
+            more. Ask them for a new link if you still need it.
+          </SceneMessage>
+        </ScenePage>
       );
     case "problem":
       return (
-        <SetupScene band="Shared note">
-          <SetupStep
-            id="problem"
-            status="active"
+        <ScenePage kind="fault" title="Couldn't open">
+          <SceneMessage
+            art="browserOff"
             title="The note couldn't open"
-            summary=""
-            description={state.message}
             actions={
-              <Button variant="primary" icon={RotateCw} onClick={() => location.reload()}>
+              <Button
+                variant="primary"
+                icon={RotateCw}
+                onClick={() => location.reload()}
+              >
                 Try again
               </Button>
             }
-          />
-        </SetupScene>
+            details={<SceneDetails rows={faultDetails()} />}
+          >
+            {state.message}
+          </SceneMessage>
+        </ScenePage>
       );
     case "needs_name":
       return link ? <NameStep link={link} ownerName={state.ownerName} /> : null;
     case "open":
-      return link && address ? <OpenNote link={link} note={state.note} address={address} /> : null;
+      return link && address ? (
+        <OpenNote link={link} note={state.note} address={address} />
+      ) : null;
   }
 }
 
+/** The way out of a link that can't open: this server's front page. */
+function GoHome() {
+  return (
+    <Button variant="secondary" onClick={() => location.assign("/")}>
+      Go to {location.host}
+    </Button>
+  );
+}
+
 /** An editing link: the name others in the note see, before it opens. */
-function NameStep({ link, ownerName }: { link: SharedLink; ownerName: string }) {
+function NameStep({
+  link,
+  ownerName,
+}: {
+  link: SharedLink;
+  ownerName: string;
+}) {
   const [name, setName] = useState("");
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (name.trim()) void link.open(name);
   };
   return (
-    <SetupScene band="Shared note">
+    <ScenePage kind="ask" title="Shared note">
       <SetupStep
         id="name"
         status="active"
-        title={ownerName ? `${ownerName} shared a note with you` : "A note was shared with you"}
+        title={
+          ownerName
+            ? `${ownerName} shared a note with you`
+            : "A note was shared with you"
+        }
         summary=""
         description="You can edit it with anyone else who has the link. Say who you are first."
       >
         <form onSubmit={submit}>
-          <SetupField label="Your name, shown to others in this note" htmlFor="guest-name">
+          <SetupField
+            label="Your name, shown to others in this note"
+            htmlFor="guest-name"
+          >
             <SetupFieldRow>
               <Field
                 id="guest-name"
@@ -174,14 +208,15 @@ function NameStep({ link, ownerName }: { link: SharedLink; ownerName: string }) 
           </SetupField>
         </form>
         <SetupNote>
-          Nothing about you is kept in this browser. Close the page and you're gone.
+          Nothing about you is kept in this browser. Close the page and you're
+          gone.
         </SetupNote>
       </SetupStep>
-    </SetupScene>
+    </ScenePage>
   );
 }
 
-/** The note itself, with who else is here, Open in Cilica and Report this link. */
+/** The note itself, with who else is here and Open in Cilica. */
 function OpenNote({
   link,
   note,
@@ -192,7 +227,6 @@ function OpenNote({
   address: LinkAddress;
 }) {
   const [title, setTitle] = useState(note.title);
-  const [reporting, setReporting] = useState(false);
   const [people, setPeople] = useState<Collaborator[]>([]);
   const onPeople = useCallback((next: Collaborator[]) => setPeople(next), []);
 
@@ -226,9 +260,6 @@ function OpenNote({
               >
                 Open in Cilica
               </Button>
-              <Button variant="ghost" size="sm" icon={Flag} onClick={() => setReporting(true)}>
-                Report this link
-              </Button>
             </Toolbar>
           }
         />
@@ -259,11 +290,6 @@ function OpenNote({
           </PageColumn>
         </ScrollArea>
       </CanvasSheet>
-      <ReportDialog
-        open={reporting}
-        onOpenChange={setReporting}
-        onReport={(reason, details, includeKey) => link.report(reason, details, includeKey)}
-      />
     </WindowFrame>
   );
 }

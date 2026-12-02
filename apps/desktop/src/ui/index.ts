@@ -46,6 +46,7 @@ export * from "./RollingNumber";
 export * from "./Row";
 export * from "./ScaledPreview";
 export * from "./SceneArt";
+export * from "./ScenePage";
 export * from "./Search";
 export * from "./SegmentedControl";
 export * from "./Select";

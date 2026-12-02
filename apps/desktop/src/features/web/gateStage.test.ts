@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EncryptionStatus } from "@/ipc/types";
-import { gateStage } from "./gateStage";
+import { type GateStage, gatePage, gateStage } from "./gateStage";
 
 const locked: EncryptionStatus = {
   type: "needs_unlock",
@@ -25,23 +25,97 @@ describe("gateStage", () => {
   });
 
   it("asks for the recovery key once picked, even while approval waits", () => {
-    expect(gateStage(locked, { keyOnScreen: false, usingKey: true })).toBe("recovery_key");
-    expect(gateStage(waiting, { keyOnScreen: false, usingKey: true })).toBe("recovery_key");
+    expect(gateStage(locked, { keyOnScreen: false, usingKey: true })).toBe(
+      "recovery_key",
+    );
+    expect(gateStage(waiting, { keyOnScreen: false, usingKey: true })).toBe(
+      "recovery_key",
+    );
   });
 
-  it("sets up an account without keys", () => {
+  it("makes keys for an account without them", () => {
     expect(gateStage({ type: "needs_set_up" }, neither)).toBe("set_up");
   });
 
+  it("says the account started over, before anything chosen earlier", () => {
+    const startedOver: EncryptionStatus = {
+      type: "started_over",
+      server_name: "Cilica Cloud",
+      at: "2026-11-30T09:00:00Z",
+    };
+    expect(gateStage(startedOver, { keyOnScreen: false, usingKey: true })).toBe(
+      "started_over",
+    );
+  });
+
   it("keeps the recovery key on screen until it's saved", () => {
-    expect(gateStage({ type: "ready", recovery_key_saved: false }, neither)).toBe("save_key");
-    expect(gateStage(locked, { keyOnScreen: true, usingKey: false })).toBe("save_key");
+    expect(
+      gateStage({ type: "ready", recovery_key_saved: false }, neither),
+    ).toBe("save_key");
+    expect(gateStage(locked, { keyOnScreen: true, usingKey: false })).toBe(
+      "save_key",
+    );
   });
 
   it("puts a problem before an earlier choice", () => {
-    const changed: EncryptionStatus = { type: "keys_changed", server_name: "Cilica Cloud" };
-    expect(gateStage(changed, { keyOnScreen: false, usingKey: true })).toBe("keys_changed");
-    const away: EncryptionStatus = { type: "unavailable", problem: "Cilica Cloud didn't answer." };
+    const changed: EncryptionStatus = {
+      type: "keys_changed",
+      server_name: "Cilica Cloud",
+    };
+    expect(gateStage(changed, { keyOnScreen: false, usingKey: true })).toBe(
+      "keys_changed",
+    );
+    const away: EncryptionStatus = {
+      type: "unavailable",
+      problem: "Cilica Cloud didn't answer.",
+    };
     expect(gateStage(away, neither)).toBe("unavailable");
+  });
+});
+
+describe("gatePage", () => {
+  const stages: GateStage[] = [
+    "set_up",
+    "save_key",
+    "started_over",
+    "choose",
+    "approving",
+    "recovery_key",
+    "keys_changed",
+    "unavailable",
+  ];
+
+  it("waits while keys are made, asks on every other step, and faults on problems", () => {
+    const kinds = Object.fromEntries(stages.map((s) => [s, gatePage(s).kind]));
+    expect(kinds).toEqual({
+      set_up: "wait",
+      save_key: "ask",
+      started_over: "stop",
+      choose: "ask",
+      approving: "ask",
+      recovery_key: "ask",
+      keys_changed: "fault",
+      unavailable: "fault",
+    });
+  });
+
+  it("shows where unlocking stands, and no track while keys are made or on a fault", () => {
+    expect(gatePage("set_up").track).toBeNull();
+    expect(gatePage("save_key").track).toBeNull();
+    expect(gatePage("choose").track).toEqual({
+      label: "Unlock this browser",
+      step: 1,
+      of: 2,
+    });
+    expect(gatePage("approving").track?.step).toBe(2);
+    expect(gatePage("recovery_key").track?.step).toBe(2);
+    expect(gatePage("unavailable").track).toBeNull();
+  });
+
+  it("holds Sign out back while keys are made and an unsaved recovery key is on screen", () => {
+    for (const stage of stages)
+      expect(gatePage(stage).signOut).toBe(
+        stage !== "save_key" && stage !== "set_up",
+      );
   });
 });
