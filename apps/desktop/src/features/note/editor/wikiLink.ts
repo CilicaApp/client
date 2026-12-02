@@ -273,9 +273,11 @@ export const WikiLink = Node.create<WikiLinkOptions>({
       dom.addEventListener("click", open);
       // Middle-click opens the link in a tab of its own.
       dom.addEventListener("auxclick", open);
-      dom.addEventListener("mousedown", (event) => {
+      // …without the middle button's autoscroll.
+      const noAutoscroll = (event: MouseEvent) => {
         if (event.button === 1) event.preventDefault();
-      });
+      };
+      dom.addEventListener("mousedown", noAutoscroll);
 
       return {
         dom,
@@ -292,6 +294,7 @@ export const WikiLink = Node.create<WikiLinkOptions>({
           unsubscribe();
           dom.removeEventListener("click", open);
           dom.removeEventListener("auxclick", open);
+          dom.removeEventListener("mousedown", noAutoscroll);
         },
       };
     };
