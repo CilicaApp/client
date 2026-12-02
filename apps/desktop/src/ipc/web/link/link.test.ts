@@ -2,8 +2,8 @@
 /**
  * The share page's backend against a fake server holding a real shared space: reading the link
  * from the address, opening a view link read-only, an editing link asking for a name and writing
- * as a guest the link vouched for, leaving out updates the roster doesn't vouch for, a link turned
- * off, and reports that carry the link's key only when asked.
+ * as a guest the link vouched for, leaving out updates the roster doesn't vouch for, and a link
+ * turned off.
  */
 
 import { describe, expect, it } from "vitest";
@@ -140,20 +140,5 @@ describe("SharedLink", () => {
     if (space.link) space.link.on = false;
     await link.start();
     expect(link.current()).toEqual({ type: "off" });
-  });
-
-  it("sends the link's key with a report only when asked", async () => {
-    const { space, address, link } = setUp(1);
-    await link.start();
-    await link.report("spam", "  ", false);
-    const path = `POST /api/v1/links/${address.linkId}/report`;
-    expect(space.bodies.get(path)).toEqual({ reason: "spam" });
-    await link.report("other", "Looks like phishing", true);
-    expect(space.bodies.get(path)).toEqual({
-      reason: "other",
-      details: "Looks like phishing",
-      secret: address.fragment,
-    });
-    link.stop();
   });
 });

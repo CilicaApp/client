@@ -3,7 +3,7 @@
  * §16, §17): someone with a link opens a shared note without an account.
  *
  * The link's secret is the URL fragment. It stays in memory, is never stored, logged or sent
- * anywhere except in a report when the person agrees, and only ever reaches the web core as text.
+ * anywhere, and only ever reaches the web core as text.
  * Opening: ask what the link is (a 404 means it was turned off), prove the link by signing the
  * server's challenge with the key the secret derives, open the space key from the link's wrap,
  * verify the roster, then read the note and follow it live. On an editing link the person first
@@ -20,7 +20,7 @@ import type { Note, NoteBodySaved } from "@/ipc/types";
 import { fromBase64Url, newId, toBase64Url } from "../bytes";
 import { CoreError, type WebCore } from "../core/core";
 import { stamp } from "../notes";
-import { type LinkInfoWire, type ReportReason, ServerClient, ServerError } from "../server/client";
+import { type LinkInfoWire, ServerClient, ServerError } from "../server/client";
 import {
   type ClientFrame,
   ClientFrameSchema,
@@ -435,21 +435,6 @@ export class SharedLink {
         };
       },
     };
-  }
-
-  // ---------- Reporting ---------- //
-
-  /**
-   * Reports the link to whoever runs the server. The link's key goes along only when the person
-   * ticked the box, so they can open the note to look.
-   */
-  async report(reason: ReportReason, details: string, includeKey: boolean): Promise<void> {
-    const trimmed = details.trim();
-    await this.client.reportLink(this.address.linkId, {
-      reason,
-      ...(trimmed ? { details: trimmed } : {}),
-      ...(includeKey ? { secret: this.address.fragment } : {}),
-    });
   }
 
   // ---------- Realtime ---------- //

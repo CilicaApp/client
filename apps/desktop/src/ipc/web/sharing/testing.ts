@@ -70,8 +70,6 @@ export class TestSpace {
   readonly chain: { epoch: number; wrappedPrevious: string }[] = [];
   /** Every request the fake answered, as `METHOD path`. */
   readonly requests: string[] = [];
-  /** JSON bodies sent to it, by `METHOD path`. */
-  readonly bodies = new Map<string, unknown>();
   private change = 0n;
   private readonly doc = new Y.Doc();
 
@@ -302,8 +300,6 @@ export class TestSpace {
         });
       const proto = (bytes: Uint8Array) =>
         new Response(bytes as Uint8Array<ArrayBuffer>, { status: 200 });
-      if (init?.body && typeof init.body === "string")
-        this.bodies.set(`${method} ${path}`, JSON.parse(init.body));
       const linkOff = !this.link?.on;
 
       // Links
@@ -338,7 +334,6 @@ export class TestSpace {
           201,
         );
       }
-      if (path.endsWith("/report")) return json({ ok: true }, 201);
       if (path.endsWith("/roster") || path === `/api/v1/shares/${this.spaceId}`) {
         if (linkOff && path.endsWith("/roster"))
           return json({ error: { code: "forbidden", message: "This link was turned off." } }, 403);

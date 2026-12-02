@@ -356,9 +356,6 @@ export interface LinkSessionWire {
   wrapEpoch: number;
 }
 
-/** Why someone reports a link. */
-export type ReportReason = "spam" | "harassment" | "illegal" | "malware" | "other";
-
 // ---------- Client ---------- //
 
 /** Options for one request. */
@@ -884,35 +881,38 @@ export class ServerClient {
       guest?: { id: string; signPk: string; certificate: string };
     },
   ): Promise<LinkSessionWire> {
-    return this.json("POST", `/api/v1/links/${encodeURIComponent(linkId)}/session`, {
-      anonymous: true,
-      json: body,
-    });
+    return this.json(
+      "POST",
+      `/api/v1/links/${encodeURIComponent(linkId)}/session`,
+      {
+        anonymous: true,
+        json: body,
+      },
+    );
   }
 
   /** The roster, through the link session. */
   linkRoster(linkId: string): Promise<RosterWire> {
-    return this.json("GET", `/api/v1/links/${encodeURIComponent(linkId)}/roster`, {
-      device: true,
-    });
+    return this.json(
+      "GET",
+      `/api/v1/links/${encodeURIComponent(linkId)}/roster`,
+      {
+        device: true,
+      },
+    );
   }
 
   /** The epoch chain, through the link session. */
-  linkChain(linkId: string): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
-    return this.json("GET", `/api/v1/links/${encodeURIComponent(linkId)}/chain`, {
-      device: true,
-    });
-  }
-
-  /** Reports a link. `secret` only when the person agreed to send it. */
-  async reportLink(
+  linkChain(
     linkId: string,
-    body: { reason: ReportReason; details?: string; secret?: string },
-  ): Promise<void> {
-    await this.json("POST", `/api/v1/links/${encodeURIComponent(linkId)}/report`, {
-      anonymous: true,
-      json: body,
-    });
+  ): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
+    return this.json(
+      "GET",
+      `/api/v1/links/${encodeURIComponent(linkId)}/chain`,
+      {
+        device: true,
+      },
+    );
   }
 
   // ---------- Sync ---------- //
