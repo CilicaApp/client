@@ -7,7 +7,8 @@ apps/desktop/
     core.rs           Core { db, events, data_dir }: managed state every command can reach
     events.rs         BackendEvent(AppEvent): the single typed backend → UI event
     commands/
-      notes.rs        notes, categories, versions, trash, search
+      notes.rs        notes, categories, versions, trash, search, About this note (`note_about`: `cilica_store::about` counts a note's versions, links and transcript)
+      achievements.rs achievements (`list_achievements`, `mark_achievements_seen`) and the audio transcribed on this computer (`transcription_totals`); `setup` counts meetings recorded before the totals existed, once
       settings.rs     settings, app info, window
       recording.rs    recording, permissions, speech models, transcripts, speakers, people
       assistant.rs    threads, turns, proposals, audit log, providers
@@ -24,7 +25,7 @@ apps/desktop/
       thumbbar.rs     Windows only: thumbnail toolbar buttons (ITaskbarList3)
   src/
     app/              root layout, providers, keybind registry, motion presets
-    features/         sidebar, note, tabs, transcript, recorder, assistant, people, tasks, activity, trash, settings, onboarding, palette, import, installer
+    features/         sidebar, note, tabs, transcript, recorder, assistant, people, tasks, activity, trash, settings, onboarding, palette, import, achievements (Settings › Achievements, its toasts, and the audio kept here in Settings › Transcription), scenes (what a living theme tells its scene), installer
     ui/               design-system components (the only place raw styling lives)
     lib/toast/        in-house toast library
     ipc/              bindings.ts (generated) + client.ts (real or mock backend) + event bus; installer/ is the same for Cilica Setup
@@ -69,7 +70,7 @@ Crates receive an `Events` handle (`Arc<dyn EventSink>`) and call `events.emit(A
 
 ## Startup
 
-`lib.rs` opens the database (`Core::init`), then calls each `commands::<area>::setup(app, &core)` in order: settings, notes, recording, assistant, tasks. Each area builds its own service there and registers it with `app.manage(...)`; commands take it as `State<'_, YourService>` alongside `State<'_, Core>`. The main window starts hidden; the UI calls `showMainWindow` after first paint.
+`lib.rs` opens the database (`Core::init`), then calls each `commands::<area>::setup(app, &core)` in order: settings, achievements (before recording, so old meetings are counted before a new one is added), notes, recording, assistant, tasks. Each area builds its own service there and registers it with `app.manage(...)`; commands take it as `State<'_, YourService>` alongside `State<'_, Core>`. The main window starts hidden; the UI calls `showMainWindow` after first paint.
 
 Every window loads the same bundle; `main.tsx` picks the root from `?window=`: the main app or `onboarding` (first-run setup). There is no floating recording window: a recording shows in the note's title band, the tray and the taskbar or Dock (see Recording status below). On a first launch (`onboarding_done` false) `shell::setup` also builds the setup window (`shell/onboarding.rs`), and `showMainWindow` leaves the main window hidden while it is open. `finish_onboarding` (Open Cilica, or closing the window) marks setup done, writes the welcome note (`Db::create_welcome_note`), emits `open_note`, closes setup and shows the main window. `open_onboarding` reopens setup from Settings.
 
