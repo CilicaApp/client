@@ -327,7 +327,7 @@ function TabMenuItems({ id }: { id: string }) {
         icon={RotateCcw}
         shortcut={keys.reopen}
         disabled={state.closed.length === 0}
-        onSelect={reopenTab}
+        onSelect={() => reopenTab()}
       >
         Reopen closed tab
       </ContextMenuItem>
@@ -713,7 +713,8 @@ function offerMeetingTrail(meetingNote: string) {
         closeTabs(ids);
         toast.undo(`Closed ${count}`, {
           onUndo: () => {
-            for (let i = 0; i < ids.length; i++) reopenTab();
+            // These tabs, even if others closed since; last closed first, so each finds its place.
+            for (const id of [...ids].reverse()) reopenTab(id);
           },
         });
       },

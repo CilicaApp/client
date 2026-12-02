@@ -208,9 +208,57 @@ describe("closing", () => {
     expect(M.rightOf(desk, tabOf(model, "a").id).length).toBe(2);
   });
 
+  it("keeps the next tab when several close after the one on screen", () => {
+    let model = openAll([
+      ["a", "work"],
+      ["b", "work"],
+      ["c", "work"],
+      ["d", "work"],
+    ]);
+    model = M.select(model, tabOf(model, "b").id, 1);
+    const { next } = M.closeMany(model, [tabOf(model, "b").id, tabOf(model, "c").id]);
+    // b was opened from a, which stays.
+    expect(next).toBe(tabOf(model, "a").id);
+  });
+
+  it("skips tabs closing alongside when choosing the next one", () => {
+    let model = openAll([
+      ["a", "work"],
+      ["b", "work"],
+      ["c", "work"],
+    ]);
+    model = M.select(model, tabOf(model, "b").id, 1);
+    const ids = [tabOf(model, "a").id, tabOf(model, "b").id];
+    expect(M.closeMany(model, ids).next).toBe(tabOf(model, "c").id);
+  });
+
+  it("reopens a particular closed tab", () => {
+    let model = openAll([
+      ["a", "work"],
+      ["b", "work"],
+      ["c", "work"],
+    ]);
+    const b = tabOf(model, "b").id;
+    model = M.close(model, b).model;
+    model = M.close(model, tabOf(model, "c").id).model;
+    model = M.reopen(model, 9, b).model;
+    expect(notes(model)).toEqual(["a", "b"]);
+    expect(model.closed.map((c) => M.noteOf(c.tab))).toEqual(["c"]);
+  });
+
   it("does not keep an empty New tab in Recently closed", () => {
     const model = M.newTab(M.emptyModel(), "new", 1);
     expect(M.close(model, "new").model.closed).toEqual([]);
+  });
+});
+
+describe("side by side", () => {
+  it("never puts a New tab beside a note", () => {
+    let model = openAll([["a", "work"]]);
+    model = M.newTab(model, "new", 1);
+    expect(M.deskOf(M.setBeside(model, tabOf(model, "a").id)).beside).toBeNull();
+    model = openAll([["b", "beside"]], model);
+    expect(M.deskOf(model).beside).toBeNull();
   });
 });
 
@@ -330,21 +378,64 @@ describe("desks", () => {
 });
 
 describe("housekeeping", () => {
-  it("drops notes that are gone from tabs, trails and Recently closed", () => {
+  it("closes tabs whose note is gone, and drops gone notes from trails", () => {
     let model = openAll([
       ["a", "work"],
       ["b", "link"],
       ["c", "work"],
+      ["d", "work"],
     ]);
-    model = M.close(model, tabOf(model, "c").id).model;
-    model = M.prune(model, (id) => id !== "b" && id !== "c");
-    expect(notes(model)).toEqual(["a"]);
+    model = M.close(model, tabOf(model, "d").id).model;
+    // Tabs: [a → b] and c. Recently closed: d.
+    model = M.prune(model, (id) => id !== "b" && id !== "d");
+    expect(notes(model)).toEqual(["c"]);
     expect(model.closed).toEqual([]);
+  });
+
+  it("trims a gone note from a closed tab's trail", () => {
+    let model = openAll([
+      ["x", "work"],
+      ["y", "link"],
+    ]);
+    model = M.close(model, tabOf(model, "y").id).model;
+    model = M.prune(model, (id) => id !== "x");
+    expect(model.closed[0]?.tab.trail.map((p) => p.noteId)).toEqual(["y"]);
+    expect(model.closed[0]?.tab.at).toBe(0);
+  });
+
+  it("shows the next tab by the closing rules when the one on screen goes", () => {
+    let model = openAll([
+      ["a", "work"],
+      ["b", "work"],
+      ["c", "work"],
+    ]);
+    model = M.select(model, tabOf(model, "b").id, 1);
+    const right = tabOf(model, "c").id;
+    model = {
+      ...model,
+      desks: model.desks.map((d) => ({
+        ...d,
+        tabs: d.tabs.map((t) => ({ ...t, openedBy: null })),
+      })),
+    };
+    model = M.prune(model, (id) => id !== "b");
+    expect(M.deskOf(model).selected).toBe(right);
   });
 
   it("returns the same model when nothing is gone", () => {
     const model = openAll([["a", "work"]]);
     expect(M.prune(model, () => true)).toBe(model);
+  });
+
+  it("shows a search hit's moment once", () => {
+    let model = M.open(
+      M.emptyModel(),
+      { noteId: "a", panel: "transcript", atMs: 5000 },
+      "work",
+      opts(),
+    ).model;
+    model = M.forgetMoment(model, tabOf(model, "a").id);
+    expect(M.placeOf(tabOf(model, "a"))).toEqual({ noteId: "a", panel: "transcript" });
   });
 
   it("remembers the panel each tab shows", () => {

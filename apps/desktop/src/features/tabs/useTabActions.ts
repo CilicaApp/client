@@ -5,6 +5,7 @@
 import { useAction } from "@/app/keybinds";
 import { useRouter } from "@/app/router";
 import { useOverlays } from "@/features/shell/overlays";
+import { closeWindow } from "@/features/shell/useWindowControls";
 import { focusTabBar } from "@/ui";
 import * as M from "./model";
 import { stepSwitcher } from "./Switcher";
@@ -16,6 +17,7 @@ import {
   goToTab,
   keepTab,
   newDesk,
+  onTab,
   openNewTab,
   reopenTab,
   stepTab,
@@ -26,15 +28,22 @@ import {
   useTabsOn,
 } from "./store";
 
-const selected = () => M.selectedTab(useTabs.getState());
+const selectedTab = () => M.selectedTab(useTabs.getState());
 
 export function useTabActions() {
   const on = useTabsOn();
   const desks = useTabs((s) => Boolean(s.settings?.desks));
 
   useAction("tab.new", openNewTab, on);
-  useAction("tab.close", () => void closeSelectedTab(), on);
-  useAction("tab.reopen", reopenTab, on);
+  // With no tab on screen (Home), ⌘W closes the window, as in a browser.
+  useAction(
+    "tab.close",
+    () => {
+      if (!closeSelectedTab() && !selectedTab() && onTab()) closeWindow();
+    },
+    on,
+  );
+  useAction("tab.reopen", () => reopenTab(), on);
   useAction("tab.switcher", (event) => stepSwitcher(1, event), on);
   useAction("tab.switcherBack", (event) => stepSwitcher(-1, event), on);
   useAction("tab.next", () => cycleTab(1), on);
@@ -51,7 +60,7 @@ export function useTabActions() {
   useAction(
     "tab.pin",
     () => {
-      const tab = selected();
+      const tab = selectedTab();
       if (tab) togglePin(tab.id);
     },
     on,
@@ -59,7 +68,7 @@ export function useTabActions() {
   useAction(
     "tab.keep",
     () => {
-      const tab = selected();
+      const tab = selectedTab();
       if (tab) keepTab(tab.id);
     },
     on,
@@ -80,9 +89,10 @@ export function useTabActions() {
   useAction("desk.next", () => cycleDesk(1), on && desks);
   useAction("desk.previous", () => cycleDesk(-1), on && desks);
 
-  // Back and Forward work without tabs too: Back returns to the view you came from.
+  // Back and Forward work without tabs too: Back returns to the view you came from. In a tab,
+  // Back only walks that tab's own trail.
   useAction("nav.back", () => {
-    if (!stepTab(-1)) useRouter.getState().back();
+    if (!stepTab(-1) && !(on && onTab() && selectedTab())) useRouter.getState().back();
   });
   useAction("nav.forward", () => void stepTab(1), on);
 }

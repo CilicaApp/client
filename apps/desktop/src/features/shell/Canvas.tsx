@@ -57,7 +57,7 @@ function renderView(view: View): ReactNode {
 export function Canvas() {
   const view = useRouter((s) => s.view);
   const reduced = useReducedMotion();
-  const tabDirection = useTabs((s) => s.direction);
+  const tabDirection = useTabs((s) => (s.settings?.enabled ? s.direction : 0));
   const pair = useBesidePair();
   const fromLeft = view.name === "note";
   const slide = tabDirection !== 0 ? 8 * tabDirection : fromLeft ? -8 : 8;

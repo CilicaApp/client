@@ -231,7 +231,7 @@ function openTab(model: TabsModel, place: Place, how: OpenHow, opts: OpenOptions
       touched: t.touched || kept,
     }));
     if (how === "background") return { model: withDesk(model, () => next), show: null };
-    if (how === "beside" && current && current.id !== existing.id) {
+    if (how === "beside" && current && placeOf(current) && current.id !== existing.id) {
       next = { ...next, beside: { left: current.id, right: existing.id } };
     }
     return { model: withDesk(model, () => seen(next, existing.id, opts.now)), show: existing.id };
@@ -273,7 +273,10 @@ function openTab(model: TabsModel, place: Place, how: OpenHow, opts: OpenOptions
   const tab = newTabOf(opts.newId, place, "kept", meta);
   let next = insert(desk, tab, current?.id ?? null);
   if (how === "background") return { model: withDesk(model, () => next), show: null };
-  if (how === "beside" && current) next = { ...next, beside: { left: current.id, right: tab.id } };
+  // Only notes go side by side: from a New tab, "beside" just opens the note.
+  if (how === "beside" && current && placeOf(current)) {
+    next = { ...next, beside: { left: current.id, right: tab.id } };
+  }
   return { model: withDesk(model, () => seen(next, tab.id, opts.now)), show: tab.id };
 }
 
@@ -342,6 +345,20 @@ export function recentOrder(desk: Desk): Tab[] {
   const byId = new Map(desk.tabs.map((t) => [t.id, t]));
   const seenFirst = desk.recent.flatMap((id) => byId.get(id) ?? []);
   return [...seenFirst, ...desk.tabs.filter((t) => !desk.recent.includes(t.id))];
+}
+
+/** A search hit's moment is shown once: drop it so coming back keeps your place. */
+export function forgetMoment(model: TabsModel, id: string): TabsModel {
+  const tab = deskOf(model).tabs.find((t) => t.id === id);
+  const place = tab ? placeOf(tab) : null;
+  if (!tab || place?.atMs === undefined) return model;
+  return withDesk(model, (d) =>
+    withTab(d, id, (t) => {
+      const trail = t.trail.slice();
+      trail[t.at] = { noteId: place.noteId, panel: place.panel };
+      return { ...t, trail };
+    }),
+  );
 }
 
 /** Remember the panel a tab's note is showing, so coming back to it shows the same one. */
@@ -414,7 +431,12 @@ export function moveTab(model: TabsModel, id: string, to: number): TabsModel {
 export function setBeside(model: TabsModel, id: string | null): TabsModel {
   const desk = deskOf(model);
   if (!id) return withDesk(model, (d) => ({ ...d, beside: null }));
-  if (!desk.selected || desk.selected === id || !desk.tabs.some((t) => t.id === id)) return model;
+  const shows = (tabId: string | null) => {
+    const tab = desk.tabs.find((t) => t.id === tabId);
+    return Boolean(tab && placeOf(tab));
+  };
+  // Only notes go side by side, never a New tab.
+  if (desk.selected === id || !shows(desk.selected) || !shows(id)) return model;
   return withDesk(model, (d) => ({ ...d, beside: { left: d.selected as string, right: id } }));
 }
 
@@ -442,13 +464,7 @@ export function close(model: TabsModel, id: string): Closing {
   const index = desk.tabs.findIndex((t) => t.id === id);
   const tab = desk.tabs[index];
   if (!tab) return { model, next: desk.selected };
-  const remaining = desk.tabs.filter((t) => t.id !== id);
-  const pair = besideOf(desk, id);
-  let next = desk.selected;
-  if (desk.selected === id) {
-    const opener = remaining.find((t) => t.id === tab.openedBy);
-    next = pair ?? opener?.id ?? remaining[index]?.id ?? remaining[index - 1]?.id ?? null;
-  }
+  const next = desk.selected === id ? successor(desk, tab, new Set([id])) : desk.selected;
   // A New tab left empty is not worth reopening.
   const closed = placeOf(tab)
     ? [{ tab, desk: desk.id, index }, ...model.closed].slice(0, MAX_CLOSED)
@@ -457,11 +473,32 @@ export function close(model: TabsModel, id: string): Closing {
   return { model: after, next };
 }
 
+/**
+ * The tab to show once the one on screen (`closing`) and the rest of `gone` close: the tab beside
+ * it, else the one that opened it, else the nearest on its right, then on its left.
+ */
+function successor(desk: Desk, closing: Tab, gone: ReadonlySet<string>): string | null {
+  const stays = (id: string | null | undefined) => (id && !gone.has(id) ? id : null);
+  const index = desk.tabs.indexOf(closing);
+  const right = desk.tabs.slice(index + 1).find((t) => !gone.has(t.id));
+  const left = desk.tabs.slice(0, index).findLast((t) => !gone.has(t.id));
+  return (
+    stays(besideOf(desk, closing.id)) ??
+    stays(desk.tabs.find((t) => t.id === closing.openedBy)?.id) ??
+    right?.id ??
+    left?.id ??
+    null
+  );
+}
+
 /** Close several tabs at once (Close others, Close to the right, the meeting trail). */
 export function closeMany(model: TabsModel, ids: readonly string[]): Closing {
-  let state: Closing = { model, next: deskOf(model).selected };
-  for (const id of ids) state = close(state.model, id);
-  return state;
+  const desk = deskOf(model);
+  let after = model;
+  for (const id of ids) after = close(after, id).model;
+  const selected = desk.tabs.find((t) => t.id === desk.selected);
+  if (!selected || !ids.includes(selected.id)) return { model: after, next: desk.selected };
+  return { model: after, next: successor(desk, selected, new Set(ids)) };
 }
 
 /** Every unpinned tab but `id`. */
@@ -481,9 +518,15 @@ export function rightOf(desk: Desk, id: string): string[] {
 }
 
 /** Bring back the last closed tab in its old place. Returns its id to show. */
-export function reopen(model: TabsModel, now: number): { model: TabsModel; show: string | null } {
-  const [last, ...rest] = model.closed;
+export function reopen(
+  model: TabsModel,
+  now: number,
+  /** A particular closed tab (Undo); otherwise the last one closed. */
+  id?: string,
+): { model: TabsModel; show: string | null } {
+  const last = id ? model.closed.find((c) => c.tab.id === id) : model.closed[0];
   if (!last) return { model, show: null };
+  const rest = model.closed.filter((c) => c !== last);
   const deskId = model.desks.some((d) => d.id === last.desk) ? last.desk : model.desk;
   const noteId = noteOf(last.tab);
   const target = deskOf(model, deskId);
@@ -682,37 +725,36 @@ export function meetingTrail(desk: Desk, meetingNote: string): Tab[] {
 }
 
 /**
- * Drop notes that no longer exist (moved to Trash, deleted): from trails, Earlier and Recently
- * closed. A tab left with no note closes.
+ * Drop notes that no longer exist (moved to Trash, deleted) from trails, Earlier and Recently
+ * closed. A tab whose own note has gone closes, by the same rules as closing it (spec › Tabs).
  */
 export function prune(model: TabsModel, exists: (noteId: string) => boolean): TabsModel {
   const fix = (tab: Tab): Tab | null => {
-    if (tab.trail.length === 0) return tab;
     const current = placeOf(tab);
+    if (!current) return tab;
+    if (!exists(current.noteId)) return null;
     const trail = tab.trail.filter((p) => exists(p.noteId));
     if (trail.length === tab.trail.length) return tab;
-    if (trail.length === 0) return null;
-    const at =
-      current && exists(current.noteId)
-        ? trail.indexOf(current)
-        : Math.min(tab.at, trail.length - 1);
-    return { ...tab, trail, at: Math.max(0, at) };
+    return { ...tab, trail, at: trail.indexOf(current) };
   };
   let changed = false;
   const desks = model.desks.map((desk) => {
-    const tabs = desk.tabs.flatMap((t) => fix(t) ?? []);
+    const fixed = desk.tabs.map((t) => [t, fix(t)] as const);
+    const tabs = fixed.flatMap(([, t]) => t ?? []);
     const earlier = desk.earlier.flatMap((s) => {
       const tab = fix(s.tab);
       return tab ? [{ ...s, tab }] : [];
     });
     const same =
-      tabs.length === desk.tabs.length &&
-      tabs.every((t, i) => t === desk.tabs[i]) &&
+      fixed.every(([before, after]) => before === after) &&
       earlier.length === desk.earlier.length &&
       earlier.every((s, i) => s.tab === desk.earlier[i]?.tab);
     if (same) return desk;
     changed = true;
     const ids = new Set(tabs.map((t) => t.id));
+    const gone = new Set(desk.tabs.filter((t) => !ids.has(t.id)).map((t) => t.id));
+    const shown = desk.tabs.find((t) => t.id === desk.selected);
+    const selected = shown && gone.has(shown.id) ? successor(desk, shown, gone) : desk.selected;
     const beside =
       desk.beside && ids.has(desk.beside.left) && ids.has(desk.beside.right) ? desk.beside : null;
     return {
@@ -721,13 +763,15 @@ export function prune(model: TabsModel, exists: (noteId: string) => boolean): Ta
       earlier,
       beside,
       recent: desk.recent.filter((r) => ids.has(r)),
-      selected: desk.selected && ids.has(desk.selected) ? desk.selected : null,
+      selected,
     };
   });
   const closed = model.closed.flatMap((c) => {
     const tab = fix(c.tab);
     return tab ? [{ ...c, tab }] : [];
   });
-  if (!changed && closed.length === model.closed.length) return model;
+  const closedSame =
+    closed.length === model.closed.length && closed.every((c, i) => c.tab === model.closed[i]?.tab);
+  if (!changed && closedSame) return model;
   return { ...model, desks, closed };
 }

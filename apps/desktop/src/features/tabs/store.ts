@@ -96,6 +96,7 @@ function showSelected(from?: string | null) {
   } finally {
     steering = false;
   }
+  if (tab) setModel(M.forgetMoment(modelOf(useTabs.getState()), tab.id));
 }
 
 function directionOf(desk: M.Desk, from: string | null, to: string | null): -1 | 0 | 1 {
@@ -238,7 +239,10 @@ export function toggleBeside() {
   const state = useTabs.getState();
   const desk = M.deskOf(state);
   if (desk.beside) return setModel(M.setBeside(modelOf(state), null));
-  const other = desk.recent.find((id) => id !== desk.selected);
+  const other = desk.recent.find((id) => {
+    const tab = desk.tabs.find((t) => t.id === id);
+    return id !== desk.selected && tab && M.placeOf(tab);
+  });
   if (!other || !desk.selected) return;
   // The tab you were in before goes on the left, this one on the right.
   setModel(M.swapBeside(M.setBeside(modelOf(state), other)));
@@ -299,11 +303,11 @@ export function closeTabs(ids: readonly string[]) {
   }
 }
 
-/** ⌘⇧T. */
-export function reopenTab() {
+/** ⌘⇧T, or a particular closed tab (Undo). */
+export function reopenTab(id?: string) {
   const state = useTabs.getState();
   const before = M.deskOf(state).selected;
-  const result = M.reopen(modelOf(state), Date.now());
+  const result = M.reopen(modelOf(state), Date.now(), id);
   if (!result.show) return;
   setModel(result.model);
   showSelected(before);
@@ -428,8 +432,8 @@ export function pruneTabs(exists: (noteId: string) => boolean) {
   const wasShowing = onTab();
   const before = M.deskOf(state).selected;
   setModel(next, { changed: state.changed.filter(exists) });
-  // The tab on screen closed: show what is selected now.
-  if (wasShowing && before && M.deskOf(next).selected !== before) showSelected(null);
+  // The tab on screen closed: show the one that takes its place.
+  if (wasShowing && before && M.deskOf(next).selected !== before) showSelected(before);
 }
 
 /** The router moved without going through `openNote`: follow it. */
@@ -439,6 +443,19 @@ function follow(view: View) {
   const desk = M.deskOf(state);
   if (view.name === "home") {
     if (desk.selected !== null) setModel(M.select(modelOf(state), null, Date.now()));
+    return;
+  }
+  if (view.name === "newtab") {
+    // A New tab page always belongs to a tab (Back can land on one whose tab has closed).
+    const tab = M.selectedTab(state);
+    if (tab && !M.placeOf(tab)) return;
+    const blank = desk.tabs.find((t) => !M.placeOf(t));
+    setModel(
+      blank
+        ? M.select(modelOf(state), blank.id, Date.now())
+        : M.newTab(modelOf(state), newId(), Date.now()),
+      { direction: 0 },
+    );
     return;
   }
   if (view.name !== "note") return;
@@ -485,6 +502,8 @@ export function useTabsSync(settings: TabSettings | undefined) {
     else follow(view);
     const stop = useRouter.subscribe((now, before) => {
       if (steering || now.view === before.view) return;
+      // Not a tab move: views slide in their usual way (follow sets it again for a tab).
+      useTabs.setState({ direction: 0 });
       follow(now.view);
     });
     return () => {
