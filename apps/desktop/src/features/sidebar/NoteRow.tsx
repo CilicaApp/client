@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, memo, useCallback } from "react";
 import { useShortcut } from "@/app/keybinds";
-import { isMac } from "@/app/platform";
+import { can, isMac } from "@/app/platform";
 import { openNote } from "@/app/router";
 import { useMoveNote, useRenameNote, useTrashNote } from "@/features/notes/hooks";
 import { type ClickKind, clickKind, countNotes } from "@/features/notes/selection";
@@ -87,9 +87,11 @@ function BulkMenuItems({ categories }: { categories: readonly Category[] }) {
           </ContextMenuItem>
         ))}
       </ContextMenuSub>
-      <ContextMenuItem icon={Sparkles} onSelect={bulk.ask}>
-        Ask Cilica about {n}
-      </ContextMenuItem>
+      {can.assistant && (
+        <ContextMenuItem icon={Sparkles} onSelect={bulk.ask}>
+          Ask Cilica about {n}
+        </ContextMenuItem>
+      )}
       <ContextMenuSeparator />
       <ContextMenuItem
         icon={Trash2}
