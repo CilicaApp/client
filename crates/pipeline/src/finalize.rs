@@ -449,12 +449,14 @@ async fn summarize(inner: &Arc<Inner>, note_id: Id) {
         }
         Err(error) => {
             tracing::warn!(message = %error.message, "summary failed");
+            // Trying again can't help when there is nothing to summarise (no transcript)
+            let retry = error.code != ErrorCode::Invalid;
             inner.emit_toast(ToastRequest {
                 kind: ToastKind::Error,
                 title: "Meeting notes not written".into(),
                 description: Some(error.message),
-                action_label: Some("Try again".into()),
-                action: Some(ToastAction::RegenerateSummary { note_id }),
+                action_label: retry.then(|| "Try again".into()),
+                action: retry.then_some(ToastAction::RegenerateSummary { note_id }),
             });
         }
     }

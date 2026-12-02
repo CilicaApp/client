@@ -210,7 +210,7 @@ impl Agent {
         }
         if summary.trim().is_empty() {
             self.inner.events.emit(AppEvent::NoteBodyStream { note_id, body_md: note.body_md.clone(), done: true });
-            return Err(AppError::upstream("Cilica could not write the meeting notes this time. Try again from the note's menu."));
+            return Err(AppError::upstream("Cilica could not write the meeting notes this time. Try again in a moment."));
         }
         let (quotes, summary) = {
             let (body, quotes) = split_quotes(&summary);
@@ -218,7 +218,7 @@ impl Agent {
         };
         if summary.trim().is_empty() {
             self.inner.events.emit(AppEvent::NoteBodyStream { note_id, body_md: note.body_md.clone(), done: true });
-            return Err(AppError::upstream("Cilica could not write the meeting notes this time. Try again from the note's menu."));
+            return Err(AppError::upstream("Cilica could not write the meeting notes this time. Try again in a moment."));
         }
         let body = compose(&summary, &jottings);
 
