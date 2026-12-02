@@ -328,13 +328,6 @@ impl Db {
     pub async fn note_about_in<Tz: TimeZone>(&self, note_id: Id, tz: &Tz) -> StoreResult<NoteAbout> {
         let note = self.get_note(note_id).await?;
 
-        // Links: what this note links to, and what links here
-        let links_in = self.backlinks(note_id).await?.linked.len() as u32;
-        let links_out: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM note_links WHERE note_id = ? AND kind IN ('link','embed')")
-            .bind(codec::id(note_id))
-            .fetch_one(self.pool())
-            .await?;
-
         let (written, meeting) = match note.kind {
             NoteKind::Manual => {
                 let mut versions = self.list_note_versions(note_id).await?;
@@ -363,8 +356,6 @@ impl Db {
             created_at: note.created_at,
             updated_at: note.updated_at,
             words: word_count(&note.body_md),
-            links_out: links_out.max(0) as u32,
-            links_in,
             written,
             meeting,
         })
@@ -512,7 +503,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_a_written_note_with_its_versions_and_links() {
+    async fn reads_a_written_note_with_its_versions() {
         let db = Db::open_in_memory().await.unwrap();
         let plan = db.create_note(NewNote { title: "Lisbon trip plan".into(), body_md: "Three days.".into(), ..Default::default() }).await.unwrap();
         db.create_note(NewNote { title: "Packing".into(), body_md: "See [[Lisbon trip plan]].".into(), ..Default::default() }).await.unwrap();
@@ -522,7 +513,6 @@ mod tests {
         let about = db.note_about_in(plan.id, &Utc).await.unwrap();
         assert_eq!(about.kind, NoteKind::Manual);
         assert_eq!(about.words, 11);
-        assert_eq!((about.links_out, about.links_in), (1, 1));
         assert!(about.meeting.is_none());
         let written = about.written.unwrap();
         assert_eq!(written.cilica_words, 4);

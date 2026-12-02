@@ -50,33 +50,140 @@ export function writingWindow(hours: readonly number[]): string | null {
   return null;
 }
 
+/** A piece of the sentence; `term` marks the words that point at the growth line. */
+export interface SentencePart {
+  text: string;
+  term?: "days" | "sittings";
+}
+
 /**
- * The sentence above a written note's numbers: "Written over 27 days in 6 sittings, mostly after
- * 10 pm. One line went through 14 wordings."
+ * The sentence above a written note's numbers, in parts: "Written over 27 days in 6 sittings,
+ * mostly after 10 pm. One line went through 14 wordings." The day and sitting counts are terms.
  */
-export function writtenSentence(about: WrittenAbout): string {
+export function writtenSentenceParts(about: WrittenAbout): SentencePart[] {
+  const parts: SentencePart[] = [];
+  const say = (text: string, term?: SentencePart["term"]) =>
+    parts.push(term ? { text, term } : { text });
   const sittings = about.sittings;
-  let first: string;
   if (about.days > 1) {
-    first = `Written over ${about.days} days`;
-    if (sittings && sittings > 1) first += ` in ${sittings} sittings`;
+    say("Written over ");
+    say(`${about.days} days`, "days");
+    if (sittings && sittings > 1) {
+      say(" in ");
+      say(`${sittings} sittings`, "sittings");
+    }
   } else if (sittings && sittings > 1) {
-    first = `Written in ${sittings} sittings on 1 day`;
+    say("Written in ");
+    say(`${sittings} sittings`, "sittings");
+    say(" on 1 day");
   } else {
-    first = "Written in 1 sitting";
+    say("Written in 1 sitting");
   }
   const window = writingWindow(about.hours);
-  if (window) first += `, mostly ${window}`;
+  say(window ? `, mostly ${window}.` : ".");
 
-  const sentences = [`${first}.`];
   const most = about.rewritten[0];
   const total = about.your_words + about.cilica_words;
   if (most) {
-    sentences.push(`One line went through ${most.versions} wordings.`);
+    say(` One line went through ${most.versions} wordings.`);
   } else if (about.cilica_words > 0 && percent(about.cilica_words, total) > 0) {
-    sentences.push(`Cilica wrote ${percent(about.cilica_words, total)}% of it.`);
+    say(` Cilica wrote ${percent(about.cilica_words, total)}% of it.`);
   }
-  return sentences.join(" ");
+  return parts;
+}
+
+/** The sentence as one string. */
+export function writtenSentence(about: WrittenAbout): string {
+  return writtenSentenceParts(about)
+    .map((p) => p.text)
+    .join("");
+}
+
+/** One point on the growth line: the note as a sitting (or a saved version) left it. */
+export interface GrowthStop {
+  /** When that sitting began (or the version was saved). */
+  at: string;
+  /** Words in the note afterwards. */
+  total: number;
+  /** Change from the stop before: added when positive, cut when negative. */
+  change: number;
+  /** Words of Cilica's added in it. */
+  cilicaAdded: number;
+}
+
+/** Most stops the line draws; a longer history keeps the last and spreads the rest evenly. */
+const MAX_STOPS = 40;
+
+/**
+ * The growth line's stops, one per sitting, oldest first, and the size it starts from. With the
+ * oldest versions pruned (no sittings), each kept version is a stop and the line starts at the
+ * oldest one's size. Empty when there is too little history to draw.
+ */
+export function growthStops(about: WrittenAbout): { start: number; stops: GrowthStop[] } {
+  const growth = [...about.growth].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const size = (p: { yours: number; cilica: number }) => p.yours + p.cilica;
+  const first = growth[0];
+  if (!first) return { start: 0, stops: [] };
+
+  // Where each stop ends: the last version of each sitting, or every version after the first
+  let ends: { at: string; point: (typeof growth)[number] }[];
+  let start = 0;
+  let startCilica = 0;
+  if (about.sitting_starts.length > 0) {
+    const starts = about.sitting_starts.map((at) => Date.parse(at));
+    ends = [];
+    starts.forEach((from, i) => {
+      const to = starts[i + 1] ?? Number.POSITIVE_INFINITY;
+      const inside = growth.filter((p) => {
+        const t = Date.parse(p.at);
+        return t >= from && t < to;
+      });
+      const last = inside[inside.length - 1];
+      const at = about.sitting_starts[i];
+      if (last && at) ends.push({ at, point: last });
+    });
+  } else {
+    start = size(first);
+    startCilica = first.cilica;
+    ends = growth.slice(1).map((point) => ({ at: point.at, point }));
+  }
+  if (ends.length > MAX_STOPS) {
+    const step = (ends.length - 1) / (MAX_STOPS - 1);
+    ends = Array.from({ length: MAX_STOPS }, (_, i) => ends[Math.round(i * step)]).filter(
+      (e): e is (typeof ends)[number] => !!e,
+    );
+  }
+
+  let before = start;
+  let beforeCilica = startCilica;
+  const stops = ends.map(({ at, point }) => {
+    const total = size(point);
+    const stop = {
+      at,
+      total,
+      change: total - before,
+      cilicaAdded: Math.max(0, point.cilica - beforeCilica),
+    };
+    before = total;
+    beforeCilica = point.cilica;
+    return stop;
+  });
+  return { start, stops };
+}
+
+/** "36 words added, 20 of them by Cilica", "186 words cut", "No change in length". */
+export function stopChange(stop: GrowthStop): string {
+  if (stop.change < 0) return `${count(-stop.change)} words cut`;
+  if (stop.change === 0) return "No change in length";
+  const added = `${count(stop.change)} ${stop.change === 1 ? "word" : "words"} added`;
+  const cilica = Math.min(stop.cilicaAdded, stop.change);
+  return cilica > 0 ? `${added}, ${count(cilica)} of them by Cilica` : added;
+}
+
+/** "After 10 pm", "In the evening", or "At different times" when no part of the day stands out. */
+export function usualTime(hours: readonly number[]): string {
+  const window = writingWindow(hours);
+  return window ? window.charAt(0).toUpperCase() + window.slice(1) : "At different times";
 }
 
 /** "47 minutes", "1 hour 5 minutes", "45 seconds": a length said in a sentence. */

@@ -1,43 +1,50 @@
 /**
  * About this note: the section at a note's foot, under Connections, closed until opened. A
- * written note says how it grew and when it was written (from its saved versions); a meeting
- * says who spoke when (from its transcript). Only what the note has is shown: one sitting gets
- * the sentence and the counts, no chart.
+ * written note shows, straight on the page (from its saved versions), its size and sentence over a
+ * growth line you can point or drag along to go back to any sitting, then rows that open
+ * (Cilica's share, when it is usually written) and its biggest day. A meeting says who spoke when
+ * (from its transcript). Only what the note has is shown: one sitting gets no line.
  */
+import { Fragment, useMemo, useState } from "react";
 import type { MeetingAbout, NoteAbout, NoteKind, WrittenAbout } from "@/ipc/types";
-import { clock, duration, plural } from "@/lib/format";
+import { clock, dayAndTime, duration, plural } from "@/lib/format";
 import {
   AboutBlock,
-  AboutCaptions,
-  AboutColumns,
+  AboutCard,
   type AboutFact,
   AboutFacts,
+  AboutHeadline,
+  type AboutHeadlineState,
   AboutLegend,
-  type AboutLegendItem,
+  AboutList,
   AboutLoading,
   AboutMoment,
+  AboutRow,
   AboutSection,
   AboutSentence,
-  GrowthChart,
-  type GrowthMark,
+  AboutShare,
+  AboutTerm,
+  GrowthLine,
   HourBars,
   SpokeChart,
 } from "@/ui";
 import { useAboutStore, useNoteAbout } from "./hooks";
 import {
   count,
+  growthStops,
   longDay,
   meetingSentence,
   minSec,
   percent,
   readingMinutes,
+  type SentencePart,
   shortDay,
+  stopChange,
+  usualTime,
   writtenSentence,
+  writtenSentenceParts,
 } from "./model";
 
-/** Your words and Cilica's in "How it grew": two of the speaker colours. */
-const YOURS = 1;
-const CILICAS = 5;
 /** Writes needed before the hours of the day are worth drawing. */
 const MIN_WRITES_FOR_HOURS = 3;
 
@@ -68,7 +75,7 @@ export function AboutNote({
       ) : about.meeting ? (
         <Meeting about={about} meeting={about.meeting} />
       ) : (
-        <AboutFacts facts={[wordsFact(about.words), ...linkFacts(about)]} />
+        <AboutFacts facts={[wordsFact(about.words)]} />
       )}
     </AboutSection>
   );
@@ -79,126 +86,126 @@ const wordsFact = (words: number): AboutFact => ({
   label: words === 1 ? "word" : "words",
 });
 
-/** Links as counts, for a note with nothing else to say. */
-function linkFacts(about: NoteAbout): AboutFact[] {
-  return [
-    { value: count(about.links_out), label: about.links_out === 1 ? "link out" : "links out" },
-    { value: count(about.links_in), label: about.links_in === 1 ? "link in" : "links in" },
-  ];
-}
-
-/** "Links to 4 notes, linked from 7", or nothing when it has neither. */
-function LinksMoment({ about }: { about: NoteAbout }) {
-  if (about.links_out === 0 && about.links_in === 0) return null;
-  const parts = [
-    about.links_out > 0 ? `to ${plural(about.links_out, "note")}` : null,
-    about.links_in > 0 ? `from ${about.links_in}` : null,
-  ].filter(Boolean);
-  return <AboutMoment label="Links" value={parts.join(", ")} />;
-}
-
 function Written({ about, written }: { about: NoteAbout; written: WrittenAbout }) {
+  const [active, setActive] = useState<number | null>(null);
+  const [term, setTerm] = useState<SentencePart["term"] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = (key: string) => () => setOpen((now) => (now === key ? null : key));
+  const { start, stops } = useMemo(() => growthStops(written), [written]);
+
+  // One sitting (or one kept version) is a point, not a line: the sentence and counts only.
+  const drawn = stops.length >= 2;
+  const perVersion = written.sitting_starts.length === 0;
+  const unit = perVersion ? "Version" : "Sitting";
   const total = written.your_words + written.cilica_words;
-  const facts: AboutFact[] = [wordsFact(about.words)];
-  if (about.words > 0)
-    facts.push({ value: `${readingMinutes(about.words)} min`, label: "to read" });
-  if (written.sittings !== null) {
-    facts.push({
-      value: count(written.sittings),
-      label: written.sittings === 1 ? "sitting" : "sittings",
-    });
-  }
-  if (written.days > 1) facts.push({ value: count(written.days), label: "days" });
-
-  const first = written.growth[0];
-  const marks: GrowthMark[] = [];
-  const captions: string[] = [];
-  if (first) {
-    captions.push(`${written.history_trimmed ? "From" : "Started"} ${shortDay(first.at)}`);
-    if (written.biggest_jump) {
-      marks.push({ at: Date.parse(written.biggest_jump.at), kind: "jump" });
-      captions.push(
-        `Grew ${count(written.biggest_jump.words)} words, ${shortDay(written.biggest_jump.at)}`,
-      );
-    }
-    if (written.biggest_cut) {
-      marks.push({ at: Date.parse(written.biggest_cut.at), kind: "cut" });
-      captions.push(
-        `Cut ${count(written.biggest_cut.words)} words, ${shortDay(written.biggest_cut.at)}`,
-      );
-    }
-    captions.push(`Now ${count(total)}`);
-  }
-  const legend: AboutLegendItem[] = [
-    { label: "You", value: `${percent(written.your_words, total)}%`, color: YOURS },
-  ];
-  if (written.cilica_words > 0) {
-    legend.push({
-      label: "Cilica",
-      value: `${percent(written.cilica_words, total)}%`,
-      color: CILICAS,
-    });
-  }
-
   const writes = written.hours.reduce((a, b) => a + b, 0);
-  const hasMoments =
-    written.rewritten.length > 0 ||
-    written.biggest_day !== null ||
-    about.links_out > 0 ||
-    about.links_in > 0;
+  const first = written.growth[0];
+
+  // The headline at rest, then at each stop; it keeps the height of the tallest of them.
+  const states = useMemo(() => {
+    const words = (n: number) => `${count(n)} ${n === 1 ? "word" : "words"}`;
+    const rest: AboutHeadlineState = {
+      value: words(about.words),
+      detail: about.words > 0 ? `${readingMinutes(about.words)} min to read` : "",
+      line: writtenSentence(written),
+    };
+    return [
+      rest,
+      ...stops.map((s, i) => ({
+        value: words(s.total),
+        detail: `${unit} ${i + 1} of ${stops.length}`,
+        line: `${dayAndTime(s.at)} · ${stopChange(s)}`,
+      })),
+    ];
+  }, [about.words, written, stops, unit]);
+  const atStop = active !== null ? states[active + 1] : undefined;
+  const shown = atStop ?? (states[0] as AboutHeadlineState);
+
+  const sentence = writtenSentenceParts(written).map((part, i) =>
+    part.term && drawn ? (
+      <AboutTerm
+        // biome-ignore lint/suspicious/noArrayIndexKey: the sentence's parts, in order
+        key={i}
+        active={term === part.term}
+        onActiveChange={(on) => setTerm(on ? (part.term ?? null) : null)}
+      >
+        {part.text}
+      </AboutTerm>
+    ) : (
+      // biome-ignore lint/suspicious/noArrayIndexKey: the sentence's parts, in order
+      <Fragment key={i}>{part.text}</Fragment>
+    ),
+  );
 
   return (
     <>
-      <AboutSentence>{writtenSentence(written)}</AboutSentence>
-      <AboutFacts facts={facts} />
-      {first && (
-        <AboutBlock title="How it grew">
-          <GrowthChart
-            samples={written.growth.map((p) => ({
-              at: Date.parse(p.at),
-              lower: p.yours,
-              upper: p.cilica,
-            }))}
-            colors={[YOURS, CILICAS]}
-            ticks={written.sitting_starts.map((at) => Date.parse(at))}
-            marks={marks}
-            label={`Words in this note over time, from ${count(first.yours + first.cilica)} to ${count(total)}.`}
+      <AboutCard>
+        <AboutHeadline
+          value={shown.value}
+          detail={shown.detail}
+          // At rest the sentence keeps its terms, which light parts of the line.
+          line={atStop ? shown.line : sentence}
+          states={states}
+        />
+        {drawn && first && (
+          <GrowthLine
+            start={start}
+            totals={stops.map((s) => s.total)}
+            active={active}
+            onActive={setActive}
+            glow={term === "sittings" ? "stops" : term === "days" ? "area" : null}
+            stopLabel={(i) => {
+              const s = stops[i];
+              return s ? `${dayAndTime(s.at)}, ${count(s.total)} words, ${stopChange(s)}` : "";
+            }}
+            startLabel={`${written.history_trimmed ? "From" : "Started"} ${shortDay(first.at)}`}
+            endLabel="Now"
+            label={`How this note grew, ${plural(stops.length, unit.toLowerCase())}. Use the arrow keys to go through them.`}
           />
-          <AboutCaptions captions={captions} />
-          <AboutLegend items={legend} />
-        </AboutBlock>
-      )}
-      {(writes >= MIN_WRITES_FOR_HOURS || hasMoments) && (
-        <AboutColumns>
+        )}
+      </AboutCard>
+
+      {(written.cilica_words > 0 || writes >= MIN_WRITES_FOR_HOURS || written.biggest_day) && (
+        <AboutList>
+          {written.cilica_words > 0 && (
+            <AboutRow
+              label="Written by Cilica"
+              value={`${percent(written.cilica_words, total)}%`}
+              open={open === "share"}
+              onToggle={toggle("share")}
+            >
+              <AboutShare
+                items={[
+                  { label: `You, ${count(written.your_words)} words`, amount: written.your_words },
+                  {
+                    label: `Cilica, ${count(written.cilica_words)} words`,
+                    amount: written.cilica_words,
+                  },
+                ]}
+              />
+            </AboutRow>
+          )}
           {writes >= MIN_WRITES_FOR_HOURS && (
-            <AboutBlock title="When you wrote it">
+            <AboutRow
+              label="Usually written"
+              value={usualTime(written.hours)}
+              open={open === "hours"}
+              onToggle={toggle("hours")}
+            >
               <HourBars
                 hours={written.hours}
                 label="When you wrote this note, by hour of the day."
               />
-            </AboutBlock>
+            </AboutRow>
           )}
-          {hasMoments && (
-            <AboutBlock title="Moments">
-              {written.rewritten.map((line) => (
-                <AboutMoment
-                  key={line.text}
-                  label="Reworded"
-                  value={`“${line.text}”`}
-                  detail={`${line.versions} wordings`}
-                />
-              ))}
-              {written.biggest_day && (
-                <AboutMoment
-                  label="Biggest day"
-                  value={longDay(written.biggest_day.day)}
-                  detail={`${count(written.biggest_day.words)} words`}
-                />
-              )}
-              <LinksMoment about={about} />
-            </AboutBlock>
+          {written.biggest_day && (
+            <AboutRow
+              label="Biggest day"
+              value={longDay(written.biggest_day.day)}
+              detail={`${count(written.biggest_day.words)} words`}
+            />
           )}
-        </AboutColumns>
+        </AboutList>
       )}
     </>
   );
@@ -238,7 +245,7 @@ function Meeting({ about, meeting }: { about: NoteAbout; meeting: MeetingAbout }
           }))}
         />
       </AboutBlock>
-      {(silence || turn || about.links_out > 0 || about.links_in > 0) && (
+      {(silence || turn) && (
         <AboutBlock title="Moments">
           {silence && (
             <AboutMoment
@@ -254,7 +261,6 @@ function Meeting({ about, meeting }: { about: NoteAbout; meeting: MeetingAbout }
               detail={`at ${clock(turn.at_ms)}`}
             />
           )}
-          <LinksMoment about={about} />
         </AboutBlock>
       )}
     </>

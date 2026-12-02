@@ -12,7 +12,7 @@ import type {
   Transcript,
   WrittenAbout,
 } from "@/ipc/types";
-import { linkKey, parseRefs, plainLine } from "@/lib/links";
+import { plainLine } from "@/lib/links";
 import { bodyOf } from "@/lib/properties";
 import { requireNote } from "./notes";
 import type { MockContext, MockState } from "./state";
@@ -214,20 +214,6 @@ export function aboutCommands({ state }: MockContext) {
       const note = requireNote(state, noteId);
       const lines = plainLines(note.body_md);
       const total = lines.reduce((sum, line) => sum + words(line), 0);
-      const key = linkKey(note.title);
-      const linksOut = new Set(
-        parseRefs(note.body_md)
-          .filter((ref) => ref.kind !== "tag")
-          .map((ref) => ref.key),
-      ).size;
-      const linksIn = key
-        ? [...state.notes.values()].filter(
-            (other) =>
-              other.id !== note.id &&
-              !other.deleted_at &&
-              parseRefs(other.body_md).some((ref) => ref.kind !== "tag" && ref.key === key),
-          ).length
-        : 0;
       const transcript = state.transcripts.get(note.id);
       return {
         note_id: note.id,
@@ -235,8 +221,6 @@ export function aboutCommands({ state }: MockContext) {
         created_at: note.created_at,
         updated_at: note.updated_at,
         words: total,
-        links_out: linksOut,
-        links_in: linksIn,
         written: note.kind === "manual" ? written(note, total, lines) : null,
         meeting: note.kind === "meeting" && transcript ? meeting(state, note, transcript) : null,
       };

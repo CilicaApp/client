@@ -1662,10 +1662,6 @@ export type NoteAbout_Deserialize = {
 	updated_at: string,
 	/**  Words in the body now. */
 	words: number,
-	/**  Notes this one links to. */
-	links_out: number,
-	/**  Notes that link here. */
-	links_in: number,
 	/**  How a written note came to be. None for a meeting note. */
 	written?: WrittenAbout_Deserialize | null,
 	/**  What the transcript says about a meeting. None without a transcript. */
@@ -1680,10 +1676,6 @@ export type NoteAbout_Serialize = {
 	updated_at: string,
 	/**  Words in the body now. */
 	words: number,
-	/**  Notes this one links to. */
-	links_out: number,
-	/**  Notes that link here. */
-	links_in: number,
 	/**  How a written note came to be. None for a meeting note. */
 	written: WrittenAbout_Serialize | null,
 	/**  What the transcript says about a meeting. None without a transcript. */

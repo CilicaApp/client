@@ -2,14 +2,18 @@ import { describe, expect, it } from "vitest";
 import type { MeetingAbout, WrittenAbout } from "@/ipc/types";
 import {
   count,
+  growthStops,
   longDay,
   meetingSentence,
   minSec,
   percent,
   readingMinutes,
   spokenLength,
+  stopChange,
+  usualTime,
   writingWindow,
   writtenSentence,
+  writtenSentenceParts,
 } from "./model";
 
 const hours = (at: Record<number, number>) =>
@@ -111,5 +115,57 @@ describe("numbers", () => {
     expect(minSec(252_000)).toBe("4 min 12 s");
     expect(minSec(14_000)).toBe("14 s");
     expect(longDay("2026-11-09")).toBe("Monday 9 November");
+  });
+});
+
+describe("v3 pieces", () => {
+  const point = (at: string, yours: number, cilica = 0) => ({ at, yours, cilica });
+
+  it("marks the day and sitting counts in the sentence", () => {
+    const parts = writtenSentenceParts(written());
+    expect(parts.filter((p) => p.term).map((p) => [p.term, p.text])).toEqual([
+      ["days", "27 days"],
+      ["sittings", "6 sittings"],
+    ]);
+    expect(parts.map((p) => p.text).join("")).toBe(writtenSentence(written()));
+  });
+
+  it("makes one stop per sitting from the last version in it", () => {
+    const about = written({
+      sittings: 3,
+      sitting_starts: ["2026-11-25T11:50:00Z", "2026-12-02T11:10:00Z", "2026-12-02T12:00:00Z"],
+      growth: [
+        point("2026-11-25T11:50:00Z", 10),
+        point("2026-11-25T11:58:00Z", 29),
+        point("2026-12-02T11:20:00Z", 45, 20),
+        point("2026-12-02T12:05:00Z", 49, 20),
+      ],
+    });
+    const { start, stops } = growthStops(about);
+    expect(start).toBe(0);
+    expect(stops.map((s) => [s.at, s.total, s.change, s.cilicaAdded])).toEqual([
+      ["2026-11-25T11:50:00Z", 29, 29, 0],
+      ["2026-12-02T11:10:00Z", 65, 36, 20],
+      ["2026-12-02T12:00:00Z", 69, 4, 0],
+    ]);
+    expect(stops[1] && stopChange(stops[1])).toBe("36 words added, 20 of them by Cilica");
+  });
+
+  it("uses every kept version once the history is pruned", () => {
+    const about = written({
+      sittings: null,
+      history_trimmed: true,
+      growth: [point("2026-11-01T10:00:00Z", 900), point("2026-11-02T10:00:00Z", 714)],
+    });
+    const { start, stops } = growthStops(about);
+    expect(start).toBe(900);
+    expect(stops.map((s) => s.change)).toEqual([-186]);
+    expect(stops[0] && stopChange(stops[0])).toBe("186 words cut");
+    expect(growthStops(written({ growth: [] })).stops).toEqual([]);
+  });
+
+  it("says when the note is usually written", () => {
+    expect(usualTime(hours({ 22: 4, 23: 3, 9: 1 }))).toBe("After 10 pm");
+    expect(usualTime(hours({ 3: 2, 9: 2, 15: 2, 20: 2 }))).toBe("At different times");
   });
 });

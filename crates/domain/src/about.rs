@@ -1,5 +1,5 @@
 //! About this note: what a note's own history says about it, shown in a section at its foot.
-//! Counted from saved versions, the link index and the transcript; no model, nothing guessed.
+//! Counted from saved versions and the transcript; no model, nothing guessed.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -15,10 +15,6 @@ pub struct NoteAbout {
     pub updated_at: Timestamp,
     /// Words in the body now.
     pub words: u32,
-    /// Notes this one links to.
-    pub links_out: u32,
-    /// Notes that link here.
-    pub links_in: u32,
     /// How a written note came to be. None for a meeting note.
     pub written: Option<WrittenAbout>,
     /// What the transcript says about a meeting. None without a transcript.
