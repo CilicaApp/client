@@ -1039,7 +1039,7 @@ const CATALOGUE: readonly ImportProvider[] = [
       {
         kind: "files",
         label: "Downloads",
-        accept: ["vtt", "txt", "docx", "md", "pdf"],
+        accept: ["vtt", "txt", "docx", "md"],
         steps: [
           "Sign in at `zoom.us`, open **Recordings** and download the **Audio transcript** (.vtt).",
           "For AI Companion summaries, open **AI Companion › Meeting summaries** and export as **Word**.",
