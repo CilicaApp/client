@@ -173,6 +173,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::account::account_sign_out,
             commands::encryption::encryption_status,
             commands::encryption::encryption_refresh,
+            commands::encryption::encryption_start_fresh,
             commands::encryption::encryption_set_up,
             commands::encryption::encryption_request_approval,
             commands::encryption::encryption_cancel_approval,

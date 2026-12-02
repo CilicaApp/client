@@ -5,7 +5,7 @@
  * until the person confirms they saved it.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { qk } from "@/app/queryKeys";
 import { api, errorMessage, isTauri } from "@/ipc/client";
 import type { EncryptionStatus } from "@/ipc/types";
@@ -49,7 +49,9 @@ export function useEncryptionFlow() {
     mutationFn: () => api.encryptionNewRecoveryKey(),
     onSuccess: (key) => setRecoveryKey(key.code),
     onError: (error) =>
-      toast.error("Cilica did not make a new recovery key", { description: errorMessage(error) }),
+      toast.error("Cilica did not make a new recovery key", {
+        description: errorMessage(error),
+      }),
   });
   const confirmRecoveryKey = useMutation({
     mutationFn: () => api.encryptionConfirmRecoveryKey(),
@@ -74,10 +76,16 @@ export function useEncryptionFlow() {
     mutationFn: () => api.encryptionUnlockWithPasskey(),
     onSuccess: settle,
   });
+  const startFresh = useMutation({
+    mutationFn: () => api.encryptionStartFresh(),
+    onSuccess: settle,
+  });
   const openPasskeyPage = useMutation({
     mutationFn: () => api.encryptionOpenPasskeyPage(),
     onError: (error) =>
-      toast.error("Cilica did not open the page", { description: errorMessage(error) }),
+      toast.error("Cilica did not open the page", {
+        description: errorMessage(error),
+      }),
   });
 
   return {
@@ -90,11 +98,32 @@ export function useEncryptionFlow() {
     cancelApproval,
     recover,
     unlockWithPasskey,
+    startFresh,
     openPasskeyPage,
   };
 }
 
 export type EncryptionFlow = ReturnType<typeof useEncryptionFlow>;
+
+/**
+ * Makes the account's keys as soon as it needs them. Encryption isn't optional, so there's nothing
+ * to ask: the first device makes them and shows the recovery key. Once each time the account
+ * needs keys; a failure waits for the person to try again.
+ */
+export function useAutoSetUp(status: EncryptionStatus | undefined, flow: EncryptionFlow) {
+  const needs = status?.type === "needs_set_up";
+  const started = useRef(false);
+  const { mutate } = flow.setUp;
+  useEffect(() => {
+    if (!needs) {
+      started.current = false;
+      return;
+    }
+    if (started.current) return;
+    started.current = true;
+    mutate();
+  }, [needs, mutate]);
+}
 
 /** Saves a recovery key as a text file where the person chooses. Resolves false when they cancel. */
 export async function saveRecoveryKeyFile(code: string): Promise<boolean> {
@@ -104,13 +133,19 @@ export async function saveRecoveryKeyFile(code: string): Promise<boolean> {
     const url = URL.createObjectURL(
       new Blob([`Cilica recovery key\n\n${code}\n`], { type: "text/plain" }),
     );
-    const link = Object.assign(document.createElement("a"), { href: url, download: name });
+    const link = Object.assign(document.createElement("a"), {
+      href: url,
+      download: name,
+    });
     link.click();
     URL.revokeObjectURL(url);
     return true;
   }
   const { save } = await import("@tauri-apps/plugin-dialog");
-  const path = await save({ defaultPath: name, filters: [{ name: "Text", extensions: ["txt"] }] });
+  const path = await save({
+    defaultPath: name,
+    filters: [{ name: "Text", extensions: ["txt"] }],
+  });
   if (!path) return false;
   await api.encryptionSaveRecoveryKey(code, path);
   return true;
@@ -118,7 +153,11 @@ export async function saveRecoveryKeyFile(code: string): Promise<boolean> {
 
 /** The account's devices, while encryption is on here. */
 export function useDevices(enabled: boolean) {
-  return useQuery({ queryKey: qk.devices, queryFn: () => api.devicesList(), enabled });
+  return useQuery({
+    queryKey: qk.devices,
+    queryFn: () => api.devicesList(),
+    enabled,
+  });
 }
 
 /** Removes another device; the list comes back without it. */
@@ -128,7 +167,9 @@ export function useRemoveDevice() {
     mutationFn: (id: string) => api.devicesRemove(id),
     onSuccess: (devices) => queryClient.setQueryData(qk.devices, devices),
     onError: (error) =>
-      toast.error("Cilica did not remove the device", { description: errorMessage(error) }),
+      toast.error("Cilica did not remove the device", {
+        description: errorMessage(error),
+      }),
   });
 }
 
@@ -164,7 +205,9 @@ export function useRemovePasskey() {
     mutationFn: (id: string) => api.passkeysRemove(id),
     onSuccess: (passkeys) => queryClient.setQueryData(qk.passkeys, passkeys),
     onError: (error) =>
-      toast.error("Cilica did not remove the passkey", { description: errorMessage(error) }),
+      toast.error("Cilica did not remove the passkey", {
+        description: errorMessage(error),
+      }),
   });
 }
 
@@ -189,6 +232,9 @@ export function useAnswerDevice() {
       void queryClient.invalidateQueries({ queryKey: qk.devices });
     },
   });
-  const deny = useMutation({ mutationFn: (id: string) => api.devicesDeny(id), onSuccess });
+  const deny = useMutation({
+    mutationFn: (id: string) => api.devicesDeny(id),
+    onSuccess,
+  });
   return { approve, deny };
 }

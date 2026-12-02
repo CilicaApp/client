@@ -72,6 +72,10 @@ pub(crate) struct KeyStatusWire {
     /// device online moves the account to new keys.
     #[serde(default)]
     pub rotation_pending: bool,
+    /// When the account last started over (deleted its notes and keys); a device that pinned
+    /// older keys tells that from keys that changed underneath it.
+    #[serde(default)]
+    pub started_over_at: Option<Timestamp>,
 }
 
 /// The account's published public keys, with their generation and the rotations that led there

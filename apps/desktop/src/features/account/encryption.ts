@@ -4,7 +4,7 @@
  */
 
 import type { AccountDevice, AccountPasskey, EncryptionStatus } from "@/ipc/types";
-import { relativeDate } from "@/lib/format";
+import { dayAndTime, relativeDate } from "@/lib/format";
 import type { ChipTone } from "@/ui";
 
 /** The Settings row for encryption: a chip and a sentence. */
@@ -19,14 +19,22 @@ export function encryptionSummary(status: EncryptionStatus, here: string): Encry
   switch (status.type) {
     case "off":
     case "checking":
-      return { label: "Checking", tone: "neutral", description: "Checking your account's keys…" };
+      return {
+        label: "Checking",
+        tone: "neutral",
+        description: "Checking your account's keys…",
+      };
     case "unavailable":
-      return { label: "Not reachable", tone: "warning", description: status.problem };
+      return {
+        label: "Not reachable",
+        tone: "warning",
+        description: status.problem,
+      };
     case "needs_set_up":
       return {
-        label: "Not set up",
-        tone: "warning",
-        description: `Set it up so your notes are encrypted on ${here} before they reach the server, and only your devices can read them.`,
+        label: "Making keys",
+        tone: "accent",
+        description: `Your account has no keys yet, so Cilica is making them on ${here}. Your notes are encrypted with them before they reach the server.`,
       };
     case "needs_unlock":
       return {
@@ -67,7 +75,25 @@ export function encryptionSummary(status: EncryptionStatus, here: string): Encry
         tone: "danger",
         description: `The encryption keys ${status.server_name} gave for your account don't match the ones ${here} saw before, so Cilica stopped using them. Nothing was encrypted to the new keys. Ask whoever runs the server what changed.`,
       };
+    case "started_over":
+      return {
+        label: "Started over",
+        tone: "warning",
+        description: startedOverLine(status, here),
+      };
   }
+}
+
+/**
+ * What happened when the account started over, and what continuing does. The person who did it
+ * recognises it; anyone else learns their notes were deleted and to change their password.
+ */
+export function startedOverLine(
+  status: Extract<EncryptionStatus, { type: "started_over" }>,
+  here: string,
+): string {
+  const when = dayAndTime(status.at);
+  return `Your encrypted notes and keys on ${status.server_name} were deleted when your account started over${when ? ` (${when})` : ""}. Continue to make new keys on ${here}. If you didn't do this, change your password.`;
 }
 
 /** Platform names as people know them. */

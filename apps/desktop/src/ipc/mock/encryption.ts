@@ -2,10 +2,14 @@
  * End-to-end encryption and devices in the browser preview. Signing in to a self-hosted "Home
  * server" finds an account without keys (set up here, then save the recovery key); Cilica Cloud
  * finds one with keys and another device (approve from it, or use the recovery key). Approval
- * comes by itself after a few seconds. A recovery key starting "0000" is the wrong one.
+ * comes by itself after a few seconds (`?fresh`: Cilica Cloud is a new account without keys too).
+ * A recovery key starting "0000" is the wrong one.
  *
- * URL flags with `?signedIn`: `&keys=new` or `&keys=locked` start there instead of unlocked, and
- * `&approval` has a new device ask to join a few seconds after unlocking.
+ * URL flags with `?signedIn`: `&keys=new` or `&keys=locked` start there instead of unlocked,
+ * `&keys=checking` stays on the check (the web editor's loader), `&keys=changed` and `&keys=away`
+ * show its two faults, `&keys=alone` is unlocked with this device as the only key holder (no other
+ * device, no passkey: the sign-out warning and the backup notice), and `&approval` has a new
+ * device ask to join a few seconds after unlocking.
  * Add `&window=web` to see the web editor's unlock screens instead of Settings.
  */
 import type {
@@ -20,7 +24,7 @@ import type {
 import { RECOVERY_KEY_LENGTH, recoveryKeyGroups, recoveryKeyShape } from "@/lib/recoveryKey";
 import type { MockContext } from "./state";
 import { Timers } from "./timers";
-import { ago, appError, iso, time } from "./util";
+import { ago, appError, flag, iso, time } from "./util";
 
 /** A locked account with every way in. */
 const LOCKED: EncryptionStatus = {
@@ -101,14 +105,30 @@ function initialStatus(account: AccountStatus): EncryptionStatus {
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("keys") : null;
   if (keys === "new") return { type: "needs_set_up" };
   if (keys === "locked") return LOCKED;
+  if (keys === "checking") return { type: "checking" };
+  if (keys === "changed") return { type: "keys_changed", server_name: "Cilica Cloud" };
+  if (keys === "startedover")
+    return {
+      type: "started_over",
+      server_name: "Cilica Cloud",
+      at: new Date(Date.now() - 2 * time.HOUR).toISOString(),
+    };
+  if (keys === "away")
+    return {
+      type: "unavailable",
+      problem: "Cilica Cloud didn't answer. Check your connection and try again.",
+    };
   return { type: "ready", recovery_key_saved: true };
 }
 
 export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account: AccountStatus) {
   const timers = new Timers();
   let status = initialStatus(account);
-  let devices = seedDevices();
-  let passkeys = [newPasskey("iCloud Keychain", 30)];
+  const alone =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("keys") === "alone";
+  let devices = alone ? seedDevices().filter((device) => device.this_device) : seedDevices();
+  let passkeys = alone ? [] : [newPasskey("iCloud Keychain", 30)];
   let approvals: DeviceApprovalRequest[] = [];
   let waiting: ReturnType<typeof setTimeout> | null = null;
   const asksToJoin =
@@ -161,11 +181,18 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
       }
       if (status.type !== "off") return;
       change({ type: "checking" });
-      const fresh = next.connection.server_name === "Home server";
+      const fresh = next.connection.server_name === "Home server" || flag("fresh") !== null;
       timers.later(600, () => change(fresh ? { type: "needs_set_up" } : LOCKED));
     },
     encryptionStatus: (): EncryptionStatus => status,
     encryptionRefresh: (): EncryptionStatus => status,
+    encryptionStartFresh: (): EncryptionStatus => {
+      if (status.type !== "started_over") return status;
+      devices = devices.filter((d) => d.this_device);
+      passkeys = [];
+      change({ type: "needs_set_up" });
+      return status;
+    },
     encryptionSetUp: (): RecoveryKey => {
       if (status.type !== "needs_set_up")
         throw appError(
@@ -197,7 +224,10 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
     },
     encryptionUnlockWithPasskey: (): EncryptionStatus => {
       if (status.type !== "needs_unlock") return status;
-      change({ type: "awaiting_passkey", expires_at: iso(Date.now() + 10 * time.MINUTE) });
+      change({
+        type: "awaiting_passkey",
+        expires_at: iso(Date.now() + 10 * time.MINUTE),
+      });
       waiting = timers.later(APPROVE_MS, () => {
         waiting = null;
         change({ type: "ready", recovery_key_saved: true });

@@ -405,6 +405,8 @@ export const commands = {
 	encryptionStatus: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_status"),
 	/**  Check the account's keys with the server again. */
 	encryptionRefresh: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_refresh"),
+	/**  After the account started over: forget the keys this computer saw before, and check again. */
+	encryptionStartFresh: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_start_fresh"),
 	/**  Set up encryption on the account's first device. Returns the recovery key to show once. */
 	encryptionSetUp: () => __TAURI_INVOKE<RecoveryKey>("encryption_set_up"),
 	/**  Ask the account's other devices to approve this one. The answer arrives as `encryption_changed`. */
@@ -1159,7 +1161,13 @@ export type EncryptionStatus_Deserialize =
  *  The server's keys for the account differ from the ones this computer saw before. Nothing is
  *  encrypted or unlocked until that is resolved.
  */
-{ type: "keys_changed"; server_name: string };
+{ type: "keys_changed"; server_name: string } | 
+/**
+ *  The account started over at `at` (its notes and keys were deleted, from a browser), so the
+ *  keys this computer saw before are gone. Nothing is unlocked until the person continues,
+ *  which forgets the old keys here (`encryption_start_fresh`).
+ */
+{ type: "started_over"; server_name: string; at: string };
 
 /**
  *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
@@ -1196,7 +1204,13 @@ export type EncryptionStatus_Serialize =
  *  The server's keys for the account differ from the ones this computer saw before. Nothing is
  *  encrypted or unlocked until that is resolved.
  */
-{ type: "keys_changed"; server_name: string };
+{ type: "keys_changed"; server_name: string } | 
+/**
+ *  The account started over at `at` (its notes and keys were deleted, from a browser), so the
+ *  keys this computer saw before are gone. Nothing is unlocked until the person continues,
+ *  which forgets the old keys here (`encryption_start_fresh`).
+ */
+{ type: "started_over"; server_name: string; at: string };
 
 /**  Where an account stands with its plan. */
 export type EntitlementState = "active" | 

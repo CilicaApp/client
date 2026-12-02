@@ -58,6 +58,11 @@ impl TrustRecord {
         self.update(connection, |record| record.pinned = Bytes([keys.sign.to_bytes(), keys.enc.to_bytes()].concat())).await
     }
 
+    /// Forgets the account's pinned keys and unsaved recovery key, after it started over.
+    pub async fn forget(&self, connection: &ServerConnection) -> SyncResult<()> {
+        self.update(connection, |record| *record = KnownAccount::default()).await
+    }
+
     /// Whether a recovery key shown here hasn't been confirmed as saved yet.
     pub async fn recovery_key_unsaved(&self, connection: &ServerConnection) -> SyncResult<bool> {
         Ok(self.load(connection).await?.recovery_key_unsaved)

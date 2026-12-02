@@ -104,6 +104,13 @@ pub async fn encryption_refresh(keys: Svc<'_>) -> AppResult<EncryptionStatus> {
     Ok(keys.inner().refresh().await?)
 }
 
+/// After the account started over: forget the keys this computer saw before, and check again.
+#[tauri::command]
+#[specta::specta]
+pub async fn encryption_start_fresh(keys: Svc<'_>) -> AppResult<EncryptionStatus> {
+    Ok(keys.inner().start_fresh().await?)
+}
+
 /// Set up encryption on the account's first device. Returns the recovery key to show once.
 #[tauri::command]
 #[specta::specta]

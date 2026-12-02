@@ -119,7 +119,12 @@ interface Joining {
 /** Errors with messages for people, as `encryption_*` commands reject with them. */
 export class KeysError extends Error {
   constructor(
-    readonly code: "invalid" | "conflict" | "permission_denied" | "unavailable" | "not_implemented",
+    readonly code:
+      | "invalid"
+      | "conflict"
+      | "permission_denied"
+      | "unavailable"
+      | "not_implemented",
     message: string,
   ) {
     super(message);
@@ -196,7 +201,12 @@ export class Keys {
     try {
       directory = await this.client.keyStatus();
     } catch (error) {
-      if (error instanceof ServerError && error.transient && this.identity && this.space) {
+      if (
+        error instanceof ServerError &&
+        error.transient &&
+        this.identity &&
+        this.space
+      ) {
         this.client.deviceId = this.identity.deviceId;
         return this.set(this.ready());
       }
@@ -205,7 +215,7 @@ export class Keys {
 
     // No keys on the account: this is its first device, and setting up creates them
     if (!directory.account) {
-      if (this.pinned) return this.keysChanged();
+      if (this.pinned) return this.goneOrChanged(directory.startedOverAt);
       await this.forgetIdentity();
       return this.set({ type: "needs_set_up" });
     }
@@ -222,15 +232,26 @@ export class Keys {
       previous: fromBase64Url(rotation.previous),
     }));
     try {
-      this.history = this.core.accountHistory(this.accountId, published, generation, rotations);
+      this.history = this.core.accountHistory(
+        this.accountId,
+        published,
+        generation,
+        rotations,
+      );
     } catch {
       return this.keysChanged();
     }
+    const startedOverAt = directory.startedOverAt;
     if (this.pinned) {
-      if (this.pinnedGeneration > generation) return this.keysChanged();
+      if (this.pinnedGeneration > generation)
+        return this.goneOrChanged(startedOverAt);
       const reached = this.followFromPin(rotations);
-      if (!reached || reached.generation !== generation || !samePair(reached.keys, published))
-        return this.keysChanged();
+      if (
+        !reached ||
+        reached.generation !== generation ||
+        !samePair(reached.keys, published)
+      )
+        return this.goneOrChanged(startedOverAt);
     } else if (
       this.identity &&
       !samePair(
@@ -238,9 +259,10 @@ export class Keys {
         this.history[this.identity.generation] ?? published,
       )
     ) {
-      return this.keysChanged();
+      return this.goneOrChanged(startedOverAt);
     }
-    if (!this.pinned || this.pinnedGeneration !== generation) await this.pin(published, generation);
+    if (!this.pinned || this.pinnedGeneration !== generation)
+      await this.pin(published, generation);
     this.ways = {
       recoveryKey: directory.hasRecovery,
       passkey: (directory.passkeys ?? 0) > 0 && Passkeys.supported(),
@@ -256,7 +278,9 @@ export class Keys {
     }
 
     // Keys here: still on the account, and attached to this session
-    if (!directory.devices.some((device) => device.id === this.identity?.deviceId)) {
+    if (
+      !directory.devices.some((device) => device.id === this.identity?.deviceId)
+    ) {
       await this.forgetIdentity();
       return this.set(this.locked(REMOVED));
     }
@@ -279,6 +303,21 @@ export class Keys {
     return this.set(this.ready());
   }
 
+  /**
+   * After the account started over: forgets the keys this browser saw before and held, then
+   * checks again, which lands on setting up (or unlocking, when another device already made new
+   * keys). Does nothing in any other status.
+   */
+  async startFresh(): Promise<EncryptionStatus> {
+    if (this.status.type !== "started_over") return this.status;
+    await this.forgetIdentity();
+    this.pinned = null;
+    this.pinnedGeneration = 0;
+    this.history = [];
+    await this.vault.write([["keys:pin", null]]);
+    return this.check();
+  }
+
   // ---------- First device ---------- //
 
   /**
@@ -296,8 +335,17 @@ export class Keys {
     const deviceId = newId();
     const spaceId = newId();
     const certifiedAtMs = Date.now();
-    const made = this.core.setUp({ accountId: this.accountId, deviceId, certifiedAtMs, spaceId });
-    const identity = this.identityFrom(deviceId, made.deviceSecret, made.bundle);
+    const made = this.core.setUp({
+      accountId: this.accountId,
+      deviceId,
+      certifiedAtMs,
+      spaceId,
+    });
+    const identity = this.identityFrom(
+      deviceId,
+      made.deviceSecret,
+      made.bundle,
+    );
 
     // Keep the keys before publishing them, so a lost answer can't leave the account with keys
     // no device holds; until the recovery key is confirmed, it counts as unsaved
@@ -353,7 +401,11 @@ export class Keys {
     const made = this.core.newRecovery(identity.bundle, identity.accountId);
     await this.client.replaceRecovery(toBase64Url(made.wrap));
     // The bundle now knows the new recovery key, so a rotation can wrap for it again
-    const next = this.identityFrom(identity.deviceId, identity.deviceSecret, made.bundle);
+    const next = this.identityFrom(
+      identity.deviceId,
+      identity.deviceSecret,
+      made.bundle,
+    );
     this.identity = next;
     await this.saveIdentity(next, false);
     await this.setRecoveryUnsaved(true);
@@ -373,7 +425,9 @@ export class Keys {
     if (this.status.type !== "needs_unlock") return this.status;
     const device = this.core.deviceNew();
     const deviceId = newId();
-    const ticket = await this.client.requestApproval(this.introduce(deviceId, device));
+    const ticket = await this.client.requestApproval(
+      this.introduce(deviceId, device),
+    );
     const pairingCode = this.core.pairingCode(this.accountId, deviceId, device);
     this.joining = {
       approvalId: ticket.id,
@@ -413,15 +467,19 @@ export class Keys {
   private async lookForAnswer(): Promise<void> {
     const joining = this.joining;
     if (!joining) return;
-    const expired = Date.now() - Date.parse(joining.expiresAt) > EXPIRY_GRACE_MS;
+    const expired =
+      Date.now() - Date.parse(joining.expiresAt) > EXPIRY_GRACE_MS;
     let answer: Awaited<ReturnType<ServerClient["approvalResult"]>>;
     try {
       answer = await this.client.approvalResult(joining.approvalId);
     } catch (error) {
       if (this.joining !== joining) return;
-      if (error instanceof ServerError && error.transient && !expired) return this.schedulePoll();
+      if (error instanceof ServerError && error.transient && !expired)
+        return this.schedulePoll();
       const ended = error instanceof ServerError && error.status === 404;
-      return this.endJoining(ended ? "That request has ended. Ask again." : messageOf(error));
+      return this.endJoining(
+        ended ? "That request has ended. Ask again." : messageOf(error),
+      );
     }
     if (this.joining !== joining) return;
     switch (answer.status) {
@@ -429,7 +487,9 @@ export class Keys {
         if (expired) return this.endJoining(NOBODY_APPROVED);
         return this.schedulePoll();
       case "denied":
-        return this.endJoining("Your other device declined. If that was a mistake, ask again.");
+        return this.endJoining(
+          "Your other device declined. If that was a mistake, ask again.",
+        );
       case "expired":
         return this.endJoining(NOBODY_APPROVED);
       case "approved":
@@ -440,7 +500,11 @@ export class Keys {
   /** Opens the account keys sealed to this browser, checks them and the certificate, keeps them. */
   private async finishApproval(
     joining: Joining,
-    answer: { sealedAccountKeys: string; certificate: string; certifiedAtMs: number },
+    answer: {
+      sealedAccountKeys: string;
+      certificate: string;
+      certifiedAtMs: number;
+    },
   ): Promise<void> {
     const pinned = this.pinned;
     if (!pinned) return this.endJoining(UNVERIFIED);
@@ -460,7 +524,9 @@ export class Keys {
       return this.endJoining(UNVERIFIED);
     }
     this.stopJoining(false);
-    await this.unlock(this.identityFrom(joining.deviceId, joining.secret, bundle));
+    await this.unlock(
+      this.identityFrom(joining.deviceId, joining.secret, bundle),
+    );
   }
 
   /** The request ended without approval: back to locked, saying why. */
@@ -483,7 +549,10 @@ export class Keys {
   async recover(recoveryKey: string): Promise<EncryptionStatus> {
     if (this.status.type === "ready") return this.status;
     if (this.status.type === "keys_changed")
-      throw new KeysError("conflict", keysChangedMessage(this.status.server_name));
+      throw new KeysError(
+        "conflict",
+        keysChangedMessage(this.status.server_name),
+      );
     const pinned = this.pinned;
     if (!pinned) throw new KeysError("unavailable", UNVERIFIED);
 
@@ -521,7 +590,10 @@ export class Keys {
   async unlockWithPasskey(): Promise<EncryptionStatus> {
     if (this.status.type === "ready") return this.status;
     if (this.status.type === "keys_changed")
-      throw new KeysError("conflict", keysChangedMessage(this.status.server_name));
+      throw new KeysError(
+        "conflict",
+        keysChangedMessage(this.status.server_name),
+      );
     const { passkeys } = await this.client.passkeys();
     const unlocking = passkeys
       .filter((passkey) => passkey.unlock)
@@ -549,7 +621,11 @@ export class Keys {
         unlocks: passkey.unlock !== null,
         verified:
           !passkey.unlock ||
-          this.certifiedPasskey(passkey.unlock.certificate, passkey.credentialId, published),
+          this.certifiedPasskey(
+            passkey.unlock.certificate,
+            passkey.credentialId,
+            published,
+          ),
       }))
       .sort((a, b) => b.added_at.localeCompare(a.added_at));
   }
@@ -600,7 +676,8 @@ export class Keys {
           "That passkey can't unlock your notes yet. Use another way, then add it in Settings.",
         );
       }
-      if (error instanceof CoreError) throw new KeysError("unavailable", UNVERIFIED);
+      if (error instanceof CoreError)
+        throw new KeysError("unavailable", UNVERIFIED);
       throw error;
     } finally {
       wipe(touch.prf);
@@ -616,7 +693,12 @@ export class Keys {
     published: PublicKeys,
   ): boolean {
     try {
-      this.core.passkeyVerify(fromBase64Url(certificate), this.accountId, credentialId, published);
+      this.core.passkeyVerify(
+        fromBase64Url(certificate),
+        this.accountId,
+        credentialId,
+        published,
+      );
       return true;
     } catch {
       return false;
@@ -664,12 +746,16 @@ export class Keys {
       id: device.id,
       name: device.name,
       platform: device.platform,
-      added_at: device.createdAt ?? new Date(device.certifiedAtMs).toISOString(),
-      last_seen_at: device.lastSeenAt ?? device.createdAt ?? new Date().toISOString(),
+      added_at:
+        device.createdAt ?? new Date(device.certifiedAtMs).toISOString(),
+      last_seen_at:
+        device.lastSeenAt ?? device.createdAt ?? new Date().toISOString(),
       this_device: device.id === own,
       verified: this.verifies(device),
     }));
-    return devices.sort((a, b) => Number(b.this_device) - Number(a.this_device));
+    return devices.sort(
+      (a, b) => Number(b.this_device) - Number(a.this_device),
+    );
   }
 
   /** The account's public keys at every generation (oldest first), as last checked. */
@@ -684,10 +770,15 @@ export class Keys {
       new Map(
         devices
           .filter((device) => this.verifies(device))
-          .map((device) => [device.id, { ...listedKeys(device), name: device.name }]),
+          .map((device) => [
+            device.id,
+            { ...listedKeys(device), name: device.name },
+          ]),
       );
     const removed = trusted(directory.removedDevices);
-    const current = trusted(directory.devices.filter((device) => !removed.has(device.id)));
+    const current = trusted(
+      directory.devices.filter((device) => !removed.has(device.id)),
+    );
     return { current, removed };
   }
 
@@ -699,8 +790,13 @@ export class Keys {
       id: request.id,
       name: request.name,
       platform: request.platform,
-      pairing_code: this.core.pairingCode(this.accountId, request.deviceId, listedKeys(request)),
-      requested_at: request.requestedAt ?? request.createdAt ?? new Date().toISOString(),
+      pairing_code: this.core.pairingCode(
+        this.accountId,
+        request.deviceId,
+        listedKeys(request),
+      ),
+      requested_at:
+        request.requestedAt ?? request.createdAt ?? new Date().toISOString(),
       expires_at: request.expiresAt,
     }));
   }
@@ -711,7 +807,10 @@ export class Keys {
     const { approvals } = await this.client.pendingApprovals();
     const request = approvals.find((candidate) => candidate.id === id);
     if (!request)
-      throw new KeysError("invalid", "That request has ended. Ask the new device to try again.");
+      throw new KeysError(
+        "invalid",
+        "That request has ended. Ask the new device to try again.",
+      );
     const certifiedAtMs = Date.now();
     const { sealed, certificate } = this.core.sealAccountKeys(
       identity.bundle,
@@ -750,14 +849,18 @@ export class Keys {
   /** The personal space and its key at the current epoch, opened from its grant when it moved on. */
   async personalKeys(): Promise<SpaceKeys> {
     const identity = this.identity;
-    if (!identity) throw new KeysError("unavailable", "This browser isn't unlocked yet.");
+    if (!identity)
+      throw new KeysError("unavailable", "This browser isn't unlocked yet.");
     const { spaces } = await this.client.spaces();
     const personal = spaces.find(
       (space) => space.kind === PERSONAL && space.ownerId === this.accountId,
     );
     if (!personal || personal.epoch !== personal.currentEpoch)
       throw new KeysError("unavailable", UNVERIFIED);
-    if (this.space?.spaceId === personal.spaceId && this.space.epoch === personal.currentEpoch)
+    if (
+      this.space?.spaceId === personal.spaceId &&
+      this.space.epoch === personal.currentEpoch
+    )
       return this.space;
 
     // The grant must come from a current device the account certified, as owner
@@ -780,7 +883,9 @@ export class Keys {
     if (opened.role !== OWNER) throw new KeysError("unavailable", UNVERIFIED);
 
     // Keep it with the keys already known for older epochs
-    const keys = new Map(this.space?.spaceId === personal.spaceId ? this.space.keys : []);
+    const keys = new Map(
+      this.space?.spaceId === personal.spaceId ? this.space.keys : [],
+    );
     keys.set(personal.epoch, opened.key);
     this.space = { spaceId: personal.spaceId, epoch: personal.epoch, keys };
     await this.saveSpace();
@@ -795,14 +900,19 @@ export class Keys {
     if (known) return known;
     if (epoch > space.epoch) return null;
     const { chain } = await this.client.chain(space.spaceId);
-    const links = new Map(chain.map((link) => [link.epoch, fromBase64Url(link.wrappedPrevious)]));
+    const links = new Map(
+      chain.map((link) => [link.epoch, fromBase64Url(link.wrappedPrevious)]),
+    );
     for (let at = space.epoch; at > epoch; at -= 1) {
       const key = space.keys.get(at);
       const link = links.get(at);
       if (!key || !link) return null;
       if (!space.keys.has(at - 1)) {
         try {
-          space.keys.set(at - 1, this.core.openChain(key, space.spaceId, at, link));
+          space.keys.set(
+            at - 1,
+            this.core.openChain(key, space.spaceId, at, link),
+          );
         } catch {
           return null;
         }
@@ -830,7 +940,11 @@ export class Keys {
   /** The unlocked identity, or a `KeysError` saying the browser is locked. */
   private requireUnlocked(): Identity {
     const identity = this.unlocked();
-    if (!identity) throw new KeysError("unavailable", "Unlock this browser first, then try again.");
+    if (!identity)
+      throw new KeysError(
+        "unavailable",
+        "Unlock this browser first, then try again.",
+      );
     return identity;
   }
 
@@ -890,7 +1004,11 @@ export class Keys {
   }
 
   /** An identity from a device's keys and the bundle it holds. */
-  private identityFrom(deviceId: string, deviceSecret: Uint8Array, bundle: Uint8Array): Identity {
+  private identityFrom(
+    deviceId: string,
+    deviceSecret: Uint8Array,
+    bundle: Uint8Array,
+  ): Identity {
     const parts = this.core.bundleOpen(bundle);
     return {
       accountId: this.accountId,
@@ -923,10 +1041,14 @@ export class Keys {
    * browser, checks it holds the keys this browser followed to, keeps it and tells the server.
    * Returns what to tell the person when there's none for it (it was removed, or missed it).
    */
-  private async collectHandoff(identity: Identity, generation: number): Promise<string | null> {
+  private async collectHandoff(
+    identity: Identity,
+    generation: number,
+  ): Promise<string | null> {
     const { handoff } = await this.client.handoff();
     const expected = handoff ? this.history[handoff.generation] : undefined;
-    if (!handoff || !expected || handoff.generation <= identity.generation) return MISSED_KEYS;
+    if (!handoff || !expected || handoff.generation <= identity.generation)
+      return MISSED_KEYS;
     let bundle: Uint8Array;
     try {
       bundle = this.core.openBundle({
@@ -940,7 +1062,11 @@ export class Keys {
     } catch {
       throw new KeysError("unavailable", UNVERIFIED);
     }
-    const next = this.identityFrom(identity.deviceId, identity.deviceSecret, bundle);
+    const next = this.identityFrom(
+      identity.deviceId,
+      identity.deviceSecret,
+      bundle,
+    );
     if (next.generation !== generation) return MISSED_KEYS;
     wipe(identity.accountSecret, identity.bundle);
     this.identity = next;
@@ -962,12 +1088,16 @@ export class Keys {
       pin?.accountId === this.accountId
         ? { signPk: fromBase64Url(pin.signPk), encPk: fromBase64Url(pin.encPk) }
         : null;
-    this.pinnedGeneration = pin?.accountId === this.accountId ? (pin.generation ?? 0) : 0;
+    this.pinnedGeneration =
+      pin?.accountId === this.accountId ? (pin.generation ?? 0) : 0;
     const bundle =
       stored?.bundle !== undefined
         ? fromBase64Url(stored.bundle)
         : stored?.accountSecret !== undefined
-          ? this.core.bundleFirst(this.accountId, fromBase64Url(stored.accountSecret))
+          ? this.core.bundleFirst(
+              this.accountId,
+              fromBase64Url(stored.accountSecret),
+            )
           : null;
     if (stored && stored.accountId === this.accountId && bundle) {
       this.identity = this.identityFrom(
@@ -980,7 +1110,10 @@ export class Keys {
             spaceId: space.spaceId,
             epoch: space.epoch,
             keys: new Map(
-              Object.entries(space.keys).map(([epoch, key]) => [Number(epoch), fromBase64Url(key)]),
+              Object.entries(space.keys).map(([epoch, key]) => [
+                Number(epoch),
+                fromBase64Url(key),
+              ]),
             ),
           }
         : null;
@@ -1012,7 +1145,10 @@ export class Keys {
       spaceId: space.spaceId,
       epoch: space.epoch,
       keys: Object.fromEntries(
-        [...space.keys].map(([epoch, key]) => [String(epoch), toBase64Url(key)]),
+        [...space.keys].map(([epoch, key]) => [
+          String(epoch),
+          toBase64Url(key),
+        ]),
       ),
     };
     await this.vault.write([["keys:space", stored]]);
@@ -1047,12 +1183,18 @@ export class Keys {
       identity.deviceId,
       fromBase64Url(challenge),
     );
-    await this.client.rebind(identity.deviceId, challenge, toBase64Url(signature));
+    await this.client.rebind(
+      identity.deviceId,
+      challenge,
+      toBase64Url(signature),
+    );
   }
 
   /** Whether a listed device's certificate verifies under the account's keys of the generation it names. */
   private verifies(device: ListedDeviceWire): boolean {
-    const keys = this.history[device.generation ?? 0] ?? (device.generation ? null : this.pinned);
+    const keys =
+      this.history[device.generation ?? 0] ??
+      (device.generation ? null : this.pinned);
     if (!keys) return false;
     try {
       return this.core.verifyCertificate({
@@ -1066,6 +1208,22 @@ export class Keys {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * The keys seen before are gone. When the account started over, that's said, and the person
+   * continues with `startFresh`; otherwise the keys changed underneath this browser.
+   */
+  private goneOrChanged(
+    startedOverAt: string | null | undefined,
+  ): EncryptionStatus {
+    if (!startedOverAt) return this.keysChanged();
+    this.client.deviceId = null;
+    return this.set({
+      type: "started_over",
+      server_name: this.serverName,
+      at: startedOverAt,
+    });
   }
 
   /** The server's keys for the account aren't the pinned ones: stop using them. */
@@ -1100,7 +1258,12 @@ const MISSED_KEYS =
 
 /** Wipes an identity's secrets from memory. */
 function wipeIdentity(identity: Identity): void {
-  wipe(identity.deviceSecret, identity.accountSecret, identity.bundle, identity.recordKey);
+  wipe(
+    identity.deviceSecret,
+    identity.accountSecret,
+    identity.bundle,
+    identity.recordKey,
+  );
 }
 
 const NOBODY_APPROVED =
@@ -1113,7 +1276,10 @@ function keysChangedMessage(server: string): string {
 
 /** A listed device's public keys. */
 function listedKeys(device: { signPk: string; encPk: string }): PublicKeys {
-  return { signPk: fromBase64Url(device.signPk), encPk: fromBase64Url(device.encPk) };
+  return {
+    signPk: fromBase64Url(device.signPk),
+    encPk: fromBase64Url(device.encPk),
+  };
 }
 
 /** The encoded grant (crypto.md §4) for a space's newest grant, as the server lists it. */
@@ -1136,6 +1302,7 @@ function samePair(a: PublicKeys, b: PublicKeys): boolean {
 
 /** A message for people from anything a step threw. */
 export function messageOf(error: unknown): string {
-  if (error instanceof ServerError || error instanceof KeysError) return error.message;
+  if (error instanceof ServerError || error instanceof KeysError)
+    return error.message;
   return "Something went wrong while unlocking this browser. Reload the page and try again.";
 }

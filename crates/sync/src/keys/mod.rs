@@ -25,25 +25,25 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use cilica_crypto::{AccountPublicKeys, DevicePublicKeys, Id, REBIND_CHALLENGE_LEN};
-use cilica_domain::{AccountStatus, AppEvent, EncryptionStatus, Events};
+use cilica_domain::{AccountStatus, AppEvent, EncryptionStatus, Events, Timestamp};
 use cilica_store::Db;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub use self::access::ServiceAccess;
-pub use self::store::{KeyEntry, KeyVault};
-pub(crate) use self::material::{AccountDevices, KeySource, PersonalKey};
+pub(crate) use self::history::account_history as account_history_of;
 #[cfg(test)]
 pub(crate) use self::material::KnownDevice;
+pub(crate) use self::material::{AccountDevices, KeySource, PersonalKey};
 pub(crate) use self::store::{CachedSpace, Identity, crypto_id};
-pub(crate) use self::history::account_history as account_history_of;
+pub use self::store::{KeyEntry, KeyVault};
 
 use self::approve::Incoming;
 use self::join::Joining;
 use self::passkeys::PasskeyHandoff;
 use self::store::{KeyStore, SpaceKeys};
-pub(crate) use self::trust::public_keys;
 use self::trust::TrustRecord;
+pub(crate) use self::trust::public_keys;
 use crate::account::{Account, Session};
 use crate::connection::{Caller, KeyStatusWire};
 use crate::error::{SyncError, SyncResult};
@@ -65,7 +65,11 @@ impl ThisDevice {
     /// The name trimmed to what the server accepts, with a plain fallback.
     fn name(&self) -> String {
         let name: String = self.name.trim().chars().take(MAX_NAME_CHARS).collect();
-        if name.trim().is_empty() { "Computer".into() } else { name.trim().to_string() }
+        if name.trim().is_empty() {
+            "Computer".into()
+        } else {
+            name.trim().to_string()
+        }
     }
 }
 
@@ -80,7 +84,10 @@ struct Timing {
 
 impl Timing {
     /// The app's pace. Realtime push replaces the approvals poll in phase 4.
-    const APP: Self = Self { approvals: Duration::from_secs(10), result: Duration::from_secs(3) };
+    const APP: Self = Self {
+        approvals: Duration::from_secs(10),
+        result: Duration::from_secs(3),
+    };
 }
 
 // ---------- State ---------- //
@@ -101,13 +108,18 @@ enum Phase {
     Off,
     Unavailable(String),
     NeedsSetUp,
-    NeedsUnlock { ways: Ways, problem: Option<String> },
+    NeedsUnlock {
+        ways: Ways,
+        problem: Option<String>,
+    },
     Awaiting(Arc<Joining>),
     /// Waiting for the person to touch their passkey in the browser.
     AwaitingPasskey(Arc<PasskeyHandoff>),
     Ready,
     /// The server's keys differ from the pinned ones. Holds the server's name.
     KeysChanged(String),
+    /// The account started over, so the pinned keys are gone. Holds the server's name and when.
+    StartedOver(String, Timestamp),
 }
 
 /// What the service knows while the app runs. Secret keys sit here only while unlocked.
@@ -151,12 +163,25 @@ pub struct Keys {
 impl Keys {
     /// The service for `account`, with secret keys in `vault` and public records in `db`. Call
     /// [`Keys::account_changed`] with every `account_changed` event so it follows sign-in.
-    pub fn new(account: Arc<Account>, db: Db, vault: Arc<dyn KeyVault>, events: Events, this_device: ThisDevice) -> Arc<Self> {
+    pub fn new(
+        account: Arc<Account>,
+        db: Db,
+        vault: Arc<dyn KeyVault>,
+        events: Events,
+        this_device: ThisDevice,
+    ) -> Arc<Self> {
         Self::with_timing(account, db, vault, events, this_device, Timing::APP)
     }
 
     /// As [`Keys::new`], polling at `timing` (tests use milliseconds).
-    fn with_timing(account: Arc<Account>, db: Db, vault: Arc<dyn KeyVault>, events: Events, this_device: ThisDevice, timing: Timing) -> Arc<Self> {
+    fn with_timing(
+        account: Arc<Account>,
+        db: Db,
+        vault: Arc<dyn KeyVault>,
+        events: Events,
+        this_device: ThisDevice,
+        timing: Timing,
+    ) -> Arc<Self> {
         let live = Live {
             phase: Phase::Checking,
             identity: None,
@@ -188,13 +213,30 @@ impl Keys {
         match &live.phase {
             Phase::Checking => EncryptionStatus::Checking,
             Phase::Off => EncryptionStatus::Off,
-            Phase::Unavailable(problem) => EncryptionStatus::Unavailable { problem: problem.clone() },
+            Phase::Unavailable(problem) => EncryptionStatus::Unavailable {
+                problem: problem.clone(),
+            },
             Phase::NeedsSetUp => EncryptionStatus::NeedsSetUp,
-            Phase::NeedsUnlock { ways, problem } => EncryptionStatus::NeedsUnlock { has_recovery_key: ways.recovery_key, has_passkey: ways.passkey, problem: problem.clone() },
-            Phase::Awaiting(joining) => EncryptionStatus::AwaitingApproval { pairing_code: joining.pairing_code.clone(), expires_at: joining.expires_at },
+            Phase::NeedsUnlock { ways, problem } => EncryptionStatus::NeedsUnlock {
+                has_recovery_key: ways.recovery_key,
+                has_passkey: ways.passkey,
+                problem: problem.clone(),
+            },
+            Phase::Awaiting(joining) => EncryptionStatus::AwaitingApproval {
+                pairing_code: joining.pairing_code.clone(),
+                expires_at: joining.expires_at,
+            },
             Phase::AwaitingPasskey(handoff) => passkeys::awaiting_status(handoff),
-            Phase::Ready => EncryptionStatus::Ready { recovery_key_saved: live.recovery_key_saved },
-            Phase::KeysChanged(server_name) => EncryptionStatus::KeysChanged { server_name: server_name.clone() },
+            Phase::Ready => EncryptionStatus::Ready {
+                recovery_key_saved: live.recovery_key_saved,
+            },
+            Phase::KeysChanged(server_name) => EncryptionStatus::KeysChanged {
+                server_name: server_name.clone(),
+            },
+            Phase::StartedOver(server_name, at) => EncryptionStatus::StartedOver {
+                server_name: server_name.clone(),
+                at: *at,
+            },
         }
     }
 
@@ -204,6 +246,21 @@ impl Keys {
     pub async fn refresh(self: &Arc<Self>) -> SyncResult<EncryptionStatus> {
         let _op = self.op.lock().await;
         self.check().await?;
+        Ok(self.status())
+    }
+
+    /// After the account started over: forgets the keys this computer saw before and held, then
+    /// checks again, which lands on setting up (or unlocking, when another device already made new
+    /// keys). Does nothing in any other status.
+    pub async fn start_fresh(self: &Arc<Self>) -> SyncResult<EncryptionStatus> {
+        let _op = self.op.lock().await;
+        if matches!(self.live().phase, Phase::StartedOver(..)) {
+            let session = self.account.session().await?;
+            self.store.clear()?;
+            self.trust.forget(&session.connection).await?;
+            tracing::info!("forgot the keys from before the account started over");
+            self.check().await?;
+        }
         Ok(self.status())
     }
 
@@ -217,7 +274,10 @@ impl Keys {
                 }
             }
             AccountStatus::SignedIn { .. } => {
-                if matches!(self.live().phase, Phase::Off | Phase::Checking | Phase::Unavailable(_)) {
+                if matches!(
+                    self.live().phase,
+                    Phase::Off | Phase::Checking | Phase::Unavailable(_)
+                ) {
                     let keys = Arc::clone(self);
                     tokio::spawn(async move {
                         if let Err(error) = keys.refresh().await {
@@ -242,32 +302,64 @@ impl Keys {
             }
             Err(error) => return Err(error),
         };
-        if matches!(self.live().phase, Phase::Awaiting(_) | Phase::AwaitingPasskey(_)) {
+        if matches!(
+            self.live().phase,
+            Phase::Awaiting(_) | Phase::AwaitingPasskey(_)
+        ) {
             return Ok(());
         }
         let account_id = account_id(&session)?;
         let local = self.store.load(&session.connection.url, account_id)?;
 
         // Ask the server; when that fails, keys already here keep working
-        let directory = match session.client.key_status(Caller::session(&session.token)).await {
+        let directory = match session
+            .client
+            .key_status(Caller::session(&session.token))
+            .await
+        {
             Ok(directory) => directory,
-            Err(error) => return self.unreachable(error, local.map(|(identity, spaces)| (Arc::new(identity), spaces))).await,
+            Err(error) => {
+                return self
+                    .unreachable(
+                        error,
+                        local.map(|(identity, spaces)| (Arc::new(identity), spaces)),
+                    )
+                    .await;
+            }
         };
 
         // The account's keys must be the ones seen before
-        let Some(published) = self.trusted_keys(&session, &directory, local.as_ref().map(|(identity, _)| identity)).await? else {
+        let Some(published) = self
+            .trusted_keys(
+                &session,
+                &directory,
+                local.as_ref().map(|(identity, _)| identity),
+            )
+            .await?
+        else {
             return Ok(());
         };
 
         // No keys here: this device still has to be approved or recovered
         let ways = self.ways(&directory).await;
         let Some((identity, spaces)) = local else {
-            self.lock_down(Phase::NeedsUnlock { ways, problem: None });
+            self.lock_down(Phase::NeedsUnlock {
+                ways,
+                problem: None,
+            });
             return Ok(());
         };
         // Still on the account, and attached to this session
         let identity = Arc::new(identity);
-        let bound = if directory.devices.iter().any(|device| device.id == identity.device_id) { self.bind(&session, &identity).await } else { Err(SyncError::DeviceRemoved) };
+        let bound = if directory
+            .devices
+            .iter()
+            .any(|device| device.id == identity.device_id)
+        {
+            self.bind(&session, &identity).await
+        } else {
+            Err(SyncError::DeviceRemoved)
+        };
         match bound {
             Ok(()) => {}
             Err(SyncError::DeviceRemoved) => return self.removed(&session, ways).await,
@@ -300,9 +392,19 @@ impl Keys {
 
     /// The account's published keys, pinned on first sight. Returns `None` after settling on a
     /// status that needs no keys: set up from scratch, or stopped because the keys changed.
-    async fn trusted_keys(&self, session: &Session, directory: &KeyStatusWire, local: Option<&Identity>) -> SyncResult<Option<AccountPublicKeys>> {
+    async fn trusted_keys(
+        &self,
+        session: &Session,
+        directory: &KeyStatusWire,
+        local: Option<&Identity>,
+    ) -> SyncResult<Option<AccountPublicKeys>> {
         // Keys that aren't valid public keys are the server's fault, not a change
-        let published = directory.account.as_ref().map(public_keys).transpose().map_err(|_| unverified(session))?;
+        let published = directory
+            .account
+            .as_ref()
+            .map(public_keys)
+            .transpose()
+            .map_err(|_| unverified(session))?;
         let pinned = match self.trust.pinned(&session.connection).await {
             Ok(pinned) => pinned,
             Err(SyncError::KeysChanged { .. }) => return self.keys_changed(session),
@@ -314,16 +416,22 @@ impl Keys {
             (Some(published), Some(pinned)) if published == pinned => Ok(Some(published)),
             // Moved on through rotations that verify from the pinned keys: pin the new ones
             (Some(published), Some(pinned))
-                if directory.account.as_ref().and_then(|wire| history::account_history(crypto_id(account_id(session).ok()?), wire)).is_some_and(|history| history::on_path(&history, &pinned)) =>
+                if directory
+                    .account
+                    .as_ref()
+                    .and_then(|wire| {
+                        history::account_history(crypto_id(account_id(session).ok()?), wire)
+                    })
+                    .is_some_and(|history| history::on_path(&history, &pinned)) =>
             {
                 self.trust.pin(&session.connection, &published).await?;
                 Ok(Some(published))
             }
-            (_, Some(_)) => self.keys_changed(session),
+            (_, Some(_)) => self.keys_changed_or_started_over(session, directory),
             // First sight: pin them, unless this computer already holds other keys
             (Some(published), None) => {
                 if local.is_some_and(|identity| identity.bundle.keys.public_keys() != published) {
-                    return self.keys_changed(session);
+                    return self.keys_changed_or_started_over(session, directory);
                 }
                 self.trust.pin(&session.connection, &published).await?;
                 Ok(Some(published))
@@ -343,26 +451,80 @@ impl Keys {
     /// Opens the account's new keys after another device rotated them (crypto.md §15): the bundle
     /// sealed to this device must hold exactly the published keys at the published generation.
     /// Fails with [`SyncError::KeysChanged`] when there's none for this device or it doesn't match.
-    async fn collect_rotation(&self, session: &Session, directory: &KeyStatusWire, identity: &Identity) -> SyncResult<Identity> {
-        let wire = directory.account.as_ref().ok_or_else(|| unverified(session))?;
+    async fn collect_rotation(
+        &self,
+        session: &Session,
+        directory: &KeyStatusWire,
+        identity: &Identity,
+    ) -> SyncResult<Identity> {
+        let wire = directory
+            .account
+            .as_ref()
+            .ok_or_else(|| unverified(session))?;
         let published = public_keys(wire).map_err(|_| unverified(session))?;
-        let changed = || SyncError::KeysChanged { server: session.connection.server_name.clone() };
+        let changed = || SyncError::KeysChanged {
+            server: session.connection.server_name.clone(),
+        };
         let caller = Caller::device(&session.token, identity.device_id);
         let handoff = match session.client.handoff(caller).await {
             Ok(Some(handoff)) if handoff.generation == wire.generation => handoff,
             Ok(_) => return Err(changed()),
             Err(error) => return Err(error),
         };
-        let mut bundle = identity.device.open_account_bundle(identity.account(), identity.device(), &handoff.sealed.0, &published, wire.generation).map_err(|_| changed())?;
+        let mut bundle = identity
+            .device
+            .open_account_bundle(
+                identity.account(),
+                identity.device(),
+                &handoff.sealed.0,
+                &published,
+                wire.generation,
+            )
+            .map_err(|_| changed())?;
         bundle.recovery = bundle.recovery.or(identity.bundle.recovery);
-        let renewed = Identity { server: identity.server.clone(), account_id: identity.account_id, device_id: identity.device_id, device: cilica_crypto::DeviceKeys::from_bytes(&identity.device.to_bytes()), bundle };
-        let spaces = self.store.load(&renewed.server, renewed.account_id)?.map(|(_, spaces)| spaces).unwrap_or_default();
+        let renewed = Identity {
+            server: identity.server.clone(),
+            account_id: identity.account_id,
+            device_id: identity.device_id,
+            device: cilica_crypto::DeviceKeys::from_bytes(&identity.device.to_bytes()),
+            bundle,
+        };
+        let spaces = self
+            .store
+            .load(&renewed.server, renewed.account_id)?
+            .map(|(_, spaces)| spaces)
+            .unwrap_or_default();
         self.store.save(&renewed, &spaces)?;
-        if let Err(error) = session.client.collected_handoff(caller, wire.generation).await {
+        if let Err(error) = session
+            .client
+            .collected_handoff(caller, wire.generation)
+            .await
+        {
             tracing::debug!(code = ?error.code(), "could not tell the server the new keys were collected");
         }
-        tracing::info!(generation = wire.generation, "collected the account's new keys");
+        tracing::info!(
+            generation = wire.generation,
+            "collected the account's new keys"
+        );
         Ok(renewed)
+    }
+
+    /// The keys seen before are gone. When the account started over, that's said, and the person
+    /// continues with [`Keys::start_fresh`]; otherwise the keys changed underneath this computer.
+    fn keys_changed_or_started_over<T>(
+        &self,
+        session: &Session,
+        directory: &KeyStatusWire,
+    ) -> SyncResult<Option<T>> {
+        let Some(at) = directory.started_over_at else {
+            return self.keys_changed(session);
+        };
+        tracing::info!("the account started over; the keys seen before are gone");
+        self.lock_down(Phase::StartedOver(
+            session.connection.server_name.clone(),
+            at,
+        ));
+        Ok(None)
     }
 
     /// Stops everything because the server's keys for the account changed.
@@ -388,10 +550,19 @@ impl Keys {
 
         // Sign the server's challenge with the device key
         let plain = Caller::session(&session.token);
-        let challenge = session.client.rebind_challenge(plain, identity.device_id).await?;
-        let challenge: [u8; REBIND_CHALLENGE_LEN] = challenge.try_into().map_err(|_| session.client.unexpected())?;
+        let challenge = session
+            .client
+            .rebind_challenge(plain, identity.device_id)
+            .await?;
+        let challenge: [u8; REBIND_CHALLENGE_LEN] = challenge
+            .try_into()
+            .map_err(|_| session.client.unexpected())?;
         let signature = identity.device.sign_rebind(identity.device(), &challenge);
-        match session.client.rebind(plain, identity.device_id, &challenge, &signature).await {
+        match session
+            .client
+            .rebind(plain, identity.device_id, &challenge, &signature)
+            .await
+        {
             Err(error) if error.has_status(404) => return Err(SyncError::DeviceRemoved),
             result => result?,
         }
@@ -404,19 +575,31 @@ impl Keys {
     /// Another device removed this one: forget its keys and say so.
     async fn removed(&self, session: &Session, ways: Ways) -> SyncResult<()> {
         self.store.clear()?;
-        self.trust.set_recovery_key_unsaved(&session.connection, false).await?;
-        self.lock_down(Phase::NeedsUnlock { ways, problem: Some(SyncError::DeviceRemoved.to_string()) });
+        self.trust
+            .set_recovery_key_unsaved(&session.connection, false)
+            .await?;
+        self.lock_down(Phase::NeedsUnlock {
+            ways,
+            problem: Some(SyncError::DeviceRemoved.to_string()),
+        });
         Ok(())
     }
 
     /// The ways in a locked device can offer, from the key directory and the server's features.
     async fn ways(&self, directory: &KeyStatusWire) -> Ways {
-        Ways { recovery_key: directory.has_recovery, passkey: directory.passkeys > 0 && self.offers_passkeys().await }
+        Ways {
+            recovery_key: directory.has_recovery,
+            passkey: directory.passkeys > 0 && self.offers_passkeys().await,
+        }
     }
 
     /// The server couldn't answer. Keys already on this computer keep working until it can;
     /// otherwise the reason is shown. An ended session signs the app out.
-    async fn unreachable(self: &Arc<Self>, error: SyncError, local: Option<(Arc<Identity>, SpaceKeys)>) -> SyncResult<()> {
+    async fn unreachable(
+        self: &Arc<Self>,
+        error: SyncError,
+        local: Option<(Arc<Identity>, SpaceKeys)>,
+    ) -> SyncResult<()> {
         if matches!(error, SyncError::SessionEnded) {
             self.session_ended().await;
             return Ok(());
@@ -449,13 +632,21 @@ impl Keys {
             !std::mem::take(&mut live.approvals).is_empty()
         };
         if had_approvals {
-            self.events.emit(AppEvent::DeviceApprovalsChanged { requests: Vec::new() });
+            self.events.emit(AppEvent::DeviceApprovalsChanged {
+                requests: Vec::new(),
+            });
         }
         self.publish();
     }
 
     /// Unlocks: keeps the keys in memory, starts polling for devices to approve, tells the UI.
-    fn become_ready(self: &Arc<Self>, identity: Arc<Identity>, spaces: SpaceKeys, recovery_key_saved: bool, verified: bool) {
+    fn become_ready(
+        self: &Arc<Self>,
+        identity: Arc<Identity>,
+        spaces: SpaceKeys,
+        recovery_key_saved: bool,
+        verified: bool,
+    ) {
         let poller = CancellationToken::new();
         {
             let mut live = self.live();
@@ -482,7 +673,9 @@ impl Keys {
 
     /// Tells the UI where encryption stands.
     fn publish(&self) {
-        self.events.emit(AppEvent::EncryptionChanged { status: self.status() });
+        self.events.emit(AppEvent::EncryptionChanged {
+            status: self.status(),
+        });
     }
 
     // ---------- Helpers ---------- //
@@ -499,14 +692,30 @@ impl Keys {
     }
 
     /// Keeps a shared space's newest key in memory and in the keychain.
-    pub(crate) fn remember_space(&self, space: Uuid, epoch: u32, key: cilica_crypto::SpaceKey) -> SyncResult<()> {
+    pub(crate) fn remember_space(
+        &self,
+        space: Uuid,
+        epoch: u32,
+        key: cilica_crypto::SpaceKey,
+    ) -> SyncResult<()> {
         let identity = self.identity()?;
         let spaces = {
             let mut live = self.live();
-            if live.spaces.get(&space).is_some_and(|cached| cached.epoch > epoch) {
+            if live
+                .spaces
+                .get(&space)
+                .is_some_and(|cached| cached.epoch > epoch)
+            {
                 return Ok(());
             }
-            live.spaces.insert(space, CachedSpace { epoch, key, rotate: false });
+            live.spaces.insert(
+                space,
+                CachedSpace {
+                    epoch,
+                    key,
+                    rotate: false,
+                },
+            );
             live.spaces.clone()
         };
         self.store.save_spaces(identity.account_id, &spaces)
@@ -528,7 +737,9 @@ impl Keys {
         let live = self.live();
         match (&live.phase, &live.identity) {
             (Phase::Ready, Some(identity)) => Ok(Arc::clone(identity)),
-            (Phase::KeysChanged(server), _) => Err(SyncError::KeysChanged { server: server.clone() }),
+            (Phase::KeysChanged(server), _) => Err(SyncError::KeysChanged {
+                server: server.clone(),
+            }),
             _ => Err(SyncError::Locked),
         }
     }
@@ -554,7 +765,9 @@ impl Keys {
 
     /// The in-memory state. A panic elsewhere never makes it unusable.
     fn live(&self) -> MutexGuard<'_, Live> {
-        self.live.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -567,13 +780,29 @@ fn account_id(session: &Session) -> SyncResult<Uuid> {
 
 /// The error for keys or signatures from the server that don't verify.
 fn unverified(session: &Session) -> SyncError {
-    SyncError::Unverified { host: session.client.address().host() }
+    SyncError::Unverified {
+        host: session.client.address().host(),
+    }
 }
 
 /// A device certificate as crypto.md §1 encodes it, from the fields the server stores apart:
 /// `account_id || device_id || sign_pk || enc_pk || created_at_ms || signature`.
-fn certificate_bytes(account: Id, device: Id, keys: &DevicePublicKeys, certified_at_ms: u64, signature: &[u8]) -> Vec<u8> {
-    [account.as_bytes().as_slice(), device.as_bytes(), &keys.sign.to_bytes(), &keys.enc.to_bytes(), &certified_at_ms.to_be_bytes(), signature].concat()
+fn certificate_bytes(
+    account: Id,
+    device: Id,
+    keys: &DevicePublicKeys,
+    certified_at_ms: u64,
+    signature: &[u8],
+) -> Vec<u8> {
+    [
+        account.as_bytes().as_slice(),
+        device.as_bytes(),
+        &keys.sign.to_bytes(),
+        &keys.enc.to_bytes(),
+        &certified_at_ms.to_be_bytes(),
+        signature,
+    ]
+    .concat()
 }
 
 /// Milliseconds since the Unix epoch, for certificates.

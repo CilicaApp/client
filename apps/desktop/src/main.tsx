@@ -44,6 +44,20 @@ if (import.meta.env.MODE === "web" && window.location.pathname.startsWith("/shar
         </React.StrictMode>,
       );
     });
+} else if (import.meta.env.MODE === "web" && window.location.pathname === "/start-over") {
+  // Starting over, for someone who lost every way to unlock (features/start-over): its own root
+  void import("@/app/trustedTypes")
+    .then(({ installTrustedTypes }) => {
+      installTrustedTypes();
+      return import("@/features/start-over/StartOverPage");
+    })
+    .then(({ StartOverApp }) => {
+      root.render(
+        <React.StrictMode>
+          <StartOverApp />
+        </React.StrictMode>,
+      );
+    });
 } else if (import.meta.env.MODE === "web") {
   // The web editor, served by a Cilica server at /app (src/ipc/web). A literal at build time, so
   // its bundle leaves out the windows below

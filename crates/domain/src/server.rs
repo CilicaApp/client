@@ -281,6 +281,10 @@ pub enum EncryptionStatus {
     /// The server's keys for the account differ from the ones this computer saw before. Nothing is
     /// encrypted or unlocked until that is resolved.
     KeysChanged { server_name: String },
+    /// The account started over at `at` (its notes and keys were deleted, from a browser), so the
+    /// keys this computer saw before are gone. Nothing is unlocked until the person continues,
+    /// which forgets the old keys here (`encryption_start_fresh`).
+    StartedOver { server_name: String, at: Timestamp },
 }
 
 /// A recovery key to show once. It is the only copy: the server keeps the account keys wrapped

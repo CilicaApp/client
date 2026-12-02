@@ -86,6 +86,8 @@ struct State {
     rotation_pending: bool,
     /// Whether the capabilities offer the passkey page.
     passkey_page: bool,
+    /// When the account last started over.
+    started_over_at: Option<&'static str>,
 }
 
 /// One of the account's passkeys, with its certificate and wrap when it unlocks.
@@ -327,6 +329,7 @@ impl State {
             "hasRecovery": self.recovery.is_some(),
             "passkeys": self.passkeys.iter().filter(|p| p.unlock.is_some()).count(),
             "rotationPending": self.rotation_pending,
+            "startedOverAt": self.started_over_at,
             "devices": devices,
             "removedDevices": removed,
         })
@@ -816,6 +819,42 @@ async fn changed_account_keys_stop_everything() {
     // Forgetting the keys altogether doesn't fool it either
     server.state().account = None;
     assert_eq!(laptop.keys.refresh().await.unwrap(), changed);
+}
+
+#[tokio::test]
+async fn a_started_over_account_says_so_and_makes_way_for_new_keys() {
+    let server = FakeServer::start().await;
+    let (first, _) = first_device(&server).await;
+
+    // The account starts over from a browser: no keys, no devices, and the server says when
+    {
+        let mut state = server.state();
+        state.account = None;
+        state.recovery = None;
+        state.devices.clear();
+        state.space = None;
+        state.started_over_at = Some("2026-11-30T09:00:00Z");
+    }
+    let status = first.keys.refresh().await.unwrap();
+    assert!(matches!(&status, EncryptionStatus::StartedOver { server_name, .. } if server_name == "Test server"), "{status:?}");
+    assert!(matches!(first.keys.new_recovery_key().await, Err(_)));
+
+    // Continuing forgets the old keys here and makes way for new ones
+    assert_eq!(first.keys.start_fresh().await.unwrap(), EncryptionStatus::NeedsSetUp);
+    assert!(first.kept(&server).is_none());
+    first.keys.set_up().await.unwrap();
+    assert!(matches!(first.keys.refresh().await.unwrap(), EncryptionStatus::Ready { .. }));
+}
+
+#[tokio::test]
+async fn starting_fresh_does_nothing_unless_the_account_started_over() {
+    let server = FakeServer::start().await;
+    let (first, _) = first_device(&server).await;
+    server.state().account = Some(AccountKeys::generate().public_keys());
+    let changed = EncryptionStatus::KeysChanged { server_name: "Test server".into() };
+    assert_eq!(first.keys.refresh().await.unwrap(), changed);
+    assert_eq!(first.keys.start_fresh().await.unwrap(), changed);
+    assert!(first.kept(&server).is_some());
 }
 
 // ---------- Signing in again ---------- //
