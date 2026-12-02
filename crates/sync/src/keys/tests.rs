@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::store::{Identity, KeyStore, SpaceKeys, crypto_id};
 use super::*;
-use crate::testing::{MemoryKeyVault, MemoryVault, MockServer, Reply, Request, capabilities, device_code, me};
+use crate::testing::{MemoryKeyVault, MemoryVault, MockServer, Reply, Request, allow_in_browser, capabilities, me};
 
 /// The account every device signs in to.
 const ACCOUNT: &str = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -132,8 +132,7 @@ impl State {
                 }
                 return Reply::json(200, document);
             }
-            ("POST", ["api", "auth", "device", "code"]) => return Reply::json(200, device_code(&self.url)),
-            ("POST", ["api", "auth", "device", "token"]) => {
+            ("POST", ["api", "auth", "desktop", "token"]) => {
                 self.issued += 1;
                 let token = format!("token-{}", self.issued);
                 self.sessions.insert(token.clone());
@@ -259,7 +258,9 @@ impl State {
                 "unlock": p.unlock.as_ref().map(|(certificate, _)| json!({ "publicKey": "", "certificate": b64(certificate), "generation": self.generation, "lastUsedAt": null })),
             })).collect::<Vec<_>>() })),
             ("DELETE", ["api", "v1", "keys", "passkeys", id]) => {
-                let Some(index) = self.passkeys.iter().position(|p| p.id == *id) else { return error(404, "not_found", "That passkey isn't on this account.") };
+                let Some(index) = self.passkeys.iter().position(|p| p.id == *id) else {
+                    return error(404, "not_found", "That passkey isn't on this account.");
+                };
                 let removed = self.passkeys.remove(index);
                 self.rotation_pending |= removed.unlock.is_some();
                 ok()
@@ -424,8 +425,12 @@ impl State {
     fn rotate_account(&mut self, body: &Value, actor: Uuid) -> Reply {
         let current = self.account.unwrap();
         let aid = crypto_id(Uuid::parse_str(ACCOUNT).unwrap());
-        let Ok(statement) = cilica_crypto::AccountRotation::from_bytes(&unb64(&body["statement"])) else { return error(400, "bad_rotation", "Malformed.") };
-        let Ok(next) = statement.verify(aid, &current, self.generation) else { return error(400, "bad_rotation", "The account's new keys aren't signed by its current keys.") };
+        let Ok(statement) = cilica_crypto::AccountRotation::from_bytes(&unb64(&body["statement"])) else {
+            return error(400, "bad_rotation", "Malformed.");
+        };
+        let Ok(next) = statement.verify(aid, &current, self.generation) else {
+            return error(400, "bad_rotation", "The account's new keys aren't signed by its current keys.");
+        };
         let live: Vec<Uuid> = self.devices.iter().filter(|d| !d.revoked).map(|d| d.id).collect();
         let certificates = body["devices"].as_array().unwrap();
         let handoffs = body["handoffs"].as_array().unwrap();
@@ -547,7 +552,7 @@ impl Device {
         let vault = Arc::new(MemoryKeyVault::default());
         let events = Arc::new(RecordingSink::default());
         let sink: Arc<dyn EventSink> = events.clone();
-        let account = Account::with_poll_second(db.clone(), Arc::new(MemoryVault::default()), Arc::clone(&sink), Duration::from_millis(5));
+        let account = Account::new(db.clone(), Arc::new(MemoryVault::default()), Arc::clone(&sink));
         let this_device = ThisDevice { name: name.into(), platform: "macos".into() };
         let timing = Timing { approvals: Duration::from_millis(30), result: Duration::from_millis(20) };
         let keys = Keys::with_timing(Arc::clone(&account), db, vault.clone(), sink, this_device, timing);
@@ -556,10 +561,11 @@ impl Device {
         device
     }
 
-    /// Signs in through the (instant) browser flow and waits for it.
+    /// Signs in, playing the browser, and waits for it.
     async fn sign_in(&self, server: &FakeServer) {
         let before = self.sign_ins();
-        self.account.start_sign_in(&server.server.url).await.unwrap();
+        let started = self.account.start_sign_in(&server.server.url, "Test Mac").await.unwrap();
+        allow_in_browser(&started.url).await;
         for _ in 0..500 {
             if self.sign_ins() > before {
                 return;

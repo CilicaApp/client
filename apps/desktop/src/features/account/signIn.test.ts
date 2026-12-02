@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ServerInfo, SignInCode } from "@/ipc/types";
+import type { BrowserSignIn, ServerInfo } from "@/ipc/types";
 import {
   initialSignIn,
   isBusy,
@@ -22,11 +22,9 @@ const server: ServerInfo = {
   transcription: null,
 };
 
-const code = (id: string): SignInCode => ({
+const signIn = (id: string): BrowserSignIn => ({
   id,
-  user_code: "ABCD-EFGH",
-  verification_uri: `${server.url}/device`,
-  verification_uri_complete: `${server.url}/device?user_code=ABCD-EFGH`,
+  url: `${server.url}/desktop-sign-in?state=${id}`,
   server,
 });
 
@@ -40,7 +38,7 @@ describe("browser sign-in", () => {
     const starting = signInReducer(found, { type: "start" });
     expect(isBusy(starting)).toBe(true);
     expect(shownServer(starting)).toBe(server);
-    const waiting = signInReducer(starting, { type: "started", code: code("a") });
+    const waiting = signInReducer(starting, { type: "started", signIn: signIn("a") });
     expect(waiting.phase).toBe("waiting");
     expect(signInReducer(waiting, { type: "finished", id: "a", error: null })).toEqual({
       phase: "signed_in",
@@ -48,29 +46,29 @@ describe("browser sign-in", () => {
   });
 
   it("ignores a sign-in that finishes after a newer one started", () => {
-    const waiting = run({ type: "start" }, { type: "started", code: code("new") });
+    const waiting = run({ type: "start" }, { type: "started", signIn: signIn("new") });
     expect(signInReducer(waiting, { type: "finished", id: "old", error: null })).toBe(waiting);
   });
 
-  it("keeps the server on screen when the code runs out, so it can start again", () => {
+  it("keeps the server on screen when the sign-in runs out, so it can start again", () => {
     const failed = run(
       { type: "found", server },
       { type: "start" },
-      { type: "started", code: code("a") },
+      { type: "started", signIn: signIn("a") },
       {
         type: "finished",
         id: "a",
-        error: { code: "invalid", message: "The sign-in code ran out." },
+        error: { code: "invalid", message: "The sign-in ran out." },
       },
     );
-    expect(failed).toEqual({ phase: "failed", message: "The sign-in code ran out.", server });
+    expect(failed).toEqual({ phase: "failed", message: "The sign-in ran out.", server });
   });
 
   it("goes back to the server card when cancelled", () => {
     const waiting = run(
       { type: "found", server },
       { type: "start" },
-      { type: "started", code: code("a") },
+      { type: "started", signIn: signIn("a") },
     );
     expect(signInReducer(waiting, { type: "cancel" })).toEqual({ phase: "found", server });
     // The backend's own "cancelled" result lands the same way

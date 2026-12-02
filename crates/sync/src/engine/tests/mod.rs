@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cilica_crypto::{AccountKeys, DeviceKeys, SpaceKey};
-use cilica_domain::{AppEvent, Author, AudioChannel, EncryptionStatus, EventSink, Id, RecordingSink, Segment, SyncProblem, SyncStatus, TaskDraft, TaskSchedule, TaskScope, ThemeMode, new_id};
+use cilica_domain::{
+    AppEvent, AudioChannel, Author, EncryptionStatus, EventSink, Id, RecordingSink, Segment,
+    SyncProblem, SyncStatus, TaskDraft, TaskSchedule, TaskScope, ThemeMode, new_id,
+};
 use cilica_store::{Db, NewNote};
 use futures_util::future::BoxFuture;
 use tempfile::TempDir;
@@ -45,7 +48,12 @@ struct Account_ {
 impl Account_ {
     /// A fresh account.
     fn new() -> Self {
-        Self { account: *AccountKeys::generate().to_bytes(), space: Uuid::now_v7(), space_key: *SpaceKey::generate().to_bytes(), devices: Arc::default() }
+        Self {
+            account: *AccountKeys::generate().to_bytes(),
+            space: Uuid::now_v7(),
+            space_key: *SpaceKey::generate().to_bytes(),
+            devices: Arc::default(),
+        }
     }
 
     /// Removes a computer from the account: the key directory lists it as removed from now on.
@@ -66,7 +74,14 @@ struct FakeKeys {
 
 impl KeySource for FakeKeys {
     fn personal<'a>(&'a self, _session: &'a Session) -> BoxFuture<'a, SyncResult<PersonalKey>> {
-        Box::pin(async move { Ok(PersonalKey { identity: Arc::clone(&self.identity), space_id: self.space, epoch: 0, key: SpaceKey::from_bytes(&self.space_key) }) })
+        Box::pin(async move {
+            Ok(PersonalKey {
+                identity: Arc::clone(&self.identity),
+                space_id: self.space,
+                epoch: 0,
+                key: SpaceKey::from_bytes(&self.space_key),
+            })
+        })
     }
 
     fn devices<'a>(&'a self, _session: &'a Session) -> BoxFuture<'a, SyncResult<AccountDevices>> {
@@ -95,10 +110,24 @@ impl Computer {
     async fn named(server: &FakeSync, account: &Account_, db: Db, name: &str) -> Self {
         let events = Arc::new(RecordingSink::default());
         let sink: Arc<dyn EventSink> = events.clone();
-        let session = Account::with_poll_second(db.clone(), Arc::new(MemoryVault::default()), Arc::clone(&sink), Duration::from_millis(5));
-        session.start_sign_in(&server.server.url).await.unwrap();
+        let session = Account::new(
+            db.clone(),
+            Arc::new(MemoryVault::default()),
+            Arc::clone(&sink),
+        );
+        let started = session
+            .start_sign_in(&server.server.url, name)
+            .await
+            .unwrap();
+        crate::testing::allow_in_browser(&started.url).await;
         for _ in 0..400 {
-            if events.0.lock().unwrap().iter().any(|e| matches!(e, AppEvent::SignInFinished { error: None, .. })) {
+            if events
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, AppEvent::SignInFinished { error: None, .. }))
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -107,15 +136,46 @@ impl Computer {
         // This computer's own device keys, certified (here: trusted) by the account
         let device = DeviceKeys::generate();
         let device_id = Uuid::now_v7();
-        account.devices.lock().unwrap().current.insert(device_id, KnownDevice { name: name.into(), keys: device.public_keys() });
-        let identity = Identity { server: server.server.url.clone(), account_id: Uuid::parse_str(ACCOUNT).unwrap(), device_id, device, bundle: cilica_crypto::AccountBundle::first(cilica_crypto::Id::from_bytes(*Uuid::parse_str(ACCOUNT).unwrap().as_bytes()), AccountKeys::from_bytes(&account.account), None) };
-        let keys = FakeKeys { identity: Arc::new(identity), space: account.space, space_key: account.space_key, devices: Arc::clone(&account.devices) };
+        account.devices.lock().unwrap().current.insert(
+            device_id,
+            KnownDevice {
+                name: name.into(),
+                keys: device.public_keys(),
+            },
+        );
+        let identity = Identity {
+            server: server.server.url.clone(),
+            account_id: Uuid::parse_str(ACCOUNT).unwrap(),
+            device_id,
+            device,
+            bundle: cilica_crypto::AccountBundle::first(
+                cilica_crypto::Id::from_bytes(*Uuid::parse_str(ACCOUNT).unwrap().as_bytes()),
+                AccountKeys::from_bytes(&account.account),
+                None,
+            ),
+        };
+        let keys = FakeKeys {
+            identity: Arc::new(identity),
+            space: account.space,
+            space_key: account.space_key,
+            devices: Arc::clone(&account.devices),
+        };
 
         let folder = tempfile::tempdir().unwrap();
-        let folders = Folders { data: folder.path().to_path_buf(), attachments: folder.path().join("attachments") };
+        let folders = Folders {
+            data: folder.path().to_path_buf(),
+            attachments: folder.path().join("attachments"),
+        };
         std::fs::create_dir_all(&folders.attachments).unwrap();
-        let engine = SyncEngine::with_source(session, Arc::new(keys), db.clone(), sink, folders, TIMING);
-        Self { device_id, db, engine, events, folder }
+        let engine =
+            SyncEngine::with_source(session, Arc::new(keys), db.clone(), sink, folders, TIMING);
+        Self {
+            device_id,
+            db,
+            engine,
+            events,
+            folder,
+        }
     }
 
     /// A computer with an empty database.
@@ -132,7 +192,10 @@ impl Computer {
     async fn notes(&self) -> Vec<(String, String)> {
         let mut notes = Vec::new();
         for summary in self.db.list_notes().await.unwrap() {
-            notes.push((summary.title.clone(), self.db.get_note(summary.id).await.unwrap().body_md));
+            notes.push((
+                summary.title.clone(),
+                self.db.get_note(summary.id).await.unwrap().body_md,
+            ));
         }
         notes.sort();
         notes
@@ -140,7 +203,15 @@ impl Computer {
 
     /// A new note.
     async fn write(&self, title: &str, body: &str) -> Id {
-        self.db.create_note(NewNote { title: title.into(), body_md: body.into(), ..Default::default() }).await.unwrap().id
+        self.db
+            .create_note(NewNote {
+                title: title.into(),
+                body_md: body.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .id
     }
 
     /// The attachments folder.
@@ -237,8 +308,14 @@ async fn an_image_missing_here_is_fetched_on_demand() {
     b.sync().await;
     std::fs::remove_file(b.attachments().join("photo.jpg")).unwrap();
     assert!(b.engine.fetch_attachment("photo.jpg").await.unwrap());
-    assert_eq!(std::fs::read(b.attachments().join("photo.jpg")).unwrap(), vec![7u8; 200_000]);
-    assert!(!b.engine.fetch_attachment("photo.jpg").await.unwrap(), "already here");
+    assert_eq!(
+        std::fs::read(b.attachments().join("photo.jpg")).unwrap(),
+        vec![7u8; 200_000]
+    );
+    assert!(
+        !b.engine.fetch_attachment("photo.jpg").await.unwrap(),
+        "already here"
+    );
     assert!(!b.engine.fetch_attachment("unknown.png").await.unwrap());
     assert!(b.engine.fetch_attachment("../escape.png").await.is_err());
 }
@@ -249,20 +326,47 @@ async fn an_image_missing_here_is_fetched_on_demand() {
 async fn notes_edited_on_two_computers_at_once_converge() {
     let (server, account) = setup().await;
     let a = Computer::new(&server, &account).await;
-    let note = a.write("Shared", "First paragraph\n\nSecond paragraph").await;
+    let note = a
+        .write("Shared", "First paragraph\n\nSecond paragraph")
+        .await;
     let b = Computer::new(&server, &account).await;
     settle(&[&a, &b]).await;
 
     // Both edit before either syncs: different paragraphs, and the title on one
-    a.db.set_note_body(note, "First paragraph, from A\n\nSecond paragraph", Author::User, None).await.unwrap();
-    b.db.set_note_body(note, "First paragraph\n\nSecond paragraph, from B", Author::User, None).await.unwrap();
+    a.db.set_note_body(
+        note,
+        "First paragraph, from A\n\nSecond paragraph",
+        Author::User,
+        None,
+    )
+    .await
+    .unwrap();
+    b.db.set_note_body(
+        note,
+        "First paragraph\n\nSecond paragraph, from B",
+        Author::User,
+        None,
+    )
+    .await
+    .unwrap();
     b.db.rename_note(note, "Shared plan").await.unwrap();
     settle(&[&a, &b]).await;
 
-    let expected = vec![("Shared plan".to_string(), "First paragraph, from A\n\nSecond paragraph, from B".to_string())];
+    let expected = vec![(
+        "Shared plan".to_string(),
+        "First paragraph, from A\n\nSecond paragraph, from B".to_string(),
+    )];
     assert_eq!(a.notes().await, expected);
     assert_eq!(b.notes().await, expected);
-    assert!(a.events.0.lock().unwrap().iter().any(|e| matches!(e, AppEvent::DataChanged { note_id: Some(id), .. } if *id == note)), "an open editor hears about it");
+    assert!(
+        a.events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, AppEvent::DataChanged { note_id: Some(id), .. } if *id == note)),
+        "an open editor hears about it"
+    );
 }
 
 #[tokio::test]
@@ -275,16 +379,24 @@ async fn offline_edits_are_kept_and_merge_when_the_server_is_back() {
 
     // The server goes away; both keep writing
     server.state().down = true;
-    a.db.set_note_body(note, "Pack\n\nBook the train", Author::User, None).await.unwrap();
+    a.db.set_note_body(note, "Pack\n\nBook the train", Author::User, None)
+        .await
+        .unwrap();
     let new_on_b = b.write("Packing list", "Socks").await;
     assert!(a.engine.round().await.is_err());
-    assert!(!a.db.sync_backlog().await.unwrap().is_empty(), "the edit waits here");
+    assert!(
+        !a.db.sync_backlog().await.unwrap().is_empty(),
+        "the edit waits here"
+    );
 
     // Back: everything merges
     server.state().down = false;
     settle(&[&a, &b]).await;
     assert_eq!(a.notes().await, b.notes().await);
-    assert_eq!(b.db.get_note(note).await.unwrap().body_md, "Pack\n\nBook the train");
+    assert_eq!(
+        b.db.get_note(note).await.unwrap().body_md,
+        "Pack\n\nBook the train"
+    );
     assert!(a.db.get_note(new_on_b).await.is_ok());
 }
 
@@ -310,13 +422,19 @@ async fn the_same_note_converted_on_two_computers_is_not_doubled() {
     // One copy everywhere; B found the server's copy already had everything
     assert_eq!(a.db.get_note(id).await.unwrap().body_md, body);
     assert_eq!(b.db.get_note(id).await.unwrap().body_md, body);
-    assert_eq!(server.state().docs[&id.to_string()].updates.len(), 1, "B sent nothing for it");
+    assert_eq!(
+        server.state().docs[&id.to_string()].updates.len(),
+        1,
+        "B sent nothing for it"
+    );
 }
 
 /// A database at `path` holding one note as stored before documents existed: Markdown only.
 async fn legacy_database(path: &std::path::Path, id: Id, body: &str) -> Db {
     let db = Db::open(path).await.unwrap();
-    let raw = cilica_store::sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display())).await.unwrap();
+    let raw = cilica_store::sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
     cilica_store::sqlx::query("INSERT INTO notes (id, title, body_md, kind, created_at, updated_at) VALUES (?, 'Old', ?, 'manual', '2026-01-01T00:00:00.000000Z', '2026-01-01T00:00:00.000000Z')")
         .bind(id.to_string())
         .bind(body)
@@ -357,7 +475,18 @@ async fn a_note_deleted_for_good_goes_everywhere_and_its_body_is_deleted() {
     let (server, account) = setup().await;
     let a = Computer::new(&server, &account).await;
     let note = a.write("Old", "Text").await;
-    let speaker = a.db.create_speaker(note, cilica_store::NewSpeaker { label: "Person 1".into(), color_index: 2, is_self: false, embedding: None }).await.unwrap();
+    let speaker =
+        a.db.create_speaker(
+            note,
+            cilica_store::NewSpeaker {
+                label: "Person 1".into(),
+                color_index: 2,
+                is_self: false,
+                embedding: None,
+            },
+        )
+        .await
+        .unwrap();
     let b = Computer::new(&server, &account).await;
     settle(&[&a, &b]).await;
     assert!(b.db.get_speaker(speaker.id).await.is_ok());
@@ -367,7 +496,10 @@ async fn a_note_deleted_for_good_goes_everywhere_and_its_body_is_deleted() {
     assert!(b.db.get_note(note).await.is_err());
     assert!(b.db.get_speaker(speaker.id).await.is_err());
     let state = server.state();
-    assert!(state.docs[&note.to_string()].deleted, "its body is gone from the server");
+    assert!(
+        state.docs[&note.to_string()].deleted,
+        "its body is gone from the server"
+    );
     assert!(state.records.values().any(|r| r.tombstone));
 }
 
@@ -376,11 +508,22 @@ async fn two_yous_become_one_across_computers() {
     let (server, account) = setup().await;
     let a = Computer::new(&server, &account).await;
     let b = Computer::new(&server, &account).await;
-    let (you_a, you_b) = (a.db.ensure_self_person().await.unwrap().id, b.db.ensure_self_person().await.unwrap().id);
+    let (you_a, you_b) = (
+        a.db.ensure_self_person().await.unwrap().id,
+        b.db.ensure_self_person().await.unwrap().id,
+    );
     settle(&[&a, &b]).await;
     let kept = you_a.min(you_b);
     for computer in [&a, &b] {
-        let selves: Vec<Id> = computer.db.list_people().await.unwrap().into_iter().filter(|p| p.is_self).map(|p| p.id).collect();
+        let selves: Vec<Id> = computer
+            .db
+            .list_people()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.is_self)
+            .map(|p| p.id)
+            .collect();
         assert_eq!(selves, vec![kept]);
         assert_eq!(computer.db.list_people().await.unwrap().len(), 1);
     }
@@ -398,7 +541,10 @@ async fn a_full_account_pauses_files_and_text_keeps_syncing() {
     a.sync().await;
     assert!(server.state().blobs.is_empty());
     assert_eq!(server.state().docs.len(), 1);
-    assert!(matches!(a.engine.shared.health().status(), SyncStatus::Off), "status needs the engine running");
+    assert!(
+        matches!(a.engine.shared.health().status(), SyncStatus::Off),
+        "status needs the engine running"
+    );
     assert!(a.engine.shared.health().storage_full);
 
     // Room again (the plan changed): the file goes up
@@ -423,8 +569,18 @@ async fn a_plan_without_sync_reads_but_does_not_write() {
     assert_eq!(b.notes().await.len(), 2, "it still downloads");
     assert_eq!(server.state().docs.len(), 1, "but sends nothing");
     assert!(b.engine.shared.health().read_only);
-    let health = super::Health { running: true, read_only: true, ..Default::default() };
-    assert!(matches!(health.status(), SyncStatus::Problem { problem: SyncProblem::PlanWithoutSync, .. }));
+    let health = super::Health {
+        running: true,
+        read_only: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        health.status(),
+        SyncStatus::Problem {
+            problem: SyncProblem::PlanWithoutSync,
+            ..
+        }
+    ));
 }
 
 #[tokio::test]
@@ -433,7 +589,9 @@ async fn the_engine_runs_on_its_own_and_honours_retry_after() {
     let a = Computer::new(&server, &account).await;
     server.state().busy_pushes = 1;
     a.write("Hello", "world").await;
-    a.engine.encryption_changed(&EncryptionStatus::Ready { recovery_key_saved: true });
+    a.engine.encryption_changed(&EncryptionStatus::Ready {
+        recovery_key_saved: true,
+    });
 
     // It syncs by itself, waiting at least the second the server asked for
     for _ in 0..300 {
@@ -445,7 +603,11 @@ async fn the_engine_runs_on_its_own_and_honours_retry_after() {
     assert_eq!(a.engine.status(), SyncStatus::Synced);
     let pushes = server.state().pushes.clone();
     assert!(pushes.len() >= 2);
-    assert!(pushes[1] - pushes[0] >= Duration::from_secs(1), "waited {:?}", pushes[1] - pushes[0]);
+    assert!(
+        pushes[1] - pushes[0] >= Duration::from_secs(1),
+        "waited {:?}",
+        pushes[1] - pushes[0]
+    );
     assert!(a.engine.overview().await.unwrap().last_synced_at.is_some());
 
     // A local edit goes up by itself too
@@ -470,14 +632,19 @@ async fn long_logs_become_snapshots_that_new_computers_start_from() {
     let mut body = String::from("Day 0");
     for day in 1..=70 {
         body.push_str(&format!("\n\nDay {day}"));
-        a.db.set_note_body(note, &body, Author::User, None).await.unwrap();
+        a.db.set_note_body(note, &body, Author::User, None)
+            .await
+            .unwrap();
         a.sync().await;
     }
     a.sync().await;
     {
         let state = server.state();
         assert!(state.snapshots >= 1);
-        assert!(state.docs[&note.to_string()].updates.len() < 64, "the log was folded");
+        assert!(
+            state.docs[&note.to_string()].updates.len() < 64,
+            "the log was folded"
+        );
     }
     let b = Computer::new(&server, &account).await;
     b.sync().await;
@@ -490,7 +657,8 @@ async fn signing_out_forgets_the_accounts_sync_state() {
     let a = Computer::new(&server, &account).await;
     a.write("Kept", "here").await;
     a.sync().await;
-    a.engine.account_changed(&cilica_domain::AccountStatus::Local);
+    a.engine
+        .account_changed(&cilica_domain::AccountStatus::Local);
     for _ in 0..100 {
         if !a.db.sync_state().await.unwrap().capturing {
             break;
@@ -526,7 +694,10 @@ async fn what_a_removed_computer_wrote_still_opens() {
     let mut body = String::from("Day 0");
     for day in 1..=70 {
         body.push_str(&format!("\n\nDay {day}"));
-        old.db.set_note_body(note, &body, Author::User, None).await.unwrap();
+        old.db
+            .set_note_body(note, &body, Author::User, None)
+            .await
+            .unwrap();
         old.sync().await;
     }
     assert!(server.state().snapshots >= 1);
@@ -538,17 +709,31 @@ async fn what_a_removed_computer_wrote_still_opens() {
     assert_eq!(laptop.notes().await, old.notes().await);
 
     // A device the account doesn't list at all is never trusted
-    account.devices.lock().unwrap().removed.remove(&old.device_id);
+    account
+        .devices
+        .lock()
+        .unwrap()
+        .removed
+        .remove(&old.device_id);
     let stranger = Computer::new(&server, &account).await;
     stranger.sync().await;
-    assert!(stranger.notes().await.is_empty(), "nothing from an unknown device is applied");
+    assert!(
+        stranger.notes().await.is_empty(),
+        "nothing from an unknown device is applied"
+    );
 }
 
 // ---------- Scheduled tasks ---------- //
 
 /// A task named `name`.
 fn task(name: &str) -> TaskDraft {
-    TaskDraft { name: name.into(), prompt: "Review".into(), scope: TaskScope::AllNotes, schedule: TaskSchedule::Daily { hour: 9, minute: 0 }, enabled: true }
+    TaskDraft {
+        name: name.into(),
+        prompt: "Review".into(),
+        scope: TaskScope::AllNotes,
+        schedule: TaskSchedule::Daily { hour: 9, minute: 0 },
+        enabled: true,
+    }
 }
 
 #[tokio::test]
@@ -562,16 +747,44 @@ async fn each_task_runs_on_one_computer_and_moves_when_that_one_leaves() {
     let studio = Computer::named(&server, &account, db, "Studio").await;
     studio.sync().await;
     let claimed = studio.db.get_task(early.id).await.unwrap().runner;
-    assert_eq!((claimed.device_id, claimed.device_name.as_deref(), claimed.here), (Some(studio.device_id.to_string()), Some("Studio"), true));
-    let digest = studio.db.insert_task(&task("Digest"), false, None).await.unwrap();
-    assert_eq!(digest.runner.device_id, Some(studio.device_id.to_string()), "made while syncing: runs where it was made");
+    assert_eq!(
+        (
+            claimed.device_id,
+            claimed.device_name.as_deref(),
+            claimed.here
+        ),
+        (Some(studio.device_id.to_string()), Some("Studio"), true)
+    );
+    let digest = studio
+        .db
+        .insert_task(&task("Digest"), false, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        digest.runner.device_id,
+        Some(studio.device_id.to_string()),
+        "made while syncing: runs where it was made"
+    );
 
     // Another computer sees both and runs neither; picking it for one moves that one everywhere
-    let laptop = Computer::named(&server, &account, Db::open_in_memory().await.unwrap(), "Laptop").await;
+    let laptop = Computer::named(
+        &server,
+        &account,
+        Db::open_in_memory().await.unwrap(),
+        "Laptop",
+    )
+    .await;
     settle(&[&studio, &laptop]).await;
     let seen = laptop.db.get_task(early.id).await.unwrap().runner;
-    assert_eq!((seen.here, seen.device_name.as_deref()), (false, Some("Studio")));
-    laptop.db.set_task_runner(digest.id, &laptop.device_id.to_string(), "Laptop").await.unwrap();
+    assert_eq!(
+        (seen.here, seen.device_name.as_deref()),
+        (false, Some("Studio"))
+    );
+    laptop
+        .db
+        .set_task_runner(digest.id, &laptop.device_id.to_string(), "Laptop")
+        .await
+        .unwrap();
     settle(&[&studio, &laptop]).await;
     assert!(!studio.db.get_task(digest.id).await.unwrap().runner.here);
     assert!(laptop.db.get_task(digest.id).await.unwrap().runner.here);
@@ -580,12 +793,42 @@ async fn each_task_runs_on_one_computer_and_moves_when_that_one_leaves() {
     account.remove(&studio);
     laptop.sync().await;
     let moved = laptop.db.get_task(early.id).await.unwrap().runner;
-    assert_eq!((moved.here, moved.device_name.as_deref(), moved.moved_from.as_deref()), (true, Some("Laptop"), Some("Studio")));
+    assert_eq!(
+        (
+            moved.here,
+            moved.device_name.as_deref(),
+            moved.moved_from.as_deref()
+        ),
+        (true, Some("Laptop"), Some("Studio"))
+    );
 
     // And everyone else learns where it runs now
-    let mini = Computer::named(&server, &account, Db::open_in_memory().await.unwrap(), "Mac mini").await;
+    let mini = Computer::named(
+        &server,
+        &account,
+        Db::open_in_memory().await.unwrap(),
+        "Mac mini",
+    )
+    .await;
     mini.sync().await;
     let elsewhere = mini.db.get_task(early.id).await.unwrap().runner;
-    assert_eq!((elsewhere.here, elsewhere.device_id, elsewhere.moved_from.as_deref()), (false, Some(laptop.device_id.to_string()), Some("Studio")));
-    assert_eq!(mini.db.take_over_tasks(&[mini.device_id.to_string(), laptop.device_id.to_string()], &[]).await.unwrap(), 0, "nothing left to move");
+    assert_eq!(
+        (
+            elsewhere.here,
+            elsewhere.device_id,
+            elsewhere.moved_from.as_deref()
+        ),
+        (false, Some(laptop.device_id.to_string()), Some("Studio"))
+    );
+    assert_eq!(
+        mini.db
+            .take_over_tasks(
+                &[mini.device_id.to_string(), laptop.device_id.to_string()],
+                &[]
+            )
+            .await
+            .unwrap(),
+        0,
+        "nothing left to move"
+    );
 }

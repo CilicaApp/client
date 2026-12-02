@@ -100,7 +100,7 @@ export function useServerSignIn() {
     async (address: string) => {
       dispatch({ type: "start" });
       try {
-        dispatch({ type: "started", code: await api.accountStartSignIn(address) });
+        dispatch({ type: "started", signIn: await api.accountStartSignIn(address) });
       } catch (error) {
         const appError = toAppError(error);
         dispatch({ type: "failed", message: appError.message });

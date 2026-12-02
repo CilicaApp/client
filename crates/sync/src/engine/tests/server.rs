@@ -1,4 +1,4 @@
-//! A fake Cilica server for the engine's tests: device sign-in, `/me`, and the sync API with
+//! A fake Cilica server for the engine's tests: browser sign-in, `/me`, and the sync API with
 //! the real server's rules (cilica-server `src/sync/sync.ts`): records compare-and-set on
 //! `base_change`, append-only note logs with snapshots, change counters and paged changes, blob
 //! uploads with confirmation, envelope headers checked against the request. It can be told to
@@ -15,7 +15,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::proto;
-use crate::testing::{MockServer, Reply, Request, capabilities, device_code, me};
+use crate::testing::{MockServer, Reply, Request, capabilities, me};
 
 /// The account every device signs in to.
 pub const ACCOUNT: &str = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -106,8 +106,7 @@ impl State {
         // Signing in, and blob links (which carry their own signature)
         match (method, segments.as_slice()) {
             ("GET", [".well-known", "cilica"]) => return Reply::json(200, capabilities(1, 1)),
-            ("POST", ["api", "auth", "device", "code"]) => return Reply::json(200, device_code(&self.url)),
-            ("POST", ["api", "auth", "device", "token"]) => {
+            ("POST", ["api", "auth", "desktop", "token"]) => {
                 self.issued += 1;
                 return Reply::json(200, json!({ "access_token": format!("token-{}", self.issued), "token_type": "Bearer" }));
             }
@@ -165,7 +164,9 @@ impl State {
         if self.sync_unavailable {
             return error(402, "sync_unavailable", "Sync isn't included in this plan, so changes stay on your devices. You can still download everything.");
         }
-        let Ok(request) = proto::PushRequest::decode(body) else { return error(400, "bad_request", "The request couldn't be read.") };
+        let Ok(request) = proto::PushRequest::decode(body) else {
+            return error(400, "bad_request", "The request couldn't be read.");
+        };
         if request.space_id != self.space.to_string() {
             return error(404, "not_found", "Not found.");
         }
@@ -222,7 +223,9 @@ impl State {
 
     /// Whether an envelope's header matches what it arrives with.
     fn envelope_ok(&self, bytes: &[u8], kind: Kind, object: &str, device: Uuid) -> bool {
-        let Ok(envelope) = Envelope::parse(bytes) else { return false };
+        let Ok(envelope) = Envelope::parse(bytes) else {
+            return false;
+        };
         let header = envelope.header();
         let id = |bytes: &[u8; 16]| Uuid::from_bytes(*bytes);
         header.kind == kind
@@ -269,7 +272,9 @@ impl State {
 
     /// `GET /docs/{doc}?after=`.
     fn doc_log(&self, doc_id: &str, query: &str) -> Reply {
-        let Some(doc) = self.docs.get(doc_id) else { return error(404, "not_found", "Not found.") };
+        let Some(doc) = self.docs.get(doc_id) else {
+            return error(404, "not_found", "Not found.");
+        };
         let after = param(query, "after");
         let (snapshot, from) = match &doc.snapshot {
             Some(envelope) if after < doc.snapshot_seq => (Some(proto::Snapshot { doc_id: doc_id.into(), seq: doc.snapshot_seq, envelope: envelope.clone() }), doc.snapshot_seq),
@@ -284,11 +289,15 @@ impl State {
 
     /// `POST /docs/{doc}/snapshot`.
     fn snapshot(&mut self, device: Uuid, doc_id: &str, body: &[u8]) -> Reply {
-        let Ok(snapshot) = proto::Snapshot::decode(body) else { return error(400, "bad_request", "The request couldn't be read.") };
+        let Ok(snapshot) = proto::Snapshot::decode(body) else {
+            return error(400, "bad_request", "The request couldn't be read.");
+        };
         if !self.envelope_ok(&snapshot.envelope, Kind::DocumentSnapshot, doc_id, device) {
             return error(400, "bad_envelope", "An encrypted item doesn't match.");
         }
-        let Some(doc) = self.docs.get_mut(doc_id) else { return error(404, "not_found", "Not found.") };
+        let Some(doc) = self.docs.get_mut(doc_id) else {
+            return error(404, "not_found", "Not found.");
+        };
         if snapshot.seq > doc.seq {
             return error(400, "bad_request", "The snapshot covers updates the server doesn't have.");
         }
@@ -303,7 +312,9 @@ impl State {
 
     /// `DELETE /docs/{doc}`.
     fn delete_doc(&mut self, doc_id: &str) -> Reply {
-        let Some(doc) = self.docs.get_mut(doc_id) else { return error(404, "not_found", "Not found.") };
+        let Some(doc) = self.docs.get_mut(doc_id) else {
+            return error(404, "not_found", "Not found.");
+        };
         if !doc.deleted {
             self.change += 1;
             *doc = StoredDoc { deleted: true, change: self.change, seq: doc.seq, ..StoredDoc::default() };
@@ -321,7 +332,9 @@ impl State {
         if self.storage_full {
             return error(507, "storage_full", "Your storage is full, so new files won't sync until you make room or upgrade. Text keeps syncing.");
         }
-        let Ok(upload) = proto::BlobUpload::decode(body) else { return error(400, "bad_request", "The request couldn't be read.") };
+        let Ok(upload) = proto::BlobUpload::decode(body) else {
+            return error(400, "bad_request", "The request couldn't be read.");
+        };
         self.blobs.insert(upload.blob_id.clone(), StoredBlob { size: upload.size, bytes: None, stored: false });
         let ticket = proto::BlobTicket { blob_id: upload.blob_id.clone(), url: format!("/blob-data/{}", upload.blob_id), method: "PUT".into(), headers: Default::default(), size: upload.size };
         let mut reply = protobuf(&ticket);
@@ -331,7 +344,9 @@ impl State {
 
     /// `PUT /blob-data/{blob}`: no larger than declared.
     fn receive_blob(&mut self, blob: &str, bytes: &[u8]) -> Reply {
-        let Some(stored) = self.blobs.get_mut(blob) else { return error(403, "forbidden", "This upload link has expired.") };
+        let Some(stored) = self.blobs.get_mut(blob) else {
+            return error(403, "forbidden", "This upload link has expired.");
+        };
         if bytes.len() as u64 > stored.size {
             return error(413, "too_large", "The file is larger than declared.");
         }

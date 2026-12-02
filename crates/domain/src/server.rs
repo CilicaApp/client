@@ -241,17 +241,13 @@ pub enum AccountStatus {
 
 // ---------- Signing in ---------- //
 
-/// A sign-in waiting for the person to approve it in their browser.
+/// A sign-in waiting for the person to finish it in their browser.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub struct SignInCode {
+pub struct BrowserSignIn {
     /// Matches the `sign_in_finished` event for this attempt.
     pub id: Id,
-    /// The code the browser shows, so the person can check it is this app asking.
-    pub user_code: String,
-    /// The sign-in page, for people to type in by hand.
-    pub verification_uri: String,
-    /// The sign-in page with the code filled in.
-    pub verification_uri_complete: String,
+    /// The server's sign-in page for this attempt, to open (again) in the browser.
+    pub url: String,
     pub server: ServerInfo,
 }
 

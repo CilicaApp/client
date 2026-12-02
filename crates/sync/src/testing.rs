@@ -104,7 +104,9 @@ async fn serve(mut socket: TcpStream, handler: Handler, seen: Arc<Mutex<Vec<Requ
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let head_end = loop {
-        let Ok(n) = socket.read(&mut chunk).await else { return };
+        let Ok(n) = socket.read(&mut chunk).await else {
+            return;
+        };
         if n == 0 {
             return;
         }
@@ -120,7 +122,9 @@ async fn serve(mut socket: TcpStream, handler: Handler, seen: Arc<Mutex<Vec<Requ
     let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(n, v)| (n.trim().to_lowercase(), v.trim().to_string())).collect();
     let length: usize = headers.iter().find(|(n, _)| n == "content-length").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
     while buf.len() < head_end + length {
-        let Ok(n) = socket.read(&mut chunk).await else { return };
+        let Ok(n) = socket.read(&mut chunk).await else {
+            return;
+        };
         if n == 0 {
             break;
         }
@@ -202,16 +206,33 @@ pub fn capabilities(current: u32, minimum: u32) -> serde_json::Value {
     })
 }
 
-/// A device code answer pointing at `base`.
-pub fn device_code(base: &str) -> serde_json::Value {
-    serde_json::json!({
-        "device_code": "device-secret",
-        "user_code": "ABCD-EFGH",
-        "verification_uri": format!("{base}/device"),
-        "verification_uri_complete": format!("{base}/device?user_code=ABCD-EFGH"),
-        "expires_in": 600,
-        "interval": 1
-    })
+/// The token answer to `POST /api/auth/desktop/token`.
+pub fn sign_in_token() -> serde_json::Value {
+    serde_json::json!({ "access_token": "session-token", "token_type": "Bearer", "expires_in": 2592000 })
+}
+
+/// Plays the browser for a sign-in started by `Account::start_sign_in`: reads the sign-in page's
+/// address, and goes back to the app's listener with `answer` (`Ok(code)` to allow, `Err(())` to
+/// cancel) and the page's state. Returns the server page the listener sends the browser to, once
+/// the app has finished.
+pub async fn answer_in_browser(sign_in_url: &str, answer: Result<&str, ()>) -> String {
+    let url = url::Url::parse(sign_in_url).unwrap();
+    let param = |name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap();
+    let mut back = url::Url::parse(&param("redirect_uri")).unwrap();
+    match answer {
+        Ok(code) => back.query_pairs_mut().append_pair("code", code),
+        Err(()) => back.query_pairs_mut().append_pair("error", "access_denied"),
+    };
+    back.query_pairs_mut().append_pair("state", &param("state"));
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let response = http.get(back.as_str()).send().await.unwrap();
+    assert_eq!(response.status().as_u16(), 303, "the app's listener sends the browser on");
+    response.headers().get("location").unwrap().to_str().unwrap().to_string()
+}
+
+/// Allows a sign-in in the (fake) browser with a code the fake servers accept.
+pub async fn allow_in_browser(sign_in_url: &str) -> String {
+    answer_in_browser(sign_in_url, Ok("browser-code")).await
 }
 
 /// `/api/v1/me` for an account on the free plan.

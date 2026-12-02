@@ -19,6 +19,7 @@ import type {
   AppearanceSettings_Serialize,
   AssistantEvent_Serialize,
   Backlinks,
+  BrowserSignIn_Serialize,
   ClaudeCodeStatus_Serialize,
   CloudSttSettings_Serialize,
   commands,
@@ -286,7 +287,7 @@ export type ServerInfo = ServerInfo_Serialize;
 export type OperatorLinks = OperatorLinks_Serialize;
 export type Entitlements = Entitlements_Serialize;
 export type PlanQuotas = PlanQuotas_Serialize;
-export type SignInCode = SignInCode_Serialize;
+export type BrowserSignIn = BrowserSignIn_Serialize;
 export type EncryptionStatus = EncryptionStatus_Serialize;
 export type AccountPasskey = AccountPasskey_Serialize;
 export type PasskeyAdding = PasskeyAdding_Serialize;

@@ -389,10 +389,11 @@ export const commands = {
 	/**  Look up the server at an address the person typed: its name and what it offers. Nothing is kept. */
 	accountInspectServer: (address: string) => __TAURI_INVOKE<ServerInfo_Serialize>("account_inspect_server", { address }),
 	/**
-	 *  Start signing in to the server at `address` and open its sign-in page in the browser. The
-	 *  result arrives as `sign_in_finished` (and `account_changed` when it worked).
+	 *  Start signing in to the server at `address` and open its sign-in page in the browser, which
+	 *  comes back to the app when the person is done. The result arrives as `sign_in_finished` (and
+	 *  `account_changed` when it worked), and the calling window comes back to the front.
 	 */
-	accountStartSignIn: (address: string) => __TAURI_INVOKE<SignInCode_Serialize>("account_start_sign_in", { address }),
+	accountStartSignIn: (address: string) => __TAURI_INVOKE<BrowserSignIn_Serialize>("account_start_sign_in", { address }),
 	/**  Stop waiting for a browser sign-in. */
 	accountCancelSignIn: () => __TAURI_INVOKE<null>("account_cancel_sign_in"),
 	/**
@@ -813,7 +814,7 @@ export type AppEvent_Deserialize =
 { type: "image_text_progress"; status: ImageTextStatus } | 
 /**  The app signed in to a server, signed out, or learned more about its account. */
 { type: "account_changed"; status: AccountStatus_Deserialize } | 
-/**  A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked. */
+/**  A browser sign-in (`BrowserSignIn::id`) ended: `error` is `None` when it worked. */
 { type: "sign_in_finished"; id: string; error?: AppError | null } | 
 /**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
 { type: "encryption_changed"; status: EncryptionStatus_Deserialize } | 
@@ -862,7 +863,7 @@ export type AppEvent_Serialize =
 { type: "image_text_progress"; status: ImageTextStatus } | 
 /**  The app signed in to a server, signed out, or learned more about its account. */
 { type: "account_changed"; status: AccountStatus_Serialize } | 
-/**  A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked. */
+/**  A browser sign-in (`BrowserSignIn::id`) ended: `error` is `None` when it worked. */
 { type: "sign_in_finished"; id: string; error: AppError | null } | 
 /**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
 { type: "encryption_changed"; status: EncryptionStatus_Serialize } | 
@@ -984,6 +985,27 @@ export type BareNote = {
 	note_id: string,
 	title: string,
 	created_at: string,
+};
+
+/**  A sign-in waiting for the person to finish it in their browser. */
+export type BrowserSignIn = BrowserSignIn_Serialize | BrowserSignIn_Deserialize;
+
+/**  A sign-in waiting for the person to finish it in their browser. */
+export type BrowserSignIn_Deserialize = {
+	/**  Matches the `sign_in_finished` event for this attempt. */
+	id: string,
+	/**  The server's sign-in page for this attempt, to open (again) in the browser. */
+	url: string,
+	server: ServerInfo_Deserialize,
+};
+
+/**  A sign-in waiting for the person to finish it in their browser. */
+export type BrowserSignIn_Serialize = {
+	/**  Matches the `sign_in_finished` event for this attempt. */
+	id: string,
+	/**  The server's sign-in page for this attempt, to open (again) in the browser. */
+	url: string,
+	server: ServerInfo_Serialize,
 };
 
 export type Category = {
@@ -3264,35 +3286,6 @@ export type SharingOffer_Serialize = {
 	links: boolean,
 	/**  Why not, in words, when one of them isn't. */
 	reason: string | null,
-};
-
-/**  A sign-in waiting for the person to approve it in their browser. */
-export type SignInCode = SignInCode_Serialize | SignInCode_Deserialize;
-
-/**  A sign-in waiting for the person to approve it in their browser. */
-export type SignInCode_Deserialize = {
-	/**  Matches the `sign_in_finished` event for this attempt. */
-	id: string,
-	/**  The code the browser shows, so the person can check it is this app asking. */
-	user_code: string,
-	/**  The sign-in page, for people to type in by hand. */
-	verification_uri: string,
-	/**  The sign-in page with the code filled in. */
-	verification_uri_complete: string,
-	server: ServerInfo_Deserialize,
-};
-
-/**  A sign-in waiting for the person to approve it in their browser. */
-export type SignInCode_Serialize = {
-	/**  Matches the `sign_in_finished` event for this attempt. */
-	id: string,
-	/**  The code the browser shows, so the person can check it is this app asking. */
-	user_code: string,
-	/**  The sign-in page, for people to type in by hand. */
-	verification_uri: string,
-	/**  The sign-in page with the code filled in. */
-	verification_uri_complete: string,
-	server: ServerInfo_Serialize,
 };
 
 /**  The ways a server lets people sign in (on its own web page; the app only sees the result). */

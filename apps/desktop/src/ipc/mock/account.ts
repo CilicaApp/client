@@ -5,7 +5,9 @@
  * approved by itself after a few seconds (declined when the address has "decline" in it).
  *
  * URL flags: `?signedIn` starts signed in to Cilica Cloud; `&plan=grace` or `&plan=lapsed`
- * shows a plan that has ended. Cilica Cloud offers its own models and cloud transcription
+ * shows a plan that has ended. `?fresh` makes signing in to Cilica Cloud create a new account: no
+ * keys yet and a free plan without sync, which turns paid the first time the app asks again a few
+ * seconds after signing in (as if the person paid in the browser). Cilica Cloud offers its own models and cloud transcription
  * (Soniox); the plan includes transcription, and the AI add-on with `&ai`. `&relay=file` makes
  * the transcription provider a file-based one (OpenAI).
  */
@@ -13,9 +15,9 @@ import type {
   AccountDetails,
   AccountStatus,
   AppError,
+  BrowserSignIn,
   EntitlementState,
   ServerInfo,
-  SignInCode,
 } from "@/ipc/types";
 import type { MockContext } from "./state";
 import { Timers } from "./timers";
@@ -109,9 +111,24 @@ function serverAt(url: string): ServerInfo {
   };
 }
 
-/** The account and plan the preview signs in to. */
-function detailsFor(server: ServerInfo, state: EntitlementState): AccountDetails {
+/** How long after signing in the pretend new account has paid for its plan (with `?fresh`). */
+const PAY_MS = 5000;
+
+/** The account and plan the preview signs in to. `unpaid` is a new Cilica Cloud account. */
+function detailsFor(server: ServerInfo, state: EntitlementState, unpaid = false): AccountDetails {
   const cloud = server.name === "Cilica Cloud";
+  if (cloud && unpaid) {
+    const paid = detailsFor(server, state);
+    return {
+      ...paid,
+      entitlements: {
+        ...paid.entitlements,
+        plan: { id: "free", name: "Free" },
+        features: [],
+        valid_until: null,
+      },
+    };
+  }
   return {
     server,
     account: { id: "user_1", email: "neo@example.com", name: "Neo", email_verified: true },
@@ -211,13 +228,21 @@ export function accountCommands(
   return {
     accountStatus: (): AccountStatus => status,
     accountRefresh: (): AccountStatus => {
+      if (
+        status.type === "signed_in" &&
+        status.details?.entitlements.plan.id === "free" &&
+        Date.now() - Date.parse(status.connection.signed_in_at) >= PAY_MS
+      ) {
+        change(signedIn(detailsFor(status.details.server, "active")));
+        return status;
+      }
       if (status.type === "signed_in" && status.details) {
         status = { ...status, details: { ...status.details, checked_at: iso() } };
       }
       return status;
     },
     accountInspectServer: (address: string): ServerInfo => serverAt(normalise(address)),
-    accountStartSignIn: (address: string): SignInCode => {
+    accountStartSignIn: (address: string): BrowserSignIn => {
       if (status.type === "signed_in")
         throw appError(
           "conflict",
@@ -237,20 +262,18 @@ export function accountCommands(
             id,
             appError(
               "permission_denied",
-              "The sign-in was declined in your browser. Start again if that was a mistake.",
+              "The sign-in was cancelled in your browser. Start again if that was a mistake.",
             ),
           );
           return;
         }
-        change(signedIn(detailsFor(server, "active")));
+        change(signedIn(detailsFor(server, "active", flag("fresh") !== null)));
         finish(id, null);
       });
       pending = { id, timer };
       return {
         id,
-        user_code: "WDJB-MJHT",
-        verification_uri: `${server.url}/device`,
-        verification_uri_complete: `${server.url}/device?user_code=WDJB-MJHT`,
+        url: `${server.url}/desktop-sign-in?client_id=cilica-desktop&state=${id}`,
         server,
       };
     },

@@ -18,10 +18,14 @@ import {
 } from "@/features/account/hooks";
 import { featureList, signUpLine } from "@/features/account/plan";
 import { isBusy, shownServer } from "@/features/account/signIn";
-import { useEncryptionFlow, useEncryptionStatus } from "@/features/account/useEncryption";
+import {
+  useEncryptionFlow,
+  useEncryptionStatus,
+} from "@/features/account/useEncryption";
 import { SetupServiceOffers } from "@/features/services/ServiceOffers";
 import type { ServerConnection, ServerInfo } from "@/ipc/types";
 import {
+  BrowserSignInPanel,
   Button,
   Chip,
   Field,
@@ -34,7 +38,6 @@ import {
   SetupFields,
   SetupNote,
   SetupStep,
-  SignInCodePanel,
 } from "@/ui";
 import { type StepProps, THIS_DEVICE } from "./shared";
 
@@ -75,7 +78,7 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
     );
   }
 
-  const waiting = state.phase === "waiting" ? state.code : null;
+  const waiting = state.phase === "waiting" ? state.signIn : null;
   const signInButton = (
     <Button
       variant="primary"
@@ -175,22 +178,21 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
 
       {mode === "cloud" && !waiting && (
         <SetupNote>
-          You sign in, or create an account, in your browser. Nothing else changes until you choose
-          it.
+          You sign in, or create an account, in your browser. Nothing else
+          changes until you choose it.
         </SetupNote>
       )}
 
       {waiting && (
-        <SignInCodePanel
-          code={waiting.user_code}
-          hint={`Check that your browser shows this code, then approve signing in to ${waiting.server.name}.`}
-          waiting="Waiting for you to approve it in your browser…"
+        <BrowserSignInPanel
+          hint={`Finish signing in to ${waiting.server.name} in your browser. Cilica comes back when you're done.`}
+          waiting="Waiting for your browser…"
           actions={
             <>
               <Button
                 variant="secondary"
                 icon={ExternalLink}
-                onClick={() => openInBrowser(waiting.verification_uri_complete)}
+                onClick={() => openInBrowser(waiting.url)}
               >
                 Open the page again
               </Button>

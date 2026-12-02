@@ -1,7 +1,7 @@
 //! The account service against a mock server, an in-memory database and an in-memory vault.
+//! The tests play the browser by going back to the app's loopback listener themselves.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use cilica_domain::{AccountStatus, AppError, AppEvent, ErrorCode, EventSink, RecordingSink, ServerFeature};
@@ -9,11 +9,11 @@ use cilica_store::Db;
 use serde_json::json;
 
 use super::*;
-use crate::testing::{MemoryVault, MockServer, Reply, capabilities, device_code, me};
+use crate::testing::{MemoryVault, MockServer, Reply, allow_in_browser, answer_in_browser, capabilities, me, sign_in_token};
 
 // ---------- Fixtures ---------- //
 
-/// An account service wired to fakes, with a fast polling clock.
+/// An account service wired to fakes.
 struct Harness {
     account: Arc<Account>,
     vault: Arc<MemoryVault>,
@@ -23,11 +23,16 @@ struct Harness {
 impl Harness {
     /// A fresh service with nothing stored.
     async fn new() -> Self {
+        Self::with_timeout(Duration::from_secs(10)).await
+    }
+
+    /// As [`Harness::new`], waiting at most `timeout` for the browser.
+    async fn with_timeout(timeout: Duration) -> Self {
         let db = Db::open_in_memory().await.unwrap();
         let vault = Arc::new(MemoryVault::default());
         let events = Arc::new(RecordingSink::default());
         let sink: Arc<dyn EventSink> = events.clone();
-        let account = Account::with_poll_second(db, vault.clone(), sink, Duration::from_millis(10));
+        let account = Account::with_sign_in_timeout(db, vault.clone(), sink, timeout);
         Self { account, vault, events }
     }
 
@@ -56,58 +61,57 @@ impl Harness {
     }
 }
 
-/// A server that answers capabilities, the device code and `/me`, and polls with `poll`.
-async fn server(poll: impl Fn(u32) -> Reply + Send + Sync + 'static) -> MockServer {
-    let polls = AtomicU32::new(0);
-    let base = Arc::new(Mutex::new(String::new()));
-    let base_in = Arc::clone(&base);
-    let server = MockServer::start(move |request| match request.path.as_str() {
+/// A server that answers capabilities and `/me`, and swaps codes with `token`.
+async fn server(token: impl Fn() -> Reply + Send + Sync + 'static) -> MockServer {
+    MockServer::start(move |request| match request.path.as_str() {
         "/.well-known/cilica" => Reply::json(200, capabilities(1, 1)),
-        "/api/auth/device/code" => Reply::json(200, device_code(&base_in.lock().unwrap())),
-        "/api/auth/device/token" => poll(polls.fetch_add(1, Ordering::SeqCst)),
+        "/api/auth/desktop/token" => token(),
         "/api/v1/me" if request.header("authorization") == Some("Bearer session-token") => Reply::json(200, me()),
         "/api/v1/me" => Reply::json(401, json!({ "error": { "code": "unauthorized", "message": "Sign in to continue." } })),
         "/api/auth/sign-out" => Reply::json(200, json!({ "success": true })),
         _ => Reply::json(404, json!({})),
     })
-    .await;
-    *base.lock().unwrap() = server.url.clone();
-    server
+    .await
 }
 
-/// The OAuth error a poll answers with while waiting.
-fn oauth(error: &str) -> Reply {
-    Reply::json(400, json!({ "error": error, "error_description": format!("{error}.") }))
-}
-
-/// The poll answer once approved.
+/// The swap answer once allowed.
 fn granted() -> Reply {
-    Reply::json(200, json!({ "access_token": "session-token", "token_type": "Bearer", "expires_in": 2592000, "scope": "" }))
+    Reply::json(200, sign_in_token())
 }
 
 /// Signs `harness` in to `server` and waits for it to finish.
 async fn sign_in(harness: &Harness, server: &MockServer) {
-    harness.account.start_sign_in(&server.url).await.unwrap();
+    let started = harness.account.start_sign_in(&server.url, "Ada's Mac").await.unwrap();
+    allow_in_browser(&started.url).await;
     assert_eq!(harness.finished().await, None);
+}
+
+/// One query parameter of `url`.
+fn param(url: &str, name: &str) -> String {
+    url::Url::parse(url).unwrap().query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap()
 }
 
 // ---------- Signing in ---------- //
 
 #[tokio::test]
-async fn signs_in_after_the_browser_approves() {
-    let server = server(|n| match n {
-        0 => oauth("authorization_pending"),
-        1 => oauth("slow_down"),
-        _ => granted(),
-    })
-    .await;
+async fn signs_in_after_the_browser_comes_back() {
+    let server = server(granted).await;
     let harness = Harness::new().await;
 
-    // The code to show, and the page with it filled in
-    let code = harness.account.start_sign_in(&server.url).await.unwrap();
-    assert_eq!(code.user_code, "ABCD-EFGH");
-    assert_eq!(code.verification_uri_complete, format!("{}/device?user_code=ABCD-EFGH", server.url));
-    assert_eq!(code.server.name, "Test server");
+    // The server's page, with everything it needs to send the browser back here
+    let started = harness.account.start_sign_in(&server.url, "  Ada's Mac  ").await.unwrap();
+    assert!(started.url.starts_with(&format!("{}/desktop-sign-in?", server.url)), "{}", started.url);
+    assert_eq!(started.server.name, "Test server");
+    assert_eq!(param(&started.url, "client_id"), "cilica-desktop");
+    assert_eq!(param(&started.url, "code_challenge_method"), "S256");
+    assert_eq!(param(&started.url, "code_challenge").len(), 43);
+    assert_eq!(param(&started.url, "device_name"), "Ada's Mac");
+    let redirect = param(&started.url, "redirect_uri");
+    assert!(redirect.starts_with("http://127.0.0.1:") && redirect.ends_with("/callback"), "{redirect}");
+
+    // The browser waits until the app has the session, then lands on the server's own page
+    let landed = allow_in_browser(&started.url).await;
+    assert_eq!(landed, format!("{}/desktop-sign-in?result=signed-in", server.url));
     assert_eq!(harness.finished().await, None);
 
     // The token is in the vault, the connection in the database, the details in memory
@@ -120,91 +124,146 @@ async fn signs_in_after_the_browser_approves() {
     assert_eq!(problem, None);
     assert!(harness.events().iter().any(|e| matches!(e, AppEvent::AccountChanged { status: AccountStatus::SignedIn { .. } })));
 
-    // Polls named the device, the app said who it is, and the token went only in a header
-    let polls = server.requests_to("/api/auth/device/token");
-    assert_eq!(polls.len(), 3);
-    assert_eq!(polls[0].json()["device_code"], "device-secret");
-    assert_eq!(polls[0].json()["client_id"], "cilica-desktop");
-    assert!(server.requests().iter().all(|r| r.header("user-agent").is_some_and(|ua| ua.starts_with("Cilica/"))));
-    assert!(harness.events().iter().all(|e| !format!("{e:?}").contains("session-token")));
+    // The swap carried the browser's code and the verifier behind the page's challenge
+    let swaps = server.requests_to("/api/auth/desktop/token");
+    assert_eq!(swaps.len(), 1);
+    let swap = swaps[0].json();
+    assert_eq!(swap["client_id"], "cilica-desktop");
+    assert_eq!(swap["code"], "browser-code");
+    assert_eq!(swap["redirect_uri"], redirect.as_str());
+    let verifier = swap["code_verifier"].as_str().unwrap();
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    use sha2::{Digest, Sha256};
+    assert_eq!(Base64UrlUnpadded::encode_string(&Sha256::digest(verifier.as_bytes())), param(&started.url, "code_challenge"));
+
+    // The app said who it is, and the token went only in a header
+    assert!(server.requests().iter().all(|r| { r.header("user-agent").is_some_and(|ua| ua.starts_with("Cilica/")) }));
+    assert!(harness.events().iter().all(|e| !format!("{e:?}").contains("session-token") && !format!("{e:?}").contains(verifier)));
 }
 
 #[tokio::test]
-async fn an_expired_code_stops_waiting_and_keeps_nothing() {
-    let server = server(|_| oauth("expired_token")).await;
+async fn a_long_device_name_is_cut() {
+    let server = server(granted).await;
     let harness = Harness::new().await;
-    harness.account.start_sign_in(&server.url).await.unwrap();
+    let started = harness.account.start_sign_in(&server.url, &"M".repeat(200)).await.unwrap();
+    assert_eq!(param(&started.url, "device_name").len(), 60);
+    harness.account.cancel_sign_in();
+}
+
+#[tokio::test]
+async fn a_cancel_in_the_browser_says_so_and_keeps_nothing() {
+    let server = server(granted).await;
+    let harness = Harness::new().await;
+    let started = harness.account.start_sign_in(&server.url, "Mac").await.unwrap();
+    let landed = answer_in_browser(&started.url, Err(())).await;
+    assert!(landed.ends_with("/desktop-sign-in?result=cancelled"), "{landed}");
     let error = harness.finished().await.unwrap();
-    assert_eq!(error.code, ErrorCode::Invalid);
-    assert!(error.message.contains("ran out"), "{}", error.message);
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(error.message.contains("cancelled in your browser"), "{}", error.message);
     assert_eq!(harness.token(), None);
+    assert!(server.requests_to("/api/auth/desktop/token").is_empty());
+}
+
+#[tokio::test]
+async fn the_servers_refusal_passes_on_in_its_words() {
+    let server = server(|| Reply::json(400, json!({ "error": "invalid_grant", "error_description": "This sign-in has expired or was already used. Start signing in again." }))).await;
+    let harness = Harness::new().await;
+    let started = harness.account.start_sign_in(&server.url, "Mac").await.unwrap();
+    let landed = allow_in_browser(&started.url).await;
+    assert!(landed.ends_with("/desktop-sign-in?result=failed"), "{landed}");
+    let error = harness.finished().await.unwrap();
+    assert_eq!(error.message, "This sign-in has expired or was already used. Start signing in again.");
     assert_eq!(harness.account.status().await.unwrap(), AccountStatus::Local);
 }
 
 #[tokio::test]
-async fn a_declined_sign_in_says_so() {
-    let server = server(|_| oauth("access_denied")).await;
-    let harness = Harness::new().await;
-    harness.account.start_sign_in(&server.url).await.unwrap();
+async fn gives_up_when_the_browser_never_comes_back() {
+    let server = server(granted).await;
+    let harness = Harness::with_timeout(Duration::from_millis(100)).await;
+    harness.account.start_sign_in(&server.url, "Mac").await.unwrap();
     let error = harness.finished().await.unwrap();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert!(error.message.contains("declined"), "{}", error.message);
-}
-
-#[tokio::test]
-async fn gives_up_when_the_code_runs_out_while_still_pending() {
-    // Every poll says pending; the 600-second code lasts 6 seconds at this clock, so shorten it
-    let polls = AtomicU32::new(0);
-    let server = MockServer::start(move |request| match request.path.as_str() {
-        "/.well-known/cilica" => Reply::json(200, capabilities(1, 1)),
-        "/api/auth/device/code" => Reply::json(200, json!({ "device_code": "d", "user_code": "U", "verification_uri": "https://example.com/device", "expires_in": 3, "interval": 1 })),
-        _ => {
-            polls.fetch_add(1, Ordering::SeqCst);
-            oauth("authorization_pending")
-        }
-    })
-    .await;
-    let harness = Harness::new().await;
-    let code = harness.account.start_sign_in(&server.url).await.unwrap();
-    assert_eq!(code.verification_uri_complete, "https://example.com/device?user_code=U");
-    let error = harness.finished().await.unwrap();
+    assert_eq!(error.code, ErrorCode::Invalid);
     assert!(error.message.contains("ran out"), "{}", error.message);
-}
-
-#[tokio::test]
-async fn cancelling_stops_waiting() {
-    let server = server(|_| oauth("authorization_pending")).await;
-    let harness = Harness::new().await;
-    harness.account.start_sign_in(&server.url).await.unwrap();
-    harness.account.cancel_sign_in();
-    assert_eq!(harness.finished().await.unwrap().code, ErrorCode::Cancelled);
     assert_eq!(harness.token(), None);
 }
 
 #[tokio::test]
+async fn cancelling_stops_waiting_and_closes_the_listener() {
+    let server = server(granted).await;
+    let harness = Harness::new().await;
+    let started = harness.account.start_sign_in(&server.url, "Mac").await.unwrap();
+    harness.account.cancel_sign_in();
+    assert_eq!(harness.finished().await.unwrap().code, ErrorCode::Cancelled);
+    assert_eq!(harness.token(), None);
+
+    // Nothing listens any more
+    let redirect = param(&started.url, "redirect_uri");
+    let mut closed = false;
+    for _ in 0..50 {
+        if reqwest::get(&redirect).await.is_err() {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(closed, "the listener closed");
+}
+
+#[tokio::test]
+async fn starting_again_replaces_the_sign_in_waiting() {
+    let server = server(granted).await;
+    let harness = Harness::new().await;
+    let first = harness.account.start_sign_in(&server.url, "Mac").await.unwrap();
+    let second = harness.account.start_sign_in(&server.url, "Mac").await.unwrap();
+    assert_ne!(param(&first.url, "state"), param(&second.url, "state"));
+    allow_in_browser(&second.url).await;
+
+    // Both have finished once the second one reports
+    let finished = || -> Vec<_> {
+        harness
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                AppEvent::SignInFinished { id, error } => Some((id, error.map(|e| e.code))),
+                _ => None,
+            })
+            .collect()
+    };
+    for _ in 0..500 {
+        if finished().iter().any(|(id, _)| *id == second.id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let finished = finished();
+    assert!(finished.contains(&(first.id, Some(ErrorCode::Cancelled))), "{finished:?}");
+    assert!(finished.contains(&(second.id, None)), "{finished:?}");
+}
+
+#[tokio::test]
 async fn one_server_at_a_time() {
-    let server = server(|_| granted()).await;
+    let server = server(granted).await;
     let harness = Harness::new().await;
     sign_in(&harness, &server).await;
-    let error = harness.account.start_sign_in(&server.url).await.unwrap_err();
+    let error = harness.account.start_sign_in(&server.url, "Mac").await.unwrap_err();
     assert!(matches!(error, SyncError::AlreadySignedIn { .. }), "{error:?}");
     assert!(error.to_string().contains("Sign out first"));
 }
 
 #[tokio::test]
-async fn refuses_a_server_it_cannot_speak_to_before_asking_for_a_code() {
+async fn refuses_a_server_it_cannot_speak_to_before_opening_anything() {
     let newer = MockServer::start(|_| Reply::json(200, capabilities(3, 2))).await;
     let harness = Harness::new().await;
-    let error = harness.account.start_sign_in(&newer.url).await.unwrap_err();
+    let error = harness.account.start_sign_in(&newer.url, "Mac").await.unwrap_err();
     assert!(matches!(error, SyncError::AppTooOld));
-    assert!(newer.requests_to("/api/auth/device/code").is_empty());
+    assert_eq!(newer.requests().len(), 1);
 }
 
 // ---------- Refreshing ---------- //
 
 #[tokio::test]
 async fn a_session_the_server_ended_signs_out_here_and_says_so() {
-    let server = server(|_| granted()).await;
+    let server = server(granted).await;
     let harness = Harness::new().await;
     sign_in(&harness, &server).await;
 
@@ -224,7 +283,7 @@ async fn a_session_the_server_ended_signs_out_here_and_says_so() {
 async fn an_unreachable_server_keeps_the_account_and_explains() {
     let harness = Harness::new().await;
     {
-        let server = server(|_| granted()).await;
+        let server = server(granted).await;
         sign_in(&harness, &server).await;
         // Point the connection at a port nothing listens on
         let mut connection = harness.account.record.load().await.unwrap().unwrap();
@@ -239,7 +298,7 @@ async fn an_unreachable_server_keeps_the_account_and_explains() {
 
 #[tokio::test]
 async fn a_missing_token_counts_as_signed_out() {
-    let server = server(|_| granted()).await;
+    let server = server(granted).await;
     let harness = Harness::new().await;
     sign_in(&harness, &server).await;
     harness.vault.delete().unwrap();
@@ -250,7 +309,7 @@ async fn a_missing_token_counts_as_signed_out() {
 
 #[tokio::test]
 async fn signing_out_ends_the_session_and_forgets_the_server() {
-    let server = server(|_| granted()).await;
+    let server = server(granted).await;
     let harness = Harness::new().await;
     sign_in(&harness, &server).await;
 
@@ -268,7 +327,7 @@ async fn signing_out_ends_the_session_and_forgets_the_server() {
 async fn signing_out_works_offline() {
     let harness = Harness::new().await;
     {
-        let server = server(|_| granted()).await;
+        let server = server(granted).await;
         sign_in(&harness, &server).await;
     }
     let mut connection = harness.account.record.load().await.unwrap().unwrap();

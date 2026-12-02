@@ -10,6 +10,6 @@ mod wire;
 
 pub(crate) use address::ServerAddress;
 pub use client::SessionToken;
-pub(crate) use client::{DeviceCode, ServerClient, TokenPoll};
+pub(crate) use client::{ServerClient, SignInPage};
 pub(crate) use keys::*;
 pub(crate) use tasks::*;

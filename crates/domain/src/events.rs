@@ -155,7 +155,7 @@ pub enum AppEvent {
     AccountChanged {
         status: AccountStatus,
     },
-    /// A browser sign-in (`SignInCode::id`) ended: `error` is `None` when it worked.
+    /// A browser sign-in (`BrowserSignIn::id`) ended: `error` is `None` when it worked.
     SignInFinished {
         id: Id,
         error: Option<AppError>,

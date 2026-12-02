@@ -68,7 +68,7 @@ fn this_device() -> ThisDevice {
 
 /// The name people gave this Mac ("Neo's MacBook Pro"), or the host name.
 #[cfg(target_os = "macos")]
-fn computer_name() -> String {
+pub(crate) fn computer_name() -> String {
     std::process::Command::new("scutil")
         .args(["--get", "ComputerName"])
         .output()
@@ -82,7 +82,7 @@ fn computer_name() -> String {
 
 /// The computer's host name.
 #[cfg(not(target_os = "macos"))]
-fn computer_name() -> String {
+pub(crate) fn computer_name() -> String {
     tauri_plugin_os::hostname()
 }
 

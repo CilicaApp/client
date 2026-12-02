@@ -1,5 +1,5 @@
 //! End to end against a real Cilica server with the task runner and an AI model set up (see
-//! docs/architecture.md › Remote tasks): signs in through the device flow, sets up encryption,
+//! docs/architecture.md › Remote tasks): signs in through the browser flow, sets up encryption,
 //! syncs a Work and a Home note, hands a Work task to the server to run a couple of minutes from
 //! now, stops syncing, waits for the server to run it, then collects and opens the proposals as
 //! the app does when it next opens. Last, turns the task off and checks the server's key is gone.
@@ -21,15 +21,22 @@ use serde_json::{Value, json};
 use crate::testing::{MemoryKeyVault, MemoryVault};
 use crate::{Account, Keys, RemoteTasks, SyncEngine, ThisDevice};
 
-/// Signs in as the person in the browser would and approves the device code.
-async fn approve(url: &str, email: &str, password: &str, user_code: &str) {
+/// Signs in as the person in the browser would, allows the app's sign-in on the server's page,
+/// and follows the redirect back to the app's listener.
+async fn approve(url: &str, email: &str, password: &str, sign_in_url: &str) {
     let http = reqwest::Client::new();
     let signed_in = http.post(format!("{url}/api/auth/sign-in/email")).header("origin", url).json(&json!({ "email": email, "password": password })).send().await.unwrap();
     let token = signed_in.headers().get("set-auth-token").expect("a session token").to_str().unwrap().to_string();
-    let claim = http.get(format!("{url}/api/auth/device?user_code={user_code}")).header("origin", url).bearer_auth(&token).send().await.unwrap();
-    assert!(claim.status().is_success(), "claiming the code: {}", claim.status());
-    let approved = http.post(format!("{url}/api/auth/device/approve")).header("origin", url).bearer_auth(&token).json(&json!({ "userCode": user_code })).send().await.unwrap();
-    assert!(approved.status().is_success(), "approving the code: {}", approved.status());
+
+    // What the page posts: the fields of its own address, and the answer
+    let page = url::Url::parse(sign_in_url).unwrap();
+    let mut fields: serde_json::Map<String, Value> = page.query_pairs().filter(|(key, _)| key != "device_name").map(|(key, value)| (key.into_owned(), Value::String(value.into_owned()))).collect();
+    fields.insert("answer".into(), json!("allow"));
+    let allowed = http.post(format!("{url}/api/auth/desktop/authorize")).header("origin", url).bearer_auth(&token).json(&fields).send().await.unwrap();
+    assert!(allowed.status().is_success(), "allowing the sign-in: {}", allowed.status());
+    let redirect: Value = allowed.json().await.unwrap();
+    let back = http.get(redirect["redirect"].as_str().unwrap()).send().await.unwrap();
+    assert!(back.status().is_success(), "going back to the app: {}", back.status());
 }
 
 /// Waits until `check` is true, up to `limit`.
@@ -51,8 +58,8 @@ async fn live_remote_task() {
 
     // Sign in and set up encryption, as a first computer
     let account = Account::new(db.clone(), Arc::new(MemoryVault::default()), events.clone());
-    let code = account.start_sign_in(url).await.unwrap();
-    approve(url, email, password, &code.user_code).await;
+    let started = account.start_sign_in(url, "E2E Mac").await.unwrap();
+    approve(url, email, password, &started.url).await;
     until(Duration::from_secs(20), async || matches!(account.status().await, Ok(AccountStatus::SignedIn { .. }))).await;
     let keys = Keys::new(Arc::clone(&account), db.clone(), Arc::new(MemoryKeyVault::default()), events.clone(), ThisDevice { name: "E2E Mac".into(), platform: "macos".into() });
     keys.refresh().await.unwrap();

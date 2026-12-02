@@ -136,7 +136,9 @@ struct TranscriptionWire {
 
 /// The models in the `ai` feature's details. Models this app can't read are skipped.
 fn ai_models(feature: &serde_json::Value) -> Vec<GatewayModel> {
-    let Some(models) = feature.pointer("/details/models").and_then(serde_json::Value::as_array) else { return Vec::new() };
+    let Some(models) = feature.pointer("/details/models").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
     models.iter().filter_map(|model| serde_json::from_value::<GatewayModelWire>(model.clone()).ok()).map(GatewayModelWire::into_domain).collect()
 }
 
@@ -153,31 +155,12 @@ fn transcription_service(feature: &serde_json::Value) -> Option<TranscriptionSer
     })
 }
 
-// ---------- Device sign-in ---------- //
+// ---------- Browser sign-in ---------- //
 
-/// `POST /api/auth/device/code`.
-#[derive(Debug, Deserialize)]
-pub(crate) struct DeviceCodeWire {
-    pub device_code: String,
-    pub user_code: String,
-    pub verification_uri: String,
-    pub verification_uri_complete: Option<String>,
-    pub expires_in: u32,
-    /// Seconds between polls; RFC 8628 says 5 when absent.
-    pub interval: Option<u32>,
-}
-
-/// `POST /api/auth/device/token` when the person has approved.
+/// `POST /api/auth/desktop/token`: the session the app gets for its code.
 #[derive(Debug, Deserialize)]
 pub(crate) struct TokenWire {
     pub access_token: String,
-}
-
-/// An OAuth-style error (`authorization_pending`, `slow_down`, …).
-#[derive(Debug, Deserialize)]
-pub(crate) struct OAuthErrorWire {
-    pub error: String,
-    pub error_description: Option<String>,
 }
 
 // ---------- Errors ---------- //

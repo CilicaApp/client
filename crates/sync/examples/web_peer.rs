@@ -135,9 +135,9 @@ impl EventSink for Wiring {
     }
 }
 
-/// Approves the device sign-in code the way a person does in the browser: signs in with the
-/// password, claims the code and approves it.
-async fn approve_sign_in(server: &str, email: &str, password: &str, user_code: &str) -> Result<(), String> {
+/// Signs in as the person in the browser would, allows the app's sign-in on the server's page,
+/// and follows the redirect back to the app's listener.
+async fn approve_sign_in(server: &str, email: &str, password: &str, sign_in_url: &str) -> Result<(), String> {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
     let signed_in = http
         .post(format!("{server}/api/auth/sign-in/email"))
@@ -150,20 +150,20 @@ async fn approve_sign_in(server: &str, email: &str, password: &str, user_code: &
         return Err(format!("sign-in failed: {}", signed_in.text().await.unwrap_or_default()));
     }
     let cookie: String = signed_in.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()).filter_map(|v| v.split(';').next()).collect::<Vec<_>>().join("; ");
-    let claimed = http.get(format!("{server}/api/auth/device?user_code={user_code}")).header("cookie", &cookie).header("origin", server).send().await.map_err(|e| e.to_string())?;
-    if !claimed.status().is_success() {
-        return Err(format!("claiming the code failed: {}", claimed.text().await.unwrap_or_default()));
+
+    // What the page posts: the fields of its own address, and the answer
+    let page = url::Url::parse(sign_in_url).map_err(|e| e.to_string())?;
+    let mut fields: serde_json::Map<String, serde_json::Value> =
+        page.query_pairs().filter(|(key, _)| key != "device_name").map(|(key, value)| (key.into_owned(), serde_json::Value::String(value.into_owned()))).collect();
+    fields.insert("answer".into(), serde_json::json!("allow"));
+    let allowed = http.post(format!("{server}/api/auth/desktop/authorize")).header("cookie", &cookie).header("origin", server).json(&fields).send().await.map_err(|e| e.to_string())?;
+    if !allowed.status().is_success() {
+        return Err(format!("allowing the sign-in failed: {}", allowed.text().await.unwrap_or_default()));
     }
-    let approved = http
-        .post(format!("{server}/api/auth/device/approve"))
-        .header("cookie", &cookie)
-        .header("origin", server)
-        .json(&serde_json::json!({ "userCode": user_code }))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !approved.status().is_success() {
-        return Err(format!("approving the code failed: {}", approved.text().await.unwrap_or_default()));
+    let redirect: serde_json::Value = allowed.json().await.map_err(|e| e.to_string())?;
+    let back = http.get(redirect["redirect"].as_str().unwrap_or_default()).send().await.map_err(|e| e.to_string())?;
+    if !back.status().is_redirection() {
+        return Err(format!("going back to the app failed: {}", back.status()));
     }
     Ok(())
 }
@@ -189,7 +189,7 @@ async fn main() {
     let db = Db::open_in_memory().await.expect("in-memory database");
     let wiring = Arc::new(Wiring::default());
     let account = Account::new(db.clone(), Arc::new(TokenVault::default()), wiring.clone());
-    let device = ThisDevice { name, platform: "macos".into() };
+    let device = ThisDevice { name: name.clone(), platform: "macos".into() };
     let keys = Keys::new(Arc::clone(&account), db.clone(), Arc::new(SecretVault::default()), wiring.clone(), device);
     let data = std::env::temp_dir().join(format!("cilica-web-peer-{}", std::process::id()));
     let engine = SyncEngine::new(Arc::clone(&account), Arc::clone(&keys), db.clone(), wiring.clone(), data.clone(), data.join("attachments"));
@@ -199,11 +199,11 @@ async fn main() {
     let _ = wiring.sharing.set(Arc::clone(&sharing));
     let remote = RemoteTasks::new(Arc::clone(&account), Arc::clone(&keys), db.clone(), wiring.clone());
 
-    // Sign in through device authorization
-    let code = account.start_sign_in(server).await.expect("start sign-in");
+    // Sign in through the browser flow, playing the browser
+    let started = account.start_sign_in(server, &name).await.expect("start sign-in");
     // The server limits sign-ins; a busy test run waits its turn
     let mut attempt = 0;
-    while let Err(error) = approve_sign_in(server, email, password, &code.user_code).await {
+    while let Err(error) = approve_sign_in(server, email, password, &started.url).await {
         attempt += 1;
         if attempt >= 6 || !error.contains("Too many requests") {
             println!("ERROR {error}");
@@ -331,7 +331,9 @@ async fn main() {
                 Some(note) => {
                     let role = if parts.get(2) == Some(&"viewer") { ShareRole::Viewer } else { ShareRole::Editor };
                     match sharing.add_person(note.id, parts.get(1).copied().unwrap_or(""), role, false).await {
-                        Ok(added) if added.no_account.is_some() => println!("ERROR no account with that email"),
+                        Ok(added) if added.no_account.is_some() => {
+                            println!("ERROR no account with that email")
+                        }
                         Ok(_) => println!("SHARED"),
                         Err(error) => println!("ERROR {error}"),
                     }
@@ -346,7 +348,9 @@ async fn main() {
                         _ => LinkAccess::Off,
                     };
                     match sharing.set_link(note.id, access).await {
-                        Ok(dialog) => println!("LINK {}", dialog.link_url.unwrap_or_else(|| "none".into())),
+                        Ok(dialog) => {
+                            println!("LINK {}", dialog.link_url.unwrap_or_else(|| "none".into()))
+                        }
                         Err(error) => println!("ERROR {error}"),
                     }
                 }

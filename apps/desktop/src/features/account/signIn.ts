@@ -1,9 +1,10 @@
 /**
  * Signing in through the browser, as one small state machine shared by the setup step and
- * Settings › Account and sync: look up a server (own servers only), ask it for a code, wait while
- * the person approves it in the browser, then signed in or a reason it did not work.
+ * Settings › Account and sync: look up a server (own servers only), open its sign-in page, wait
+ * while the person finishes in the browser (which comes back to the app), then signed in or a
+ * reason it did not work.
  */
-import type { AppError, ServerInfo, SignInCode } from "@/ipc/types";
+import type { AppError, BrowserSignIn, ServerInfo } from "@/ipc/types";
 
 export type SignInState =
   | { phase: "idle" }
@@ -11,10 +12,10 @@ export type SignInState =
   | { phase: "checking" }
   /** The server answered: its name and what it offers are on screen. */
   | { phase: "found"; server: ServerInfo }
-  /** Asking the server for a code. */
+  /** Getting ready and opening the sign-in page. */
   | { phase: "starting"; server: ServerInfo | null }
-  /** The browser is open; the code is on screen until the person approves. */
-  | { phase: "waiting"; code: SignInCode }
+  /** The browser is open on the sign-in page until the person finishes there. */
+  | { phase: "waiting"; signIn: BrowserSignIn }
   | { phase: "failed"; message: string; server: ServerInfo | null }
   | { phase: "signed_in" };
 
@@ -22,7 +23,7 @@ export type SignInAction =
   | { type: "check" }
   | { type: "found"; server: ServerInfo }
   | { type: "start" }
-  | { type: "started"; code: SignInCode }
+  | { type: "started"; signIn: BrowserSignIn }
   | { type: "finished"; id: string; error: AppError | null }
   | { type: "failed"; message: string }
   | { type: "cancel" }
@@ -39,7 +40,7 @@ export function shownServer(state: SignInState): ServerInfo | null {
     case "failed":
       return state.server;
     case "waiting":
-      return state.code.server;
+      return state.signIn.server;
     default:
       return null;
   }
@@ -54,13 +55,13 @@ export function signInReducer(state: SignInState, action: SignInAction): SignInS
     case "start":
       return { phase: "starting", server: shownServer(state) };
     case "started":
-      return { phase: "waiting", code: action.code };
+      return { phase: "waiting", signIn: action.signIn };
     case "finished": {
       // Only the sign-in on screen counts; an older one may finish late
-      if (state.phase !== "waiting" || state.code.id !== action.id) return state;
+      if (state.phase !== "waiting" || state.signIn.id !== action.id) return state;
       if (!action.error) return { phase: "signed_in" };
-      if (action.error.code === "cancelled") return backTo(state.code.server);
-      return { phase: "failed", message: action.error.message, server: state.code.server };
+      if (action.error.code === "cancelled") return backTo(state.signIn.server);
+      return { phase: "failed", message: action.error.message, server: state.signIn.server };
     }
     case "failed":
       return { phase: "failed", message: action.message, server: shownServer(state) };

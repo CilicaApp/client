@@ -1,25 +1,26 @@
 //! The app's account on a server: which server it is signed in to, signing in through the
-//! browser, keeping the account's details fresh, and signing out.
+//! browser (by redirect to a loopback listener, see `browser`), keeping the account's details fresh, and signing out.
 //!
 //! The server address and the account's id and email are kept in the database (nothing secret).
 //! The session token lives only in the [`SessionVault`] (the OS keychain in the app) and is never
 //! logged, returned or emitted.
 
-mod device;
+mod browser;
 mod record;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use cilica_domain::{
-    AccountDetails, AccountStatus, AppEvent, Events, Id, ServerConnection, ServerInfo, SignInCode, ToastAction, ToastKind, ToastRequest, new_id, now,
+    AccountDetails, AccountStatus, AppEvent, BrowserSignIn, Events, Id, ServerConnection,
+    ServerInfo, ToastAction, ToastKind, ToastRequest, new_id, now,
 };
 use cilica_store::Db;
 use tokio_util::sync::CancellationToken;
 
-use self::device::DevicePoller;
+use self::browser::{LoopbackListener, Outcome, Pkce};
 use self::record::ConnectionRecord;
-use crate::connection::{ServerAddress, ServerClient, SessionToken};
+use crate::connection::{ServerAddress, ServerClient, SessionToken, SignInPage};
 use crate::error::{SyncError, SyncResult};
 
 // ---------- Session vault ---------- //
@@ -67,19 +68,33 @@ pub struct Account {
     vault: Arc<dyn SessionVault>,
     events: Events,
     live: Mutex<Live>,
-    /// How long one of the server's seconds lasts while polling: one second, except in tests.
-    poll_second: Duration,
+    /// How long a browser sign-in waits for the browser to come back.
+    sign_in_timeout: Duration,
 }
+
+/// How long a browser sign-in waits: long enough to create an account and confirm an email.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 impl Account {
     /// The service, reading and writing the connection in `db` and the token in `vault`.
     pub fn new(db: Db, vault: Arc<dyn SessionVault>, events: Events) -> Arc<Self> {
-        Self::with_poll_second(db, vault, events, Duration::from_secs(1))
+        Self::with_sign_in_timeout(db, vault, events, SIGN_IN_TIMEOUT)
     }
 
-    /// As [`Account::new`], with the polling clock scaled (tests use milliseconds).
-    pub(crate) fn with_poll_second(db: Db, vault: Arc<dyn SessionVault>, events: Events, poll_second: Duration) -> Arc<Self> {
-        Arc::new(Self { record: ConnectionRecord::new(db), vault, events, live: Mutex::default(), poll_second })
+    /// As [`Account::new`], with a shorter wait for the browser (tests).
+    pub(crate) fn with_sign_in_timeout(
+        db: Db,
+        vault: Arc<dyn SessionVault>,
+        events: Events,
+        sign_in_timeout: Duration,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            record: ConnectionRecord::new(db),
+            vault,
+            events,
+            live: Mutex::default(),
+            sign_in_timeout,
+        })
     }
 
     // ---------- Reading ---------- //
@@ -93,14 +108,18 @@ impl Account {
     /// Fetches a server's public description for the address the person typed, checking the
     /// app can speak to it. Nothing is stored.
     pub async fn inspect(&self, address: &str) -> SyncResult<ServerInfo> {
-        ServerClient::new(ServerAddress::parse(address)?)?.capabilities().await
+        ServerClient::new(ServerAddress::parse(address)?)?
+            .capabilities()
+            .await
     }
 
     /// Asks the server about the account and its plan. A session the server has ended signs
     /// the app out and says so; an unreachable server keeps the last details with a `problem`.
     pub async fn refresh(&self) -> SyncResult<AccountStatus> {
         // Nothing to refresh without a connection; without a token the session is gone
-        let Some(connection) = self.record.load().await? else { return Ok(AccountStatus::Local) };
+        let Some(connection) = self.record.load().await? else {
+            return Ok(AccountStatus::Local);
+        };
         let Some(token) = self.vault.read().map_err(|_| SyncError::Keychain)? else {
             return self.end_session(&connection).await;
         };
@@ -110,7 +129,12 @@ impl Account {
         let (server, me) = tokio::join!(client.capabilities(), client.me(&token));
         let outcome = match (server, me) {
             (_, Err(SyncError::SessionEnded)) => return self.end_session(&connection).await,
-            (Ok(server), Ok((account, entitlements))) => Ok(Box::new(AccountDetails { server, account, entitlements, checked_at: now() })),
+            (Ok(server), Ok((account, entitlements))) => Ok(Box::new(AccountDetails {
+                server,
+                account,
+                entitlements,
+                checked_at: now(),
+            })),
             (Err(error), _) | (_, Err(error)) => Err(error),
         };
 
@@ -120,7 +144,11 @@ impl Account {
         }
         match outcome {
             Ok(details) => {
-                let updated = ServerConnection { server_name: details.server.name.clone(), account_email: details.account.email.clone(), ..connection.clone() };
+                let updated = ServerConnection {
+                    server_name: details.server.name.clone(),
+                    account_email: details.account.email.clone(),
+                    ..connection.clone()
+                };
                 if updated != connection {
                     self.record.save(&updated).await?;
                 }
@@ -131,7 +159,9 @@ impl Account {
             Err(error) => self.live().problem = Some(error.to_string()),
         }
         let status = self.status().await?;
-        self.events.emit(AppEvent::AccountChanged { status: status.clone() });
+        self.events.emit(AppEvent::AccountChanged {
+            status: status.clone(),
+        });
         Ok(status)
     }
 
@@ -144,43 +174,66 @@ impl Account {
             return Err(SyncError::SessionEnded);
         };
         let client = ServerClient::new(ServerAddress::parse(&connection.url)?)?;
-        Ok(Session { connection, client, token })
+        Ok(Session {
+            connection,
+            client,
+            token,
+        })
     }
 
     // ---------- Signing in ---------- //
 
-    /// Starts signing in to the server at `address`: checks the server, asks it for a code and
-    /// starts waiting for the person to approve it in the browser. The caller opens
-    /// `verification_uri_complete`. The outcome arrives as `sign_in_finished` (and, when it
-    /// worked, `account_changed`). Starting again cancels a sign-in already waiting.
-    pub async fn start_sign_in(self: &Arc<Self>, address: &str) -> SyncResult<SignInCode> {
+    /// Starts signing in to the server at `address` through the browser: checks the server,
+    /// starts listening on this computer for the browser to come back, and returns the server's
+    /// sign-in page for the caller to open. `device_name` is what the page calls this computer.
+    /// The outcome arrives as `sign_in_finished` (and, when it worked, `account_changed`).
+    /// Starting again cancels a sign-in already waiting.
+    pub async fn start_sign_in(
+        self: &Arc<Self>,
+        address: &str,
+        device_name: &str,
+    ) -> SyncResult<BrowserSignIn> {
         // One server at a time
         if let Some(connection) = self.record.load().await? {
-            return Err(SyncError::AlreadySignedIn { server: connection.server_name });
+            return Err(SyncError::AlreadySignedIn {
+                server: connection.server_name,
+            });
         }
 
-        // Check the server, then ask it for a code
+        // Check the server, then get ready for the browser to come back
         let client = ServerClient::new(ServerAddress::parse(address)?)?;
         let server = client.capabilities().await?;
-        let code = client.start_device_sign_in().await?;
+        let listener =
+            LoopbackListener::bind(client.address().endpoint("/desktop-sign-in")).await?;
+        let pkce = Pkce::generate();
+        let url = client.sign_in_page(&SignInPage {
+            redirect_uri: listener.redirect_uri(),
+            code_challenge: pkce.challenge(),
+            state: pkce.state(),
+            device_name,
+        });
 
         // Replace any sign-in already waiting
         let id = new_id();
         let cancel = CancellationToken::new();
-        if let Some(previous) = self.live().sign_in.replace(PendingSignIn { id, cancel: cancel.clone() }) {
+        if let Some(previous) = self.live().sign_in.replace(PendingSignIn {
+            id,
+            cancel: cancel.clone(),
+        }) {
             previous.cancel.cancel();
         }
 
-        // Wait for approval in the background
-        let poller = DevicePoller::new(client.clone(), code.clone(), self.poll_second, cancel.clone());
+        // Wait for the browser in the background
         let account = Arc::clone(self);
         let waiting_for = server.clone();
         tokio::spawn(async move {
-            let result = account.complete_sign_in(&client, &poller, waiting_for, &cancel).await;
+            let result = account
+                .complete_sign_in(&client, &listener, &pkce, waiting_for, &cancel)
+                .await;
             account.finish_sign_in(id, result).await;
         });
 
-        Ok(SignInCode { id, user_code: code.user_code, verification_uri: code.verification_uri, verification_uri_complete: code.verification_uri_complete, server })
+        Ok(BrowserSignIn { id, url, server })
     }
 
     /// Stops waiting for a browser sign-in. Does nothing when none is waiting.
@@ -190,11 +243,46 @@ impl Account {
         }
     }
 
-    /// Waits for the token, checks it against the account, then keeps it: token in the vault,
-    /// connection in the database.
-    async fn complete_sign_in(&self, client: &ServerClient, poller: &DevicePoller, server: ServerInfo, cancel: &CancellationToken) -> SyncResult<()> {
-        // The token, and proof it works
-        let token = poller.wait_for_token().await?;
+    /// Waits for the browser's code, keeps the session it stands for, then sends the waiting
+    /// browser to the server's page saying how it went.
+    async fn complete_sign_in(
+        &self,
+        client: &ServerClient,
+        listener: &LoopbackListener,
+        pkce: &Pkce,
+        server: ServerInfo,
+        cancel: &CancellationToken,
+    ) -> SyncResult<()> {
+        let (code, finish) = listener
+            .wait_for_code(pkce.state(), self.sign_in_timeout, cancel)
+            .await?;
+        let result = self
+            .keep_session(client, &code, listener.redirect_uri(), pkce, server, cancel)
+            .await;
+        finish.send(if result.is_ok() {
+            Outcome::SignedIn
+        } else {
+            Outcome::Failed
+        });
+        result
+    }
+
+    /// Swaps the browser's code for a token, checks the token against the account, then keeps it:
+    /// token in the vault, connection in the database.
+    async fn keep_session(
+        &self,
+        client: &ServerClient,
+        code: &str,
+        redirect_uri: &str,
+        pkce: &Pkce,
+        server: ServerInfo,
+        cancel: &CancellationToken,
+    ) -> SyncResult<()> {
+        // The token for the code, and proof it works
+        let token = tokio::select! {
+            _ = cancel.cancelled() => return Err(SyncError::Cancelled),
+            token = client.exchange_sign_in_code(code, pkce.verifier(), redirect_uri) => token?,
+        };
         let (account, entitlements) = client.me(&token).await?;
 
         // Cancelled while checking: end the new session rather than keep it
@@ -217,7 +305,12 @@ impl Account {
         };
         self.record.save(&connection).await?;
         let mut live = self.live();
-        live.details = Some(Box::new(AccountDetails { server, account, entitlements, checked_at: now() }));
+        live.details = Some(Box::new(AccountDetails {
+            server,
+            account,
+            entitlements,
+            checked_at: now(),
+        }));
         live.problem = None;
         Ok(())
     }
@@ -239,7 +332,10 @@ impl Account {
         if let Err(error) = &result {
             tracing::info!(code = ?error.code(), "sign-in did not finish");
         }
-        self.events.emit(AppEvent::SignInFinished { id, error: result.err().map(Into::into) });
+        self.events.emit(AppEvent::SignInFinished {
+            id,
+            error: result.err().map(Into::into),
+        });
     }
 
     // ---------- Signing out ---------- //
@@ -248,7 +344,9 @@ impl Account {
     /// and the connection. Notes on this computer are untouched.
     pub async fn sign_out(&self) -> SyncResult<AccountStatus> {
         self.cancel_sign_in();
-        let Some(connection) = self.record.load().await? else { return Ok(AccountStatus::Local) };
+        let Some(connection) = self.record.load().await? else {
+            return Ok(AccountStatus::Local);
+        };
 
         // Ask the server to end the session; the local sign-out happens either way
         let token = self.vault.read().map_err(|_| SyncError::Keychain)?;
@@ -289,7 +387,9 @@ impl Account {
             live.details = None;
             live.problem = None;
         }
-        self.events.emit(AppEvent::AccountChanged { status: AccountStatus::Local });
+        self.events.emit(AppEvent::AccountChanged {
+            status: AccountStatus::Local,
+        });
         Ok(AccountStatus::Local)
     }
 
@@ -301,14 +401,20 @@ impl Account {
             None => AccountStatus::Local,
             Some(connection) => {
                 let live = self.live();
-                AccountStatus::SignedIn { connection, details: live.details.clone(), problem: live.problem.clone() }
+                AccountStatus::SignedIn {
+                    connection,
+                    details: live.details.clone(),
+                    problem: live.problem.clone(),
+                }
             }
         }
     }
 
     /// The in-memory state. A panic elsewhere never makes it unusable.
     fn live(&self) -> MutexGuard<'_, Live> {
-        self.live.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

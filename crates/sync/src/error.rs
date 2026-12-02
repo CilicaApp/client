@@ -31,11 +31,14 @@ pub enum SyncError {
     /// The server no longer accepts the session (signed out elsewhere, suspended, expired).
     #[error("The server ended your session. Sign in again to keep using it.")]
     SessionEnded,
-    /// The browser approval did not come before the code ran out.
-    #[error("The sign-in code ran out before it was approved. Start again, then approve it in your browser.")]
+    /// The browser didn't come back to the app before the sign-in ran out.
+    #[error("The sign-in ran out before it was finished in your browser. Start again, then allow it in your browser.")]
     SignInExpired,
-    /// The person (or the server) turned the sign-in down in the browser.
-    #[error("The sign-in was declined in your browser. Start again if that was a mistake.")]
+    /// The app couldn't listen on this computer for the browser to come back.
+    #[error("Cilica couldn't get ready to sign in. Try again, and restart Cilica if it keeps happening.")]
+    SignInListener,
+    /// The person cancelled the sign-in in the browser.
+    #[error("The sign-in was cancelled in your browser. Start again if that was a mistake.")]
     SignInDenied,
     /// The app stopped waiting because the person cancelled.
     #[error("Sign-in cancelled.")]
@@ -158,12 +161,12 @@ impl SyncError {
             Self::KeysChanged { .. } | Self::AlreadySetUp => ErrorCode::Conflict,
             Self::Cancelled => ErrorCode::Cancelled,
             Self::AlreadySignedIn { .. } => ErrorCode::Conflict,
-            Self::Keychain => ErrorCode::Unavailable,
+            Self::Keychain | Self::SignInListener => ErrorCode::Unavailable,
             Self::Store(_) => ErrorCode::Internal,
         }
     }
 
-    /// True for failures that may pass on their own (network blips), worth retrying while polling.
+    /// True for failures that may pass on their own (network blips), worth retrying.
     pub fn is_transient(&self) -> bool {
         matches!(self, Self::Unreachable { .. } | Self::TimedOut { .. })
     }

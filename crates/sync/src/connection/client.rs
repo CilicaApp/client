@@ -1,4 +1,4 @@
-//! The HTTP client for one server: capabilities, device sign-in, the account and sign-out.
+//! The HTTP client for one server: capabilities, browser sign-in, the account and sign-out.
 //!
 //! Redirects are never followed: a server that moved says so, and a bearer token can never be
 //! carried to another host. Every request has a timeout and says it is Cilica.
@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::address::ServerAddress;
-use super::wire::{CapabilitiesDocument, DeviceCodeWire, ErrorBody, MeWire, OAuthErrorWire, TokenWire};
+use super::wire::{CapabilitiesDocument, ErrorBody, MeWire, TokenWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The client protocol this app speaks. A server says which range it accepts.
@@ -20,14 +20,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// The OAuth client id the desktop app signs in with.
 const CLIENT_ID: &str = "cilica-desktop";
-/// The RFC 8628 grant type for polling.
-const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+/// The longest device name put in the sign-in page's address. The page shows it and cuts it too.
+const MAX_DEVICE_NAME: usize = 60;
 /// Give up connecting after this long.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Give up on a whole request after this long.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long to wait between polls when the server doesn't say (RFC 8628 §3.2).
-const DEFAULT_POLL_SECONDS: u32 = 5;
 
 // ---------- Session token ---------- //
 
@@ -55,36 +53,18 @@ impl fmt::Debug for SessionToken {
     }
 }
 
-// ---------- Device sign-in types ---------- //
+// ---------- Browser sign-in types ---------- //
 
-/// A device sign-in the server has started. `device_code` is a secret that stays in this crate.
-#[derive(Clone)]
-pub struct DeviceCode {
-    pub(crate) device_code: String,
-    pub user_code: String,
-    pub verification_uri: String,
-    pub verification_uri_complete: String,
-    /// How long the code lasts, in server seconds.
-    pub expires_in: u32,
-    /// How long to wait between polls, in server seconds.
-    pub interval: u32,
-}
-
-impl fmt::Debug for DeviceCode {
-    /// Leaves out the device code.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DeviceCode").field("user_code", &self.user_code).field("expires_in", &self.expires_in).finish_non_exhaustive()
-    }
-}
-
-/// One poll's answer while the person approves in the browser.
-#[derive(Debug)]
-pub enum TokenPoll {
-    Granted(SessionToken),
-    /// Not approved yet: wait `interval` and ask again.
-    Pending,
-    /// Polling too often: wait 5 seconds longer from now on.
-    SlowDown,
+/// What the server's sign-in page needs to know about this sign-in.
+pub(crate) struct SignInPage<'a> {
+    /// Where the browser comes back to: the app's loopback listener.
+    pub redirect_uri: &'a str,
+    /// The PKCE S256 challenge.
+    pub code_challenge: &'a str,
+    /// Ties the browser's answer to this sign-in.
+    pub state: &'a str,
+    /// The computer's name, which the page shows ("Sign in to Cilica on Ada's MacBook?").
+    pub device_name: &'a str,
 }
 
 // ---------- Client ---------- //
@@ -136,54 +116,31 @@ impl ServerClient {
         Ok(document.into_info(&self.address))
     }
 
-    /// Starts a device sign-in (RFC 8628) and returns the code to show and the page to open.
-    pub async fn start_device_sign_in(&self) -> SyncResult<DeviceCode> {
-        let request = self.http.post(self.address.endpoint("/api/auth/device/code")).json(&json!({ "client_id": CLIENT_ID }));
-        let wire: DeviceCodeWire = self.read(self.send(request).await?).await?;
-
-        // Only open pages that are web pages on a safe host
-        let complete = wire.verification_uri_complete.unwrap_or_else(|| format!("{}?user_code={}", wire.verification_uri, wire.user_code));
-        if !ServerAddress::is_safe_link(&wire.verification_uri) || !ServerAddress::is_safe_link(&complete) {
-            return Err(self.unexpected());
-        }
-        Ok(DeviceCode {
-            device_code: wire.device_code,
-            user_code: wire.user_code,
-            verification_uri: wire.verification_uri,
-            verification_uri_complete: complete,
-            expires_in: wire.expires_in,
-            interval: wire.interval.filter(|i| *i > 0).unwrap_or(DEFAULT_POLL_SECONDS),
-        })
+    /// The server's sign-in page for a browser sign-in, with everything it needs in the address.
+    pub(crate) fn sign_in_page(&self, page: &SignInPage<'_>) -> String {
+        let device_name: String = page.device_name.trim().chars().take(MAX_DEVICE_NAME).collect();
+        let mut url = url::Url::parse(&self.address.endpoint("/desktop-sign-in")).expect("server addresses are URLs");
+        url.query_pairs_mut()
+            .append_pair("client_id", CLIENT_ID)
+            .append_pair("redirect_uri", page.redirect_uri)
+            .append_pair("code_challenge", page.code_challenge)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("state", page.state)
+            .append_pair("device_name", &device_name);
+        url.into()
     }
 
-    /// Asks once whether the person has approved the sign-in.
-    pub async fn poll_device_token(&self, code: &DeviceCode) -> SyncResult<TokenPoll> {
-        let request = self.http.post(self.address.endpoint("/api/auth/device/token")).json(&json!({
-            "grant_type": DEVICE_GRANT,
-            "device_code": code.device_code,
+    /// Swaps the code the browser brought back, with the PKCE verifier, for a session. The
+    /// server's refusals (an expired or used code, a suspended account) pass on in its own words.
+    pub(crate) async fn exchange_sign_in_code(&self, code: &str, verifier: &str, redirect_uri: &str) -> SyncResult<SessionToken> {
+        let request = self.http.post(self.address.endpoint("/api/auth/desktop/token")).json(&json!({
             "client_id": CLIENT_ID,
+            "code": code,
+            "code_verifier": verifier,
+            "redirect_uri": redirect_uri,
         }));
-        let response = self.send(request).await?;
-
-        // Approved: the body carries the token
-        if response.status().is_success() {
-            let token: TokenWire = response.json().await.map_err(|_| self.unexpected())?;
-            return Ok(TokenPoll::Granted(SessionToken::new(token.access_token)));
-        }
-
-        // Not yet, or not at all: the OAuth error says which
-        let status = response.status();
-        let bytes = response.bytes().await.map_err(|e| self.transport(e))?;
-        match serde_json::from_slice::<OAuthErrorWire>(&bytes) {
-            Ok(e) => match e.error.as_str() {
-                "authorization_pending" => Ok(TokenPoll::Pending),
-                "slow_down" => Ok(TokenPoll::SlowDown),
-                "expired_token" => Err(SyncError::SignInExpired),
-                "access_denied" => Err(SyncError::SignInDenied),
-                _ => Err(e.error_description.map(|message| SyncError::Server { status: status.as_u16(), code: None, message }).unwrap_or_else(|| self.unexpected())),
-            },
-            Err(_) => Err(self.status_failure(status, &bytes)),
-        }
+        let token: TokenWire = self.read(self.send(request).await?).await?;
+        Ok(SessionToken::new(token.access_token))
     }
 
     /// The signed-in account and what it can use. A 401 means the session has ended.
