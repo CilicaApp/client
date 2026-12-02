@@ -4146,7 +4146,8 @@ export type TranscriptionSettings_Deserialize = {
 	speaker_model?: string,
 	/**
 	 *  Name speakers whose voice sounds like a Saved person, live (with live labels) and after
-	 *  the meeting. Voiceprints stay on this computer.
+	 *  the meeting. Voiceprints stay on the person's devices, synced end-to-end encrypted when
+	 *  sync is on.
 	 */
 	recognise_voices?: boolean,
 	cloud?: CloudSttSettings_Deserialize,
@@ -4178,7 +4179,8 @@ export type TranscriptionSettings_Serialize = {
 	speaker_model: string,
 	/**
 	 *  Name speakers whose voice sounds like a Saved person, live (with live labels) and after
-	 *  the meeting. Voiceprints stay on this computer.
+	 *  the meeting. Voiceprints stay on the person's devices, synced end-to-end encrypted when
+	 *  sync is on.
 	 */
 	recognise_voices: boolean,
 	cloud: CloudSttSettings_Serialize,

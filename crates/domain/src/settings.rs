@@ -246,7 +246,8 @@ pub struct TranscriptionSettings {
     /// `SpeakerModel`).
     pub speaker_model: String,
     /// Name speakers whose voice sounds like a Saved person, live (with live labels) and after
-    /// the meeting. Voiceprints stay on this computer.
+    /// the meeting. Voiceprints stay on the person's devices, synced end-to-end encrypted when
+    /// sync is on.
     pub recognise_voices: bool,
     pub cloud: CloudSttSettings,
     /// The engine in use before the person chose Cilica Cloud, restored when they sign out or
