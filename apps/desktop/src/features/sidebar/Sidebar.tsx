@@ -14,6 +14,8 @@ import { useSidebarUi } from "./store";
 export function Sidebar() {
   const toggleSidebar = usePanels((s) => s.toggleSidebar);
   const startNewCategory = useSidebarUi((s) => s.startNewCategory);
+  // The buttons sit right only beside the Mac's traffic lights; in a browser they start at the left
+  const trailing = isMac && can.windowChrome;
   const keys = {
     sidebar: useShortcut("sidebar.toggle"),
     newNote: useShortcut("note.new"),
@@ -25,8 +27,8 @@ export function Sidebar() {
     <LayoutGroup id="sidebar">
       <div className="nt-sidebar-inner" data-sidebar>
         <TitleBand className="nt-sidebar-band">
-          {isMac && can.windowChrome && <TrafficLightsSpace preview={!isTauri} />}
-          {isMac && <span className="nt-band-spacer" data-tauri-drag-region />}
+          {trailing && <TrafficLightsSpace preview={!isTauri} />}
+          {trailing && <span className="nt-band-spacer" data-tauri-drag-region />}
           <IconButton
             icon={FolderPlus}
             iconMotion="folder"
@@ -48,7 +50,7 @@ export function Sidebar() {
             onClick={toggleSidebar}
           />
           {/* On Windows the window controls sit top right, so the buttons start at the left. */}
-          {!isMac && <span className="nt-band-spacer" data-tauri-drag-region />}
+          {!trailing && <span className="nt-band-spacer" data-tauri-drag-region />}
         </TitleBand>
         <SearchButton keys={keys.search} onClick={() => runAction("palette.open")} />
         <nav className="nt-sidebar-scroll" aria-label="Notes">

@@ -2,7 +2,7 @@
 
 **Current layout (supersedes the anatomy below where they differ).** Top to bottom:
 
-1. **Title band**: traffic lights, then three icon buttons at the right: New category (`FolderPlus`), New note (`SquarePen`, a note with a pen), Hide sidebar.
+1. **Title band**: traffic lights, then three icon buttons at the right: New category (`FolderPlus`), New note (`SquarePen`, a note with a pen), Hide sidebar. On Windows, Linux and in the web editor (no traffic lights) the three buttons start at the left.
 2. **Search**: a field-shaped button showing `⌘K`. It opens the command palette, which searches notes and transcripts; the sidebar has no search of its own.
 3. **Notes**: uncategorised notes first, with no heading. Then each category as a small `ink-3` heading (12px, weight 500) with a chevron after the name; a click folds it (200ms open, 160ms close, content fading with the height). Note rows are the title only; the date appears on the row you point at or focus; a recording note keeps its red dot. While a filed note is dragged, a drop zone appears at the top to take it out of its category.
 4. **Bottom rows**: Scheduled tasks (a plain number badge for waiting proposals), Saved people, Settings. Cilica activity and Trash are reached from Settings; Listening for meetings is in Settings › Recording.
