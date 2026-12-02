@@ -276,6 +276,8 @@
     transform: translate(1.5px, -0.5px) rotate(4deg);
   }
 }
+/* Agreed exception to "transform and opacity only" (motion.md): a shimmer through the title's
+   text needs its gradient to move. */
 @keyframes nt-tab-shimmer {
   from {
     background-position: 100% 0;

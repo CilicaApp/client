@@ -464,6 +464,8 @@ export function TabBar({
       ref={barRef}
       className={cn("nt-tabbar", className)}
       data-dragging={drag ? "" : undefined}
+      // Agreed exception to "transform and opacity only" (motion.md): the canvas above must
+      // grow into the space the bar leaves, which a transform can't do.
       initial={{ height: 0 }}
       animate={{ height: TAB_BAR_HEIGHT, transition: reduced ? { duration: 0 } : springs.smooth }}
       exit={{ height: 0, transition: reduced ? { duration: 0 } : springs.smooth }}

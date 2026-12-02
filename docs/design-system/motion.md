@@ -36,7 +36,7 @@ Linear timing is only for continuous things: progress, level meters, the shimmer
 4. **Lists reorder, they don't jump.** Use Motion `layout` on sidebar rows, toasts and transcript speakers so siblings slide when one is added, removed or dragged.
 5. **Frequent actions stay fast.** Things you do dozens of times a minute (palette highlight, menu highlight, typing) use 80–140ms tweens with no bounce. Bounce is for moments: starting a recording, a drop landing, a toast arriving.
 6. **Stagger sparingly.** Up to 6 items, 24ms apart, total under 150ms. Never stagger content you are trying to read.
-7. **Transform and opacity only.** Animate `transform` and `opacity`; animate height through Motion `layout` or `grid-template-rows`. Never animate `backdrop-filter` blur radius: fade a pre-blurred layer instead. Apply `will-change` only while a gesture is active.
+7. **Transform and opacity only.** Animate `transform` and `opacity`; animate height through Motion `layout` or `grid-template-rows`. Never animate `backdrop-filter` blur radius: fade a pre-blurred layer instead. Apply `will-change` only while a gesture is active. Two agreed exceptions: the tab bar animates its height as it appears and leaves, so the page above takes up the space, and the title of a tab Cilica is editing moves its shimmer gradient (`background-position`).
 8. **Gestures follow the finger.** Dragging (sidebar rows, toasts, panel resize) tracks the pointer 1:1, then hands its velocity to a spring on release.
 9. **Reduce motion** replaces travel with 120ms crossfades and keeps all feedback.
 
