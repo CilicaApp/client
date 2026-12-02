@@ -61,6 +61,7 @@ import type {
   SwearJar_Serialize,
   SwearJarSettings_Serialize,
   SwearPerson_Serialize,
+  TabSettings_Serialize,
   TalkShare_Serialize,
   TalkSlice_Serialize,
   Task_Serialize,
@@ -181,6 +182,7 @@ export type TranscriptionTest = TranscriptionTest_Serialize;
 export type AiSettings = AiSettings_Serialize;
 export type SoundSettings = SoundSettings_Serialize;
 export type SwearJarSettings = SwearJarSettings_Serialize;
+export type TabSettings = TabSettings_Serialize;
 export type UpdateSettings = UpdateSettings_Serialize;
 export type UpdateInfo = UpdateInfo_Serialize;
 

@@ -22,6 +22,10 @@ pub struct ViewContext {
     pub category_id: Option<Id>,
     pub search_query: Option<String>,
     pub is_recording: bool,
+    /// The other notes open in tabs, in bar order, when tabs are on and you let Cilica see them
+    /// (Settings › Tabs). Empty otherwise.
+    #[serde(default)]
+    pub open_tabs: Vec<NoteRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]

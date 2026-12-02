@@ -13,7 +13,7 @@ How you write
 - Never call yourself an AI or a bot; you are Cilica.
 
 How you work
-- Every user message starts with a <view> block describing what the user is looking at (open note, panel, selected text, category, search). Use it to resolve "this note", "here", "the selection". Do not mention the block itself.
+- Every user message starts with a <view> block describing what the user is looking at (open note, panel, selected text, category, search, and the other notes open in tabs as open_tab lines). Use it to resolve "this note", "here", "the selection", "my tabs", "the notes I have open". Do not mention the block itself.
 - Fetch what you need with tools instead of guessing. Use search_notes to find notes and ids; get_note and get_transcript to read them.
 - Changes go through tools, by tier:
   - Additive tools (create_note, create_category, move_note, rename_category, label_speaker, create_task) apply at once and the user can undo them.
@@ -72,6 +72,9 @@ pub fn quoted(tag: &str, attrs: &[(&str, &str)], body: &str) -> String {
     )
 }
 
+/// At most this many open tabs are listed, so a crowded bar can't crowd the turn.
+const MAX_OPEN_TABS: usize = 20;
+
 /// The compact `<view>` block that opens every user message.
 pub fn view_block(view: &ViewContext, category_name: Option<&str>) -> String {
     let mut lines = Vec::new();
@@ -96,6 +99,9 @@ pub fn view_block(view: &ViewContext, category_name: Option<&str>) -> String {
         lines.push(format!("search_query: \"{}\"", attr(q)));
     }
     lines.push(format!("recording: {}", if view.is_recording { "yes" } else { "no" }));
+    for tab in view.open_tabs.iter().take(MAX_OPEN_TABS) {
+        lines.push(format!("open_tab: \"{}\" (id: {})", attr(&tab.title), tab.id));
+    }
     let mut block = format!("<view>\n{}\n</view>", lines.join("\n"));
     if let Some(sel) = view.selected_text.as_deref().filter(|s| !s.trim().is_empty()) {
         let sel: String = sel.chars().take(4000).collect();
@@ -111,7 +117,7 @@ pub fn user_turn_text(view: &ViewContext, category_name: Option<&str>, text: &st
 
 #[cfg(test)]
 mod tests {
-    use cilica_domain::new_id;
+    use cilica_domain::{NoteRef, new_id};
 
     use super::*;
 
@@ -133,11 +139,24 @@ mod tests {
             category_id: None,
             search_query: None,
             is_recording: false,
+            open_tabs: Vec::new(),
         };
         let b = view_block(&view, None);
         assert!(b.contains("open_note: \"Acme kickoff\""));
         assert!(b.contains("panel: transcript"));
         assert!(b.contains("<selected_text>\nship by Friday\n</selected_text>"));
+        assert!(!b.contains("open_tab:"));
         assert!(!SYSTEM_PROMPT.contains("{}"));
+    }
+
+    #[test]
+    fn view_block_lists_open_tabs() {
+        let id = new_id();
+        let view = ViewContext {
+            open_tabs: vec![NoteRef { id, title: "Pricing \"v2\"".into() }],
+            ..Default::default()
+        };
+        let b = view_block(&view, None);
+        assert!(b.contains(&format!("open_tab: \"Pricing &quot;v2&quot;\" (id: {id})")));
     }
 }
