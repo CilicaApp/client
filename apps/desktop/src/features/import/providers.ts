@@ -140,8 +140,8 @@ const CATALOGUE: readonly ImportProvider[] = [
         reason: "Kept as code blocks. Cilica does not run them.",
       },
       {
-        kind: "Links and embeds",
-        reason: "`[[Links]]` become plain text and an embedded note shows as its name.",
+        kind: "Embedded notes",
+        reason: "An embedded note shows as its name. `[[Links]]` are kept and still work.",
       },
       { kind: "PDFs and other files", reason: "Only images come along, inside their notes." },
     ],
@@ -396,7 +396,6 @@ const CATALOGUE: readonly ImportProvider[] = [
         ],
       },
     ],
-    leftOut: [{ kind: "Backlinks", reason: "`[[Links]]` become plain text." }],
   },
   {
     id: "joplin",
