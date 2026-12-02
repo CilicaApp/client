@@ -16,7 +16,7 @@ Use the marks in a way that is accurate and does not suggest that the owner made
 - **Share unchanged copies.** Redistribute official Cilica releases, without changes, under the name Cilica.
 - **Say what your work does with Cilica.** Use the name in plain text to describe compatibility, for example "Import tool for Cilica", "Theme for Cilica" or "Works with Cilica". Your own name must come first and be more prominent than "Cilica".
 - **Run a community group.** Name a non-commercial user group, meetup or chat channel after Cilica, for example "Cilica users Berlin", as long as it is clear it is not run by the owner.
-- **Link to the project.** Use the unchanged logo to link to <https://cilica.app> or the Cilica GitHub repository.
+- **Link to the project.** Use the unchanged logo to link to <https://cilica.si> or the Cilica GitHub repository.
 - **Package Cilica for a Linux distribution or package manager,** with only the changes needed for it to build, install and run there, such as paths, dependencies or security fixes.
 
 ## What needs written permission
@@ -28,7 +28,7 @@ Use the marks in a way that is accurate and does not suggest that the owner made
 - **Merchandise.** T-shirts, stickers or other goods with the marks, if you sell them.
 - **Changed logos.** Altering, animating, recolouring or combining the logo with other logos.
 
-Ask through <https://cilica.app>. Say what you want to do, and where.
+Ask through <https://cilica.si>. Say what you want to do, and where.
 
 ## Forks
 
