@@ -6341,9 +6341,69 @@ fieldset.nt-import-speakers {
 /* Theme picker: each card is a miniature window painted with its own theme's tokens. */
 .nt-theme-choices {
   display: grid;
+  gap: var(--space-5);
+  margin-top: var(--space-3);
+}
+/* The cards sit on shelves: Plain, Still and Living. */
+.nt-theme-shelf {
+  display: grid;
+  gap: var(--space-2);
+}
+.nt-theme-shelf-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.nt-theme-shelf-title {
+  color: var(--ink-3);
+  font: 600 11px / 16px var(--font-sans);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.nt-theme-shelf-note {
+  color: var(--ink-3);
+  font: 400 12px / 16px var(--font-sans);
+}
+.nt-theme-shelf-cards {
+  display: grid;
   grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
   gap: var(--space-3);
-  margin-top: var(--space-3);
+}
+/* Open water's log in Settings: what has been seen and when. */
+.nt-sightings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--space-1) var(--space-5);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font: 400 13px / 20px var(--font-sans);
+}
+.nt-sightings li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.nt-sightings time {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+/* A living theme says what it follows, beside a dot in the scene's own tint. */
+.nt-theme-choice-follows {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: calc(var(--space-1) * -1);
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.nt-theme-choice-follows i {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--scene-tint);
 }
 .nt-theme-choice {
   display: grid;

@@ -90,6 +90,7 @@ export type {
   AudioLevels,
   Author,
   Category,
+  ColorScheme,
   DataScope,
   DateField,
   DetectedLocation,

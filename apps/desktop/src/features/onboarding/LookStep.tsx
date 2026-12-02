@@ -3,16 +3,16 @@
  * once. Its button opens Cilica; there is no separate ending page.
  */
 import { ArrowRight } from "lucide-react";
-import { themeOption } from "@/app/theme/themes";
+import { themeChoice } from "@/app/theme/themes";
 import { useSettings, useUpdateSettings } from "@/features/settings/hooks";
-import type { NoteFont, ThemeMode } from "@/ipc/types";
+import type { ColorScheme, NoteFont } from "@/ipc/types";
 import { Button, Icon, SegmentedControl, SetupChoice, SetupChoices, SetupStep } from "@/ui";
 
-const THEMES = [
-  { value: "system", label: "System" },
+const SCHEMES = [
+  { value: "auto", label: "System" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
-] as const satisfies readonly { value: ThemeMode; label: string }[];
+] as const satisfies readonly { value: ColorScheme; label: string }[];
 
 const FONTS = [
   { value: "sans", label: "Sans" },
@@ -20,8 +20,8 @@ const FONTS = [
   { value: "mono", label: "Mono" },
 ] as const satisfies readonly { value: NoteFont; label: string }[];
 
-export function lookSummary(theme: ThemeMode, font: NoteFont): string {
-  const t = themeOption(theme).label;
+export function lookSummary(scheme: ColorScheme, font: NoteFont): string {
+  const t = SCHEMES.find((x) => x.value === scheme)?.label ?? "System";
   const f = FONTS.find((x) => x.value === font)?.label ?? "Sans";
   return `${t} theme, ${f} notes`;
 }
@@ -39,14 +39,14 @@ export function LookStep({
 }) {
   const { data: settings } = useSettings();
   const { patch } = useUpdateSettings();
-  const theme = settings?.appearance.theme ?? "system";
+  const { scheme } = themeChoice(settings?.appearance);
   const font = settings?.appearance.note_font ?? "sans";
   return (
     <SetupStep
       id="look"
       status={status}
       title="Make it yours"
-      summary={lookSummary(theme, font)}
+      summary={lookSummary(scheme, font)}
       onReopen={onReopen}
       description="Pick a theme and the typeface your notes are written in. Both change later in Settings › Appearance."
       actions={
@@ -58,9 +58,9 @@ export function LookStep({
     >
       <SegmentedControl
         label="Theme"
-        options={THEMES}
-        value={theme}
-        onChange={(value) => patch("appearance", { theme: value })}
+        options={SCHEMES}
+        value={scheme}
+        onChange={(value) => patch("appearance", { scheme: value })}
       />
       <SetupChoices label="Note typeface" columns={3}>
         {FONTS.map((f) => (

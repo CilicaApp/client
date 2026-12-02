@@ -513,6 +513,8 @@ export type AppearanceSettings = AppearanceSettings_Serialize | AppearanceSettin
 
 export type AppearanceSettings_Deserialize = {
 	theme?: ThemeMode,
+	/**  Light or dark, for whichever theme is chosen. */
+	scheme?: ColorScheme,
 	/**  When false every glass layer paints its opaque ground. */
 	transparency?: boolean,
 	note_font?: NoteFont,
@@ -523,6 +525,8 @@ export type AppearanceSettings_Deserialize = {
 
 export type AppearanceSettings_Serialize = {
 	theme: ThemeMode,
+	/**  Light or dark, for whichever theme is chosen. */
+	scheme: ColorScheme,
 	/**  When false every glass layer paints its opaque ground. */
 	transparency: boolean,
 	note_font: NoteFont,
@@ -648,6 +652,14 @@ export type CloudSttSettings_Serialize = {
 	/**  Model name for the OpenAI-compatible service (other providers use their own default). */
 	model: string | null,
 };
+
+/**  Light or dark, for whichever theme is chosen. */
+export type ColorScheme = 
+/**
+ *  Follows the computer. All day and Open water follow the clock instead, and Night sky stays
+ *  dark.
+ */
+"auto" | "light" | "dark";
 
 /**  Which lists the UI should refetch. Coarse on purpose: the UI invalidates query keys. */
 export type DataScope = "notes" | "categories" | "trash" | "versions" | "transcript" | "people" | "tasks" | "proposals" | "ai_actions" | "threads" | 
@@ -2772,23 +2784,33 @@ export type Task_Serialize = {
 	pending_count: number,
 };
 
-export type ThemeMode = "system" | "light" | "dark" | 
-/**  Light, with the pixel ridgeline at dawn behind the window. */
-"ridgeline_dawn" | 
-/**  Dark, with the ridgeline at night. */
-"ridgeline_night" | 
-/**  A cool light palette over a misty blue ridgeline. */
-"tide" | 
-/**  A plum dark palette over a violet ridgeline. */
+/**
+ *  The theme: which palette and pixel scene the window wears. Each one has a light and a dark
+ *  version; [`ColorScheme`] picks between them.
+ */
+export type ThemeMode = 
+/**  Cilica's own colours, with no scene. */
+"plain" | 
+/**  The pixel ridgeline: dawn in light, night with stars in dark. */
+"ridgeline" | 
+/**  Plum and lilac over a violet ridgeline. */
 "dusk" | 
-/**  A sage light palette over a pine forest. */
+/**  Sage and green over a pine forest. */
 "pines" | 
-/**  A sand light palette over desert buttes. */
+/**  Sand and rust over desert buttes. */
 "mesa" | 
-/**  A sea-glass light palette over open sea, a headland and a lighthouse. */
+/**  Sea-glass and cobalt over a headland and a lighthouse. */
 "ocean" | 
-/**  A navy dark palette over the same sea by moonlight. */
-"ocean_night";
+/**  Steel and indigo over a skyline: glass by day, lit windows by night. */
+"city" | 
+/**  Living: the ridgeline through the day, by the clock. */
+"all_day" | 
+/**  Living: the pine forest through the year, by the month. */
+"four_seasons" | 
+/**  Living: the ridgeline with a star for every note. */
+"night_sky" | 
+/**  Living: deep water far from land, where rare things pass through. */
+"open_water";
 
 export type Thread = {
 	id: string,

@@ -5,43 +5,99 @@ use specta::Type;
 
 use crate::ProviderKind;
 
+/// The theme: which palette and pixel scene the window wears. Each one has a light and a dark
+/// version; [`ColorScheme`] picks between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
+    /// Cilica's own colours, with no scene.
     #[default]
+    Plain,
+    /// The pixel ridgeline: dawn in light, night with stars in dark.
+    Ridgeline,
+    /// Plum and lilac over a violet ridgeline.
+    Dusk,
+    /// Sage and green over a pine forest.
+    Pines,
+    /// Sand and rust over desert buttes.
+    Mesa,
+    /// Sea-glass and cobalt over a headland and a lighthouse.
+    Ocean,
+    /// Steel and indigo over a skyline: glass by day, lit windows by night.
+    City,
+    /// Living: the ridgeline through the day, by the clock.
+    AllDay,
+    /// Living: the pine forest through the year, by the month.
+    FourSeasons,
+    /// Living: the ridgeline with a star for every note.
+    NightSky,
+    /// Living: deep water far from land, where rare things pass through.
+    OpenWater,
+}
+
+/// Light or dark, for whichever theme is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorScheme {
+    /// Follows the computer. All day and Open water follow the clock instead, and Night sky stays
+    /// dark.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+/// A theme as any build has stored it. Before light and dark became a setting of their own, each
+/// theme was one or the other, so the old names carry a scheme with them.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredTheme {
+    Plain,
+    Ridgeline,
+    Tide,
+    Dusk,
+    Pines,
+    Mesa,
+    Ocean,
+    City,
+    AllDay,
+    FourSeasons,
+    NightSky,
+    OpenWater,
     System,
     Light,
     Dark,
-    /// Light, with the pixel ridgeline at dawn behind the window.
     RidgelineDawn,
-    /// Dark, with the ridgeline at night.
     RidgelineNight,
-    /// A cool light palette over a misty blue ridgeline.
-    Tide,
-    /// A plum dark palette over a violet ridgeline.
-    Dusk,
-    /// A sage light palette over a pine forest.
-    Pines,
-    /// A sand light palette over desert buttes.
-    Mesa,
-    /// A sea-glass light palette over open sea, a headland and a lighthouse.
-    Ocean,
-    /// A navy dark palette over the same sea by moonlight.
     OceanNight,
 }
 
-impl ThemeMode {
-    /// Whether the theme is dark. `None` follows the system.
-    pub fn is_dark(self) -> Option<bool> {
+impl StoredTheme {
+    /// The theme, the scheme it has when none is stored beside it, and whether this is a name only
+    /// an older build writes. Such a name arrives from a device that has not updated, and means
+    /// its scheme whatever is stored beside it.
+    fn split(self) -> (ThemeMode, ColorScheme, bool) {
+        use ColorScheme::{Auto, Dark, Light};
         match self {
-            Self::System => None,
-            Self::Light
-            | Self::RidgelineDawn
-            | Self::Tide
-            | Self::Pines
-            | Self::Mesa
-            | Self::Ocean => Some(false),
-            Self::Dark | Self::RidgelineNight | Self::Dusk | Self::OceanNight => Some(true),
+            Self::Plain => (ThemeMode::Plain, Auto, false),
+            Self::System => (ThemeMode::Plain, Auto, true),
+            Self::Light => (ThemeMode::Plain, Light, true),
+            Self::Dark => (ThemeMode::Plain, Dark, true),
+            Self::Ridgeline => (ThemeMode::Ridgeline, Auto, false),
+            Self::RidgelineDawn => (ThemeMode::Ridgeline, Light, true),
+            Self::RidgelineNight => (ThemeMode::Ridgeline, Dark, true),
+            Self::OceanNight => (ThemeMode::Ocean, Dark, true),
+            // Tide went when Ocean covered the same ground; it reads as Ocean by day.
+            Self::Tide => (ThemeMode::Ocean, Light, true),
+            Self::Dusk => (ThemeMode::Dusk, Dark, false),
+            Self::Pines => (ThemeMode::Pines, Light, false),
+            Self::Mesa => (ThemeMode::Mesa, Light, false),
+            Self::Ocean => (ThemeMode::Ocean, Light, false),
+            Self::City => (ThemeMode::City, Auto, false),
+            Self::AllDay => (ThemeMode::AllDay, Auto, false),
+            Self::FourSeasons => (ThemeMode::FourSeasons, Auto, false),
+            Self::NightSky => (ThemeMode::NightSky, Auto, false),
+            Self::OpenWater => (ThemeMode::OpenWater, Auto, false),
         }
     }
 }
@@ -90,10 +146,12 @@ pub enum HomeFace {
     Doodle,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(default)]
 pub struct AppearanceSettings {
     pub theme: ThemeMode,
+    /// Light or dark, for whichever theme is chosen.
+    pub scheme: ColorScheme,
     /// When false every glass layer paints its opaque ground.
     pub transparency: bool,
     pub note_font: NoteFont,
@@ -102,10 +160,52 @@ pub struct AppearanceSettings {
     pub home_face: HomeFace,
 }
 
+impl AppearanceSettings {
+    /// Whether the window is dark. `None` follows the system: the UI sets the base itself for the
+    /// themes that turn with the clock.
+    pub fn is_dark(&self) -> Option<bool> {
+        match self.scheme {
+            ColorScheme::Light => Some(false),
+            ColorScheme::Dark => Some(true),
+            ColorScheme::Auto if self.theme == ThemeMode::NightSky => Some(true),
+            ColorScheme::Auto => None,
+        }
+    }
+}
+
+/// Appearance as stored: every field optional, and the theme under any name it has had.
+#[derive(Deserialize)]
+struct StoredAppearance {
+    theme: Option<StoredTheme>,
+    scheme: Option<ColorScheme>,
+    transparency: Option<bool>,
+    note_font: Option<NoteFont>,
+    scene_headings: Option<bool>,
+    home_face: Option<HomeFace>,
+}
+
+impl<'de> Deserialize<'de> for AppearanceSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = StoredAppearance::deserialize(deserializer)?;
+        let defaults = Self::default();
+        let (theme, kept, old_name) =
+            stored.theme.map_or((defaults.theme, defaults.scheme, false), StoredTheme::split);
+        Ok(Self {
+            theme,
+            scheme: if old_name { kept } else { stored.scheme.unwrap_or(kept) },
+            transparency: stored.transparency.unwrap_or(defaults.transparency),
+            note_font: stored.note_font.unwrap_or(defaults.note_font),
+            scene_headings: stored.scene_headings.unwrap_or(defaults.scene_headings),
+            home_face: stored.home_face.unwrap_or(defaults.home_face),
+        })
+    }
+}
+
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::System,
+            theme: ThemeMode::Plain,
+            scheme: ColorScheme::Auto,
             transparency: true,
             note_font: NoteFont::Sans,
             scene_headings: true,
@@ -506,16 +606,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_named_theme_keeps_its_name_and_knows_its_base() {
-        let theme: ThemeMode = serde_json::from_str("\"ridgeline_night\"").unwrap();
-        assert_eq!(theme, ThemeMode::RidgelineNight);
-        assert_eq!(serde_json::to_string(&ThemeMode::Tide).unwrap(), "\"tide\"");
-        assert_eq!(ThemeMode::System.is_dark(), None);
-        assert_eq!(ThemeMode::Mesa.is_dark(), Some(false));
-        assert_eq!(ThemeMode::Ocean.is_dark(), Some(false));
-        assert_eq!(ThemeMode::OceanNight.is_dark(), Some(true));
-        assert_eq!(serde_json::to_string(&ThemeMode::OceanNight).unwrap(), "\"ocean_night\"");
-        assert_eq!(ThemeMode::Dusk.is_dark(), Some(true));
+    fn a_theme_stored_under_an_old_name_keeps_its_light_or_dark() {
+        let read = |json: &str| serde_json::from_str::<AppearanceSettings>(json).unwrap();
+        let old = read(r#"{"theme":"ridgeline_night","transparency":false}"#);
+        assert_eq!((old.theme, old.scheme), (ThemeMode::Ridgeline, ColorScheme::Dark));
+        assert!(!old.transparency);
+        assert_eq!(old.is_dark(), Some(true));
+        let pair = |json: &str| (read(json).theme, read(json).scheme);
+        assert_eq!(pair(r#"{"theme":"system"}"#), (ThemeMode::Plain, ColorScheme::Auto));
+        assert_eq!(pair(r#"{"theme":"light"}"#), (ThemeMode::Plain, ColorScheme::Light));
+        assert_eq!(pair(r#"{"theme":"ocean_night"}"#), (ThemeMode::Ocean, ColorScheme::Dark));
+        assert_eq!(pair(r#"{"theme":"mesa"}"#), (ThemeMode::Mesa, ColorScheme::Light));
+        assert_eq!(pair(r#"{"theme":"dusk"}"#), (ThemeMode::Dusk, ColorScheme::Dark));
+        // Once a scheme is stored it wins over what the name used to mean.
+        assert_eq!(pair(r#"{"theme":"mesa","scheme":"dark"}"#), (ThemeMode::Mesa, ColorScheme::Dark));
+        assert_eq!(pair(r#"{"theme":"pines","scheme":"auto"}"#), (ThemeMode::Pines, ColorScheme::Auto));
+        assert_eq!(pair(r#"{"theme":"tide"}"#), (ThemeMode::Ocean, ColorScheme::Light));
+        // A name only an older build writes came from a device that has not updated.
+        assert_eq!(pair(r#"{"theme":"dark","scheme":"auto"}"#), (ThemeMode::Plain, ColorScheme::Dark));
+        assert_eq!(read("{}"), AppearanceSettings::default());
+    }
+
+    #[test]
+    fn the_window_follows_the_scheme_and_night_sky_is_dark_unless_told() {
+        let with = |theme, scheme| AppearanceSettings { theme, scheme, ..Default::default() };
+        assert_eq!(with(ThemeMode::Plain, ColorScheme::Auto).is_dark(), None);
+        assert_eq!(with(ThemeMode::AllDay, ColorScheme::Auto).is_dark(), None);
+        assert_eq!(with(ThemeMode::NightSky, ColorScheme::Auto).is_dark(), Some(true));
+        assert_eq!(with(ThemeMode::NightSky, ColorScheme::Light).is_dark(), Some(false));
+        assert_eq!(serde_json::to_string(&ThemeMode::OpenWater).unwrap(), "\"open_water\"");
     }
 
     #[test]

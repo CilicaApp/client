@@ -1,7 +1,7 @@
 /**
- * Applies appearance settings to <html>: `data-theme` (light / dark, absent for system),
- * `data-look` (a named theme over that base, see `themes.ts`), `data-headings="serif"` (a scene
- * theme with serif headings on),
+ * Applies appearance settings to <html>: `data-theme` (light / dark, absent for Plain on Auto,
+ * which follows the system), `data-look` (the look the theme wears right now under the light or
+ * dark setting, see `themes.ts`), `data-headings="serif"` (a scene theme with serif headings on),
  * `data-material="opaque"` (Reduce transparency or the
  * browser preview: floating glass turns opaque), the note font, the OS and `spellcheck` (Check
  * spelling; every text box that does not opt out inherits it).
@@ -12,7 +12,7 @@ import { useSettings } from "@/features/settings/hooks";
 import { isTauri } from "@/ipc/client";
 import { useKeybindStore } from "../keybinds";
 import { os } from "../platform";
-import { themeLook, themeOption } from "./themes";
+import { useResolvedTheme } from "./useResolvedTheme";
 
 export function ThemeController() {
   const { data: settings } = useSettings();
@@ -22,15 +22,16 @@ export function ThemeController() {
     document.documentElement.dataset.os = os;
   }, []);
 
+  // The base and look follow the light or dark setting, and for a living theme the clock or the
+  // month (`resolveTheme`).
+  const { scheme, look, scene } = useResolvedTheme().resolved;
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const theme = themeOption(appearance?.theme);
-    const look = themeLook(theme);
-    if (theme.scheme) root.dataset.theme = theme.scheme;
+    if (scheme) root.dataset.theme = scheme;
     else root.removeAttribute("data-theme");
     if (look) root.dataset.look = look;
     else root.removeAttribute("data-look");
-  }, [appearance?.theme]);
+  }, [scheme, look]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -44,8 +45,7 @@ export function ThemeController() {
   }, [appearance?.note_font]);
 
   // Scene themes set note titles and headings in the serif, unless that is turned off.
-  const serifHeadings =
-    themeOption(appearance?.theme).scene !== null && (appearance?.scene_headings ?? true);
+  const serifHeadings = scene !== null && (appearance?.scene_headings ?? true);
   useLayoutEffect(() => {
     const root = document.documentElement;
     if (serifHeadings) root.dataset.headings = "serif";

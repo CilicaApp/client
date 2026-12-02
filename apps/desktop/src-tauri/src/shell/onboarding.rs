@@ -37,7 +37,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .minimizable(true)
         .center()
         .visible(false)
-        .theme(super::window_theme(app.state::<Shell>().settings().appearance.theme));
+        .theme(super::window_theme(&app.state::<Shell>().settings().appearance));
     // macOS keeps its traffic lights over the art; Windows and Linux get Cilica's own close button.
     #[cfg(target_os = "macos")]
     let builder = builder

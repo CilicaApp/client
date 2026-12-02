@@ -74,7 +74,8 @@ export const DEFAULT_MEETING_APPS = [
 export function defaultSettings(onboardingDone: boolean): Settings {
   return {
     appearance: {
-      theme: "system",
+      theme: "plain",
+      scheme: "auto",
       transparency: true,
       note_font: "sans",
       scene_headings: true,

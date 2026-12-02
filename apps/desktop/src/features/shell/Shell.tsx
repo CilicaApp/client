@@ -6,13 +6,13 @@
  * At launch the empty page holds the window alone for a moment, then the chrome comes in (intro.ts).
  */
 import { useEffect, useState } from "react";
-import { themeOption } from "@/app/theme/themes";
 import { AssistantPanel } from "@/features/assistant/AssistantPanel";
 import { useCilicaFeed } from "@/features/assistant/feed";
 import { CheatSheet } from "@/features/palette/CheatSheet";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import { ConsentNotice } from "@/features/recorder/ConsentNotice";
 import { useRecordingEffects } from "@/features/recorder/hooks";
+import { useLiveScene } from "@/features/scenes/useLiveScene";
 import { useSettings } from "@/features/settings/hooks";
 import { useModelDownloadEvents } from "@/features/settings/system";
 import { Sidebar } from "@/features/sidebar/Sidebar";
@@ -53,7 +53,7 @@ export function Shell() {
   const lastOpened = usePanels((s) => s.lastOpened);
   // A scene theme paints its art behind the panels and the canvas.
   const settings = useSettings().data;
-  const scene = themeOption(settings?.appearance.theme).scene;
+  const { scene, live } = useLiveScene();
   useTabsSync(settings?.tabs);
   useTabActions();
 
@@ -75,7 +75,7 @@ export function Shell() {
       data-intro={intro === "done" ? undefined : intro}
       data-scene={scene ?? undefined}
     >
-      {scene && <SceneBackdrop scene={scene} />}
+      {scene && <SceneBackdrop scene={scene} live={live} />}
       <SidePanel
         side="left"
         open={sidebarOpen}

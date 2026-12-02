@@ -234,11 +234,12 @@ describe("search", () => {
 describe("settings", () => {
   it("deep-merges sections and emits settings_changed", async () => {
     const next = await api().updateSettings({
-      appearance: { theme: "dark" },
+      appearance: { theme: "mesa" },
       keybinds: { "note.new": "Mod+Alt+N" },
     });
     expect(next.appearance).toEqual({
-      theme: "dark",
+      theme: "mesa",
+      scheme: "auto",
       transparency: true,
       note_font: "sans",
       scene_headings: true,
@@ -248,7 +249,7 @@ describe("settings", () => {
     expect(next.keybinds).toEqual({ "note.new": "Mod+Alt+N" });
     const changed = ofType("settings_changed");
     expect(changed).toHaveLength(1);
-    expect(changed[0]?.settings.appearance.theme).toBe("dark");
+    expect(changed[0]?.settings.appearance.theme).toBe("mesa");
     // Replacing keybinds clears overrides.
     expect((await api().updateSettings({ keybinds: {} })).keybinds).toEqual({});
   });
