@@ -1,5 +1,5 @@
 /**
- * Settings › Cilica: which model provider answers, its API key (stored in the keychain, never shown
+ * Settings › AI: which model provider answers, its API key (stored in the keychain, never shown
  * again), base URL and models, whether edits apply without asking, and the experimental Claude
  * Code bridge behind an opt-in with the policy warning (spec › AI providers and auth).
  */
@@ -28,7 +28,7 @@ import { useSettings, useUpdateSettings } from "../hooks";
 import { useClaudeCode, useProviderKey } from "../system";
 import { LocalModelsGroup } from "./LocalModels";
 
-/** Settings › Cilica › Delete conversations after. 0 keeps them. */
+/** Settings › AI › Delete conversations after. 0 keeps them. */
 const CONVERSATION_RETENTION = [
   { value: "1", label: "1 day" },
   { value: "7", label: "7 days" },

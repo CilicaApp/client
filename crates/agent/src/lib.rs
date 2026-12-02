@@ -87,7 +87,7 @@ impl ProviderSource for StaticProviders {
         self.settings.lock().unwrap().clone()
     }
     fn provider(&self, _settings: &AiSettings) -> AppResult<Arc<dyn Provider>> {
-        self.provider.clone().ok_or_else(|| AppError::unavailable("Add your Anthropic API key in Settings › Cilica to use Cilica."))
+        self.provider.clone().ok_or_else(|| AppError::unavailable("Add your Anthropic API key in Settings › AI to use Cilica."))
     }
 }
 

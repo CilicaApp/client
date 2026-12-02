@@ -18,7 +18,7 @@ use crate::{
 
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
-const NO_TOOLS_NOTICE: &str = "This model can't use tools, so Cilica answered without reading your notes. Pick a model with tool support in Settings › Cilica.";
+const NO_TOOLS_NOTICE: &str = "This model can't use tools, so Cilica answered without reading your notes. Pick a model with tool support in Settings › AI.";
 
 pub struct OpenAiCompatProvider {
     http: reqwest::Client,

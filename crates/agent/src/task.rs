@@ -44,7 +44,7 @@ impl Agent {
         let (settings, provider) = self.provider().await?;
         if Agent::is_bridge(&settings) {
             return Err(AppError::unavailable(
-                "Scheduled tasks need an API key or a local model; the Claude Code bridge only runs chats. Add one in Settings › Cilica.",
+                "Scheduled tasks need an API key or a local model; the Claude Code bridge only runs chats. Add one in Settings › AI.",
             ));
         }
         let all = self.inner.notes.list_notes().await?;

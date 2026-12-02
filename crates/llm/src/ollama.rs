@@ -339,7 +339,7 @@ fn installed_description(capabilities: Option<&[String]>) -> &'static str {
 }
 
 fn unreachable_err() -> AppError {
-    AppError::unavailable("Cilica could not reach Ollama. Set it up in Settings › Cilica, then try again.")
+    AppError::unavailable("Cilica could not reach Ollama. Set it up in Settings › AI, then try again.")
 }
 
 #[cfg(test)]

@@ -341,7 +341,7 @@ function onLocalModelProgress(
   if (progress.error) {
     refreshLocal(queryClient);
     const wasCancelled = cancelled.delete(id) || /cancel/i.test(progress.error);
-    // Shown inline on Settings › Cilica, next to the button that tries again.
+    // Shown inline on Settings › AI, next to the button that tries again.
     store.set(id, wasCancelled ? null : { downloaded: null, total: null, error: progress.error });
     return;
   }

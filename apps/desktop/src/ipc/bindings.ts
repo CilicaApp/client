@@ -1227,7 +1227,7 @@ export type LinkSuggestion = {
 	shared: string[],
 };
 
-/**  A local model Cilica can pull into Ollama (Settings › Cilica › Local model). */
+/**  A local model Cilica can pull into Ollama (Settings › AI › Local model). */
 export type LocalLlmModel = {
 	/**  Ollama tag, e.g. `qwen3:8b`. */
 	id: string,

@@ -1,5 +1,5 @@
 /**
- * Settings › Cilica › Local model, shown when Ollama is the provider: set up Ollama, then download,
+ * Settings › AI › Local model, shown when Ollama is the provider: set up Ollama, then download,
  * cancel, delete and choose a model, like Settings › Transcription does for speech models.
  */
 import { Check, CircleAlert, Download, Trash2, X } from "lucide-react";

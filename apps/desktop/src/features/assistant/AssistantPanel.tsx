@@ -821,7 +821,7 @@ function PartView({
           action={
             /key|setting|model|provider/i.test(part.message) && (
               <button type="button" className="nt-cite" onClick={() => openSettings("cilica")}>
-                <Icon icon={Settings2} size="sm" /> Open Settings › Cilica
+                <Icon icon={Settings2} size="sm" /> Open Settings › AI
               </button>
             )
           }

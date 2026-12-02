@@ -169,14 +169,14 @@ export function assistantCommands({ state, emit }: MockContext) {
           kind,
           has_key: hasKey,
           ready: hasKey,
-          problem: hasKey ? null : "Add an Anthropic API key in Settings › Cilica.",
+          problem: hasKey ? null : "Add an Anthropic API key in Settings › AI.",
         };
       case "openai_compat":
         return {
           kind,
           has_key: hasKey,
           ready: hasKey,
-          problem: hasKey ? null : "Add a base URL and an API key in Settings › Cilica.",
+          problem: hasKey ? null : "Add a base URL and an API key in Settings › AI.",
         };
       case "ollama": {
         const hasModel = ollama.models.some(

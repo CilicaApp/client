@@ -317,7 +317,7 @@ pub trait MeetingSummarizer: Send + Sync {
     async fn summarize_meeting(&self, note_id: Id) -> AppResult<()>;
 }
 
-/// A local model Cilica can pull into Ollama (Settings › Cilica › Local model).
+/// A local model Cilica can pull into Ollama (Settings › AI › Local model).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct LocalLlmModel {
     /// Ollama tag, e.g. `qwen3:8b`.

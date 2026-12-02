@@ -151,7 +151,7 @@ impl AppProviders {
             ProviderKind::Anthropic => {
                 // Fail fast with what to do, so turns, summaries and chips do not wait on the network.
                 if KeyStore::get(ProviderKind::Anthropic).is_none() {
-                    return Err(AppError::unavailable("Add your Anthropic API key in Settings › Cilica to use Cilica."));
+                    return Err(AppError::unavailable("Add your Anthropic API key in Settings › AI to use Cilica."));
                 }
                 Arc::new(AnthropicProvider::new(KeyStore::loader(ProviderKind::Anthropic)))
             }
@@ -160,11 +160,11 @@ impl AppProviders {
                     .base_url
                     .clone()
                     .filter(|u| !u.trim().is_empty())
-                    .ok_or_else(|| AppError::unavailable("Add the server address for your OpenAI-compatible provider in Settings › Cilica."))?;
+                    .ok_or_else(|| AppError::unavailable("Add the server address for your OpenAI-compatible provider in Settings › AI."))?;
                 // Local servers (LM Studio) work without a key; others need one.
                 let has_key = KeyStore::get(ProviderKind::OpenaiCompat).is_some();
                 if !has_key && !is_local(&base) {
-                    return Err(AppError::unavailable(format!("Add your {} API key in Settings › Cilica to use Cilica.", compat_name(&base))));
+                    return Err(AppError::unavailable(format!("Add your {} API key in Settings › AI to use Cilica.", compat_name(&base))));
                 }
                 let key = has_key.then(|| KeyStore::loader(ProviderKind::OpenaiCompat));
                 Arc::new(OpenAiCompatProvider::new(compat_name(&base), base, key))
@@ -172,7 +172,7 @@ impl AppProviders {
             ProviderKind::Ollama => Arc::new(OpenAiCompatProvider::ollama(settings.base_url.clone().filter(|u| !u.trim().is_empty()))),
             ProviderKind::ClaudeCode => {
                 let binary = claude_code::find_binary()
-                    .ok_or_else(|| AppError::unavailable("Claude Code is not installed. Install it or pick another provider in Settings › Cilica."))?;
+                    .ok_or_else(|| AppError::unavailable("Claude Code is not installed. Install it or pick another provider in Settings › AI."))?;
                 Arc::new(ClaudeCodeTextProvider { binary, cwd: self.data_dir.join("claude-bridge") })
             }
         })
@@ -240,7 +240,7 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
     let agent = Agent::new(core.db.clone(), Arc::new(DbNoteStore(core.db.clone())), core.events.clone(), providers.clone());
     // Models that can see images may look at the ones in notes (`view_images`).
     agent.set_image_store(cilica_attachments::ImageStore::new(core.data_dir.join(cilica_attachments::FOLDER)));
-    // Settings › Cilica › Delete conversations after: at launch, then every hour.
+    // Settings › AI › Delete conversations after: at launch, then every hour.
     let housekeeper = agent.clone();
     tauri::async_runtime::spawn(async move {
         loop {

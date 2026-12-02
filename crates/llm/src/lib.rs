@@ -287,11 +287,11 @@ pub(crate) fn receiver_stream<T: Send + 'static>(
 /// What went wrong talking to a provider. `Display` is written for people and never contains a key.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum LlmError {
-    #[error("Add your {provider} API key in Settings › Cilica to use Cilica.")]
+    #[error("Add your {provider} API key in Settings › AI to use Cilica.")]
     MissingKey { provider: String },
     #[error("That key was rejected by {provider}. Check it and paste it again.")]
     Auth { provider: String },
-    #[error("{provider} does not offer the model “{model}”. Pick another model in Settings › Cilica.")]
+    #[error("{provider} does not offer the model “{model}”. Pick another model in Settings › AI.")]
     ModelNotFound { provider: String, model: String },
     #[error("{provider} is limiting requests right now. Wait a minute and try again.")]
     RateLimited { provider: String },
