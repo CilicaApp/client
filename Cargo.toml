@@ -4,7 +4,7 @@ members = ["apps/desktop/src-tauri", "apps/setup", "crates/*"]
 
 [workspace.package]
 # The one place to bump the app version. Tauri reads it for the bundle and updater, and CI checks the release tag against it.
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
