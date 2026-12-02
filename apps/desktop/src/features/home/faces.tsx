@@ -593,7 +593,9 @@ function QuestionsFace({ questions }: { questions: NoteLine[] }) {
         })}
       />
       <span className="nt-glance-caption">
-        {pages > 1 ? `${start + 1 === end ? end : `${start + 1}\u2013${end}`} of ${questions.length}. ` : ""}
+        {pages > 1
+          ? `${start + 1 === end ? end : `${start + 1}\u2013${end}`} of ${questions.length}. `
+          : ""}
         Lines you ended with a question mark, newest note first.
       </span>
       {pages > 1 && (
