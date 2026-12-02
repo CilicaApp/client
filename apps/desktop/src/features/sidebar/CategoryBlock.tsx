@@ -1,6 +1,7 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { PenLine, Plus, Trash2 } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useState } from "react";
+import { can } from "@/app/platform";
 import {
   useCreateNote,
   useDeleteCategory,
@@ -135,13 +136,15 @@ export function CategoryBlock({
           />
         </ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem
-            icon={Plus}
-            iconMotion="plus"
-            onSelect={() => createNote.mutate(category.id)}
-          >
-            New note in {category.name}
-          </ContextMenuItem>
+          {can.ownNotes && (
+            <ContextMenuItem
+              icon={Plus}
+              iconMotion="plus"
+              onSelect={() => createNote.mutate(category.id)}
+            >
+              New note in {category.name}
+            </ContextMenuItem>
+          )}
           <ContextMenuItem
             icon={PenLine}
             shortcut={["F2"]}

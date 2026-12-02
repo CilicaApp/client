@@ -68,9 +68,9 @@ export function HomeView() {
             tip={
               can.record ? (
                 <ShortcutTip action="recording.toggle">Start recording from anywhere</ShortcutTip>
-              ) : (
+              ) : can.ownNotes ? (
                 <ShortcutTip action="note.new">Write your first note</ShortcutTip>
-              )
+              ) : undefined
             }
           />
         )}

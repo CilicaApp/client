@@ -29,19 +29,24 @@ export function Sidebar() {
         <TitleBand className="nt-sidebar-band">
           {trailing && <TrafficLightsSpace preview={!isTauri} />}
           {trailing && <span className="nt-band-spacer" data-tauri-drag-region />}
-          <IconButton
-            icon={FolderPlus}
-            iconMotion="folder"
-            label="New category"
-            shortcut={keys.newCategory}
-            onClick={startNewCategory}
-          />
-          <IconButton
-            icon={SquarePen}
-            label="New note"
-            shortcut={keys.newNote}
-            onClick={() => runAction("note.new")}
-          />
+          {/* A web editor opened for shared notes only can't make notes of its own */}
+          {can.ownNotes && (
+            <>
+              <IconButton
+                icon={FolderPlus}
+                iconMotion="folder"
+                label="New category"
+                shortcut={keys.newCategory}
+                onClick={startNewCategory}
+              />
+              <IconButton
+                icon={SquarePen}
+                label="New note"
+                shortcut={keys.newNote}
+                onClick={() => runAction("note.new")}
+              />
+            </>
+          )}
           <IconButton
             icon={PanelLeft}
             iconMotion="sidebar"
