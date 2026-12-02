@@ -265,7 +265,7 @@ function SignedIn({
         open={confirm === "change"}
         onOpenChange={(open) => !open && setConfirm(null)}
         title="Change server?"
-        body={`Cilica signs you out of ${name} first. Your notes stay on ${THIS_DEVICE}. Moving notes from one server to another is an export and an import, which comes in a later version.`}
+        body={`Cilica signs you out of ${name} first. Your notes stay on ${THIS_DEVICE}, and when you sign in to the new server, every note on ${THIS_DEVICE} syncs to your account there.`}
         confirmLabel="Sign out and change"
         onConfirm={leave}
       />
