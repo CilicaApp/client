@@ -543,7 +543,11 @@ function LoadedNote({
                       />
                     </article>
                     {!streaming && (note.title.trim() || note.body_md.trim()) && (
-                      <Connections noteId={note.id} categoryId={note.category_id} />
+                      <Connections
+                        noteId={note.id}
+                        categoryId={note.category_id}
+                        bodyMd={note.body_md}
+                      />
                     )}
                     {!streaming && (note.title.trim() || note.body_md.trim()) && (
                       <AboutNote noteId={note.id} kind={note.kind} updatedAt={note.updated_at} />

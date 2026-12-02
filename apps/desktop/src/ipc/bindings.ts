@@ -104,6 +104,11 @@ export const commands = {
 	acceptLinkSuggestion: (noteId: string, targetNoteId: string) => __TAURI_INVOKE<NoteSummary_Serialize>("accept_link_suggestion", { noteId, targetNoteId }),
 	/**  Turn a suggested link down, so it is not suggested again. */
 	dismissLinkSuggestion: (noteId: string, targetNoteId: string) => __TAURI_INVOKE<NoteSummary_Serialize>("dismiss_link_suggestion", { noteId, targetNoteId }),
+	/**
+	 *  Take an added link off a note (one in its hidden `related` property, not its text), so it is
+	 *  not suggested again. `target` is the title or name the link points at.
+	 */
+	removeRelatedLink: (noteId: string, target: string) => __TAURI_INVOKE<NoteSummary_Serialize>("remove_related_link", { noteId, target }),
 	/**  Synonyms for a selected word or short phrase, grouped by meaning. Empty groups when there are none. */
 	getSynonyms: (text: string) => __TAURI_INVOKE<Synonyms>("get_synonyms", { text }),
 	getSettings: () => __TAURI_INVOKE<Settings_Serialize>("get_settings"),

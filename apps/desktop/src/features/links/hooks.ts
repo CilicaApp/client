@@ -93,6 +93,29 @@ export function useAnswerLinkSuggestion(noteId: string) {
   });
 }
 
+/**
+ * Take an added link (one in the note's hidden `related` property, not its text) off the note. It
+ * is also turned down, so it is not suggested again.
+ */
+export function useRemoveAddedLink(noteId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (target: string) => api.removeRelatedLink(noteId, target),
+    onSuccess: (summary) => {
+      queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) =>
+        list?.map((n) => (n.id === summary.id ? summary : n)),
+      );
+      // Only the properties changed, so the editor stays as it is.
+      void queryClient.invalidateQueries({ queryKey: qk.note(noteId) });
+      void queryClient.invalidateQueries({ queryKey: qk.versions(noteId) });
+      void queryClient.invalidateQueries({ queryKey: qk.links });
+      void queryClient.invalidateQueries({ queryKey: qk.linkSuggestions(noteId) });
+    },
+    onError: (error) =>
+      toast.error("The link was not removed", { description: errorMessage(error) }),
+  });
+}
+
 /** Keep the editor's link styling in step with the notes list and Saved people. */
 export function useLinkResolverSync() {
   const { data: notes } = useNotes();

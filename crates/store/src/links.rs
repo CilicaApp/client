@@ -971,6 +971,30 @@ impl Db {
         .await
     }
 
+    /// Take an added link off a note: drop `[[target]]` from its hidden `related` property and
+    /// put the title on `unrelated`, so it is not suggested again. Links written in the text are
+    /// not touched; they are removed by editing the text. `target` is the title (or name) the
+    /// link points at.
+    pub async fn remove_related_link(&self, source: Id, target: &str) -> StoreResult<NoteSummary> {
+        let target = target.trim();
+        let key = link_key(target);
+        let note = self.get_note(source).await?;
+        let (yaml, _) = properties::split(&note.body_md);
+        let related = properties::list(yaml.unwrap_or(""), properties::RELATED);
+        if key.is_empty() || !related.iter().any(|v| link_key(properties::link_target(v)) == key) {
+            return Err(StoreError::Invalid("That link is written in the note's text, so it can't be removed from here. Delete it in the note instead.".into()));
+        }
+        self.edit_properties(source, |yaml| {
+            let related: Vec<String> = properties::list(yaml, properties::RELATED).into_iter().filter(|v| link_key(properties::link_target(v)) != key).collect();
+            let mut unrelated = properties::list(yaml, properties::UNRELATED);
+            if !unrelated.iter().any(|v| link_key(properties::link_target(v)) == key) {
+                unrelated.push(target.to_string());
+            }
+            properties::set_list(&properties::set_list(yaml, properties::RELATED, &related), properties::UNRELATED, &unrelated)
+        })
+        .await
+    }
+
     async fn suggestion_title(&self, source: Id, target: Id) -> StoreResult<String> {
         if source == target {
             return Err(StoreError::Invalid("A note cannot link to itself.".into()));
@@ -1315,6 +1339,14 @@ mod tests {
         let body = db.get_note(sync).await.unwrap().body_md;
         assert!(body.starts_with("---\nrelated:") && body.contains("unrelated:\n  - \"Single sign-on\"") && body.ends_with("\n---\n\nRewritten text"));
         assert!(db.backlinks(pricing).await.unwrap().linked.iter().any(|m| m.note.id == sync), "the approved link survives the edit");
+        // Removing it takes it off `related` and turns it down for good; text links can't be removed this way.
+        assert!(db.remove_related_link(sync, "Roadmap").await.is_err());
+        db.remove_related_link(sync, " pricing ").await.unwrap();
+        assert!(db.backlinks(pricing).await.unwrap().linked.iter().all(|m| m.note.id != sync));
+        let body = db.get_note(sync).await.unwrap().body_md;
+        assert!(!body.contains("[[Pricing]]") && body.contains("unrelated:\n  - \"Single sign-on\"\n  - \"pricing\"") && body.ends_with("Rewritten text"));
+        assert!(db.link_suggestions(sync).await.unwrap().iter().all(|s| s.note.id != pricing));
+        assert!(db.remove_related_link(sync, "Pricing").await.is_err(), "already gone");
         // An empty block clears them.
         db.set_note_body(sync, "---\n---\nRewritten text", Author::User, None).await.unwrap();
         assert_eq!(db.get_note(sync).await.unwrap().body_md, "Rewritten text");

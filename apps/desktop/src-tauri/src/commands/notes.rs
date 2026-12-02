@@ -158,6 +158,14 @@ pub async fn dismiss_link_suggestion(core: State<'_, Core>, note_id: Id, target_
     Ok(core.db.dismiss_link_suggestion(note_id, target_note_id).await?)
 }
 
+/// Take an added link off a note (one in its hidden `related` property, not its text), so it is
+/// not suggested again. `target` is the title or name the link points at.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_related_link(core: State<'_, Core>, note_id: Id, target: String) -> AppResult<NoteSummary> {
+    Ok(core.db.remove_related_link(note_id, &target).await?)
+}
+
 /// Save the editor's Markdown. Called debounced while typing; the store decides when to snapshot a version.
 ///
 /// Inline `data:` images (pasted HTML can carry them) are saved as attachments first, so the body

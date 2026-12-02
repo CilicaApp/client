@@ -10,11 +10,13 @@
  */
 import {
   type CSSProperties,
+  type ReactNode,
   type Ref,
   useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
 } from "react";
 import { cn } from "./cn";
 import {
@@ -33,6 +35,7 @@ import {
 import { APPEAR_SETTLE, appearOpacity, appearScale, GraphGrowth } from "./graphGrow";
 import { HoverFade } from "./graphHover";
 import { ForceSim } from "./graphSim";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./Menu";
 
 /** Which colour token a node takes. */
 export type GraphTone = "note" | "person" | "tag" | "missing" | "group";
@@ -79,6 +82,11 @@ export interface GraphProps {
   /** "full" fills a view and pans with the scroll wheel; "inline" leaves scrolling to the page. */
   variant?: "full" | "inline";
   onOpen?: (key: string) => void;
+  /**
+   * The context menu for a right-clicked node: its items (`ContextMenuItem`s), or null for none.
+   * A right-click away from every node opens nothing.
+   */
+  nodeMenu?: (key: string) => ReactNode | null;
   /** During a replay, the last step on screen; null when the replay ends or is stopped. */
   onGrowStep?: (step: number | null) => void;
   /** Spoken description of the graph. */
@@ -135,6 +143,7 @@ export function Graph({
   highlight = null,
   variant = "full",
   onOpen,
+  nodeMenu,
   onGrowStep,
   label,
   className,
@@ -191,6 +200,8 @@ export function Graph({
   });
   live.current.onOpen = onOpen;
   live.current.onGrowStep = onGrowStep;
+  // The node whose context menu is open (kept while it closes, so its items don't vanish).
+  const [menuKey, setMenuKey] = useState<string | null>(null);
 
   // ── Drawing ──────────────────────────────────────────────────────────────
   const draw = useCallback(() => {
@@ -825,7 +836,7 @@ export function Graph({
     kick();
   };
 
-  return (
+  const graph = (
     <div
       ref={wrapRef}
       className={cn("nt-graph", variant === "inline" && "nt-graph-inline", className)}
@@ -843,8 +854,25 @@ export function Graph({
         onPointerCancel={(e) => endDrag(e, true)}
         onPointerLeave={() => !live.current.drag && setHover(-1)}
         onKeyDown={onKeyDown}
+        onContextMenu={
+          nodeMenu
+            ? (e) => {
+                const key = live.current.nodes[nodeAt(e.clientX, e.clientY)]?.key;
+                // No node, or nothing to offer: the trigger around the graph skips a prevented event.
+                if (!key || nodeMenu(key) == null) e.preventDefault();
+                else setMenuKey(key);
+              }
+            : undefined
+        }
       />
     </div>
+  );
+  if (!nodeMenu) return graph;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{graph}</ContextMenuTrigger>
+      <ContextMenuContent>{menuKey ? nodeMenu(menuKey) : null}</ContextMenuContent>
+    </ContextMenu>
   );
 }
 
