@@ -5,6 +5,7 @@
 import { Check, CircleAlert, Download, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { tweens } from "@/app/motion";
+import { THIS_DEVICE } from "@/app/platform";
 import type { LocalLlmModel } from "@/ipc/types";
 import {
   Button,
@@ -53,7 +54,7 @@ export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
     return (
       <SettingsGroup
         title="Local model"
-        footer="Ollama runs models on this Mac. Notes and transcripts never leave it."
+        footer={`Ollama runs models on ${THIS_DEVICE}. Notes and transcripts never leave it.`}
       >
         <SettingsRow
           label="Ollama"
@@ -103,7 +104,7 @@ export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
   return (
     <SettingsGroup
       title="Local model"
-      footer={`Runs on this Mac through Ollama ${status?.version ?? ""}. Larger models write better notes and need more memory.`}
+      footer={`Runs on ${THIS_DEVICE} through Ollama ${status?.version ?? ""}. Larger models write better notes and need more memory.`}
     >
       {isLoading || !models ? (
         <div className="nt-settings-row">

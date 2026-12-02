@@ -5,6 +5,7 @@
  */
 import { AppWindow, Mic, Volume2 } from "lucide-react";
 import { useState } from "react";
+import { SYSTEM_SETTINGS } from "@/app/platform";
 import { useSettings, useUpdateSettings } from "@/features/settings/hooks";
 import {
   openPermissionSettings,
@@ -99,7 +100,7 @@ export function PermissionsStep({ status, skipped, onNext, onReopen }: StepProps
           grantedTitle="Cilica can hear you"
           description={
             mic === "denied"
-              ? "Microphone is off in System Settings. Turn it on there."
+              ? `Microphone is off in ${SYSTEM_SETTINGS}. Turn it on there.`
               : "Microphone. Needed to record."
           }
           grantedDescription="Microphone is on"

@@ -1,5 +1,6 @@
 /** The one-time recording notice (spec › Consent), before the first recording or right after it. */
 import { Mic, ShieldCheck } from "lucide-react";
+import { THIS_DEVICE } from "@/app/platform";
 import { useSettings } from "@/features/settings/hooks";
 import {
   Button,
@@ -34,7 +35,7 @@ export function ConsentNotice() {
             <p className="nt-faint">
               {cloud
                 ? "Audio goes only to the transcription service you chose, and no bot joins the call."
-                : "Audio stays on this Mac and no bot joins the call."}{" "}
+                : `Audio stays on ${THIS_DEVICE} and no bot joins the call.`}{" "}
               You will only see this once.
             </p>
           </div>

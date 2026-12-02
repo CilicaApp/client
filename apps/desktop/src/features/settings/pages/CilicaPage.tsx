@@ -5,6 +5,7 @@
  */
 import { Check, CircleAlert, ShieldAlert, Terminal } from "lucide-react";
 import { useState } from "react";
+import { THIS_DEVICE } from "@/app/platform";
 import { useProviderStatus } from "@/features/assistant/hooks";
 import type { ProviderKind } from "@/ipc/types";
 import {
@@ -257,7 +258,7 @@ function ClaudeCodeRow({ onTurnOff }: { onTurnOff: () => void }) {
       }
       description={
         isLoading
-          ? "Looking for claude on this Mac…"
+          ? `Looking for claude on ${THIS_DEVICE}…`
           : !cc?.installed
             ? "Claude Code is not installed. Install it and sign in, then check again."
             : !cc.signed_in
@@ -318,7 +319,7 @@ function ClaudeCodeDialog({
               {cc
                 ? cc.installed
                   ? `Found claude ${cc.version ?? ""}${cc.signed_in ? ", signed in." : ", not signed in yet."}`
-                  : "Claude Code is not installed on this Mac."
+                  : `Claude Code is not installed on ${THIS_DEVICE}.`
                 : "Looking for Claude Code…"}
             </p>
           </div>

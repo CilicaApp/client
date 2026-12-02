@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { create } from "zustand";
 import { useBackendEvent } from "@/app/backendEvents";
+import { SYSTEM_SETTINGS, THIS_DEVICE } from "@/app/platform";
 import { qk } from "@/app/queryKeys";
 import { api, errorMessage } from "@/ipc/client";
 import type {
@@ -53,7 +54,7 @@ export function openPermissionSettings(kind: PermissionKind) {
   api
     .openPermissionSettings(kind)
     .catch((error: unknown) =>
-      toast.error("System Settings did not open", { description: errorMessage(error) }),
+      toast.error(`Cilica could not open ${SYSTEM_SETTINGS}`, { description: errorMessage(error) }),
     );
 }
 
@@ -129,7 +130,7 @@ export function useModelDownloadEvents() {
       if (voiceModel) {
         void queryClient.invalidateQueries({ queryKey: qk.speakerModels });
         toast.success(`${name} is ready`, {
-          description: "Cilica tells speakers apart with it on this Mac.",
+          description: `Cilica tells speakers apart with it on ${THIS_DEVICE}.`,
         });
         return;
       }
@@ -137,7 +138,9 @@ export function useModelDownloadEvents() {
         list?.map((m) => (m.id === progress.model_id ? { ...m, downloaded: true } : m)),
       );
       void queryClient.invalidateQueries({ queryKey: qk.sttModels });
-      toast.success(`${name} is ready`, { description: "Meetings are transcribed on this Mac." });
+      toast.success(`${name} is ready`, {
+        description: `Meetings are transcribed on ${THIS_DEVICE}.`,
+      });
       return;
     }
     if (progress.error) {
@@ -335,7 +338,8 @@ function onLocalModelProgress(
     store.set(id, null);
     cancelled.delete(id);
     refreshLocal(queryClient);
-    if (!isApp) toast.success(`${name} is ready`, { description: "Cilica now runs on this Mac." });
+    if (!isApp)
+      toast.success(`${name} is ready`, { description: `Cilica now runs on ${THIS_DEVICE}.` });
     return;
   }
   if (progress.error) {
