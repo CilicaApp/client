@@ -1217,8 +1217,10 @@ fn wiki_link_at(chars: &[char], i: usize) -> Option<(String, usize)> {
 }
 
 /// Remove inline Markdown: emphasis, code ticks, links (keep the text), images (keep the alt
-/// text), HTML tags and backslash escapes.
+/// text), HTML tags and backslash escapes. A saved indent reads as a space.
 fn strip_inline(text: &str) -> String {
+    // The editor writes the first tab or space of an indented line as a reference
+    let text = text.replace("&#9;", " ").replace("&#32;", " ");
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -1639,6 +1641,8 @@ mod tests {
         assert_eq!(snippet_from_markdown("Plan for <Q3> when a < b > c"), "Plan for <Q3> when a < b > c");
         assert_eq!(snippet_from_markdown("![diagram](a.png) of snake_case_names"), "diagram of snake_case_names");
         assert_eq!(snippet_from_markdown("Price \\*not bold\\*"), "Price *not bold*");
+        assert_eq!(snippet_from_markdown("&#9;\tIndented, with a\ttab"), "Indented, with a tab");
+        assert_eq!(snippet_from_markdown("&#32;   Four spaces"), "Four spaces");
         let long = "lorem ipsum ".repeat(30);
         let s = snippet_from_markdown(&long);
         assert!(s.chars().count() <= SNIPPET_MAX_CHARS);
