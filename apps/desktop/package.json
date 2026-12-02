@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "build:web": "bun ../../tools/build-web-core.ts && tsc && vite build --mode web",
+    "watch:web": "bun ../../tools/build-web-core.ts && vite build --mode web --watch",
     "preview": "vite preview",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",

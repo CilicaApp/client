@@ -18,6 +18,7 @@ Read these before writing code:
 | Check / test one crate | `cargo check -p cilica-<crate>`, `cargo test -p cilica-<crate>` |
 | Regenerate `src/ipc/bindings.ts` | `bun run bindings` |
 | Build the web editor (`apps/desktop/dist-web`, served by a Cilica server at `/app`) | `bun run build:web` (needs `wasm32-unknown-unknown` and the `wasm-bindgen-cli` version in Cargo.lock) |
+| Rebuild the web editor on every change (a server in development reloads open pages after each build) | `bun run watch:web` (Rust changes in `crates/web` need a restart, or `bun run web-core`) |
 | Rebuild only the web core (`crates/web` → `src/ipc/web/core/wasm/`) | `bun run web-core` (the vitest suite runs it first) |
 | Regenerate the web editor's sync protocol types after changing `crates/sync/proto` | `bun run --cwd apps/desktop proto` |
 | Regenerate `tokens.css` from `tokens.json` | `bun run tokens` |
