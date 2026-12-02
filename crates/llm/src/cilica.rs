@@ -122,7 +122,7 @@ pub enum GatewayRefusal {
     #[error("Sign in to a Cilica server in Settings › Account and sync to use Cilica's own models, or choose another provider in Settings › AI.")]
     SignedOut,
     /// This computer isn't set up for the account (or was removed from it).
-    #[error("This computer isn't set up for your account yet. Set it up in Settings › Account and sync, then try again.")]
+    #[error("This computer can't open your notes yet. Unlock it in Settings › Account and sync, then try again.")]
     DeviceNotSetUp,
     /// The server answered with a redirect. Cilica never follows one with the session.
     #[error("The server tried to send Cilica to another address, which Cilica never follows. Tell whoever runs your server.")]

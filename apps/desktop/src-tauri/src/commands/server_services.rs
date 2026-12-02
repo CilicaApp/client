@@ -313,7 +313,9 @@ impl ServerServices {
 
     /// The server warned that `percent` of the month is used: a gentle note, once per threshold.
     fn usage_warned(&self, service: Metered, percent: u8) {
-        let Some(threshold) = self.notices.lock().unwrap_or_else(|e| e.into_inner()).announce(service, percent) else { return };
+        let Some(threshold) = self.notices.lock().unwrap_or_else(|e| e.into_inner()).announce(service, percent) else {
+            return;
+        };
         let (what, page, carries_on) = match service {
             Metered::Ai => ("Cilica usage", "cilica", "Replies already started always finish."),
             Metered::Transcription => ("Cilica Cloud transcription", "transcription", "A meeting already being transcribed always finishes."),
@@ -354,7 +356,7 @@ fn relay_error(error: SyncError) -> SttError {
     match error {
         SyncError::NotSignedIn => SttError::Refused(cilica_stt::cloud::cilica::SIGNED_OUT.into()),
         SyncError::SessionEnded => SttError::Refused("Your session on the server has ended. Sign in again in Settings › Account and sync, then start recording again.".into()),
-        SyncError::Locked => SttError::Refused("This computer isn't set up for your account yet. Set it up in Settings › Account and sync, then start recording again.".into()),
+        SyncError::Locked => SttError::Refused("This computer can't open your notes yet. Unlock it in Settings › Account and sync, then start recording again.".into()),
         other => SttError::Refused(other.to_string()),
     }
 }
@@ -411,8 +413,12 @@ pub async fn choose_cilica_assistant(core: State<'_, Core>, services: Svc<'_>, m
     // What the server offers
     let models = match Offers::of(&services.status()).ai {
         Offer::Yes(models) => models,
-        Offer::Unknown => return Err(AppError::unavailable("Cilica is still checking with the server. Try again in a moment.")),
-        Offer::No { .. } => return Err(AppError::unavailable(services.assistant_problem().unwrap_or_else(|| "The server doesn't offer its own models.".into()))),
+        Offer::Unknown => {
+            return Err(AppError::unavailable("Cilica is still checking with the server. Try again in a moment."));
+        }
+        Offer::No { .. } => {
+            return Err(AppError::unavailable(services.assistant_problem().unwrap_or_else(|| "The server doesn't offer its own models.".into())));
+        }
     };
 
     // Switch, remembering the provider in use
@@ -432,9 +438,15 @@ pub async fn choose_cilica_assistant(core: State<'_, Core>, services: Svc<'_>, m
 pub async fn choose_cilica_transcription(core: State<'_, Core>, services: Svc<'_>) -> AppResult<Settings> {
     let service = match Offers::of(&services.status()).transcription {
         Offer::Yes(service) => service,
-        Offer::Unknown => return Err(AppError::unavailable("Cilica is still checking with the server. Try again in a moment.")),
-        Offer::No { signed_out: true } => return Err(AppError::unavailable("Sign in to a Cilica server in Settings › Account and sync to use Cilica Cloud.")),
-        Offer::No { signed_out: false } => return Err(AppError::unavailable("This server doesn't offer cloud transcription.")),
+        Offer::Unknown => {
+            return Err(AppError::unavailable("Cilica is still checking with the server. Try again in a moment."));
+        }
+        Offer::No { signed_out: true } => {
+            return Err(AppError::unavailable("Sign in to a Cilica server in Settings › Account and sync to use Cilica Cloud."));
+        }
+        Offer::No { signed_out: false } => {
+            return Err(AppError::unavailable("This server doesn't offer cloud transcription."));
+        }
     };
     let mut settings = core.db.get_settings().await?;
     let t = &mut settings.transcription;

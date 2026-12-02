@@ -190,7 +190,7 @@ impl RelayServer {
         Some(match (status, code.as_str()) {
             (300..=399, _) => SttError::Refused(format!("The server tried to send {NAME} to another address, which Cilica never follows. Tell whoever runs your server.")),
             (401, _) => SttError::Refused(format!("Your session on the server has ended. Sign in again in Settings › Account and sync, {again}.")),
-            (403, _) => SttError::Refused(format!("This computer isn't set up for your account yet. Set it up in Settings › Account and sync, {again}.")),
+            (403, _) => SttError::Refused(format!("This computer can't open your notes yet. Unlock it in Settings › Account and sync, {again}.")),
             (402, "quota_exceeded") => SttError::Refused(format!(
                 "You've used this month's {NAME} transcription. It renews on {}. Until then, choose another engine in Settings › Transcription.",
                 cilica_domain::allowance_renewal_day(cilica_domain::now())

@@ -146,7 +146,7 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
     if (status.type !== "ready")
       throw appError(
         "invalid",
-        "Encryption isn't set up on this computer yet. Set it up in Settings › Account and sync.",
+        "This computer can't open your notes yet. Unlock it in Settings › Account and sync.",
       );
   };
   if (status.type === "ready" && asksToJoin) timers.later(REQUEST_MS, ask);

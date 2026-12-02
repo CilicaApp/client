@@ -70,7 +70,7 @@ pub enum SyncError {
     #[error("Cilica couldn't verify the keys {host} sent, so it didn't use them. Try again, and if it keeps happening, ask whoever runs the server.")]
     Unverified { host: String },
     /// An action that needs this computer's encryption keys was asked for before it had them.
-    #[error("Encryption isn't set up on this computer yet. Set it up in Settings › Account and sync.")]
+    #[error("This computer can't open your notes yet. Unlock it in Settings › Account and sync.")]
     Locked,
     /// Encryption is already set up for the account, so it can't be set up again.
     #[error("Encryption is already set up for this account. Approve this computer from another device, or use your recovery key.")]
