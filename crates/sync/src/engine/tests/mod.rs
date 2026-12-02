@@ -669,6 +669,51 @@ async fn signing_out_forgets_the_accounts_sync_state() {
     assert_eq!(a.notes().await.len(), 1, "notes stay");
 }
 
+#[tokio::test]
+async fn after_starting_over_a_computer_signs_in_again_and_uploads_its_notes() {
+    let (server, before) = setup().await;
+    let studio = Computer::new(&server, &before).await;
+    studio.write("Plan", "ship").await;
+    studio.write("Ideas", "small things").await;
+    settle(&[&studio]).await;
+    assert!(!server.state().records.is_empty());
+
+    // The account starts over: the server deletes everything, and new keys make a new space
+    let after = Account_::new();
+    {
+        let mut state = server.state();
+        state.space = after.space;
+        state.records.clear();
+        state.docs.clear();
+        state.blobs.clear();
+    }
+    // Starting over ends every other session, which signs this computer out (forgetting the old
+    // space's sync state, as `Account::end_session` and the engine do); it signs in again
+    studio.engine.account_changed(&cilica_domain::AccountStatus::Local);
+    studio.db.delete_value("server_connection").await.unwrap();
+    for _ in 0..100 {
+        if !studio.db.sync_state().await.unwrap().capturing {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let db = studio.db.clone();
+    drop(studio);
+    let studio = Computer::with_db(&server, &after, db).await;
+    settle(&[&studio]).await;
+
+    // Another computer on the new keys finds every note
+    let laptop = Computer::new(&server, &after).await;
+    settle(&[&studio, &laptop]).await;
+    assert_eq!(
+        laptop.notes().await,
+        vec![
+            ("Ideas".to_string(), "small things".to_string()),
+            ("Plan".to_string(), "ship".to_string())
+        ]
+    );
+}
+
 #[test]
 fn rounds_back_off_with_jitter() {
     let base = Duration::from_millis(100);
