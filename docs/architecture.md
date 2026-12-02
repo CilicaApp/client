@@ -14,7 +14,8 @@ apps/desktop/
       tasks.rs        scheduled tasks and reports
       import.rs       Settings › Import: detection, previews, imports, keys (keychain `import.<provider>`)
       attachments.rs  images in notes: save, read dropped files, download, Save as, the attachments folder; startup migration and clean-up; the macOS HEIC converter (`sips`)
-      image_text.rs   text in images: wires ImageTextQueue to settings, recordings and saves; `image_text_status`; the macOS recognizer (Apple Vision)
+      image_text.rs   text in images: wires ImageTextQueue to settings, recordings and saves; `image_text_status`
+    text_recognition/ the OS's text recognizer for images: Apple Vision (macOS), Windows.Media.Ocr (Windows), none (Linux); reading order and strips are shared from cilica-attachments `text_layout`
     shell/            windows, tray, taskbar, app menu, global hotkey, material, haptics, spelling
       onboarding.rs   the first-run setup window
       status.rs       recording state + clock → the labels below (pure, unit-tested)
@@ -44,7 +45,7 @@ crates/
   agent/              tool registry, view context, tiers, proposals, audit log, undo, summariser, prompt chips, `view_images` (ModelImages: note images loaded, fitted and cached per request)
   scheduler/          task runner, the default Notes review
   mcp/                the agent's tools over MCP (stdio) for the Claude Code bridge
-  attachments/        images as files: ImageStore (type sniffing, decode checks, TIFF/HEIC conversion, shrinking, content-hash names), WebFetcher (safe downloads), Markdown helpers, NoteImages (move inline images out of notes, find references, delete unused files), ImageTextQueue (reads text in note images in the background, one at a time, through a `TextRecognizer`; pauses while recording)
+  attachments/        images as files: ImageStore (type sniffing, decode checks, TIFF/HEIC conversion, shrinking, content-hash names), WebFetcher (safe downloads), Markdown helpers, NoteImages (move inline images out of notes, find references, delete unused files), ImageTextQueue (reads text in note images in the background, one at a time, through a `TextRecognizer`; pauses while recording), `text_layout` (reading order and tall-image strips every recognizer shares), `format::for_text` (upright, opaque BGRA for recognizers that take pixels)
   import/             notes from other apps: file formats, local databases, API-key accounts, preview, re-import, undo (docs/import.md)
   thesaurus/          synonyms for the selection toolbar, from the bundled ABC Thesaurus, cleaned (no network)
 ```
