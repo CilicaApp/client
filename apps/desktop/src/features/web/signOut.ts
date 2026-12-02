@@ -1,34 +1,40 @@
 /**
- * What signing out of the web editor says. It is one action: it removes this browser from the
- * account and deletes its keys and its copy of the notes, so the button and the confirmation say
- * both, and when this browser is the account's only device they warn that the recovery key is
- * the only way back in. Pure, so it's tested without a window.
+ * What signing out of the web editor says. Signing out removes this browser from the account and
+ * deletes its keys and its copy of the notes. When this browser holds the only copy of the keys (no
+ * other device has them, no passkey can unlock), that leaves the recovery key as the only way back
+ * in, so the dialog warns and offers to make a backup first. Otherwise it's a plain confirm that
+ * names the way back. Pure, so it's tested without a window.
  */
-import type { AccountDevice } from "@/ipc/types";
+import type { AccountDevice, AccountPasskey } from "@/ipc/types";
 
-/** The button, the confirmation and its action. */
-export interface SignOutCopy {
-  button: string;
-  title: string;
-  body: string;
-  confirm: string;
+/** How risky signing out of this browser is. */
+export type SignOutRisk =
+  /** Nothing else has the keys: only the recovery key gets back in. */
+  | { type: "only_copy" }
+  /** Another device or a passkey still unlocks, named so the person knows the way back. */
+  | { type: "elsewhere"; device: string | null; passkey: boolean };
+
+/**
+ * The risk, from the account's `devices` (this browser among them) and `passkeys`. Unknown lists
+ * (still loading, or couldn't load) count as risky, so the warning errs on the side of showing.
+ */
+export function signOutRisk(
+  devices: readonly AccountDevice[] | undefined,
+  passkeys: readonly AccountPasskey[] | undefined,
+): SignOutRisk {
+  const other = devices?.find((device) => !device.this_device && device.verified);
+  const passkey = !!passkeys?.some((key) => key.unlocks && key.verified);
+  if (!other && !passkey) return { type: "only_copy" };
+  return { type: "elsewhere", device: other?.name ?? null, passkey };
 }
 
-/** Whether `devices` (the account's, this browser among them) hold no device but this one. */
-export function onlyThisDevice(devices: readonly AccountDevice[] | undefined): boolean {
-  return !!devices && devices.length > 0 && devices.every((device) => device.this_device);
-}
-
-/** The copy for signing out of `server` from this browser. */
-export function webSignOutCopy(server: string, onlyDevice: boolean): SignOutCopy {
-  const what = `Cilica removes this browser from your account and deletes its keys and its copy of your notes.`;
-  const body = onlyDevice
-    ? `${what} This browser is the only device on your account, so to get back in you'll need your recovery key. Make sure you have it before you sign out.`
-    : `${what} Your notes stay on ${server} and your other devices. To use Cilica here again, sign in and unlock it with another device or your recovery key.`;
-  return {
-    button: "Sign out and remove this browser",
-    title: "Sign out and remove this browser?",
-    body,
-    confirm: "Sign out and remove",
-  };
+/** The plain confirm's line: what signing out does, and the way back in. */
+export function signOutLine(risk: Extract<SignOutRisk, { type: "elsewhere" }>): string {
+  const way =
+    risk.device && risk.passkey
+      ? `approve it from ${risk.device} or use your passkey`
+      : risk.device
+        ? `approve it from ${risk.device}`
+        : "use your passkey";
+  return `Your keys and notes are deleted from this browser. To come back, sign in and ${way}.`;
 }
