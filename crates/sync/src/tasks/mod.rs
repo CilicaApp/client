@@ -17,10 +17,10 @@ mod remote;
 mod result;
 pub mod runner;
 
-#[cfg(any(test, feature = "fixtures"))]
-pub mod fixtures;
 #[cfg(test)]
 mod e2e;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
 #[cfg(test)]
 mod tests;
 

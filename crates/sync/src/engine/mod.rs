@@ -33,19 +33,22 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use cilica_domain::{AccountStatus, AppEvent, EncryptionStatus, Events, Id, ServerFeature, SyncOverview, SyncProblem, SyncStatus, Timestamp};
+use cilica_domain::{
+    AccountStatus, AppEvent, EncryptionStatus, Events, Id, ServerFeature, SyncOverview,
+    SyncProblem, SyncStatus, Timestamp,
+};
 use cilica_store::Db;
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use self::keyring::{Opener, Unopened};
-pub(crate) use cilica_crypto::plaintext::{frame, unframe};
-pub(crate) use self::record::{Payload, RecordState};
 pub(crate) use self::clock::Clock;
+pub(crate) use self::keyring::{Opener, Unopened};
 use self::realtime::Live;
+pub(crate) use self::record::{Payload, RecordState};
 use crate::account::Account;
 use crate::error::SyncResult;
 use crate::keys::{KeySource, Keys};
+pub(crate) use cilica_crypto::plaintext::{frame, unframe};
 
 /// Settings key for when this computer last finished a sync.
 const LAST_SYNCED_KEY: &str = "sync.last_synced_at";
@@ -114,7 +117,10 @@ impl Health {
             return SyncStatus::Offline;
         }
         if let Some(message) = &self.failure {
-            return SyncStatus::Problem { problem: SyncProblem::Failed, message: message.clone() };
+            return SyncStatus::Problem {
+                problem: SyncProblem::Failed,
+                message: message.clone(),
+            };
         }
         if self.read_only {
             return SyncStatus::Problem {
@@ -192,12 +198,36 @@ impl SyncEngine {
     /// `data_dir` (recordings) and `attachments_dir` (images). Call
     /// [`SyncEngine::encryption_changed`] and [`SyncEngine::account_changed`] with every event of
     /// those kinds so it starts and stops with them.
-    pub fn new(account: Arc<Account>, keys: Arc<Keys>, db: Db, events: Events, data_dir: PathBuf, attachments_dir: PathBuf) -> Arc<Self> {
-        Self::with_source(account, keys, db, events, Folders { data: data_dir, attachments: attachments_dir }, Timing::APP)
+    pub fn new(
+        account: Arc<Account>,
+        keys: Arc<Keys>,
+        db: Db,
+        events: Events,
+        data_dir: PathBuf,
+        attachments_dir: PathBuf,
+    ) -> Arc<Self> {
+        Self::with_source(
+            account,
+            keys,
+            db,
+            events,
+            Folders {
+                data: data_dir,
+                attachments: attachments_dir,
+            },
+            Timing::APP,
+        )
     }
 
     /// As [`SyncEngine::new`] with any key source and pace (tests).
-    pub(crate) fn with_source(account: Arc<Account>, keys: Arc<dyn KeySource>, db: Db, events: Events, folders: Folders, timing: Timing) -> Arc<Self> {
+    pub(crate) fn with_source(
+        account: Arc<Account>,
+        keys: Arc<dyn KeySource>,
+        db: Db,
+        events: Events,
+        folders: Folders,
+        timing: Timing,
+    ) -> Arc<Self> {
         let shared = Shared {
             db,
             events,
@@ -211,7 +241,10 @@ impl SyncEngine {
             live: Mutex::new(None),
             devices_stale: AtomicBool::new(false),
         };
-        Arc::new(Self { shared: Arc::new(shared), running: Mutex::new(None) })
+        Arc::new(Self {
+            shared: Arc::new(shared),
+            running: Mutex::new(None),
+        })
     }
 
     // ---------- Following the account ---------- //
@@ -219,7 +252,11 @@ impl SyncEngine {
     /// Starts syncing when this computer holds the account's keys, and stops otherwise. Cheap;
     /// call it with every `encryption_changed`.
     pub fn encryption_changed(self: &Arc<Self>, status: &EncryptionStatus) {
-        if matches!(status, EncryptionStatus::Ready { .. }) { self.start() } else { self.stop() }
+        if matches!(status, EncryptionStatus::Ready { .. }) {
+            self.start()
+        } else {
+            self.stop()
+        }
     }
 
     /// Signing out stops sync and forgets the account's sync state on this computer (notes stay;
@@ -249,15 +286,27 @@ impl SyncEngine {
             return;
         }
         let cancel = CancellationToken::new();
-        *running = Some(Running { cancel: cancel.clone() });
+        *running = Some(Running {
+            cancel: cancel.clone(),
+        });
         let shared = Arc::clone(&self.shared);
-        shared.update(|health| *health = Health { running: true, ..Health::default() });
+        shared.update(|health| {
+            *health = Health {
+                running: true,
+                ..Health::default()
+            }
+        });
         tokio::spawn(async move { worker::run(shared, cancel).await });
     }
 
     /// Stops the worker and its live connection. Changes keep being captured for next time.
     pub fn stop(&self) {
-        if let Some(running) = self.running.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        if let Some(running) = self
+            .running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
             running.cancel.cancel();
         }
         *self.shared.live.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -277,7 +326,12 @@ impl SyncEngine {
         let remembered = self.shared.health().last_synced_at;
         let last_synced_at = match remembered {
             Some(at) => Some(at),
-            None => self.shared.db.get_json::<Timestamp>(LAST_SYNCED_KEY).await?,
+            None => {
+                self.shared
+                    .db
+                    .get_json::<Timestamp>(LAST_SYNCED_KEY)
+                    .await?
+            }
         };
         let details = match self.shared.account.status().await? {
             AccountStatus::SignedIn { details, .. } => details,
@@ -287,7 +341,9 @@ impl SyncEngine {
         Ok(SyncOverview {
             status: self.status(),
             last_synced_at,
-            storage_used_bytes: entitlements.and_then(|e| e.usage.as_ref()).map(|usage| usage.storage_bytes),
+            storage_used_bytes: entitlements
+                .and_then(|e| e.usage.as_ref())
+                .map(|usage| usage.storage_bytes),
             storage_quota_bytes: entitlements.and_then(|e| e.quotas.storage_bytes),
             back_up_recordings: self.shared.db.get_settings().await?.sync.back_up_recordings,
         })
@@ -303,7 +359,9 @@ impl SyncEngine {
     /// The account's devices changed (this computer removed one): looks at them again and syncs
     /// soon, so the removed one's scheduled tasks move here.
     pub fn devices_changed(&self) {
-        self.shared.devices_stale.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.shared
+            .devices_stale
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.shared.wake.notify_one();
     }
 
@@ -311,12 +369,17 @@ impl SyncEngine {
     pub fn follow_notes(&self, notes: Vec<Id>) {
         let notes: BTreeSet<Id> = notes.into_iter().collect();
         let changed = {
-            let mut following = self.shared.following.lock().unwrap_or_else(|p| p.into_inner());
+            let mut following = self
+                .shared
+                .following
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             let changed = *following != notes;
             *following = notes;
             changed
         };
-        if changed && let Some(live) = &*self.shared.live.lock().unwrap_or_else(|p| p.into_inner()) {
+        if changed && let Some(live) = &*self.shared.live.lock().unwrap_or_else(|p| p.into_inner())
+        {
             let _ = live.send(Live::Follow);
         }
     }
@@ -326,7 +389,13 @@ impl SyncEngine {
     pub(crate) async fn round(&self) -> SyncResult<()> {
         let cancel = CancellationToken::new();
         let (signals, _) = mpsc::unbounded_channel();
-        let result = async { worker::Worker::start(&self.shared, &cancel, signals).await?.sync().await }.await;
+        let result = async {
+            worker::Worker::start(&self.shared, &cancel, signals)
+                .await?
+                .sync()
+                .await
+        }
+        .await;
         cancel.cancel();
         result
     }
@@ -342,7 +411,10 @@ impl SyncEngine {
 /// has the last word (402).
 async fn plan_includes_sync(account: &Account) -> bool {
     match account.status().await {
-        Ok(AccountStatus::SignedIn { details: Some(details), .. }) => details.entitlements.features.contains(&ServerFeature::Sync),
+        Ok(AccountStatus::SignedIn {
+            details: Some(details),
+            ..
+        }) => details.entitlements.features.contains(&ServerFeature::Sync),
         _ => true,
     }
 }

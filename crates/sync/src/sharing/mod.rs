@@ -19,7 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use cilica_crypto::{LinkSecret, Role, SpaceEpoch, SpaceKey};
 use cilica_domain::{
-    AccountStatus, AddedPerson, AppEvent, EncryptionStatus, Events, Id, LinkAccess, NoAccount, NoteSharing, PersonSuggestion, ServerFeature, ShareInvite, SharePerson, ShareRole, SharedNote,
+    AccountStatus, AddedPerson, AppEvent, EncryptionStatus, Events, Id, LinkAccess, NoAccount,
+    NoteSharing, PersonSuggestion, ServerFeature, ShareInvite, SharePerson, ShareRole, SharedNote,
     SharingOffer,
 };
 use cilica_store::Db;
@@ -141,7 +142,11 @@ impl Sharing {
         loop {
             // A full round now and then and when something changed; edits go out every second
             let full = tick.is_multiple_of(10);
-            let outcome = if full { self.round().await } else { self.push_edits().await };
+            let outcome = if full {
+                self.round().await
+            } else {
+                self.push_edits().await
+            };
             if let Err(error) = outcome {
                 tracing::debug!(code = ?error.code(), "a sharing round didn't finish; it runs again shortly");
             }
@@ -158,7 +163,9 @@ impl Sharing {
 
     /// What the share dialog shows for a note. A note that isn't shared shows only what's possible.
     pub async fn get(&self, note: Id) -> SyncResult<NoteSharing> {
-        let Some(share) = self.db.share_for_note(note).await? else { return self.unshared(note).await };
+        let Some(share) = self.db.share_for_note(note).await? else {
+            return self.unshared(note).await;
+        };
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
         let space = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
@@ -179,25 +186,58 @@ impl Sharing {
                 user_id: person.user_id.clone(),
                 name: person.name.clone(),
                 email: person.email.clone(),
-                role: person.role.and_then(ShareRole::from_byte).unwrap_or(ShareRole::Viewer),
+                role: person
+                    .role
+                    .and_then(ShareRole::from_byte)
+                    .unwrap_or(ShareRole::Viewer),
                 is_you,
                 waiting_for_key: !person.has_key,
-                safety_code: theirs.filter(|_| !is_you).and_then(|theirs| safety_code(identity.account_id, &mine, &person.user_id, &theirs)),
-                key_changed: !is_you && self.contacts.changed(&session.connection, &person.user_id).await?,
+                safety_code: theirs.filter(|_| !is_you).and_then(|theirs| {
+                    safety_code(identity.account_id, &mine, &person.user_id, &theirs)
+                }),
+                key_changed: !is_you
+                    && self
+                        .contacts
+                        .changed(&session.connection, &person.user_id)
+                        .await?,
             });
         }
-        people.sort_by_key(|person| (person.role != ShareRole::Owner, !person.is_you, person.name.to_lowercase()));
-        let invites = roster.wire.invites.iter().map(|invite| ShareInvite { id: invite.id.clone(), email: invite.email.clone(), role: ShareRole::from_byte(invite.role).unwrap_or(ShareRole::Viewer), expires_at: invite.expires_at }).collect();
+        people.sort_by_key(|person| {
+            (
+                person.role != ShareRole::Owner,
+                !person.is_you,
+                person.name.to_lowercase(),
+            )
+        });
+        let invites = roster
+            .wire
+            .invites
+            .iter()
+            .map(|invite| ShareInvite {
+                id: invite.id.clone(),
+                email: invite.email.clone(),
+                role: ShareRole::from_byte(invite.role).unwrap_or(ShareRole::Viewer),
+                expires_at: invite.expires_at,
+            })
+            .collect();
 
         // The link, which any member can copy
         let (link, link_url) = match (&roster.wire.link, &loaded) {
             (Some(wire), Some(space)) => {
-                let access = if wire.role >= 2 { LinkAccess::Edit } else { LinkAccess::View };
+                let access = if wire.role >= 2 {
+                    LinkAccess::Edit
+                } else {
+                    LinkAccess::View
+                };
                 (access, link_url(&session, space, wire))
             }
             _ => (LinkAccess::Off, None),
         };
-        let owner_name = people.iter().find(|person| person.role == ShareRole::Owner).map(|person| person.name.clone()).unwrap_or_default();
+        let owner_name = people
+            .iter()
+            .find(|person| person.role == ShareRole::Owner)
+            .map(|person| person.name.clone())
+            .unwrap_or_default();
         Ok(NoteSharing {
             note_id: note,
             shared: true,
@@ -215,32 +255,71 @@ impl Sharing {
     /// Adds someone by email. A note that isn't shared moves into its own space first. Nobody
     /// with that email comes back as `no_account`, with nothing created; `invite` then asks the
     /// server to invite them to sign up, which it only does where its sign-up policy allows.
-    pub async fn add_person(&self, note: Id, email: &str, role: ShareRole, invite: bool) -> SyncResult<AddedPerson> {
+    pub async fn add_person(
+        &self,
+        note: Id,
+        email: &str,
+        role: ShareRole,
+        invite: bool,
+    ) -> SyncResult<AddedPerson> {
         let email = email.trim();
         let no_account = {
             let _op = self.op.lock().await;
             let (session, identity, space) = self.owned_or_share(note).await?;
             let caller = Caller::device(&session.token, identity.device_id);
-            let added = session.client.add_person(caller, space.id, email, role.to_byte(), invite).await?;
+            let added = session
+                .client
+                .add_person(caller, space.id, email, role.to_byte(), invite)
+                .await?;
             // Someone with keys gets the key now; anyone else when they have keys
             if let Some(member) = added.member {
                 let space = self.reload(&session, &identity, space.id).await?;
-                if let Err(error) = self.grant(&session, &identity, &space, &member.user_id, role, space.epoch).await {
+                if let Err(error) = self
+                    .grant(
+                        &session,
+                        &identity,
+                        &space,
+                        &member.user_id,
+                        role,
+                        space.epoch,
+                    )
+                    .await
+                {
                     tracing::info!(code = ?error.code(), "added someone; their key waits until their keys check out");
                 }
             }
-            added.no_account.map(|wire| NoAccount { email: wire.email, can_sign_up: wire.can_sign_up })
+            added.no_account.map(|wire| NoAccount {
+                email: wire.email,
+                can_sign_up: wire.can_sign_up,
+            })
         };
         self.changed(Some(note));
-        Ok(AddedPerson { sharing: self.get(note).await?, no_account })
+        Ok(AddedPerson {
+            sharing: self.get(note).await?,
+            no_account,
+        })
     }
 
     /// People in this person's organisations whose name or email has `query` in it, to add.
     pub async fn search_people(&self, query: &str) -> SyncResult<Vec<PersonSuggestion>> {
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
-        let found = session.client.search_people(Caller::device(&session.token, identity.device_id), query.trim()).await?;
-        Ok(found.people.into_iter().map(|person| PersonSuggestion { user_id: person.user_id, name: person.name, email: person.email }).collect())
+        let found = session
+            .client
+            .search_people(
+                Caller::device(&session.token, identity.device_id),
+                query.trim(),
+            )
+            .await?;
+        Ok(found
+            .people
+            .into_iter()
+            .map(|person| PersonSuggestion {
+                user_id: person.user_id,
+                name: person.name,
+                email: person.email,
+            })
+            .collect())
     }
 
     /// Changes someone's role, with a grant signed for it.
@@ -250,7 +329,17 @@ impl Sharing {
             let (session, identity, space) = self.owned(note).await?;
             let keys = self.trusted_keys(&session, &space, user).await?;
             let grant = grant_wire(&identity, &space, user, &keys, role, space.epoch)?;
-            session.client.set_member_role(Caller::device(&session.token, identity.device_id), space.id, &EpochGrantWire { grant, epoch: space.epoch }).await?;
+            session
+                .client
+                .set_member_role(
+                    Caller::device(&session.token, identity.device_id),
+                    space.id,
+                    &EpochGrantWire {
+                        grant,
+                        epoch: space.epoch,
+                    },
+                )
+                .await?;
         }
         self.changed(Some(note));
         self.get(note).await
@@ -261,7 +350,14 @@ impl Sharing {
         {
             let _op = self.op.lock().await;
             let (session, identity, space) = self.owned(note).await?;
-            session.client.remove_person(Caller::device(&session.token, identity.device_id), space.id, user).await?;
+            session
+                .client
+                .remove_person(
+                    Caller::device(&session.token, identity.device_id),
+                    space.id,
+                    user,
+                )
+                .await?;
             let space = self.reload(&session, &identity, space.id).await?;
             self.rotate(&session, &identity, &space, None).await?;
         }
@@ -273,7 +369,14 @@ impl Sharing {
     pub async fn cancel_invite(&self, note: Id, invite: &str) -> SyncResult<NoteSharing> {
         {
             let (session, identity, space) = self.owned(note).await?;
-            session.client.cancel_invite(Caller::device(&session.token, identity.device_id), space.id, invite).await?;
+            session
+                .client
+                .cancel_invite(
+                    Caller::device(&session.token, identity.device_id),
+                    space.id,
+                    invite,
+                )
+                .await?;
         }
         self.changed(Some(note));
         self.get(note).await
@@ -289,7 +392,11 @@ impl Sharing {
             }
             let (session, identity, space) = self.owned_or_share(note).await?;
             let caller = Caller::device(&session.token, identity.device_id);
-            let role = if access == LinkAccess::Edit { Role::Editor } else { Role::Viewer };
+            let role = if access == LinkAccess::Edit {
+                Role::Editor
+            } else {
+                Role::Viewer
+            };
             match (&space.roster.wire.link, access) {
                 (None, LinkAccess::Off) => {}
                 (Some(_), LinkAccess::Off) => {
@@ -302,21 +409,40 @@ impl Sharing {
                     let secret = LinkSecret::generate();
                     let link_id = Uuid::now_v7();
                     let at = SpaceEpoch::new(crypto_id(space.id), space.epoch);
-                    let certificate = identity.device.certify_link(identity.device(), crypto_id(space.id), crypto_id(link_id), role, &secret.signing_key(crypto_id(space.id)).public_key());
+                    let certificate = identity.device.certify_link(
+                        identity.device(),
+                        crypto_id(space.id),
+                        crypto_id(link_id),
+                        role,
+                        &secret.signing_key(crypto_id(space.id)).public_key(),
+                    );
                     let body = NewLinkWire {
                         id: link_id,
                         role: role as u8,
                         certificate: certificate.to_bytes().into(),
-                        wrap: secret.wrap_space_key(at, crypto_id(link_id), space.current()).into(),
-                        sealed_secret: secret.seal_for_members(at, crypto_id(link_id), space.current()).into(),
+                        wrap: secret
+                            .wrap_space_key(at, crypto_id(link_id), space.current())
+                            .into(),
+                        sealed_secret: secret
+                            .seal_for_members(at, crypto_id(link_id), space.current())
+                            .into(),
                         epoch: space.epoch,
                     };
                     session.client.create_link(caller, space.id, &body).await?;
                 }
                 (Some(wire), _) if wire.role != role as u8 => {
                     let secret = link_secret(&space, wire).ok_or_else(|| unverified(&session))?;
-                    let certificate = identity.device.certify_link(identity.device(), crypto_id(space.id), crypto_id(wire.id), role, &secret.signing_key(crypto_id(space.id)).public_key());
-                    session.client.set_link_role(caller, space.id, role as u8, &certificate.to_bytes()).await?;
+                    let certificate = identity.device.certify_link(
+                        identity.device(),
+                        crypto_id(space.id),
+                        crypto_id(wire.id),
+                        role,
+                        &secret.signing_key(crypto_id(space.id)).public_key(),
+                    );
+                    session
+                        .client
+                        .set_link_role(caller, space.id, role as u8, &certificate.to_bytes())
+                        .await?;
                 }
                 (Some(_), _) => {}
             }
@@ -341,11 +467,22 @@ impl Sharing {
     pub async fn trust_new_keys(&self, note: Id, user: &str) -> SyncResult<NoteSharing> {
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
-        let share = self.db.share_for_note(note).await?.ok_or(SyncError::NotShared)?;
+        let share = self
+            .db
+            .share_for_note(note)
+            .await?
+            .ok_or(SyncError::NotShared)?;
         let space_id = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
-        let space = Space::load(&self.keys, &session, &identity, space_id).await?.ok_or(SyncError::NotShared)?;
-        let keys = space.roster.keys_of(user).ok_or_else(|| unverified(&session))?;
-        self.contacts.trust(&session.connection, user, &keys).await?;
+        let space = Space::load(&self.keys, &session, &identity, space_id)
+            .await?
+            .ok_or(SyncError::NotShared)?;
+        let keys = space
+            .roster
+            .keys_of(user)
+            .ok_or_else(|| unverified(&session))?;
+        self.contacts
+            .trust(&session.connection, user, &keys)
+            .await?;
         self.wake.notify_one();
         self.changed(Some(note));
         self.get(note).await
@@ -356,7 +493,10 @@ impl Sharing {
     pub async fn stop(&self, note: Id) -> SyncResult<()> {
         let _op = self.op.lock().await;
         let (session, identity, space) = self.owned(note).await?;
-        session.client.stop_share(Caller::device(&session.token, identity.device_id), space.id).await?;
+        session
+            .client
+            .stop_share(Caller::device(&session.token, identity.device_id), space.id)
+            .await?;
         self.back_to_personal(space.id, note).await?;
         tracing::info!("stopped sharing a note");
         self.changed(Some(note));
@@ -366,14 +506,30 @@ impl Sharing {
     /// Leaves a note someone else shared. The copy here goes.
     pub async fn leave(&self, note: Id) -> SyncResult<()> {
         let _op = self.op.lock().await;
-        let share = self.db.share_for_note(note).await?.ok_or(SyncError::NotShared)?;
+        let share = self
+            .db
+            .share_for_note(note)
+            .await?
+            .ok_or(SyncError::NotShared)?;
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
         if share.owner_id == identity.account_id.to_string() {
-            return Err(SyncError::Server { status: 400, code: Some("owner_leaving".into()), message: "You own this note. Make someone else the owner first, or stop sharing.".into() });
+            return Err(SyncError::Server {
+                status: 400,
+                code: Some("owner_leaving".into()),
+                message: "You own this note. Make someone else the owner first, or stop sharing."
+                    .into(),
+            });
         }
         let space = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
-        session.client.remove_person(Caller::device(&session.token, identity.device_id), space, &identity.account_id.to_string()).await?;
+        session
+            .client
+            .remove_person(
+                Caller::device(&session.token, identity.device_id),
+                space,
+                &identity.account_id.to_string(),
+            )
+            .await?;
         self.forget(&share, false).await?;
         self.changed(None);
         Ok(())
@@ -383,14 +539,23 @@ impl Sharing {
 
     /// Notes others shared with this person, including ones still waiting for a key.
     pub async fn shared_with_me(&self) -> SyncResult<Vec<SharedNote>> {
-        let me = self.keys.unlocked().map(|identity| identity.account_id.to_string()).unwrap_or_default();
+        let me = self
+            .keys
+            .unlocked()
+            .map(|identity| identity.account_id.to_string())
+            .unwrap_or_default();
         let mut notes = Vec::new();
         for share in self.db.shared_spaces().await? {
             if share.owner_id == me {
                 continue;
             }
             let title = match share.note_id {
-                Some(note) => self.db.get_note(note).await.map(|note| note.title).unwrap_or_default(),
+                Some(note) => self
+                    .db
+                    .get_note(note)
+                    .await
+                    .map(|note| note.title)
+                    .unwrap_or_default(),
                 None => String::new(),
             };
             notes.push(SharedNote {
@@ -413,15 +578,29 @@ impl Sharing {
     /// for notes that aren't shared or while the socket is closed; it's never stored.
     pub async fn presence(&self, note: Id, update: &str) -> SyncResult<()> {
         use base64ct::{Base64, Encoding};
-        let Ok(update) = Base64::decode_vec(update) else { return Ok(()) };
-        let Some(share) = self.db.share_for_note(note).await? else { return Ok(()) };
-        let Ok(space_id) = Uuid::parse_str(&share.space_id) else { return Ok(()) };
+        let Ok(update) = Base64::decode_vec(update) else {
+            return Ok(());
+        };
+        let Some(share) = self.db.share_for_note(note).await? else {
+            return Ok(());
+        };
+        let Ok(space_id) = Uuid::parse_str(&share.space_id) else {
+            return Ok(());
+        };
         let (space, socket) = {
             let live = self.state();
             (live.spaces.get(&space_id).cloned(), live.socket.clone())
         };
-        let (Some(space), Some(socket), Ok(identity)) = (space, socket, self.keys.unlocked()) else { return Ok(()) };
-        let envelope = space.seal(&identity, cilica_crypto::Kind::Presence, Uuid::from_bytes(*note.as_bytes()), &update);
+        let (Some(space), Some(socket), Ok(identity)) = (space, socket, self.keys.unlocked())
+        else {
+            return Ok(());
+        };
+        let envelope = space.seal(
+            &identity,
+            cilica_crypto::Kind::Presence,
+            Uuid::from_bytes(*note.as_bytes()),
+            &update,
+        );
         let _ = socket.send(Outgoing::Presence { note, envelope });
         Ok(())
     }
@@ -429,17 +608,52 @@ impl Sharing {
     // ---------- Keys for members ---------- //
 
     /// Wraps the space key at `epoch` for a member whose keys check out against the pin.
-    async fn grant(&self, session: &Session, identity: &Identity, space: &Space, user: &str, role: ShareRole, epoch: u32) -> SyncResult<()> {
+    async fn grant(
+        &self,
+        session: &Session,
+        identity: &Identity,
+        space: &Space,
+        user: &str,
+        role: ShareRole,
+        epoch: u32,
+    ) -> SyncResult<()> {
         let keys = self.trusted_keys(session, space, user).await?;
         let grant = grant_wire(identity, space, user, &keys, role, epoch)?;
-        session.client.grant_member(Caller::device(&session.token, identity.device_id), space.id, &EpochGrantWire { grant, epoch }).await
+        session
+            .client
+            .grant_member(
+                Caller::device(&session.token, identity.device_id),
+                space.id,
+                &EpochGrantWire { grant, epoch },
+            )
+            .await
     }
 
     /// Someone's verified keys, when they're the ones pinned or follow from them.
-    async fn trusted_keys(&self, session: &Session, space: &Space, user: &str) -> SyncResult<cilica_crypto::AccountPublicKeys> {
-        let history = space.roster.histories.get(user).ok_or_else(|| unverified(session))?;
-        let name = space.roster.wire.people.iter().find(|person| person.user_id == user).map(|person| person.name.clone()).unwrap_or_default();
-        match self.contacts.check(&session.connection, user, history).await? {
+    async fn trusted_keys(
+        &self,
+        session: &Session,
+        space: &Space,
+        user: &str,
+    ) -> SyncResult<cilica_crypto::AccountPublicKeys> {
+        let history = space
+            .roster
+            .histories
+            .get(user)
+            .ok_or_else(|| unverified(session))?;
+        let name = space
+            .roster
+            .wire
+            .people
+            .iter()
+            .find(|person| person.user_id == user)
+            .map(|person| person.name.clone())
+            .unwrap_or_default();
+        match self
+            .contacts
+            .check(&session.connection, user, history)
+            .await?
+        {
             Contact::Trusted => Ok(history.current().0),
             Contact::Changed => Err(SyncError::ContactKeysChanged { name }),
         }
@@ -448,7 +662,13 @@ impl Sharing {
     /// Moves a shared space to its next epoch from the owner's device: a new key for every member
     /// whose keys check out, the old key chained under it, the link re-wrapped when it's on. With
     /// `transfer`, that member becomes owner and this person an editor.
-    async fn rotate(&self, session: &Session, identity: &Identity, space: &Space, transfer: Option<&str>) -> SyncResult<()> {
+    async fn rotate(
+        &self,
+        session: &Session,
+        identity: &Identity,
+        space: &Space,
+        transfer: Option<&str>,
+    ) -> SyncResult<()> {
         let epoch = space.epoch + 1;
         let key = SpaceKey::generate();
         let at = SpaceEpoch::new(crypto_id(space.id), epoch);
@@ -456,8 +676,17 @@ impl Sharing {
 
         // Everyone who keeps access, at their role (or the transfer's)
         let mut grants: Vec<MemberGrantWire> = Vec::new();
-        for person in space.roster.wire.people.iter().filter(|person| person.member) {
-            let mut role = person.role.and_then(ShareRole::from_byte).unwrap_or(ShareRole::Viewer);
+        for person in space
+            .roster
+            .wire
+            .people
+            .iter()
+            .filter(|person| person.member)
+        {
+            let mut role = person
+                .role
+                .and_then(ShareRole::from_byte)
+                .unwrap_or(ShareRole::Viewer);
             if transfer == Some(person.user_id.as_str()) {
                 role = ShareRole::Owner;
             } else if transfer.is_some() && person.user_id == me {
@@ -474,22 +703,53 @@ impl Sharing {
                 }
             };
             let member = Uuid::parse_str(&person.user_id).map_err(|_| unverified(session))?;
-            let grant = identity.device.grant_space_key(identity.device(), &key, at, crypto_id(member), &keys, role_of(role));
-            grants.push(MemberGrantWire { user_id: person.user_id.clone(), role: role.to_byte(), wrapped: grant.wrapped().into(), signature: grant.signature().as_slice().into() });
+            let grant = identity.device.grant_space_key(
+                identity.device(),
+                &key,
+                at,
+                crypto_id(member),
+                &keys,
+                role_of(role),
+            );
+            grants.push(MemberGrantWire {
+                user_id: person.user_id.clone(),
+                role: role.to_byte(),
+                wrapped: grant.wrapped().into(),
+                signature: grant.signature().as_slice().into(),
+            });
         }
 
         // The link gets the new key too, when it's on
         let link = match &space.roster.wire.link {
             Some(wire) => {
                 let secret = link_secret(space, wire).ok_or_else(|| unverified(session))?;
-                Some(LinkRewrapWire { wrap: secret.wrap_space_key(at, crypto_id(wire.id), &key).into(), sealed_secret: secret.seal_for_members(at, crypto_id(wire.id), &key).into() })
+                Some(LinkRewrapWire {
+                    wrap: secret.wrap_space_key(at, crypto_id(wire.id), &key).into(),
+                    sealed_secret: secret.seal_for_members(at, crypto_id(wire.id), &key).into(),
+                })
             }
             None => None,
         };
-        let body = SharedRotateWire { epoch, grants, wrapped_previous: key.chain_previous(at, space.current()).into(), link, user_id: transfer.map(str::to_string) };
-        match session.client.rotate_share(Caller::device(&session.token, identity.device_id), space.id, &body).await {
+        let body = SharedRotateWire {
+            epoch,
+            grants,
+            wrapped_previous: key.chain_previous(at, space.current()).into(),
+            link,
+            user_id: transfer.map(str::to_string),
+        };
+        match session
+            .client
+            .rotate_share(
+                Caller::device(&session.token, identity.device_id),
+                space.id,
+                &body,
+            )
+            .await
+        {
             Ok(()) => {}
-            Err(SyncError::Server { code: Some(code), .. }) if code == "epoch_conflict" => return Ok(()),
+            Err(SyncError::Server {
+                code: Some(code), ..
+            }) if code == "epoch_conflict" => return Ok(()),
             Err(error) => return Err(error),
         }
         tracing::info!(epoch, "moved a shared note to a new key");
@@ -503,10 +763,24 @@ impl Sharing {
     /// The share dialog for a note that isn't shared yet.
     async fn unshared(&self, note: Id) -> SyncResult<NoteSharing> {
         let name = match self.account.status().await? {
-            AccountStatus::SignedIn { details: Some(details), .. } => details.account.name,
+            AccountStatus::SignedIn {
+                details: Some(details),
+                ..
+            } => details.account.name,
             _ => String::new(),
         };
-        Ok(NoteSharing { note_id: note, shared: false, role: ShareRole::Owner, owner_name: name, people: Vec::new(), invites: Vec::new(), link: LinkAccess::Off, link_url: None, waiting_for_key: false, offer: self.offer(true).await })
+        Ok(NoteSharing {
+            note_id: note,
+            shared: false,
+            role: ShareRole::Owner,
+            owner_name: name,
+            people: Vec::new(),
+            invites: Vec::new(),
+            link: LinkAccess::Off,
+            link_url: None,
+            waiting_for_key: false,
+            offer: self.offer(true).await,
+        })
     }
 
     /// The share dialog while this person waits for the owner's computer to share the key.
@@ -528,36 +802,82 @@ impl Sharing {
     /// What this server and the person's plan allow, with why not in words.
     async fn offer(&self, owner: bool) -> SharingOffer {
         let details = match self.account.status().await {
-            Ok(AccountStatus::SignedIn { details: Some(details), .. }) => details,
-            _ => return SharingOffer { people: false, links: false, reason: Some("Sign in to a Cilica server to share notes.".into()) },
+            Ok(AccountStatus::SignedIn {
+                details: Some(details),
+                ..
+            }) => details,
+            _ => {
+                return SharingOffer {
+                    people: false,
+                    links: false,
+                    reason: Some("Sign in to a Cilica server to share notes.".into()),
+                };
+            }
         };
         let server = &details.server.features;
         let plan = &details.entitlements.features;
         let has = |feature: ServerFeature| server.contains(&feature) && plan.contains(&feature);
         if !owner {
-            return SharingOffer { people: false, links: false, reason: Some("Only the note's owner can change who has access.".into()) };
+            return SharingOffer {
+                people: false,
+                links: false,
+                reason: Some("Only the note's owner can change who has access.".into()),
+            };
         }
         if !server.contains(&ServerFeature::Sharing) {
-            return SharingOffer { people: false, links: false, reason: Some(format!("{} doesn't offer sharing. Ask whoever runs it.", details.server.name)) };
+            return SharingOffer {
+                people: false,
+                links: false,
+                reason: Some(format!(
+                    "{} doesn't offer sharing. Ask whoever runs it.",
+                    details.server.name
+                )),
+            };
         }
         if !has(ServerFeature::Sharing) {
-            return SharingOffer { people: false, links: false, reason: Some("Your plan doesn't include sharing. Upgrade your plan to share notes.".into()) };
+            return SharingOffer {
+                people: false,
+                links: false,
+                reason: Some(
+                    "Your plan doesn't include sharing. Upgrade your plan to share notes.".into(),
+                ),
+            };
         }
         // Plans from before links had their own switch follow the sharing one, as the server does
-        let links = server.contains(&ServerFeature::LinkSharing) && (plan.contains(&ServerFeature::LinkSharing) || plan.contains(&ServerFeature::Sharing));
-        let reason = (!links).then(|| "Sharing by link isn't available here. Add people by email instead.".to_string());
-        SharingOffer { people: true, links, reason }
+        let links = server.contains(&ServerFeature::LinkSharing)
+            && (plan.contains(&ServerFeature::LinkSharing)
+                || plan.contains(&ServerFeature::Sharing));
+        let reason = (!links).then(|| {
+            "Sharing by link isn't available here. Add people by email instead.".to_string()
+        });
+        SharingOffer {
+            people: true,
+            links,
+            reason,
+        }
     }
 
     /// A note this person owns, its space loaded fresh.
     async fn owned(&self, note: Id) -> SyncResult<(Session, Arc<Identity>, Space)> {
-        let share = self.db.share_for_note(note).await?.ok_or(SyncError::NotShared)?;
+        let share = self
+            .db
+            .share_for_note(note)
+            .await?
+            .ok_or(SyncError::NotShared)?;
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
         if share.owner_id != identity.account_id.to_string() {
-            return Err(SyncError::NotOwner { owner: share.owner_name });
+            return Err(SyncError::NotOwner {
+                owner: share.owner_name,
+            });
         }
-        let space = self.reload(&session, &identity, Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?).await?;
+        let space = self
+            .reload(
+                &session,
+                &identity,
+                Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?,
+            )
+            .await?;
         Ok((session, identity, space))
     }
 
@@ -570,8 +890,15 @@ impl Sharing {
     }
 
     /// A space loaded fresh from the server.
-    async fn reload(&self, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Space> {
-        Space::load(&self.keys, session, identity, space).await?.ok_or_else(|| unverified(session))
+    async fn reload(
+        &self,
+        session: &Session,
+        identity: &Identity,
+        space: Uuid,
+    ) -> SyncResult<Space> {
+        Space::load(&self.keys, session, identity, space)
+            .await?
+            .ok_or_else(|| unverified(session))
     }
 
     /// The signed-in session.
@@ -601,11 +928,30 @@ impl Sharing {
 // ---------- Free helpers ---------- //
 
 /// A grant of the space key at `epoch` for a member, signed by this device.
-fn grant_wire(identity: &Identity, space: &Space, user: &str, keys: &cilica_crypto::AccountPublicKeys, role: ShareRole, epoch: u32) -> SyncResult<MemberGrantWire> {
+fn grant_wire(
+    identity: &Identity,
+    space: &Space,
+    user: &str,
+    keys: &cilica_crypto::AccountPublicKeys,
+    role: ShareRole,
+    epoch: u32,
+) -> SyncResult<MemberGrantWire> {
     let member = Uuid::parse_str(user).map_err(|_| SyncError::NotShared)?;
     let key = space.key(epoch).ok_or(SyncError::NotShared)?;
-    let grant = identity.device.grant_space_key(identity.device(), key, SpaceEpoch::new(crypto_id(space.id), epoch), crypto_id(member), keys, role_of(role));
-    Ok(MemberGrantWire { user_id: user.to_string(), role: role.to_byte(), wrapped: grant.wrapped().into(), signature: grant.signature().as_slice().into() })
+    let grant = identity.device.grant_space_key(
+        identity.device(),
+        key,
+        SpaceEpoch::new(crypto_id(space.id), epoch),
+        crypto_id(member),
+        keys,
+        role_of(role),
+    );
+    Ok(MemberGrantWire {
+        user_id: user.to_string(),
+        role: role.to_byte(),
+        wrapped: grant.wrapped().into(),
+        signature: grant.signature().as_slice().into(),
+    })
 }
 
 /// The crypto role for a sharing role.
@@ -620,22 +966,45 @@ fn role_of(role: ShareRole) -> Role {
 /// The link's secret, opened with the space key it was sealed under for members.
 fn link_secret(space: &Space, wire: &wire::LinkWire) -> Option<LinkSecret> {
     let key = space.key(wire.secret_epoch)?;
-    LinkSecret::open_for_member(SpaceEpoch::new(crypto_id(space.id), wire.secret_epoch), crypto_id(wire.id), key, &wire.sealed_secret.0).ok()
+    LinkSecret::open_for_member(
+        SpaceEpoch::new(crypto_id(space.id), wire.secret_epoch),
+        crypto_id(wire.id),
+        key,
+        &wire.sealed_secret.0,
+    )
+    .ok()
 }
 
 /// The link to copy: `<server>/shared/<link id>#<secret>`.
 fn link_url(session: &Session, space: &Space, wire: &wire::LinkWire) -> Option<String> {
     let secret = link_secret(space, wire)?;
-    Some(format!("{}/shared/{}#{}", session.connection.url.trim_end_matches('/'), wire.id, secret.to_fragment().as_str()))
+    Some(format!(
+        "{}/shared/{}#{}",
+        session.connection.url.trim_end_matches('/'),
+        wire.id,
+        secret.to_fragment().as_str()
+    ))
 }
 
 /// The error for keys or signatures from the server that don't verify.
 fn unverified(session: &Session) -> SyncError {
-    SyncError::Unverified { host: session.client.address().host() }
+    SyncError::Unverified {
+        host: session.client.address().host(),
+    }
 }
 
 /// The sealed grant of a new space's epoch-0 key for its owner.
 fn owner_grant(identity: &Identity, space: Uuid, key: &SpaceKey) -> SealedGrantWire {
-    let grant = identity.device.grant_space_key(identity.device(), key, SpaceEpoch::new(crypto_id(space), 0), identity.account(), &identity.bundle.keys.public_keys(), Role::Owner);
-    SealedGrantWire { wrapped: grant.wrapped().into(), signature: grant.signature().as_slice().into() }
+    let grant = identity.device.grant_space_key(
+        identity.device(),
+        key,
+        SpaceEpoch::new(crypto_id(space), 0),
+        identity.account(),
+        &identity.bundle.keys.public_keys(),
+        Role::Owner,
+    );
+    SealedGrantWire {
+        wrapped: grant.wrapped().into(),
+        signature: grant.signature().as_slice().into(),
+    }
 }
