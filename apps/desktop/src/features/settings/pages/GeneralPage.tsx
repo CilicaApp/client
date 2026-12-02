@@ -27,7 +27,7 @@ export function GeneralPage() {
         <SettingsRow
           id="launch-label"
           label="Open Cilica when you log in"
-          description="Cilica starts in the background so it can listen for meetings."
+          description="So Cilica is open and ready to listen for meetings from the start."
           control={
             <Switch
               aria-labelledby="launch-label"
