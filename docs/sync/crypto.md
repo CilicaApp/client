@@ -6,14 +6,14 @@ The goals and key hierarchy are in the server plan, §6. This document fixes the
 
 ## Primitives
 
-| Use | Primitive | Rust crate |
-| --- | --- | --- |
-| Symmetric encryption | XChaCha20-Poly1305 (24-byte random nonce) | `chacha20poly1305` |
-| Large blobs | STREAM (big-endian 32-bit counter, as `aead-stream`'s `StreamBE32`) over XChaCha20-Poly1305, 64 KiB chunks | `chacha20poly1305` |
-| Public-key encryption (key wrapping) | HPKE base mode, RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305 | `hpke` |
-| Signatures | Ed25519, verified with `verify_strict` | `ed25519-dalek` |
-| Key derivation from high-entropy secrets | HKDF-SHA256 | `hkdf`, `sha2` |
-| Randomness | OS CSPRNG (`getrandom` 0.4; its `wasm_js` feature on `wasm32-unknown-unknown`) | `rand_core` / `getrandom` |
+| Use                                      | Primitive                                                                                                  | Rust crate                |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------- |
+| Symmetric encryption                     | XChaCha20-Poly1305 (24-byte random nonce)                                                                  | `chacha20poly1305`        |
+| Large blobs                              | STREAM (big-endian 32-bit counter, as `aead-stream`'s `StreamBE32`) over XChaCha20-Poly1305, 64 KiB chunks | `chacha20poly1305`        |
+| Public-key encryption (key wrapping)     | HPKE base mode, RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305                       | `hpke`                    |
+| Signatures                               | Ed25519, verified with `verify_strict`                                                                     | `ed25519-dalek`           |
+| Key derivation from high-entropy secrets | HKDF-SHA256                                                                                                | `hkdf`, `sha2`            |
+| Randomness                               | OS CSPRNG (`getrandom` 0.4; its `wasm_js` feature on `wasm32-unknown-unknown`)                             | `rand_core` / `getrandom` |
 
 These are the primitives libsodium offers, used through audited pure-Rust crates so the same code builds natively and for `wasm32-unknown-unknown`. Secret key material is held in types that zeroize on drop and never implement `Debug` with their bytes.
 
@@ -25,17 +25,17 @@ X25519 secrets are 32 random bytes, clamped when used (RFC 7748). Public keys ar
 
 ## Keys
 
-| Key | Type | Created by | Stored on the server as |
-| --- | --- | --- | --- |
-| Account signing key | Ed25519 | First device | Public half in the key directory |
-| Account encryption key | X25519 | First device | Public half in the key directory |
-| Device signing key | Ed25519 | Each device | Public half in the device certificate |
-| Device encryption key | X25519 | Each device | Public half in the device certificate |
-| Space key | 32 random bytes, one per epoch | Space owner (or any editor rotating) | Wrapped per member, and chained to the previous epoch |
-| Blob key | 32 random bytes | Uploading device | Only inside the encrypted record that references the blob |
-| Recovery secret | 32 random bytes | First device | Never. Shown once to the person |
-| Link secret | 32 random bytes | Owner's device | Never in the clear. Lives in the URL fragment; sealed under the space key for members (§16) |
-| Record-id key | HKDF-Extract of the generation-0 account keys | First device | Never. Every device holds it in its bundle (§15) |
+| Key                    | Type                                          | Created by                           | Stored on the server as                                                                     |
+| ---------------------- | --------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Account signing key    | Ed25519                                       | First device                         | Public half in the key directory                                                            |
+| Account encryption key | X25519                                        | First device                         | Public half in the key directory                                                            |
+| Device signing key     | Ed25519                                       | Each device                          | Public half in the device certificate                                                       |
+| Device encryption key  | X25519                                        | Each device                          | Public half in the device certificate                                                       |
+| Space key              | 32 random bytes, one per epoch                | Space owner (or any editor rotating) | Wrapped per member, and chained to the previous epoch                                       |
+| Blob key               | 32 random bytes                               | Uploading device                     | Only inside the encrypted record that references the blob                                   |
+| Recovery secret        | 32 random bytes                               | First device                         | Never. Shown once to the person                                                             |
+| Link secret            | 32 random bytes                               | Owner's device                       | Never in the clear. Lives in the URL fragment; sealed under the space key for members (§16) |
+| Record-id key          | HKDF-Extract of the generation-0 account keys | First device                         | Never. Every device holds it in its bundle (§15)                                            |
 
 ## Constructions
 
@@ -233,6 +233,8 @@ statement = fields || old_signature(64) || new_signature(64)        212 bytes
 The removing device sends, in one request (`POST /api/v1/keys/rotate`): the statement; a new certificate (§1) under the new key for every current device; the new bundle sealed (§2 v2) to every other current device, which each collects once (`GET /api/v1/keys/handoff`); the bundle sealed for recovery (§3 v2), or nothing when it doesn't know the recovery public key, in which case the server drops the old wrap (it would only open keys the account replaced) and the app asks the person to make a new recovery key; and the personal space's next epoch granted to the new encryption key (§4, §5). The server checks both signatures and every certificate and stores the keys each statement moved from beside it. Every shared space the account belongs to is marked for a new key (§17), because its current key was sealed to keys the removed device holds; its owner's next device online rotates it.
 
 **Following a rotation.** A device or contact that pinned keys at generation `p` follows the statements from there: each must verify under the keys before it, in order, ending at the published keys. A device then opens its handoff and checks the bundle's keys and generation are the ones it reached. Anything else is a key change that didn't verify, and stops everything (§10, Pinned contacts).
+
+**Starting over.** Someone who lost every device, unlocking passkey and recovery key can delete everything encrypted and their keys (`POST /api/v1/keys/start-over`). The key directory then reports `startedOverAt`. A device whose pinned keys are gone or don't follow from the pin, while `startedOverAt` is set, shows `started_over` instead of `keys_changed`: it says the notes were deleted and when, and does nothing until the person continues (`encryption_start_fresh`). Continuing forgets the pin and the keys held there, and checks again: the device makes new keys as the first device, or unlocks when another device already did. A server could claim a start-over it didn't have, so the device never continues by itself: the person sees the claim with its time, and the server emails them every time it really happens. When the account has no keys, the device makes its own, which the server can't read. When another device already made new ones, this one unlocks as any new device does (approval with the pairing code, the recovery key or a passkey). Without `startedOverAt`, a missing or unrelated key is still a key change. The browser that started over wipes its vault, so it goes straight to making new keys.
 
 **What the removed device can still do.** It keeps what it could already read. It can't open grants at new epochs (sealed to the new key), can't certify devices anyone accepts (certificates must verify under the generation they name, and new ones under the current one), and can't rotate (the server only takes statements signed by the current key). Certificates of older generations still verify, so what removed devices wrote before still opens. With a server that colludes with it, it could still write content under epochs it holds the key for; clients verify signatures, not the server's clock, so that limit is inherent to any system that keeps history readable.
 
