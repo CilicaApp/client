@@ -64,7 +64,7 @@ The licences cover our code. Someone could still write their own sync server fro
 
 ## To do
 
-- [ ] Set up the CLA: paste `licenses/CLA.md` into a public GitHub Gist, sign in at <https://cla-assistant.io> with GitHub, and link the Gist to the `Benzo-Fury/cilica` repository. Do this before merging the first outside pull request.
+- [ ] Set up the CLA: paste `licenses/CLA.md` into a public GitHub Gist, sign in at <https://cla-assistant.io> with GitHub, and link the Gist to the `CilicaApp/client` repository. Do this before merging the first outside pull request.
 - [ ] Write Cilica Terms of Service and a privacy policy before launching the cloud plan. These cover the hosted service, which none of the licences do.
 - [ ] Before the server ships: create its repository with the server licence, and add the licence key check the commercial licence refers to.
 - [ ] Optional: register "Cilica" as a trademark in the countries you sell in. Until then the name has only the weaker protection that comes from using it.

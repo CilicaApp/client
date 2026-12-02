@@ -51,4 +51,4 @@ When you use the logo under this policy:
 
 ## Changes to this policy
 
-The owner may update this policy. The current version is always at <https://github.com/Benzo-Fury/cilica/blob/main/TRADEMARKS.md>.
+The owner may update this policy. The current version is always at <https://github.com/CilicaApp/client/blob/main/TRADEMARKS.md>.
