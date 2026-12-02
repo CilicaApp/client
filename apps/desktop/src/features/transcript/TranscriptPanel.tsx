@@ -272,6 +272,11 @@ function TranscriptBody({
     return map;
   }, [matches, current]);
   const active = useActivePane();
+  // Its player leaves with the focus, so stop the audio rather than leave it with no controls.
+  const { playing, toggle } = player;
+  useEffect(() => {
+    if (!active && playing) toggle();
+  }, [active, playing, toggle]);
   useAction(
     "note.find",
     () => {
@@ -578,8 +583,10 @@ function TranscriptBody({
         people={people}
         onClose={words.clear}
       />
+      {/* Side by side, only the focused note holds the band's player. */}
       {showBar &&
         bandSlot &&
+        active &&
         createPortal(
           <BandPlayer
             playing={player.playing}
