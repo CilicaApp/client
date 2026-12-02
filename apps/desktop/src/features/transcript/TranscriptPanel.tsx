@@ -23,6 +23,7 @@ import { formatAccelerator, ShortcutTip, useAction, useShortcut } from "@/app/ke
 import { isMac } from "@/app/platform";
 import { openSettings } from "@/app/router";
 import { useBandSlot } from "@/features/note/bandSlot";
+import { useActivePane } from "@/features/note/pane";
 import { usePeople } from "@/features/people/hooks";
 import { isLive, useRecordingState, useToggleRecording } from "@/features/recorder/hooks";
 import { useSwearMarks } from "@/features/swearjar/hooks";
@@ -270,10 +271,15 @@ function TranscriptBody({
     });
     return map;
   }, [matches, current]);
-  useAction("note.find", () => {
-    findRef.current?.focus();
-    findRef.current?.select();
-  });
+  const active = useActivePane();
+  useAction(
+    "note.find",
+    () => {
+      findRef.current?.focus();
+      findRef.current?.select();
+    },
+    active,
+  );
 
   // ── Windowing ──
   const virtualizer = useVirtualizer({

@@ -11,6 +11,7 @@ import { useNoteViewState } from "@/features/note/viewState";
 import { useNote } from "@/features/notes/hooks";
 import { useRecordingState } from "@/features/recorder/hooks";
 import { useSettings } from "@/features/settings/hooks";
+import { useSharedTabs } from "@/features/tabs/useTabView";
 import { api, errorMessage } from "@/ipc/client";
 import type { Thread, ViewContext } from "@/ipc/types";
 import { toast } from "@/lib/toast";
@@ -72,6 +73,7 @@ export function useViewContext(): ViewContext {
   const panelState = useNoteViewState();
   const recording = useRecordingState();
   const onThisNote = panelState.noteId === noteId;
+  const openTabs = useSharedTabs();
   return useMemo(
     () =>
       buildViewContext({
@@ -81,8 +83,9 @@ export function useViewContext(): ViewContext {
         selectedText: onThisNote ? panelState.selectedText : "",
         searchQuery: null,
         recording,
+        openTabs,
       }),
-    [view, note, onThisNote, panelState.panel, panelState.selectedText, recording],
+    [view, note, onThisNote, panelState.panel, panelState.selectedText, recording, openTabs],
   );
 }
 

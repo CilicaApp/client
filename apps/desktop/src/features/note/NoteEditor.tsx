@@ -33,6 +33,7 @@ import { useImageFileDrop } from "./images/useImageFileDrop";
 import { useRevealImage } from "./images/useRevealImage";
 import { LinkSuggest } from "./LinkSuggest";
 import { MathEdit } from "./MathEdit";
+import { useActivePane } from "./pane";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { useAutosave } from "./useAutosave";
 import { useNoteViewState } from "./viewState";
@@ -106,7 +107,7 @@ export function NoteEditor({
           };
         },
         subscribe: (listener) => useLinkResolver.subscribe(listener),
-        onOpen: (attrs) => openLinkRef.current(attrs.target),
+        onOpen: (attrs, event) => openLinkRef.current(attrs.target, event),
       },
       suggest: () => suggest.current,
       linkHint: { match: matchTitle, handlers: () => linkHint.current },
@@ -184,9 +185,14 @@ export function NoteEditor({
 
   useImageFileDrop(editor);
   useRevealImage(editor);
-  useAction("note.insertImage", () => {
-    if (editor?.isEditable) void insertImagesFromPicker(editor);
-  });
+  const active = useActivePane();
+  useAction(
+    "note.insertImage",
+    () => {
+      if (editor?.isEditable) void insertImagesFromPicker(editor);
+    },
+    active,
+  );
 
   useImperativeHandle(
     ref,

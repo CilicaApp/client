@@ -16,6 +16,10 @@ import { useRecordingEffects } from "@/features/recorder/hooks";
 import { useSettings } from "@/features/settings/hooks";
 import { useModelDownloadEvents } from "@/features/settings/system";
 import { Sidebar } from "@/features/sidebar/Sidebar";
+import { OpenTabs } from "@/features/tabs/OpenTabs";
+import { Switcher } from "@/features/tabs/Switcher";
+import { useTabsSync } from "@/features/tabs/store";
+import { useTabActions } from "@/features/tabs/useTabActions";
 import { useLiveTranscripts } from "@/features/transcript/hooks";
 import { useBackgroundUpdates } from "@/features/updates/hooks";
 import { haptic } from "@/lib/haptics";
@@ -48,7 +52,10 @@ export function Shell() {
   const windowWidth = useWindowWidth();
   const lastOpened = usePanels((s) => s.lastOpened);
   // A scene theme paints its art behind the panels and the canvas.
-  const scene = themeOption(useSettings().data?.appearance.theme).scene;
+  const settings = useSettings().data;
+  const scene = themeOption(settings?.appearance.theme).scene;
+  useTabsSync(settings?.tabs);
+  useTabActions();
 
   // Both panels and the canvas must fit: the panel opened earlier closes when they do not.
   useEffect(() => {
@@ -79,6 +86,7 @@ export function Shell() {
         <Sidebar />
       </SidePanel>
       <CanvasSheet
+        footer={<OpenTabs />}
         gutter={
           <>
             {sidebarOpen && (
@@ -139,6 +147,7 @@ export function Shell() {
       </SidePanel>
       <CommandPalette />
       <CheatSheet />
+      <Switcher />
       <ConsentNotice />
     </WindowFrame>
   );

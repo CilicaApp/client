@@ -27,7 +27,14 @@ export function useAppInfo() {
   return useQuery({ queryKey: qk.appInfo, queryFn: () => api.getAppInfo(), staleTime: Infinity });
 }
 
-type Section = "appearance" | "recording" | "transcription" | "ai" | "sounds" | "swear_jar";
+type Section =
+  | "appearance"
+  | "recording"
+  | "transcription"
+  | "ai"
+  | "sounds"
+  | "swear_jar"
+  | "tabs";
 
 /**
  * Change settings optimistically: the UI updates at once, the backend gets the whole document,

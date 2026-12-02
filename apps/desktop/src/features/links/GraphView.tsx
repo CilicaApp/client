@@ -7,7 +7,7 @@
 import { Maximize, Minus, Play, Plus, Search, SlidersHorizontal, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, openNote } from "@/app/router";
-import { useCategories } from "@/features/notes/hooks";
+import { useCategories, useCreateNamedNote } from "@/features/notes/hooks";
 import { CanvasBand } from "@/features/shell/CanvasBand";
 import type { GraphNode } from "@/ipc/types";
 import { plural } from "@/lib/format";
@@ -26,7 +26,7 @@ import {
   ViewLayer,
 } from "@/ui";
 import { categoryColor, growthOrder, searchNodes, toView } from "./graphModel";
-import { useCreateLinkedNote, useLinkGraph } from "./hooks";
+import { useLinkGraph } from "./hooks";
 import { useGraphOptions } from "./store";
 
 const COLOR_BY = [
@@ -40,7 +40,7 @@ export function GraphView({ focus }: { focus?: string }) {
   const options = useGraphOptions();
   const [query, setQuery] = useState("");
   const graphRef = useRef<GraphHandle>(null);
-  const create = useCreateLinkedNote();
+  const create = useCreateNamedNote();
   /** During a replay, the step on screen (-1 before the first); null when not replaying. */
   const [growStep, setGrowStep] = useState<number | null>(null);
 

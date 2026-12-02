@@ -28,7 +28,8 @@ export interface WikiLinkOptions {
   resolve: (target: string) => { state: WikiLinkState; preview?: string };
   /** Re-resolve every visible link when this fires (the notes list changed). */
   subscribe: (listener: () => void) => () => void;
-  onOpen: (attrs: WikiLinkAttrs) => void;
+  /** Follow the link. The click says how (⌘-click, middle-click… open it in another tab). */
+  onOpen: (attrs: WikiLinkAttrs, event: MouseEvent) => void;
 }
 
 /** The Markdown for a link. */
@@ -264,12 +265,17 @@ export const WikiLink = Node.create<WikiLinkOptions>({
       render();
       const unsubscribe = options.subscribe(render);
       const open = (event: MouseEvent) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 && event.button !== 1) return;
         event.preventDefault();
         event.stopPropagation();
-        options.onOpen(node.attrs as WikiLinkAttrs);
+        options.onOpen(node.attrs as WikiLinkAttrs, event);
       };
       dom.addEventListener("click", open);
+      // Middle-click opens the link in a tab of its own.
+      dom.addEventListener("auxclick", open);
+      dom.addEventListener("mousedown", (event) => {
+        if (event.button === 1) event.preventDefault();
+      });
 
       return {
         dom,
@@ -285,6 +291,7 @@ export const WikiLink = Node.create<WikiLinkOptions>({
         destroy: () => {
           unsubscribe();
           dom.removeEventListener("click", open);
+          dom.removeEventListener("auxclick", open);
         },
       };
     };

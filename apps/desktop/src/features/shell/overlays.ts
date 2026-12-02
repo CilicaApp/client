@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
-export type Overlay = "palette" | "cheatsheet";
+/** The tab switcher (⌃Tab) and the list of every tab (⌘⇧A) are overlays too. */
+export type Overlay = "palette" | "cheatsheet" | "switcher" | "tablist";
 
 interface OverlayState {
   open: Overlay | null;

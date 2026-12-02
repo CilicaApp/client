@@ -9,6 +9,7 @@ import {
   Keyboard,
   Mic,
   Palette,
+  PanelBottom,
   Settings2,
   Volume2,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import { KeybindsPage } from "./pages/KeybindsPage";
 import { RecordingPage } from "./pages/RecordingPage";
 import { SoundsPage } from "./pages/SoundsPage";
 import { SwearJarPage } from "./pages/SwearJarPage";
+import { TabsPage } from "./pages/TabsPage";
 import { TranscriptionPage } from "./pages/TranscriptionPage";
 
 export interface SettingsPageDef {
@@ -47,6 +49,13 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     icon: Palette,
     keywords: ["theme", "dark", "light", "font", "transparency"],
     component: AppearancePage,
+  },
+  {
+    id: "tabs",
+    label: "Tabs",
+    icon: PanelBottom,
+    keywords: ["tab", "tabs", "earlier", "desks", "preview", "split", "beside"],
+    component: TabsPage,
   },
   {
     id: "keybinds",

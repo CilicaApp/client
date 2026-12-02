@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { qk } from "@/app/queryKeys";
 import { navigate, openNote, useRouter } from "@/app/router";
+import { touchNote } from "@/features/tabs/store";
 import { api, errorMessage } from "@/ipc/client";
 import type { Category, Note, NoteSummary } from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
@@ -99,7 +100,34 @@ export function useCreateNote() {
         toSummary(note),
         ...(list ?? []),
       ]);
-      openNote(note.id);
+      openNote(note.id, { how: "work" });
+    },
+    onError: (error) =>
+      toast.error("The note was not created", { description: errorMessage(error) }),
+  });
+}
+
+/**
+ * A new note with this title, opened to work on: a link to a note not created yet, or a search
+ * that found nothing (the palette, a New tab).
+ */
+export function useCreateNamedNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ title, categoryId }: { title: string; categoryId: string | null }) => {
+      const note = await api.createNote(categoryId);
+      const summary = await api.renameNote(note.id, title.trim());
+      return { ...note, ...summary } satisfies Note;
+    },
+    onSuccess: (note) => {
+      queryClient.setQueryData(qk.note(note.id), note);
+      queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) => [
+        toSummary(note),
+        ...(list ?? []),
+      ]);
+      // Links that named it now lead somewhere.
+      void queryClient.invalidateQueries({ queryKey: qk.links });
+      openNote(note.id, { how: "work" });
     },
     onError: (error) =>
       toast.error("The note was not created", { description: errorMessage(error) }),
@@ -144,6 +172,8 @@ export function useRenameNote() {
       toast.error("The note was not renamed", { description: errorMessage(error) });
     },
     onSuccess: (summary) => {
+      // Renamed: the note's tab stays when another note opens.
+      touchNote(summary.id);
       queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) =>
         list?.map((n) => (n.id === summary.id ? summary : n)),
       );

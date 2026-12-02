@@ -6,12 +6,13 @@ import { ChevronRight, Expand, Link2 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useMemo, useState } from "react";
 import { reducedTransition, springs } from "@/app/motion";
-import { navigate, openGraph, openNote } from "@/app/router";
+import { howFromClick, navigate, openGraph, openNote } from "@/app/router";
+import { useCreateNamedNote } from "@/features/notes/hooks";
 import type { GraphNode, Mention } from "@/ipc/types";
 import { displayTitle, plural } from "@/lib/format";
 import { Button, Collapse, Graph, Icon, IconButton, SegmentedControl } from "@/ui";
 import { toView } from "./graphModel";
-import { useBacklinks, useCreateLinkedNote, useLinkGraph, useLinkMention } from "./hooks";
+import { useBacklinks, useLinkGraph, useLinkMention } from "./hooks";
 
 const DEPTHS = [
   { value: "1", label: "1 step" },
@@ -24,7 +25,7 @@ export function Connections({ noteId, categoryId }: { noteId: string; categoryId
   const { data: backlinks } = useBacklinks(noteId);
   const [showUnlinked, setShowUnlinked] = useState(false);
   const link = useLinkMention();
-  const create = useCreateLinkedNote();
+  const create = useCreateNamedNote();
   const reduced = useReducedMotion();
   const view = useMemo(() => (graph ? toView(graph) : { nodes: [], edges: [] }), [graph]);
   const focusKey = graph && graph.focus !== null ? (graph.nodes[graph.focus]?.key ?? null) : null;
@@ -47,7 +48,7 @@ export function Connections({ noteId, categoryId }: { noteId: string; categoryId
   const open = (key: string) => {
     const node: GraphNode | undefined = byKey.get(key);
     if (!node || key === focusKey) return;
-    if (node.kind === "note" && node.note_id) openNote(node.note_id);
+    if (node.kind === "note" && node.note_id) openNote(node.note_id, { how: "link" });
     else if (node.kind === "person") navigate({ name: "people", personId: node.key.slice(2) });
     else if (node.kind === "missing") create.mutate({ title: node.label, categoryId });
     else if (node.kind === "tag") openGraph(key);
@@ -145,7 +146,14 @@ export function Connections({ noteId, categoryId }: { noteId: string; categoryId
 function MentionRow({ mention, action }: { mention: Mention; action?: React.ReactNode }) {
   return (
     <li className="nt-backlink">
-      <button type="button" className="nt-backlink-open" onClick={() => openNote(mention.note.id)}>
+      <button
+        type="button"
+        className="nt-backlink-open"
+        onClick={(event) => openNote(mention.note.id, { how: howFromClick(event, "link") })}
+        onAuxClick={(event) => {
+          if (event.button === 1) openNote(mention.note.id, { how: "background" });
+        }}
+      >
         <span className="nt-backlink-title">{displayTitle(mention.note.title)}</span>
         {mention.excerpt && <span className="nt-backlink-excerpt">{mention.excerpt}</span>}
       </button>

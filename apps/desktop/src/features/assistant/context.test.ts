@@ -21,8 +21,21 @@ describe("buildViewContext", () => {
       category_id: "c1",
       search_query: null,
       is_recording: false,
+      open_tabs: [],
     });
     expect(contextLabel(ctx, base.view)).toBe("Viewing: Acme kickoff · Transcript");
+  });
+
+  it("names the other notes open in tabs", () => {
+    const ctx = buildViewContext({
+      ...base,
+      openTabs: [
+        { id: "n1", title: "Acme kickoff" },
+        { id: "n2", title: "" },
+      ],
+    });
+    expect(ctx.open_tabs).toEqual([{ id: "n2", title: "Untitled" }]);
+    expect(contextLabel(ctx, base.view)).toBe("Viewing: Acme kickoff · Transcript · 1 other tab");
   });
 
   it("includes selected text only on the Notes panel", () => {
