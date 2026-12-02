@@ -321,6 +321,8 @@
 /* ───────── A note's connections ───────── */
 .nt-connections {
   margin-top: var(--space-10);
+  /* In line with the note's text, which .nt-note insets by the same amount. */
+  margin-inline: var(--space-10);
   padding-top: var(--space-5);
   padding-bottom: var(--space-8);
   border-top: 0.5px solid var(--line);
@@ -451,7 +453,12 @@
     --aside-width: 260px;
     /* The text column at full width matches the plain column's (the measure less its padding). */
     max-width: calc(
-      var(--size-measure) - 2 * var(--space-10) + 2 * (var(--aside-width) + var(--space-10)) + 2 *
+      var(--size-measure) -
+      2 *
+      var(--space-10) +
+      2 *
+      (var(--aside-width) + var(--space-10)) +
+      2 *
       var(--space-6)
     );
     padding-inline: var(--space-6);
@@ -474,6 +481,7 @@
     overscroll-behavior: contain;
     scrollbar-width: none;
     margin-top: 0;
+    margin-inline: 0;
     padding-top: var(--space-5);
     padding-bottom: var(--space-6);
     border-top: 0;

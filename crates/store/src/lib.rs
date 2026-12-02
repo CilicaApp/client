@@ -13,6 +13,7 @@
 //! | `home`        | reads notes and segments for Home (no tables)  |
 //! | `near`        | reads segments for close search matches (none) |
 //! | `written`     | reads notes and versions for Home (no tables)  |
+//! | `about`       | reads versions, links and segments (no tables) |
 //! | `swears`      | swear_coins, swear_jar_emptied; reads segments |
 //! | `achievements`| achievements; the transcription totals (a key) |
 //! | `imports`     | writes imported notes (import_* on notes)      |
@@ -28,6 +29,7 @@ use std::sync::Arc;
 use cilica_domain::{AppError, ErrorCode, Id, Timestamp};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+mod about;
 mod achievements;
 mod assistant;
 mod attachments;

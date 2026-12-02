@@ -66,6 +66,15 @@ pub async fn get_home_glance(core: State<'_, Core>) -> AppResult<HomeGlance> {
     Ok(core.db.home_glance(now() - chrono::TimeDelta::days(7)).await?)
 }
 
+/// What a note's own history says about it, for About this note: how it grew and when it was
+/// written (from its saved versions), its links, and for a meeting who spoke when. Counted
+/// locally, in this computer's time zone.
+#[tauri::command]
+#[specta::specta]
+pub async fn note_about(core: State<'_, Core>, note_id: Id) -> AppResult<NoteAbout> {
+    Ok(core.db.note_about(note_id).await?)
+}
+
 /// Every note that is not in Trash, newest first within its category.
 #[tauri::command]
 #[specta::specta]

@@ -7,6 +7,9 @@
  * arguments going to it use the Deserialize shape.
  */
 import type {
+  AboutSilence,
+  AboutSpeaker,
+  AboutTurn,
   Achievement_Serialize,
   AiAction_Serialize,
   AiSettings_Serialize,
@@ -14,10 +17,13 @@ import type {
   AppearanceSettings_Serialize,
   AssistantEvent_Serialize,
   Backlinks,
+  BiggestDay,
   ClaudeCodeStatus_Serialize,
   CloudSttSettings_Serialize,
   commands,
   GraphNode_Serialize,
+  GrowthChange,
+  GrowthPoint,
   HomeFace_Serialize,
   HomeGlance_Serialize,
   ImageTextStatus,
@@ -28,6 +34,7 @@ import type {
   ImportProgress_Serialize,
   ImportRun_Serialize,
   LinkGraph_Serialize,
+  MeetingAbout_Serialize,
   MeetingDetected_Serialize,
   Message_Serialize,
   MessagePart_Serialize,
@@ -35,6 +42,7 @@ import type {
   MovedLine_Serialize,
   NearWord_Serialize,
   Note_Serialize,
+  NoteAbout_Serialize,
   NoteQuery_Deserialize,
   NoteSummary_Serialize,
   NoteVersion_Serialize,
@@ -49,6 +57,7 @@ import type {
   ProviderStatus_Serialize,
   RecordingSettings_Serialize,
   RecordingState_Serialize,
+  RewrittenLine,
   SavedImage,
   SearchHit_Serialize,
   Segment_Serialize,
@@ -79,6 +88,7 @@ import type {
   WordPoint,
   WordsMoved_Serialize,
   WordsTarget,
+  WrittenAbout_Serialize,
 } from "./bindings";
 
 export type {
@@ -171,6 +181,19 @@ export type GraphNode = GraphNode_Serialize;
 export type { Backlinks, ImageTextStatus, SavedImage };
 export type NoteSummary = NoteSummary_Serialize;
 export type NoteVersion = NoteVersion_Serialize;
+/** About this note: what a note's history says about it. */
+export type NoteAbout = NoteAbout_Serialize;
+export type WrittenAbout = WrittenAbout_Serialize;
+export type MeetingAbout = MeetingAbout_Serialize;
+export type {
+  AboutSilence,
+  AboutSpeaker,
+  AboutTurn,
+  BiggestDay,
+  GrowthChange,
+  GrowthPoint,
+  RewrittenLine,
+};
 export type SearchHit = SearchHit_Serialize;
 /** A structured search, as `findNotes` accepts it. */
 export type NoteQuery = NoteQuery_Deserialize;

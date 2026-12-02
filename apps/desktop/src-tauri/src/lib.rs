@@ -19,6 +19,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             commands::notes::list_notes,
             commands::notes::get_home_glance,
+            commands::notes::note_about,
             commands::notes::list_trash,
             commands::notes::get_note,
             commands::notes::create_note,

@@ -13,6 +13,8 @@ export const qk = {
   trash: ["trash"] as const,
   versions: (noteId: string) => ["versions", noteId] as const,
   versionsPrefix: ["versions"] as const,
+  noteAbout: (noteId: string) => ["note_about", noteId] as const,
+  noteAboutPrefix: ["note_about"] as const,
   search: (query: string) => ["search", query] as const,
   searchPrefix: ["search"] as const,
   nearWords: (query: string) => ["search", "near", query] as const,
@@ -80,13 +82,17 @@ export function keysForScope(scope: DataScope, noteId?: string | null): QueryKey
         qk.searchPrefix,
         qk.homeGlance,
         qk.links,
+        noteId ? qk.noteAbout(noteId) : qk.noteAboutPrefix,
       ];
     case "categories":
       return [qk.categories, qk.notes];
     case "trash":
       return [qk.trash, qk.links];
     case "versions":
-      return [noteId ? qk.versions(noteId) : qk.versionsPrefix];
+      return [
+        noteId ? qk.versions(noteId) : qk.versionsPrefix,
+        noteId ? qk.noteAbout(noteId) : qk.noteAboutPrefix,
+      ];
     case "transcript":
       // The audio file appears after Stop and goes once retention removes it.
       return [
@@ -97,6 +103,7 @@ export function keysForScope(scope: DataScope, noteId?: string | null): QueryKey
         qk.homeGlance,
         // People heard in a meeting join it in the graph.
         qk.links,
+        noteId ? qk.noteAbout(noteId) : qk.noteAboutPrefix,
       ];
     case "people":
       // A person's name or colour shows on every transcript speaker linked to them.

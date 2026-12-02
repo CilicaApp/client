@@ -7,6 +7,7 @@
 //! - Enums are `snake_case` on the wire; data-carrying enums are internally tagged with `type`.
 
 mod achievements;
+mod about;
 mod assistant;
 mod attachment;
 mod error;
@@ -24,6 +25,7 @@ mod thesaurus;
 mod transcript;
 
 pub use achievements::*;
+pub use about::*;
 pub use assistant::*;
 pub use attachment::*;
 pub use error::*;

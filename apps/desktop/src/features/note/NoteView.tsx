@@ -27,6 +27,7 @@ import { reducedTransition, springs, tweens } from "@/app/motion";
 import { useRouter, type View } from "@/app/router";
 import { Connections } from "@/features/links/Connections";
 import { LinkSuggestions } from "@/features/links/LinkSuggestions";
+import { AboutNote } from "@/features/note/about/AboutNote";
 import {
   useCategories,
   useDiscardEmptyNote,
@@ -534,6 +535,9 @@ function LoadedNote({
                     </article>
                     {!streaming && (note.title.trim() || note.body_md.trim()) && (
                       <Connections noteId={note.id} categoryId={note.category_id} />
+                    )}
+                    {!streaming && (note.title.trim() || note.body_md.trim()) && (
+                      <AboutNote noteId={note.id} kind={note.kind} updatedAt={note.updated_at} />
                     )}
                   </PageColumn>
                 </div>

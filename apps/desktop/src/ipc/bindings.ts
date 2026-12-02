@@ -14,6 +14,12 @@ export const commands = {
 	 *  hearing again. Counted locally; nothing leaves the machine.
 	 */
 	getHomeGlance: () => __TAURI_INVOKE<HomeGlance_Serialize>("get_home_glance"),
+	/**
+	 *  What a note's own history says about it, for About this note: how it grew and when it was
+	 *  written (from its saved versions), its links, and for a meeting who spoke when. Counted
+	 *  locally, in this computer's time zone.
+	 */
+	noteAbout: (noteId: string) => __TAURI_INVOKE<NoteAbout_Serialize>("note_about", { noteId }),
 	/**  Notes in Trash, most recently deleted first. */
 	listTrash: () => __TAURI_INVOKE<NoteSummary_Serialize[]>("list_trash"),
 	getNote: (noteId: string) => __TAURI_INVOKE<Note_Serialize>("get_note", { noteId }),
@@ -351,6 +357,36 @@ export const events = {
 };
 
 /* Types */
+export type AboutSilence = {
+	gap_ms: number,
+	/**  Where the silence starts. */
+	at_ms: number,
+};
+
+/**  One person's speech across a meeting. */
+export type AboutSpeaker = {
+	name: string,
+	/**  1..=8, the `speaker-N` colour. */
+	color_index: number,
+	is_self: boolean,
+	/**  Time spent speaking. */
+	ms: number,
+	/**
+	 *  Speaking time in each slice of the meeting, first slice first. Every speaker has the same
+	 *  number of slices.
+	 */
+	bins: number[],
+};
+
+export type AboutTurn = {
+	name: string,
+	color_index: number,
+	is_self: boolean,
+	ms: number,
+	/**  Where the turn starts. */
+	at_ms: number,
+};
+
 /**  One achievement as Settings shows it: earned with its date, or how far along it is. */
 export type Achievement = Achievement_Serialize | Achievement_Deserialize;
 
@@ -699,6 +735,13 @@ export type BareNote = {
 	created_at: string,
 };
 
+export type BiggestDay = {
+	/**  Local date, `YYYY-MM-DD`. */
+	day: string,
+	/**  Words added that day. */
+	words: number,
+};
+
 export type Category = {
 	id: string,
 	name: string,
@@ -861,6 +904,19 @@ export type GraphNode_Serialize = {
 	degree: number,
 	/**  When the note was created (notes only). Orders the graph's "grow" replay. */
 	created_at: string | null,
+};
+
+/**  A gain or a cut between two versions. */
+export type GrowthChange = {
+	at: string,
+	words: number,
+};
+
+/**  The note's size at one moment, split by who the words came from. */
+export type GrowthPoint = {
+	at: string,
+	yours: number,
+	cilica: number,
 };
 
 /**  The three NSHapticFeedbackManager patterns Cilica uses. */
@@ -1345,6 +1401,39 @@ export type LocalLlmModel = {
 	downloaded: boolean,
 };
 
+/**  A meeting, from its transcript. */
+export type MeetingAbout = MeetingAbout_Serialize | MeetingAbout_Deserialize;
+
+/**  A meeting, from its transcript. */
+export type MeetingAbout_Deserialize = {
+	started_at?: string | null,
+	duration_ms?: number | null,
+	/**  People who said something. */
+	people: number,
+	words_spoken: number,
+	/**  Questions asked, counted by question marks. */
+	questions: number,
+	/**  Who spoke, most first. */
+	speakers: AboutSpeaker[],
+	longest_silence?: AboutSilence | null,
+	longest_turn?: AboutTurn | null,
+};
+
+/**  A meeting, from its transcript. */
+export type MeetingAbout_Serialize = {
+	started_at: string | null,
+	duration_ms: number | null,
+	/**  People who said something. */
+	people: number,
+	words_spoken: number,
+	/**  Questions asked, counted by question marks. */
+	questions: number,
+	/**  Who spoke, most first. */
+	speakers: AboutSpeaker[],
+	longest_silence: AboutSilence | null,
+	longest_turn: AboutTurn | null,
+};
+
 /**  A meeting and when in it each decision was made. */
 export type MeetingDecisions = {
 	note_id: string,
@@ -1556,6 +1645,45 @@ export type NearWord_Serialize = {
 
 /**  A full note. `body_md` is Markdown and is the stored format. */
 export type Note = Note_Serialize | Note_Deserialize;
+
+/**  Everything the section shows for one note. */
+export type NoteAbout = NoteAbout_Serialize | NoteAbout_Deserialize;
+
+/**  Everything the section shows for one note. */
+export type NoteAbout_Deserialize = {
+	note_id: string,
+	kind: NoteKind,
+	created_at: string,
+	updated_at: string,
+	/**  Words in the body now. */
+	words: number,
+	/**  Notes this one links to. */
+	links_out: number,
+	/**  Notes that link here. */
+	links_in: number,
+	/**  How a written note came to be. None for a meeting note. */
+	written?: WrittenAbout_Deserialize | null,
+	/**  What the transcript says about a meeting. None without a transcript. */
+	meeting?: MeetingAbout_Deserialize | null,
+};
+
+/**  Everything the section shows for one note. */
+export type NoteAbout_Serialize = {
+	note_id: string,
+	kind: NoteKind,
+	created_at: string,
+	updated_at: string,
+	/**  Words in the body now. */
+	words: number,
+	/**  Notes this one links to. */
+	links_out: number,
+	/**  Notes that link here. */
+	links_in: number,
+	/**  How a written note came to be. None for a meeting note. */
+	written: WrittenAbout_Serialize | null,
+	/**  What the transcript says about a meeting. None without a transcript. */
+	meeting: MeetingAbout_Serialize | null,
+};
 
 export type NoteFont = "sans" | "serif" | "mono";
 
@@ -2213,6 +2341,13 @@ export type RecordingState_Serialize = {
 };
 
 export type RecordingTrigger = "manual" | "hotkey" | "tray" | "detected";
+
+/**  A line of the note as it reads now, and how many saved versions hold a different wording of it. */
+export type RewrittenLine = {
+	text: string,
+	/**  Wordings seen, the current one included. */
+	versions: number,
+};
 
 export type Role = "user" | "assistant";
 
@@ -3430,6 +3565,73 @@ export type WritingSettings_Serialize = {
 	shrink_large_images: boolean,
 	/**  Read the text in note images on this device so search and Cilica can find it. */
 	find_text_in_images: boolean,
+};
+
+/**  A written note's history, from its saved versions. */
+export type WrittenAbout = WrittenAbout_Serialize | WrittenAbout_Deserialize;
+
+/**  A written note's history, from its saved versions. */
+export type WrittenAbout_Deserialize = {
+	/**  Calendar days from the first write to the last, local time, counting both. */
+	days: number,
+	/**
+	 *  Times you sat down to it (writes more than half an hour apart). None when older versions
+	 *  have been pruned, so the count would be short.
+	 */
+	sittings?: number | null,
+	/**  When each sitting began, oldest first. Empty when `sittings` is None. */
+	sitting_starts: string[],
+	/**  Your writes per hour of the day, local time, midnight first. Always 24 long. */
+	hours: number[],
+	/**
+	 *  The body's size at each saved version, oldest first, ending with now. Empty with fewer
+	 *  than three points: not enough to draw.
+	 */
+	growth: GrowthPoint[],
+	/**  Words in the note now that came from your writes, and from Cilica's. */
+	your_words: number,
+	cilica_words: number,
+	/**  The largest single gain and the largest single cut between two versions. */
+	biggest_jump?: GrowthChange | null,
+	biggest_cut?: GrowthChange | null,
+	/**  The local day the note grew most, when it was written on more than one. */
+	biggest_day?: BiggestDay | null,
+	/**  The lines changed in the most versions, most first. At most three. */
+	rewritten: RewrittenLine[],
+	/**  True when the oldest versions have been pruned: the history starts later than the note. */
+	history_trimmed: boolean,
+};
+
+/**  A written note's history, from its saved versions. */
+export type WrittenAbout_Serialize = {
+	/**  Calendar days from the first write to the last, local time, counting both. */
+	days: number,
+	/**
+	 *  Times you sat down to it (writes more than half an hour apart). None when older versions
+	 *  have been pruned, so the count would be short.
+	 */
+	sittings: number | null,
+	/**  When each sitting began, oldest first. Empty when `sittings` is None. */
+	sitting_starts: string[],
+	/**  Your writes per hour of the day, local time, midnight first. Always 24 long. */
+	hours: number[],
+	/**
+	 *  The body's size at each saved version, oldest first, ending with now. Empty with fewer
+	 *  than three points: not enough to draw.
+	 */
+	growth: GrowthPoint[],
+	/**  Words in the note now that came from your writes, and from Cilica's. */
+	your_words: number,
+	cilica_words: number,
+	/**  The largest single gain and the largest single cut between two versions. */
+	biggest_jump: GrowthChange | null,
+	biggest_cut: GrowthChange | null,
+	/**  The local day the note grew most, when it was written on more than one. */
+	biggest_day: BiggestDay | null,
+	/**  The lines changed in the most versions, most first. At most three. */
+	rewritten: RewrittenLine[],
+	/**  True when the oldest versions have been pruned: the history starts later than the note. */
+	history_trimmed: boolean,
 };
 
 /* Tauri Specta runtime */
