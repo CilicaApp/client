@@ -246,10 +246,12 @@ function SignedIn({
   const { data: encryption } = useEncryptionStatus();
   const flow = useEncryptionFlow();
   const keys = encryption ? encryptionSummary(encryption, THIS_DEVICE) : null;
+  // Keys being made aren't skippable: the recovery key comes right after
+  const making = encryption?.type === "needs_set_up";
   const pending =
-    encryption?.type === "needs_set_up" ||
     encryption?.type === "needs_unlock" ||
-    encryption?.type === "awaiting_approval";
+    encryption?.type === "awaiting_approval" ||
+    encryption?.type === "started_over";
 
   return (
     <SetupStep
@@ -261,8 +263,11 @@ function SignedIn({
       description="Your notes are encrypted on your devices before they reach the server. Nothing else changes until you choose it."
       actions={
         // A recovery key on screen has to be saved first
-        flow.recoveryKey ? null : (
-          <Button variant={pending ? "secondary" : "primary"} onClick={() => onNext(false)}>
+        flow.recoveryKey || making ? null : (
+          <Button
+            variant={pending ? "secondary" : "primary"}
+            onClick={() => onNext(false)}
+          >
             {pending ? "Not now" : "Continue"}
           </Button>
         )

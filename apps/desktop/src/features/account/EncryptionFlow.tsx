@@ -1,19 +1,20 @@
 /**
  * The encryption flow after signing in, shared by the setup step and Settings › Account and
- * sync: set up the account's keys on its first device, unlock a new device (a passkey, approval
- * from another device, or the recovery key), and show a recovery key until the person confirms they saved it.
- * Renders nothing when there is nothing to do.
+ * sync: make the account's keys on its first device (by itself: encryption isn't optional, so
+ * there's nothing to ask), unlock a new device (a passkey, approval from another device, or the
+ * recovery key), continue after the account started over, and show a recovery key until the
+ * person confirms they saved it. Renders nothing when there is nothing to do.
  */
-import { CircleAlert, Copy, Download, KeyRound, ShieldCheck } from "lucide-react";
+import { CircleAlert, Copy, Download, KeyRound, RotateCw } from "lucide-react";
 import { useId, useState } from "react";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { errorMessage, toAppError } from "@/ipc/client";
 import type { EncryptionStatus } from "@/ipc/types";
 import { matchesLastGroup, recoveryKeyGroups, recoveryKeyShape } from "@/lib/recoveryKey";
 import { toast } from "@/lib/toast";
-import { Button, Field, Icon, RecoveryKeyPanel, SignInCodePanel } from "@/ui";
-import { UnlockChoices, WaitingForPasskey } from "./UnlockChoices";
-import { type EncryptionFlow as Flow, saveRecoveryKeyFile } from "./useEncryption";
+import { Button, Field, Icon, RecoveryKeyPanel, SignInCodePanel, Spinner } from "@/ui";
+import { StartOverLink, UnlockChoices, WaitingForPasskey } from "./UnlockChoices";
+import { type EncryptionFlow as Flow, saveRecoveryKeyFile, useAutoSetUp } from "./useEncryption";
 
 /** The promise every recovery key comes with. */
 const KEEP_IT_SAFE =
@@ -29,12 +30,16 @@ export function EncryptionFlow({
   /** `sm` inside Settings rows. */
   size?: "sm" | "md";
 }) {
+  useAutoSetUp(status, flow);
+
   // A recovery key on screen comes first, whatever else is going on
   if (flow.recoveryKey) return <SaveRecoveryKey code={flow.recoveryKey} flow={flow} size={size} />;
 
   switch (status.type) {
     case "needs_set_up":
-      return <SetUp flow={flow} size={size} />;
+      return <MakingKeys flow={flow} size={size} />;
+    case "started_over":
+      return <StartedOver flow={flow} size={size} />;
     case "needs_unlock":
     case "awaiting_approval":
     case "awaiting_passkey":
@@ -60,19 +65,37 @@ export function EncryptionFlow({
 
 // ───────── First device ─────────
 
-/** Turns encryption on for an account that has none yet. */
-function SetUp({ flow, size }: { flow: Flow; size: "sm" | "md" }) {
-  const failed = flow.setUp.isError ? toAppError(flow.setUp.error).message : null;
+/** While the first device makes the account's keys, or why it couldn't, with Try again. */
+function MakingKeys({ flow, size }: { flow: Flow; size: "sm" | "md" }) {
+  if (!flow.setUp.isError)
+    return (
+      <p className="nt-signin-wait" aria-live="polite">
+        <Spinner />
+        Making your keys…
+      </p>
+    );
+  return (
+    <div className="nt-signin-actions">
+      <Button size={size} variant="primary" icon={RotateCw} onClick={() => flow.setUp.mutate()}>
+        Try again
+      </Button>
+      <EncryptionProblem>{toAppError(flow.setUp.error).message}</EncryptionProblem>
+    </div>
+  );
+}
+
+/** The account started over elsewhere: continue, which forgets the old keys and makes new ones. */
+function StartedOver({ flow, size }: { flow: Flow; size: "sm" | "md" }) {
+  const failed = flow.startFresh.isError ? toAppError(flow.startFresh.error).message : null;
   return (
     <div className="nt-signin-actions">
       <Button
         size={size}
         variant="primary"
-        icon={ShieldCheck}
-        loading={flow.setUp.isPending}
-        onClick={() => flow.setUp.mutate()}
+        loading={flow.startFresh.isPending}
+        onClick={() => flow.startFresh.mutate()}
       >
-        Set up encryption
+        Continue
       </Button>
       {failed && <EncryptionProblem>{failed}</EncryptionProblem>}
     </div>
@@ -112,13 +135,17 @@ export function SaveRecoveryKey({
         });
       })
       .catch((error) =>
-        toast.error("Cilica did not copy it", { description: errorMessage(error) }),
+        toast.error("Cilica did not copy it", {
+          description: errorMessage(error),
+        }),
       );
   const saveFile = () =>
     void saveRecoveryKeyFile(code)
       .then((done) => done && setSaved(true))
       .catch((error) =>
-        toast.error("Cilica did not save the file", { description: errorMessage(error) }),
+        toast.error("Cilica did not save the file", {
+          description: errorMessage(error),
+        }),
       );
 
   if (!checking) {
@@ -259,7 +286,7 @@ export function EnterRecoveryKey({
   flow,
   size,
   onBack,
-  label = "Enter the recovery key you saved when you set up encryption. Hyphens and capitals don't matter.",
+  label = "Enter the recovery key Cilica showed when it made your keys. Hyphens and capitals don't matter.",
   backLabel = "Back",
 }: {
   flow: Flow;
@@ -321,6 +348,7 @@ export function EnterRecoveryKey({
           <span className="nt-signin-wait">{shape.missing} more characters</span>
         )}
       </div>
+      {failed && <StartOverLink />}
     </div>
   );
 }

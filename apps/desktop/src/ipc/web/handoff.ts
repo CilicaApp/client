@@ -69,11 +69,17 @@ export function forgetHandoff(): void {
 
 /** `unlock=<uuid>.<43 base64url>` or `add=…`. */
 export function parseFragment(fragment: string): Handoff | null {
-  const match = /^(unlock|add)=([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$/.exec(fragment);
+  const match = /^(unlock|add)=([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$/.exec(
+    fragment,
+  );
   if (!match) return null;
   const secret = fromBase64Url(match[3] as string);
   if (secret.length !== 32) return null;
-  return { mode: match[1] as Handoff["mode"], relayId: match[2] as string, secret };
+  return {
+    mode: match[1] as Handoff["mode"],
+    relayId: match[2] as string,
+    secret,
+  };
 }
 
 /** The fragment for a handoff, as the app wrote it. */
@@ -104,7 +110,11 @@ export class HandoffRunner {
   static async load(): Promise<HandoffRunner> {
     const core = await loadWebCore();
     const client = new ServerClient();
-    return new HandoffRunner(core, client, new Passkeys(client, core.passkeyPrfSalt()));
+    return new HandoffRunner(
+      core,
+      client,
+      new Passkeys(client, core.passkeyPrfSalt()),
+    );
   }
 
   /** Whether this browser is signed in. */
@@ -133,9 +143,13 @@ export class HandoffRunner {
     let bundle: Uint8Array | null = null;
     try {
       const { accountId, published, generation } = await this.account();
-      const { wrap } = await this.client.passkeyWrap(touch.credentialId).catch((error: unknown) => {
-        throw error instanceof ServerError && error.status === 404 ? cantUnlock() : error;
-      });
+      const { wrap } = await this.client
+        .passkeyWrap(touch.credentialId)
+        .catch((error: unknown) => {
+          throw error instanceof ServerError && error.status === 404
+            ? cantUnlock()
+            : error;
+        });
       bundle = this.core.passkeyOpen(
         touch.prf,
         accountId,
@@ -150,9 +164,11 @@ export class HandoffRunner {
         purpose: RelayPurpose.Unlock,
         bundle,
       });
-      await this.client.fillRelay(handoff.relayId, toBase64Url(sealed)).catch((error: unknown) => {
-        throw relayEnded(error);
-      });
+      await this.client
+        .fillRelay(handoff.relayId, toBase64Url(sealed))
+        .catch((error: unknown) => {
+          throw relayEnded(error);
+        });
     } finally {
       wipe(touch.prf, ...(bundle ? [bundle] : []));
     }
@@ -164,9 +180,11 @@ export class HandoffRunner {
    */
   async add(handoff: Handoff): Promise<void> {
     const { accountId, published, generation } = await this.account();
-    const relay = await this.client.relay(handoff.relayId).catch((error: unknown) => {
-      throw relayEnded(error);
-    });
+    const relay = await this.client
+      .relay(handoff.relayId)
+      .catch((error: unknown) => {
+        throw relayEnded(error);
+      });
     if (!relay.sealed) {
       throw new HandoffError(
         "not_ready",
@@ -185,7 +203,11 @@ export class HandoffRunner {
     try {
       const touch = await this.passkeys.register();
       try {
-        await allowPasskey(this.core, this.client, { accountId, bundle, ...touch });
+        await allowPasskey(this.core, this.client, {
+          accountId,
+          bundle,
+          ...touch,
+        });
       } finally {
         wipe(touch.prf);
       }
@@ -206,11 +228,14 @@ export class HandoffRunner {
 
   /** The signed-in account and its published keys. */
   private async account() {
-    const [me, directory] = await Promise.all([this.client.me(), this.client.keyStatus()]);
+    const [me, directory] = await Promise.all([
+      this.client.me(),
+      this.client.keyStatus(),
+    ]);
     if (!directory.account) {
       throw new HandoffError(
         "other_account",
-        "This account hasn't set up encryption. Sign in here with the account Cilica uses.",
+        "This account has no encryption keys yet. Sign in here with the account Cilica uses.",
       );
     }
     return {
