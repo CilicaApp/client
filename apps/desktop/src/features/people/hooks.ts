@@ -142,7 +142,9 @@ export function useDeletePerson() {
     onSuccess: (_r, personId, context) => {
       const name = context?.previous?.find((p) => p.id === personId)?.name ?? "person";
       refreshTranscripts();
-      toast(`Deleted ${name}`, { description: "Their past meetings keep the speaker's name." });
+      toast(`Deleted ${name}`, {
+        description: "In past meetings they go back to being Person 1, 2 and so on.",
+      });
     },
   });
 }
