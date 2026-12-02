@@ -8,6 +8,7 @@ import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useBackendEvent } from "@/app/backendEvents";
+import { useAction } from "@/app/keybinds";
 import { qk } from "@/app/queryKeys";
 import { openGraph } from "@/app/router";
 import { useLinkResolverSync, useOpenLink } from "@/features/links/hooks";
@@ -23,6 +24,13 @@ import { normalizeMarkdown } from "./editor/markdown";
 import type { MathHandlers } from "./editor/math";
 import type { SuggestHandlers } from "./editor/wikiSuggest";
 import { InlineLinkHint, useInlineLinkMatcher } from "./InlineLinkHint";
+import { ImageNodeView } from "./images/ImageNodeView";
+import { ImageToolbar } from "./images/ImageToolbar";
+import { ImageViewerHost } from "./images/ImageViewerHost";
+import { insertImagesFromPicker } from "./images/insert";
+import { imageSaver } from "./images/saver";
+import { useImageFileDrop } from "./images/useImageFileDrop";
+import { useRevealImage } from "./images/useRevealImage";
 import { LinkSuggest } from "./LinkSuggest";
 import { MathEdit } from "./MathEdit";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -104,6 +112,7 @@ export function NoteEditor({
       linkHint: { match: matchTitle, handlers: () => linkHint.current },
       math: () => math.current,
       onOpenTag: (tag) => openGraph(`t:${tag.toLowerCase()}`),
+      images: { saver: () => imageSaver, view: ImageNodeView },
     }),
     content: text,
     contentType: "markdown",
@@ -173,6 +182,12 @@ export function NoteEditor({
     }
   });
 
+  useImageFileDrop(editor);
+  useRevealImage(editor);
+  useAction("note.insertImage", () => {
+    if (editor?.isEditable) void insertImagesFromPicker(editor);
+  });
+
   useImperativeHandle(
     ref,
     () => ({
@@ -206,6 +221,8 @@ export function NoteEditor({
       <InlineLinkHint editor={editor} handlers={linkHint} />
       <SelectionToolbar editor={editor} />
       <MathEdit editor={editor} handlers={math} />
+      <ImageToolbar editor={editor} />
+      <ImageViewerHost />
     </>
   );
 }
