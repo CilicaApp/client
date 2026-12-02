@@ -94,7 +94,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI2NkJDRjE4Qjg1NEM0QzgKUldUSXhGUzRHTTlydG1hMnR6N3paTDV6RVQycEYzbmkvMDZwaUgzWTlVdHNWcTVnMVNiKzlqWXEK",
       "endpoints": [
-        "https://github.com/Benzo-Fury/cilica/releases/latest/download/latest.json"
+        "https://github.com/CilicaApp/client/releases/latest/download/latest.json"
       ]
     }
   }
