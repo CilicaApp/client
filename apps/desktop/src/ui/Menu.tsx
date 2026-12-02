@@ -84,6 +84,42 @@ export function MenuSeparator() {
   return <DM.Separator className="nt-menu-sep" />;
 }
 
+/**
+ * A small set of choices side by side inside a menu (what a column shows underneath). Each is a
+ * radio item, so ↑/↓ still walk through them; picking one keeps the menu open.
+ */
+export function MenuSegments<V extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly { value: V; label: string }[];
+  value: V;
+  onChange: (value: V) => void;
+}) {
+  return (
+    <DM.RadioGroup
+      className="nt-menu-segments"
+      aria-label={label}
+      value={value}
+      onValueChange={(next) => onChange(next as V)}
+    >
+      {options.map((option) => (
+        <DM.RadioItem
+          key={option.value}
+          value={option.value}
+          className="nt-menu-segment"
+          onSelect={(event) => event.preventDefault()}
+        >
+          {option.label}
+        </DM.RadioItem>
+      ))}
+    </DM.RadioGroup>
+  );
+}
+
 export function MenuLabel({ children }: { children: ReactNode }) {
   return <DM.Label className="nt-menu-heading">{children}</DM.Label>;
 }

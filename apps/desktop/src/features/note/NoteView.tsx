@@ -16,6 +16,7 @@ import {
   ImagePlus,
   Inbox,
   NotebookPen,
+  Table,
   Trash2,
   X,
 } from "lucide-react";
@@ -185,6 +186,7 @@ function LoadedNote({
     find: useShortcut("note.find"),
     history: useShortcut("note.history"),
     insertImage: useShortcut("note.insertImage"),
+    insertTable: useShortcut("note.insertTable"),
   };
 
   // Keep the title in sync with renames from elsewhere (sidebar, Cilica), unless editing it.
@@ -345,6 +347,13 @@ function LoadedNote({
                       onSelect={() => runAction("note.insertImage")}
                     >
                       Insert image…
+                    </MenuItem>
+                    <MenuItem
+                      icon={Table}
+                      shortcut={keys.insertTable}
+                      onSelect={() => runAction("note.insertTable")}
+                    >
+                      Insert table
                     </MenuItem>
                     <MenuSeparator />
                   </>

@@ -2,8 +2,8 @@
  * The note editor's schema. Markdown is the stored format, so every node and mark here must
  * round-trip through @tiptap/markdown (see markdown.test.ts): headings 1–6, bold, italic,
  * strikethrough, superscript `^x^`, subscript `~x~`, inline code, links, images, quotes, rules, bullet / numbered / task lists,
- * tables, fenced code blocks with syntax colouring, `$inline$` and `$$block$$` equations, and
- * Obsidian's `[[links]]` and `#tags`.
+ * tables (with a view-only row filter, sorting and column sums), fenced code blocks with syntax
+ * colouring, `$inline$` and `$$block$$` equations, and Obsidian's `[[links]]` and `#tags`.
  */
 import type { AnyExtension, NodeViewRenderer } from "@tiptap/core";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
@@ -31,6 +31,8 @@ import { Subscript, Superscript } from "./scripts";
 import { StreamHighlight } from "./streamHighlight";
 import { type OnWordEnd, SwearWatch } from "./swearWatch";
 import { TableSelection } from "./tableSelection";
+import { type OnColumnMenu, TableTools } from "./tableTools";
+import { NoteTable } from "./tableView";
 import { Tags } from "./tags";
 import { WikiLink, type WikiLinkOptions } from "./wikiLink";
 import { type SuggestHandlers, WikiSuggest } from "./wikiSuggest";
@@ -49,6 +51,8 @@ export interface NoteExtensionOptions {
   linkHint?: { match: InlineLinkMatcher; handlers: () => InlineLinkHandlers | null };
   /** Who opens the equation editor. Without it equations still draw and round-trip. */
   math?: () => MathHandlers | null;
+  /** Who opens a table column's menu (the button in its header). */
+  tableMenu?: () => OnColumnMenu;
   /** Saves pasted, dropped and web images as attachments. Without it they stay as they came. */
   images?: { saver: () => ImageSaver | null; view: NodeViewRenderer | null };
 }
@@ -113,9 +117,13 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
     ImageInput.configure({ saver: options.images?.saver ?? (() => null) }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    TableKit.configure({ table: { resizable: false } }),
+    // The table, drawn with its filter and sums (tableView.ts).
+    TableKit.configure({ table: false }),
+    NoteTable.configure({ resizable: false }),
     // Keeps a selection dragged into, out of or across a table.
     TableSelection,
+    // Filter, sort and sum up a table (the filter is a view only).
+    TableTools.configure({ onColumnMenu: options.tableMenu ?? (() => null) }),
     Markdown.configure({ indentation: { style: "space", size: 2 } }),
     Placeholder.configure({ placeholder: options.placeholder ?? "Start writing" }),
     MarkdownPaste,

@@ -26,6 +26,7 @@ export * from "./ImageBlock";
 export * from "./ImageViewer";
 export * from "./ImportParts";
 export * from "./Installer";
+export * from "./iconMarkup";
 export * from "./Kbd";
 export * from "./Level";
 export * from "./LinkHint";

@@ -390,6 +390,36 @@ mark {
   text-transform: uppercase;
   color: var(--ink-3);
 }
+.nt-menu-segments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-auto-flow: column;
+  gap: 2px;
+  margin: 0 var(--space-1-5) var(--space-1);
+  padding: 2px;
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  background: var(--fill-hover);
+}
+.nt-menu-segment {
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: calc((var(--radius-sm) - 2px) * var(--sq));
+  font: 500 12px / 16px var(--font-sans);
+  color: var(--ink-2);
+  outline: none;
+  cursor: default;
+  user-select: none;
+}
+.nt-menu-segment:is([data-highlighted], :focus-visible) {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+.nt-menu-segment[data-state="checked"] {
+  background: var(--bg-raised);
+  color: var(--ink);
+  box-shadow: var(--shadow-xs);
+}
 .nt-menu-subtrigger::after {
   content: "›";
   color: var(--ink-3);
@@ -1271,34 +1301,364 @@ mark {
   box-shadow: none;
   font: 400 13px / 20px var(--font-mono);
 }
+/* ───────── Tables (features/note/editor/tableView.ts, tableTools.ts) ─────────
+   A rounded box: the table (which scrolls sideways on its own) and, while you work in it or
+   filter it, a bar that opens underneath: "No rows match" when a filter leaves none, then New
+   row, Filter rows and the row count. Out of focus it is only its cells and figures. Numbers
+   are set right; a column's menu button shows over its header on pointing at it; Add column
+   sits beside the header row. None of the tools are part of the note. */
+.nt-note .nt-table {
+  position: relative;
+  margin: 0 0 var(--space-4);
+}
+.nt-note .nt-table-box {
+  border: 0.5px solid var(--line-strong);
+  border-radius: calc(var(--radius-md) * var(--sq));
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+.nt-note .nt-table-scroll {
+  overflow-x: auto;
+}
 .nt-note table {
   border-collapse: collapse;
-  margin: 0 0 var(--space-4);
+  margin: 0;
   width: 100%;
   font: 420 14px / 20px var(--font-sans);
 }
 .nt-note th,
 .nt-note td {
-  border: 0.5px solid var(--line-strong);
-  padding: var(--space-1-5) var(--space-2);
+  border: 0;
+  border-bottom: 0.5px solid var(--line);
+  padding: var(--space-2) var(--space-3);
   text-align: left;
   vertical-align: top;
-  min-width: 48px;
+  /* Wide enough for a short word or number on one line; more columns scroll sideways. */
+  min-width: 88px;
+}
+.nt-note :is(th, td) + :is(th, td) {
+  border-left: 0.5px solid var(--line);
+}
+/* The box draws the bottom edge. */
+.nt-note tbody tr:last-child > :is(td, th) {
+  border-bottom: 0;
 }
 .nt-note th {
+  position: relative;
   background: var(--bg-sunken);
-  font-weight: 600;
+  border-bottom-color: var(--line-strong);
+  color: var(--ink-2);
+  font: 600 13px / 20px var(--font-sans);
+}
+.nt-note :is(th, td).nt-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .nt-note td > p,
 .nt-note th > p {
   margin: 0;
   font: inherit;
 }
+.nt-note .nt-th-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--ink-4);
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.nt-note th.nt-num .nt-th-empty::before {
+  float: right;
+}
 .nt-note .selectedCell {
   background: var(--accent-soft);
 }
-.nt-note .tableWrapper {
-  overflow-x: auto;
+/* A row a table filter leaves out (a view only; the row is still in the note). */
+.nt-note tr.nt-row-hidden {
+  display: none;
+}
+.nt-note .nt-table-match {
+  background: var(--accent-soft);
+  border-radius: calc(var(--radius-xs) * 0.6);
+}
+
+/* Header cells: the arrow after the name of the column last sorted, and the menu button. */
+.nt-note .nt-th-sorted {
+  display: inline-grid;
+  place-items: center;
+  margin-left: var(--space-1);
+  vertical-align: -2px;
+  color: var(--ink);
+  user-select: none;
+}
+.nt-note .nt-th-sorted .nt-ico {
+  width: 14px;
+  height: 14px;
+}
+.nt-note .nt-th-tools {
+  position: absolute;
+  top: 50%;
+  right: var(--space-1);
+  transform: translateY(-50%);
+}
+.nt-note .nt-th-tools[data-side="start"] {
+  right: auto;
+  left: var(--space-1);
+}
+.nt-note .nt-th-menu {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--radius-xs) * var(--sq));
+  /* Over the end of the name, so it needs the header's own ground. */
+  background-color: var(--bg-sunken);
+  box-shadow: 0 0 0 0.5px var(--line-strong);
+  color: var(--ink-2);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.nt-note th:hover .nt-th-menu,
+.nt-note .nt-th-menu:focus-visible,
+.nt-note .nt-th-menu[aria-expanded="true"] {
+  opacity: 1;
+}
+.nt-note .nt-th-menu:hover {
+  background-image: linear-gradient(var(--fill-hover), var(--fill-hover));
+  color: var(--ink);
+}
+
+/* The bar under the table: opens while you work in the table or filter it. */
+.nt-note .nt-table-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--spring-smooth-dur) var(--spring-smooth),
+    opacity var(--dur-base) var(--ease-out);
+}
+.nt-note .nt-table-fold > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.nt-note .nt-table:is([data-active], [data-filtering], :focus-within) .nt-table-fold {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.nt-note .nt-table-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex: 0 1 240px;
+  min-width: 0;
+  height: var(--size-control-sm);
+  padding: 0 var(--space-2);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  color: var(--ink-3);
+  font: 450 13px / 18px var(--font-sans);
+  cursor: text;
+}
+.nt-note .nt-table-filter:hover,
+.nt-note .nt-table-filter:focus-within,
+.nt-note .nt-table[data-filtering] .nt-table-filter {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+.nt-note .nt-table-filter input {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font: inherit;
+}
+.nt-note .nt-table-filter input::placeholder {
+  color: var(--ink-4);
+}
+.nt-note .nt-table-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+.nt-note .nt-table-clear {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: var(--size-control-sm);
+  padding: 0 var(--space-2);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  color: var(--ink);
+  font: 500 13px / 18px var(--font-sans);
+  cursor: pointer;
+}
+.nt-note .nt-table-clear[hidden] {
+  display: none;
+}
+.nt-note .nt-table-clear:hover {
+  background: var(--fill-hover);
+}
+.nt-note .nt-table-clear:focus-visible,
+.nt-note .nt-th-menu:focus-visible,
+.nt-note .nt-table-addcol:focus-visible,
+.nt-note .nt-table-addrow:focus-visible {
+  box-shadow: var(--focus);
+}
+
+/* Under each column of numbers, what it shows: a small label, whatever the note's font (it
+   has to outrank `:root[data-note-font] .nt-note td`). */
+:root .nt-note .nt-table .nt-table-figures > td {
+  border-top: 0.5px solid var(--line);
+  border-bottom: 0;
+  border-left-color: transparent;
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-2);
+  font: 500 12px / 16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+.nt-note .nt-table-figure-label {
+  margin-right: var(--space-1-5);
+  color: var(--ink-3);
+  font-weight: 450;
+}
+
+/* Under the table: no matches, then New row and the count. */
+.nt-note .nt-table-nomatch {
+  padding: var(--space-6) var(--space-4);
+  border-top: 0.5px solid var(--line);
+  text-align: center;
+  color: var(--ink-2);
+  user-select: none;
+}
+.nt-note .nt-table-nomatch .nt-table-clear {
+  height: 24px;
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1-5);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.nt-note .nt-table-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 40px;
+  padding: 0 var(--space-3) 0 var(--space-1);
+  border-top: 0.5px solid var(--line);
+  user-select: none;
+}
+.nt-note .nt-table-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font: 450 12px / 16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A figures row with nothing in it only holds Add row, so it shows only while you work in
+   the table. */
+.nt-note .nt-table:not([data-active]) .nt-table-figures-empty {
+  display: none;
+}
+/* At the start of the figures row: add a row. Sits in the cell without making it taller. */
+.nt-note .nt-table-addrow {
+  float: left;
+  width: 24px;
+  height: 24px;
+  margin: -4px 0 -4px calc(-1 * var(--space-1-5));
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0.5px solid var(--line-strong);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  background: var(--bg-raised);
+  color: var(--ink-2);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.nt-note .nt-table[data-active] .nt-table-addrow,
+.nt-note .nt-table-addrow:focus-visible {
+  opacity: 1;
+}
+.nt-note .nt-table-addrow:hover {
+  color: var(--ink);
+  background-image: linear-gradient(var(--fill-hover), var(--fill-hover));
+}
+
+/* Beside the header row: add a column. */
+.nt-note .nt-table-addcol {
+  position: absolute;
+  top: var(--space-1);
+  right: calc(-1 * (var(--size-control-sm) + var(--space-2)));
+  width: var(--size-control-sm);
+  height: var(--size-control-sm);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0.5px solid var(--line-strong);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  background: var(--bg-raised);
+  color: var(--ink-2);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.nt-note .nt-table[data-active] .nt-table-addcol,
+.nt-note .nt-table-addcol:focus-visible {
+  opacity: 1;
+}
+.nt-note .nt-table-addcol:hover {
+  color: var(--ink);
+  background-image: linear-gradient(var(--fill-hover), var(--fill-hover));
+}
+
+/* Read only: nothing that edits. */
+.nt-note
+  .ProseMirror[contenteditable="false"]
+  :is(.nt-th-menu, .nt-table-addcol, .nt-table-addrow) {
+  display: none;
+}
+
+/* "↵ makes a table", after a typed header row. */
+.nt-note .nt-table-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: 24px;
+  margin-left: var(--space-3);
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  background: var(--fill-hover);
+  color: var(--ink-2);
+  font: 450 12px / 16px var(--font-sans);
+  vertical-align: 1px;
+  user-select: none;
+}
+.nt-note .nt-table-hint kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 0.5px solid var(--line-strong);
+  border-radius: calc(var(--radius-xs) * var(--sq));
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+.nt-note .nt-table-hint kbd .nt-ico {
+  width: 12px;
+  height: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nt-note .nt-table-fold,
+  .nt-note .nt-th-menu,
+  .nt-note .nt-table-addrow,
+  .nt-note .nt-table-addcol {
+    transition: none;
+  }
 }
 .nt-note .column-resize-handle {
   position: absolute;

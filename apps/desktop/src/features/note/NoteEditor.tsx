@@ -22,6 +22,7 @@ import { noteExtensions } from "./editor/extensions";
 import type { InlineLinkHandlers } from "./editor/inlineLinkHint";
 import { normalizeMarkdown } from "./editor/markdown";
 import type { MathHandlers } from "./editor/math";
+import type { ColumnMenuTarget } from "./editor/tableTools";
 import type { SuggestHandlers } from "./editor/wikiSuggest";
 import { InlineLinkHint, useInlineLinkMatcher } from "./InlineLinkHint";
 import { ImageNodeView } from "./images/ImageNodeView";
@@ -35,6 +36,7 @@ import { LinkSuggest } from "./LinkSuggest";
 import { MathEdit } from "./MathEdit";
 import { useActivePane } from "./pane";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { TableColumnMenu } from "./TableColumnMenu";
 import { useAutosave } from "./useAutosave";
 import { useNoteViewState } from "./viewState";
 
@@ -94,6 +96,7 @@ export function NoteEditor({
   const linkHint = useRef<InlineLinkHandlers | null>(null);
   const math = useRef<MathHandlers | null>(null);
   const matchTitle = useInlineLinkMatcher(note);
+  const [columnMenu, setColumnMenu] = useState<ColumnMenuTarget | null>(null);
   const editor = useEditor({
     extensions: noteExtensions({
       placeholder: "Start writing",
@@ -114,6 +117,7 @@ export function NoteEditor({
       math: () => math.current,
       onOpenTag: (tag) => openGraph(`t:${tag.toLowerCase()}`),
       images: { saver: () => imageSaver, view: ImageNodeView },
+      tableMenu: () => setColumnMenu,
     }),
     content: text,
     contentType: "markdown",
@@ -193,6 +197,13 @@ export function NoteEditor({
     },
     active,
   );
+  useAction(
+    "note.insertTable",
+    () => {
+      if (editor?.isEditable) editor.chain().focus().insertNoteTable().run();
+    },
+    active,
+  );
 
   useImperativeHandle(
     ref,
@@ -228,6 +239,7 @@ export function NoteEditor({
       <SelectionToolbar editor={editor} />
       <MathEdit editor={editor} handlers={math} />
       <ImageToolbar editor={editor} />
+      <TableColumnMenu editor={editor} target={columnMenu} onClose={() => setColumnMenu(null)} />
       <ImageViewerHost />
     </>
   );

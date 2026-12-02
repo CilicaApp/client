@@ -92,6 +92,15 @@ export const ACTIONS = [
     inPalette: true,
   },
   {
+    id: "note.insertTable",
+    label: "Insert table",
+    group: "Notes",
+    defaultKeys: "Mod+Alt+T",
+    scope: "note",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
     id: "note.togglePanel",
     label: "Swap Notes and Transcript",
     group: "Notes",
