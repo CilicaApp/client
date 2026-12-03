@@ -6,21 +6,16 @@
  * web core, with crates/crypto's test vectors for the account.
  */
 import "fake-indexeddb/auto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { bytesUuid, fromBase64Url, toBase64Url } from "./bytes";
 import { testCore } from "./core/testing";
 import { Keys } from "./keys";
 import type { ServerClient } from "./server/client";
+import { hex, rotation, vector } from "./testing";
 import { Vault } from "./vault/vault";
 
 const core = testCore();
-const VECTORS = join(import.meta.dirname, "../../../../../crates/crypto/tests/vectors");
-const hex = (v: unknown) =>
-  Uint8Array.from(String(v).match(/../g) ?? [], (h) => Number.parseInt(h, 16));
-const vector = (name: string) => JSON.parse(readFileSync(join(VECTORS, `${name}.json`), "utf8"));
 
 // The account from the grant vector: its keys, a granting device and a space. The vector's grant
 // is an editor's, so the browser opens the key and then refuses it as the personal space's (only
@@ -510,129 +505,11 @@ describe("Keys as the account's first device", () => {
 });
 
 describe("Keys following the account's rotations", () => {
-  const v = vector("account_rotation");
-  const account = bytesUuid(hex(v.account_id));
-  const first = hex(v.previous_keys);
-  const firstPub = core.publicKeys(first);
-  const nextBundle = hex(v.next_bundle);
-  const next = core.bundleOpen(nextBundle);
-  const nextPub = core.publicKeys(next.accountSecret);
-  const DESKTOP = "019a0000-0000-7000-8000-0000000000d1";
-  const BROWSER = "019a0000-0000-7000-8000-0000000000b1";
-  const OLD = "019a0000-0000-7000-8000-0000000000a1";
-  const SPACE = "019a0000-0000-7000-8000-0000000000e1";
-  const desktop = core.deviceNew();
-  const browser = core.deviceNew();
-  const old = core.deviceNew();
-  const pair = (keys: { signPk: Uint8Array; encPk: Uint8Array }) => ({
-    signPk: toBase64Url(keys.signPk),
-    encPk: toBase64Url(keys.encPk),
-  });
-  const NAMES: Record<string, string> = {
-    [DESKTOP]: "Desktop",
-    [BROWSER]: "Chrome on macOS",
-    [OLD]: "Old laptop",
-  };
-
-  /** A device as the key directory lists it, certified under `generation`. */
-  const listed = (id: string, keys: typeof desktop, generation = 1) => ({
-    id,
-    name: NAMES[id] ?? id,
-    platform: id === BROWSER ? "web" : "macos",
-    ...pair(keys),
-    certificate: toBase64Url(
-      core.certify(generation === 1 ? next.accountSecret : first, account, id, keys, 7),
-    ),
-    certifiedAtMs: 7,
-    generation,
-  });
-
-  /** A server whose account rotated once, after this browser kept its generation-0 keys. */
-  function rotatedServer(statement: Uint8Array = hex(v.statement)) {
-    const collected: number[] = [];
-    const server = {
-      deviceId: null as string | null,
-      collected,
-      devices: [listed(DESKTOP, desktop), listed(BROWSER, browser)],
-      removedDevices: [] as ReturnType<typeof listed>[],
-      /** The device that granted the personal space's current key. */
-      granter: { id: DESKTOP, secret: desktop.secret },
-      pending: [] as Record<string, unknown>[],
-      approved: [] as string[],
-      keyStatus: async () => ({
-        account: {
-          ...pair(nextPub),
-          generation: 1,
-          rotations: [
-            {
-              statement: toBase64Url(statement),
-              previous: toBase64Url(concatKeys(firstPub)),
-            },
-          ],
-        },
-        hasRecovery: true,
-        devices: server.devices,
-        removedDevices: server.removedDevices,
-      }),
-      spaces: async () => {
-        const grant = core.grant({
-          deviceSecret: server.granter.secret,
-          deviceId: server.granter.id,
-          key: core.spaceKeyNew(),
-          spaceId: SPACE,
-          epoch: 1,
-          memberAccountId: account,
-          member: nextPub,
-          role: 3,
-        });
-        return {
-          spaces: [
-            {
-              spaceId: SPACE,
-              epoch: 1,
-              role: 3,
-              grantedBy: server.granter.id,
-              wrapped: toBase64Url(grant.wrapped),
-              signature: toBase64Url(grant.signature),
-              kind: "personal",
-              currentEpoch: 1,
-              ownerId: account,
-            },
-          ],
-        };
-      },
-      pendingApprovals: async () => ({ approvals: server.pending }),
-      approve: async (id: string) => void server.approved.push(id),
-      handoff: async () => ({
-        handoff: {
-          generation: 1,
-          sealed: toBase64Url(
-            core.sealAccountKeys(nextBundle, account, BROWSER, browser, 7).sealed,
-          ),
-        },
-      }),
-      collectedHandoff: async (generation: number) => void collected.push(generation),
-    };
-    return server;
-  }
-
-  /** A browser that kept generation 0 the way phase 7 stored it (bare account keys, no generation). */
-  async function keptBrowser(server: ReturnType<typeof rotatedServer>, vault?: Vault) {
-    vault ??= await Vault.open(factory);
-    await vault.write([
-      [
-        "keys:identity",
-        {
-          accountId: account,
-          deviceId: BROWSER,
-          deviceSecret: toBase64Url(browser.secret),
-          accountSecret: toBase64Url(first),
-        },
-      ],
-      ["keys:pin", { accountId: account, ...pair(firstPub) }],
-    ]);
-    return new Keys(core, server as unknown as ServerClient, vault, account, "Chrome", "Cilica");
-  }
+  const fixture = rotation(core);
+  const { v, account, next, firstPub, nextPub, DESKTOP, BROWSER, OLD, old, pair, listed } = fixture;
+  const rotatedServer = fixture.server;
+  const keptBrowser = async (server: ReturnType<typeof rotatedServer>, vault?: Vault) =>
+    fixture.keptBrowser(server, vault ?? (await Vault.open(factory)));
 
   it("follows a verified rotation, collects its handoff and checks devices by generation", async () => {
     const server = rotatedServer();
@@ -653,7 +530,7 @@ describe("Keys following the account's rotations", () => {
     // A statement made by someone who never held the pinned keys
     const forged = hex(v.statement);
     forged[100] = (forged[100] ?? 0) ^ 1;
-    const server = rotatedServer(forged);
+    const server = rotatedServer({ statement: forged });
     const keys = await keptBrowser(server);
     expect((await keys.check()).type).toBe("keys_changed");
     expect(server.collected).toEqual([]);
@@ -712,11 +589,3 @@ describe("Keys following the account's rotations", () => {
     expect(server.approved).toEqual([]);
   });
 });
-
-/** `sign_pk || enc_pk`. */
-function concatKeys(keys: { signPk: Uint8Array; encPk: Uint8Array }): Uint8Array {
-  const out = new Uint8Array(64);
-  out.set(keys.signPk, 0);
-  out.set(keys.encPk, 32);
-  return out;
-}
