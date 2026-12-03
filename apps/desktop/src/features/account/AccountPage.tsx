@@ -24,6 +24,7 @@ import {
   GainList,
   type LookupCheckState,
   LookupChecks,
+  Notice,
   OfferGrid,
   PlaceChoice,
   PlaceChoices,
@@ -540,6 +541,12 @@ function OwnServer({
               />
             </SettingsRow>
             <div className="nt-settings-row">
+              <Notice className="nt-server-trust">
+                Only connect to a server you trust. It can't read your notes, but whoever runs it
+                sees who you share with and when, can stop your notes syncing, and could get a copy
+                of a note you share with someone new. Its web editor runs code the server sends, so
+                notes you open in a browser are only as safe as the server.
+              </Notice>
               <ServerJoin
                 action={
                   <Button variant="primary" onClick={() => onSignIn(shown.url)}>

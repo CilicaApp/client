@@ -7385,6 +7385,10 @@ fieldset.nt-import-speakers {
     transform: translateY(6px);
   }
 }
+/* The trust note above Sign in */
+.nt-server-trust {
+  margin-bottom: var(--space-3);
+}
 .nt-server-join {
   display: flex;
   align-items: center;
