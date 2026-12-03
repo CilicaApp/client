@@ -990,18 +990,19 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   overflow-wrap: anywhere;
 }
 
-/* Signing out of the last copy of the keys: art beside the title, then the two fixes */
-.nt-signout-dialog {
+/* A dialog led by pixel art beside its title (signing out, keys that need the person) */
+.nt-art-dialog {
   max-width: 460px;
 }
-.nt-signout-head {
+.nt-art-dialog-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
 }
-.nt-signout-head .nt-pixel-art {
+.nt-art-dialog-head .nt-pixel-art {
   flex: none;
 }
+/* Signing out of the last copy of the keys: the two fixes under the warning */
 .nt-signout-fixes {
   display: flex;
   flex-direction: column;
