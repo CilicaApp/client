@@ -53,6 +53,7 @@ export function createState(seed: SeedKind, now: number = Date.now()): MockState
       accessibility: "not_determined",
     },
     providerKeys: [],
+    keyHints: {},
     recording: idleRecording(),
   };
   if (seed === "empty") return base;

@@ -29,6 +29,8 @@ export function SettingsGroup({
   className,
   bare = false,
   id,
+  count,
+  action,
 }: {
   /** An anchor for links that open Settings at this group. */
   id?: string;
@@ -38,10 +40,27 @@ export function SettingsGroup({
   className?: string;
   /** Children bring their own cards (plan cards, place choices), so the group adds none. */
   bare?: boolean;
+  /** How many things the group lists, shown after the title. */
+  count?: number;
+  /** A small control at the end of the title line, such as an add button. */
+  action?: ReactNode;
 }) {
+  const heading = title && (
+    <h2 className="nt-settings-group-title">
+      {title}
+      {count !== undefined && <span className="nt-settings-group-count">{count}</span>}
+    </h2>
+  );
   return (
     <section id={id} className={cn("nt-settings-group", className)}>
-      {title && <h2 className="nt-settings-group-title">{title}</h2>}
+      {action ? (
+        <div className="nt-settings-group-head">
+          {heading}
+          {action}
+        </div>
+      ) : (
+        heading
+      )}
       {bare ? children : <div className="nt-card nt-settings-card">{children}</div>}
       {footer && <p className="nt-settings-foot">{footer}</p>}
     </section>

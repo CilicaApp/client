@@ -15,17 +15,23 @@ export function FormField({
   label,
   htmlFor,
   hint,
+  aside,
+  className,
   children,
 }: {
   label: string;
   htmlFor?: string;
   hint?: string;
+  /** A quiet note after the label, such as "Optional". */
+  aside?: string;
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="nt-form-field">
+    <div className={cn("nt-form-field", className)}>
       <label className="nt-form-label" htmlFor={htmlFor}>
         {label}
+        {aside && <span className="nt-form-aside">{aside}</span>}
       </label>
       {children}
       {hint && <p className="nt-field-msg">{hint}</p>}

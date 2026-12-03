@@ -617,6 +617,55 @@ describe("models", () => {
     expect(openrouter?.has_key).toBe(false);
   });
 
+  it("keeps a key per model, shares one by key id and hints at it by its last characters", async () => {
+    const settings = await api().getSettings();
+    const claude = (
+      id: string,
+      model: string,
+      key_id: string | null,
+      name: string | null = null,
+    ) => ({
+      id,
+      provider: "anthropic" as const,
+      model,
+      base_url: null,
+      name,
+      key_id,
+    });
+    const work = claude("work", "claude-sonnet-5-5", "k-work", "Work Sonnet");
+    const fast = claude("fast", "claude-haiku-5-5", "k-work");
+    const home = claude("home", "claude-opus-5-5", "k-home");
+    await api().updateSettings({
+      ...settings,
+      ai: { ...settings.ai, models: [work, fast, home], model_id: "work", small_model_id: "fast" },
+    });
+
+    const bad = api().setModelKey(home, "nope-12345678");
+    expect((await rejection(bad)).message).toMatch(/rejected/);
+    expect((await api().getAiModels()).find((m) => m.id === "home")?.has_key).toBe(false);
+
+    await api().setModelKey(work, "sk-ant-work-1234");
+    await api().setModelKey(home, "sk-ant-home-9876");
+    const statuses = await api().getAiModels();
+    const of = (id: string) => statuses.find((m) => m.id === id);
+    expect(of("work")).toMatchObject({
+      name: "Work Sonnet",
+      key_hint: "1234",
+      shares_key_with: ["fast"],
+    });
+    expect(of("fast")).toMatchObject({ ready: true, key_hint: "1234", shares_key_with: ["work"] });
+    expect(of("home")).toMatchObject({ ready: true, key_hint: "9876", shares_key_with: [] });
+
+    // A key on the provider's own account doesn't reach models with a key id of their own.
+    await api().setProviderKey("anthropic", null, "sk-ant-legacy-0000");
+    expect((await api().getAiModels()).find((m) => m.id === "home")?.key_hint).toBe("9876");
+
+    await api().clearModelKey(fast);
+    const after = await api().getAiModels();
+    expect(after.find((m) => m.id === "work")?.has_key).toBe(false);
+    expect(after.find((m) => m.id === "home")?.has_key).toBe(true);
+  });
+
   it("adds a local model once and gives it a job only when asked", async () => {
     await api().selectLocalModel("qwen3:4b", "neither");
     await api().selectLocalModel("qwen3:4b", "small");

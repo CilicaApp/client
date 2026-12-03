@@ -1,50 +1,28 @@
 /**
- * Settings › AI: the models you added (each with its provider, and its key in the keychain, never
- * shown again), which of them is the standard model and which the small one, whether edits apply
- * without asking, and the experimental Claude Code bridge behind an opt-in with the policy
- * warning (spec › AI providers and auth).
+ * Settings › AI: your models (each with its provider and its own key, or one it shares, kept in
+ * the keychain and never shown again), which of them is the standard model and which the small
+ * one, whether edits apply without asking, and what Cilica does while you're not asking
+ * (spec › AI providers and auth).
  */
-import { Check, CircleAlert, Plus, ShieldAlert, Trash2 } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { CircleAlert } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { THIS_DEVICE } from "@/app/platform";
-import { useAiModels } from "@/features/assistant/hooks";
 import { useGistActions, useGistStatus } from "@/features/notes/gists";
-import type { AiModel, AiModelStatus, AiSettings, ProviderKind } from "@/ipc/types";
-import {
-  CLAUDE_CODE,
-  canBeSmall,
-  type KeyHolder,
-  keyHolders,
-  type ModelDraft,
-  withModel,
-  withoutModel,
-  withStandard,
-} from "@/lib/aiModels";
 import { plural } from "@/lib/format";
 import {
   Button,
-  Chip,
-  DialogActions,
-  DialogDescription,
-  DialogRoot,
-  DialogSurface,
-  DialogTitle,
-  Field,
-  FormField,
   Icon,
-  IconButton,
   Progress,
   SelectMenu,
   SettingsGroup,
   SettingsPage,
   SettingsRow,
-  Spinner,
   Switch,
-  Tooltip,
 } from "@/ui";
-import { KeyRow } from "../fields";
 import { useSettings, useUpdateSettings } from "../hooks";
-import { useClaudeCode, useProviderKey } from "../system";
+import { AddModelDialog } from "./ai/AddModelDialog";
+import { DefaultModelsGroup } from "./ai/DefaultModels";
+import { ModelsGroup } from "./ai/ModelList";
 import { LocalModelsGroup } from "./LocalModels";
 
 /** Settings › AI › Delete conversations after. 0 keeps them. */
@@ -57,36 +35,12 @@ const CONVERSATION_RETENTION = [
 ] as const;
 type RetentionValue = (typeof CONVERSATION_RETENTION)[number]["value"];
 
-const PROVIDERS = [
-  { value: "anthropic", label: "Anthropic", hint: "Recommended. Your own API key." },
-  {
-    value: "openai_compat",
-    label: "OpenAI-compatible",
-    hint: "OpenAI, OpenRouter, Groq or LM Studio.",
-  },
-  { value: "ollama", label: "Ollama", hint: `Local models, no key. They run on ${THIS_DEVICE}.` },
-  {
-    value: "claude_code",
-    label: "Claude Code",
-    hint: "Experimental. Uses your installed claude CLI.",
-  },
-] as const satisfies readonly { value: ProviderKind; label: string; hint: string }[];
-
-const MODEL_HINT: Partial<Record<ProviderKind, string>> = {
-  anthropic: "claude-sonnet-5-5",
-  openai_compat: "The name as your provider lists it",
-};
-
-/** A model before its status arrives: the name as stored. */
-function storedName(model: AiModel): string {
-  return model.provider === "claude_code" ? "Claude Code" : model.model;
-}
-
 export function CilicaPage() {
   const { data: settings } = useSettings();
   const { patch } = useUpdateSettings();
   // The local model list shows once you have a local model, or ask for one from Add a model.
   const [localAsked, setLocalAsked] = useState(false);
+  const [adding, setAdding] = useState(false);
   if (!settings) return null;
   const ai = settings.ai;
   const showLocal = localAsked || ai.models.some((m) => m.provider === "ollama");
@@ -94,11 +48,30 @@ export function CilicaPage() {
   return (
     <SettingsPage
       title="AI"
-      description="The assistant that writes meeting summaries and edits notes when you ask."
+      description="The models Cilica uses to answer you, write meeting notes and keep your notes tidy."
     >
-      <ModelsGroup ai={ai} onAddLocal={() => setLocalAsked(true)} />
-      <KeysGroup ai={ai} />
-      {showLocal && <LocalModelsGroup />}
+      <ModelsGroup ai={ai} onAdd={() => setAdding(true)} />
+      <DefaultModelsGroup ai={ai} />
+      {showLocal && (
+        <div id="local-models">
+          <LocalModelsGroup />
+        </div>
+      )}
+      <AddModelDialog
+        open={adding}
+        onOpenChange={setAdding}
+        ai={ai}
+        onShowLocal={() => {
+          setAdding(false);
+          setLocalAsked(true);
+          // Once the group is on the page, bring it into view.
+          requestAnimationFrame(() =>
+            document
+              .getElementById("local-models")
+              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+          );
+        }}
+      />
       <SettingsGroup
         title="Changes"
         footer="Every change is versioned and can be undone. Deleting, merging and moving many notes always ask first, whatever this says."
@@ -161,356 +134,6 @@ export function CilicaPage() {
         />
       </SettingsGroup>
     </SettingsPage>
-  );
-}
-
-/**
- * Settings › AI › Models: every model you added and whether it can answer, Add a model, and
- * which one is the standard model (the assistant, meeting notes) and which the small one (titles,
- * suggestions, note summaries).
- */
-function ModelsGroup({ ai, onAddLocal }: { ai: AiSettings; onAddLocal: () => void }) {
-  const { patch } = useUpdateSettings();
-  const { data: statuses, error } = useAiModels();
-  const [adding, setAdding] = useState(false);
-  const statusOf = (id: string) => statuses?.find((s) => s.id === id);
-  const option = (m: AiModel) => {
-    const status = statusOf(m.id);
-    return { value: m.id, label: status?.name ?? storedName(m), hint: status?.provider_name };
-  };
-  const smallChoices = ai.models.filter(canBeSmall);
-  const small = ai.models.find((m) => m.id === ai.small_model_id);
-
-  return (
-    <SettingsGroup
-      id="models"
-      title="Models"
-      footer="Add as many as you like. You can switch the standard model from Cilica's panel too."
-    >
-      {ai.models.map((model) => (
-        <ModelRow
-          key={model.id}
-          model={model}
-          status={statusOf(model.id)}
-          checkFailed={Boolean(error)}
-          standard={model.id === ai.model_id}
-          small={model.id === ai.small_model_id}
-          only={ai.models.length === 1}
-        />
-      ))}
-      <SettingsRow
-        label="Add a model"
-        description="From Anthropic, an OpenAI-compatible server, Ollama or Claude Code."
-        control={
-          <Button size="sm" variant="secondary" icon={Plus} onClick={() => setAdding(true)}>
-            Add a model
-          </Button>
-        }
-      />
-      <SettingsRow
-        label="Standard model"
-        description="Answers in Cilica's panel and writes meeting notes."
-        control={
-          <SelectMenu
-            label="Standard model"
-            value={ai.model_id}
-            options={ai.models.map(option)}
-            onChange={(model_id) => patch("ai", { model_id })}
-          />
-        }
-      />
-      <SettingsRow
-        label="Small model"
-        description={
-          small && !canBeSmall(small)
-            ? "Claude Code is too slow for small tasks, so these are off. Choose another model to turn them on."
-            : "Conversation titles, suggestions and the one-line summaries in note previews. A small, fast model is enough."
-        }
-        control={
-          smallChoices.length > 0 && (
-            <SelectMenu
-              label="Small model"
-              value={ai.small_model_id}
-              options={smallChoices.map(option)}
-              onChange={(small_model_id) => patch("ai", { small_model_id })}
-            />
-          )
-        }
-      />
-      <AddModelDialog open={adding} onOpenChange={setAdding} onAddLocal={onAddLocal} />
-    </SettingsGroup>
-  );
-}
-
-function ModelRow({
-  model,
-  status,
-  checkFailed,
-  standard,
-  small,
-  only,
-}: {
-  model: AiModel;
-  status: AiModelStatus | undefined;
-  checkFailed: boolean;
-  standard: boolean;
-  small: boolean;
-  /** The last model can't be removed. */
-  only: boolean;
-}) {
-  const { update } = useUpdateSettings();
-  const name = status?.name ?? storedName(model);
-  const where = status
-    ? `${status.provider_name}${status.on_device ? `, on ${THIS_DEVICE}` : ""}`
-    : undefined;
-  let description: ReactNode = where;
-  if (status?.problem) {
-    description = (
-      <span className="nt-key-bad" role="status">
-        <Icon icon={CircleAlert} size="sm" />
-        {status.problem}
-      </span>
-    );
-  } else if (!status && checkFailed) {
-    description = "Cilica could not check this model. Try again in a moment.";
-  }
-  return (
-    <SettingsRow
-      label={
-        <span className="nt-model-name">
-          {name}
-          {standard && <Chip tone="accent">Standard</Chip>}
-          {small && <Chip>Small</Chip>}
-          {model.provider === "claude_code" && (
-            <Chip tone="warning" icon={ShieldAlert}>
-              Experimental
-            </Chip>
-          )}
-        </span>
-      }
-      description={description}
-      control={
-        <span className="nt-model-control">
-          {!status ? (
-            !checkFailed && <Spinner label="Checking" />
-          ) : status.ready ? (
-            <Chip tone="success" icon={Check}>
-              Ready
-            </Chip>
-          ) : (
-            <Chip tone="warning" icon={CircleAlert}>
-              Not ready
-            </Chip>
-          )}
-          <Tooltip
-            label={only ? "Add another model before removing this one" : "Remove"}
-            side="top"
-          >
-            <span>
-              <IconButton
-                icon={Trash2}
-                iconMotion="trash"
-                label={`Remove ${name}`}
-                noTooltip
-                disabled={only}
-                onClick={() => update((s) => ({ ...s, ai: withoutModel(s.ai, model.id) ?? s.ai }))}
-              />
-            </span>
-          </Tooltip>
-        </span>
-      }
-    />
-  );
-}
-
-/** Settings › AI › API keys: one row per provider (and per OpenAI-compatible server) in use. */
-function KeysGroup({ ai }: { ai: AiSettings }) {
-  const { data: statuses } = useAiModels();
-  const holders = keyHolders(ai.models);
-  if (holders.length === 0) return null;
-  return (
-    <SettingsGroup title="API keys">
-      {holders.map((holder) => {
-        const user = statuses?.find(
-          (s) =>
-            s.provider === holder.kind &&
-            (holder.kind !== "openai_compat" || (s.base_url?.trim() || null) === holder.base_url),
-        );
-        return (
-          <ProviderKeyRow
-            key={`${holder.kind}:${holder.base_url ?? ""}`}
-            holder={holder}
-            name={
-              user?.provider_name ?? (holder.kind === "anthropic" ? "Anthropic" : "Your provider")
-            }
-            hasKey={user?.has_key ?? false}
-          />
-        );
-      })}
-    </SettingsGroup>
-  );
-}
-
-/** One key's row: save and check it against its server, or remove it. */
-function ProviderKeyRow({
-  holder,
-  name,
-  hasKey,
-}: {
-  holder: KeyHolder;
-  name: string;
-  hasKey: boolean;
-}) {
-  const { save, clear } = useProviderKey();
-  return (
-    <KeyRow
-      label={`${name} key`}
-      description={holder.base_url ?? undefined}
-      hasKey={hasKey}
-      saving={save.isPending}
-      clearing={clear.isPending}
-      onSave={(key) => save.mutateAsync({ ...holder, key })}
-      onClear={() => clear.mutate(holder)}
-    />
-  );
-}
-
-/**
- * Add a model: pick the provider, then name the model (and its server). Ollama models come from
- * the Local models list instead, and Claude Code asks you to accept the policy warning first.
- */
-function AddModelDialog({
-  open,
-  onOpenChange,
-  onAddLocal,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onAddLocal: () => void;
-}) {
-  const id = useId();
-  const { update } = useUpdateSettings();
-  const [provider, setProvider] = useState<ProviderKind>("anthropic");
-  const [model, setModel] = useState("");
-  const [url, setUrl] = useState("");
-  const { data: cc } = useClaudeCode(open && provider === "claude_code");
-  const named = provider === "anthropic" || provider === "openai_compat";
-  const filled = !named || Boolean(model.trim() && (provider === "anthropic" || url.trim()));
-
-  const close = () => {
-    onOpenChange(false);
-    setModel("");
-    setUrl("");
-  };
-  const add = () => {
-    if (!filled) return;
-    if (provider === "ollama") onAddLocal();
-    else if (provider === "claude_code")
-      update((s) => ({ ...s, ai: withStandard(s.ai, CLAUDE_CODE) }));
-    else {
-      const draft: ModelDraft = {
-        provider,
-        model: model.trim(),
-        base_url: provider === "openai_compat" ? url.trim() : null,
-      };
-      update((s) => ({ ...s, ai: withModel(s.ai, draft).ai }));
-    }
-    close();
-  };
-
-  return (
-    <DialogRoot open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
-      <DialogSurface className="nt-dialog-wide">
-        <DialogTitle>Add a model</DialogTitle>
-        <form
-          className="nt-model-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            add();
-          }}
-        >
-          <FormField label="Provider" hint={PROVIDERS.find((p) => p.value === provider)?.hint}>
-            <SelectMenu
-              label="Provider"
-              value={provider}
-              options={PROVIDERS}
-              onChange={setProvider}
-            />
-          </FormField>
-          {provider === "openai_compat" && (
-            <FormField label="Server address" htmlFor={`${id}-url`}>
-              <Field
-                id={`${id}-url`}
-                type="url"
-                value={url}
-                placeholder="https://openrouter.ai/api/v1"
-                onChange={(e) => setUrl(e.target.value)}
-              />
-            </FormField>
-          )}
-          {named && (
-            <FormField
-              label="Model"
-              htmlFor={`${id}-model`}
-              hint="You add its API key next, under API keys."
-            >
-              <Field
-                id={`${id}-model`}
-                value={model}
-                placeholder={MODEL_HINT[provider] ?? ""}
-                onChange={(e) => setModel(e.target.value)}
-              />
-            </FormField>
-          )}
-          {provider === "ollama" && (
-            <DialogDescription>
-              Local models are downloaded from the Local models list on this page. Each one you
-              download joins your models.
-            </DialogDescription>
-          )}
-          {provider === "claude_code" && (
-            <DialogDescription asChild>
-              <div className="nt-confirm-body">
-                <p>
-                  Cilica will run your installed <code>claude</code> command to answer, limited to
-                  Cilica's own tools: no shell and no file edits. Cilica never reads or stores your
-                  Claude credentials. It becomes your standard model.
-                </p>
-                <p className="nt-policy">
-                  <Icon icon={ShieldAlert} size="sm" />
-                  <span>
-                    Anthropic's consumer terms say Free, Pro and Max subscriptions may only be used
-                    in Claude Code and claude.ai, and subscription access was cut off for
-                    third-party tools in April 2026. Running it from Cilica may breach those terms
-                    and put your account at risk. Check Anthropic's current terms first. An API key
-                    is the supported way.
-                  </span>
-                </p>
-                <p className="nt-faint">
-                  {cc
-                    ? cc.installed
-                      ? `Found claude ${cc.version ?? ""}${cc.signed_in ? ", signed in." : ", not signed in yet."}`
-                      : `Claude Code is not installed on ${THIS_DEVICE}.`
-                    : "Looking for Claude Code…"}
-                </p>
-              </div>
-            </DialogDescription>
-          )}
-          <DialogActions>
-            <Button variant="secondary" onClick={close}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" disabled={!filled}>
-              {provider === "ollama"
-                ? "Show local models"
-                : provider === "claude_code"
-                  ? "Use Claude Code"
-                  : "Add model"}
-            </Button>
-          </DialogActions>
-        </form>
-      </DialogSurface>
-    </DialogRoot>
   );
 }
 

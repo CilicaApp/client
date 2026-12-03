@@ -632,8 +632,13 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
       current.ai,
       input.ai && {
         ...input.ai,
-        // A model sent without a server has none, as serde reads a missing Option.
-        models: input.ai.models.map((m) => ({ ...m, base_url: m.base_url ?? null })),
+        // A model sent without a server, name or key id has none, as serde reads a missing Option.
+        models: input.ai.models.map((m) => ({
+          ...m,
+          base_url: m.base_url ?? null,
+          name: m.name ?? null,
+          key_id: m.key_id ?? null,
+        })),
       },
     ),
     sounds: pick(current.sounds, input.sounds),

@@ -98,6 +98,35 @@ export function keyAccount(kind: ProviderKind, baseUrl: string | null): string {
   return host ? `${kind}:${host}` : kind;
 }
 
+/** A model as the UI sends it: serde fills a missing server or key id with none. */
+type ModelRef = Pick<AiModel, "provider"> & { base_url?: string | null; key_id?: string | null };
+
+/** The account a model reads: its key id's, else its provider's. `null` when it takes no key. */
+export function modelKeyAccount(model: ModelRef): string | null {
+  if (model.provider === "ollama" || model.provider === "claude_code") return null;
+  const id = model.key_id?.trim();
+  return id ? `key:${id}` : keyAccount(model.provider, model.base_url ?? null);
+}
+
+/** The last 4 characters of a key, so keys can be told apart. */
+function keyHint(key: string): string | null {
+  const chars = [...key.trim()];
+  return chars.length >= 8 ? chars.slice(-4).join("") : null;
+}
+
+/** Keys starting "sk-" verify; anything else is rejected, like a revoked key. */
+function checkKey(key: string): void {
+  if (key.trim().length < 8) {
+    throw appError("invalid", "That key looks too short. Check it and paste it again.");
+  }
+  if (!key.trim().startsWith("sk-")) {
+    throw appError(
+      "invalid",
+      "That key was rejected by the provider. Check it and paste it again.",
+    );
+  }
+}
+
 /** A readable name for an OpenAI-compatible server. */
 function compatName(baseUrl: string): string {
   const u = baseUrl.toLowerCase();
@@ -210,7 +239,8 @@ export function assistantCommands({ state, emit }: MockContext) {
 
   /** An added model as the app reports it: its names and whether it can answer. */
   const modelStatus = (model: AiModel): AiModelStatus => {
-    const hasKey = state.providerKeys.includes(keyAccount(model.provider, model.base_url));
+    const account = modelKeyAccount(model);
+    const hasKey = account !== null && state.providerKeys.includes(account);
     const local = /localhost|127\.0\.0\.1/.test(model.base_url ?? "");
     let problem: string | null = null;
     let name = model.model;
@@ -238,12 +268,23 @@ export function assistantCommands({ state, emit }: MockContext) {
         providerName = "Claude Code";
         break;
     }
+    const custom = model.name?.trim();
     return {
-      ...model,
-      name,
+      id: model.id,
+      provider: model.provider,
+      model: model.model,
+      base_url: model.base_url,
+      name: custom || name,
       provider_name: providerName,
       on_device: model.provider === "ollama" ? !model.base_url || local : local,
       has_key: hasKey,
+      key_hint: hasKey && account ? (state.keyHints[account] ?? null) : null,
+      shares_key_with:
+        account === null
+          ? []
+          : state.settings.ai.models
+              .filter((m) => m.id !== model.id && modelKeyAccount(m) === account)
+              .map((m) => m.id),
       ready: problem === null,
       problem,
     };
@@ -1044,23 +1085,38 @@ export function assistantCommands({ state, emit }: MockContext) {
      * Returns null: the mock always manages to check.
      */
     setProviderKey(kind: ProviderKind, baseUrl: string | null, key: string): string | null {
-      if (key.trim().length < 8) {
-        throw appError("invalid", "That key looks too short. Check it and paste it again.");
-      }
-      if (!key.trim().startsWith("sk-")) {
-        throw appError(
-          "invalid",
-          "That key was rejected by the provider. Check it and paste it again.",
-        );
-      }
+      checkKey(key);
       const account = keyAccount(kind, baseUrl);
       if (!state.providerKeys.includes(account)) state.providerKeys.push(account);
+      const hint = keyHint(key);
+      if (hint) state.keyHints[account] = hint;
       return null;
     },
 
     clearProviderKey(kind: ProviderKind, baseUrl: string | null): null {
       const account = keyAccount(kind, baseUrl);
       state.providerKeys = state.providerKeys.filter((k) => k !== account);
+      delete state.keyHints[account];
+      return null;
+    },
+
+    /** Checks the key like `setProviderKey`, before saving it, for the model's own account. */
+    setModelKey(model: ModelRef, key: string): string | null {
+      const account = modelKeyAccount(model);
+      if (!account) throw appError("invalid", "This model doesn't use a key.");
+      if (!key.trim()) throw appError("invalid", "Paste a key first.");
+      checkKey(key);
+      if (!state.providerKeys.includes(account)) state.providerKeys.push(account);
+      const hint = keyHint(key);
+      if (hint) state.keyHints[account] = hint;
+      return null;
+    },
+
+    clearModelKey(model: ModelRef): null {
+      const account = modelKeyAccount(model);
+      if (!account) return null;
+      state.providerKeys = state.providerKeys.filter((k) => k !== account);
+      delete state.keyHints[account];
       return null;
     },
 

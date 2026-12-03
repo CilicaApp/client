@@ -379,12 +379,30 @@ pub struct AiModel {
     pub model: String,
     /// The server, for OpenAI-compatible and Ollama providers. `None` is the provider's default.
     pub base_url: Option<String>,
+    /// The name you gave it in Settings › AI. `None` (or blank) shows the provider's name for it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Which keychain key it reads: models with the same id share one key. `None` reads the
+    /// provider's key (one per provider and server), the one saved before keys were kept per
+    /// model, so models added before then keep working without moving a key.
+    #[serde(default)]
+    pub key_id: Option<String>,
 }
 
 impl AiModel {
     /// A model with a fresh id.
     pub fn new(provider: ProviderKind, model: impl Into<String>, base_url: Option<String>) -> Self {
-        Self { id: uuid::Uuid::now_v7().to_string(), provider, model: model.into(), base_url }
+        Self { id: uuid::Uuid::now_v7().to_string(), provider, model: model.into(), base_url, name: None, key_id: None }
+    }
+
+    /// The name you gave it, when it is not blank.
+    pub fn custom_name(&self) -> Option<&str> {
+        self.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+    }
+
+    /// The key id it reads, when it has its own (or shared) key rather than the provider's.
+    pub fn key(&self) -> Option<&str> {
+        self.key_id.as_deref().map(str::trim).filter(|k| !k.is_empty())
     }
 
     /// The server address, when one is set.
@@ -424,7 +442,7 @@ const DEFAULT_SMALL_MODEL: &str = "claude-haiku-5-5";
 
 impl Default for AiSettings {
     fn default() -> Self {
-        let model = |id: &str, name: &str| AiModel { id: id.into(), provider: ProviderKind::Anthropic, model: name.into(), base_url: None };
+        let model = |id: &str, name: &str| AiModel { id: id.into(), provider: ProviderKind::Anthropic, model: name.into(), base_url: None, name: None, key_id: None };
         Self {
             models: vec![model("standard", DEFAULT_MODEL), model("small", DEFAULT_SMALL_MODEL)],
             model_id: "standard".into(),
@@ -532,8 +550,8 @@ impl From<StoredAiSettings> for AiSettings {
             };
             let small_provider = s.fast_provider.unwrap_or(s.provider);
             let small_url = if s.fast_provider.is_some() { s.fast_base_url } else { s.base_url.clone() };
-            let standard = AiModel { id: "standard".into(), provider: s.provider, model: fitted(s.provider, s.model, DEFAULT_MODEL), base_url: s.base_url };
-            let small = AiModel { id: "small".into(), provider: small_provider, model: fitted(small_provider, s.fast_model, DEFAULT_SMALL_MODEL), base_url: small_url };
+            let standard = AiModel { id: "standard".into(), provider: s.provider, model: fitted(s.provider, s.model, DEFAULT_MODEL), base_url: s.base_url, name: None, key_id: None };
+            let small = AiModel { id: "small".into(), provider: small_provider, model: fitted(small_provider, s.fast_model, DEFAULT_SMALL_MODEL), base_url: small_url, name: None, key_id: None };
             ai.model_id = ai.add(standard);
             ai.small_model_id = ai.add(small);
         }
@@ -866,6 +884,27 @@ mod ai_model_tests {
         json["provider"] = "claude_code".into();
         assert_eq!(serde_json::from_value::<AiSettings>(json).unwrap(), ai);
         assert_eq!(ai.standard().unwrap().id, id);
+    }
+
+    #[test]
+    fn models_saved_before_names_and_keys_read_the_provider_key() {
+        let ai = old(r#"{"models":[{"id":"a","provider":"anthropic","model":"claude-sonnet-5-5","base_url":null}],"model_id":"a","small_model_id":"a"}"#);
+        let model = &ai.models[0];
+        assert_eq!((model.name.as_deref(), model.key_id.as_deref()), (None, None));
+        assert_eq!((model.custom_name(), model.key()), (None, None));
+    }
+
+    #[test]
+    fn a_blank_name_or_key_id_counts_as_none_and_both_round_trip() {
+        let mut model = AiModel::new(ProviderKind::Anthropic, "claude-haiku-5-5", None);
+        model.name = Some("  ".into());
+        model.key_id = Some(" ".into());
+        assert_eq!((model.custom_name(), model.key()), (None, None));
+        model.name = Some(" Quick Claude ".into());
+        model.key_id = Some("k1".into());
+        assert_eq!((model.custom_name(), model.key()), (Some("Quick Claude"), Some("k1")));
+        let json = serde_json::to_string(&model).unwrap();
+        assert_eq!(serde_json::from_str::<AiModel>(&json).unwrap(), model);
     }
 
     #[test]

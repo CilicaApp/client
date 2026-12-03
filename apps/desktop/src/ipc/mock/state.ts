@@ -49,6 +49,8 @@ export interface MockState {
   permissions: Permissions;
   /** Keychain accounts with a key (see `keyAccount`). The key itself is never kept. */
   providerKeys: string[];
+  /** The last 4 characters of each saved key, by account, as the app shows them. */
+  keyHints: Record<string, string>;
   recording: RecordingState;
 }
 
@@ -101,9 +103,30 @@ export function defaultSettings(onboardingDone: boolean): Settings {
     ai: {
       // Three models, one of them local, so the composer's model picker has something to show.
       models: [
-        { id: "standard", provider: "anthropic", model: "claude-sonnet-5-5", base_url: null },
-        { id: "small", provider: "anthropic", model: "claude-haiku-5-5", base_url: null },
-        { id: "local", provider: "ollama", model: "qwen3:8b", base_url: null },
+        {
+          id: "standard",
+          provider: "anthropic",
+          model: "claude-sonnet-5-5",
+          base_url: null,
+          name: null,
+          key_id: null,
+        },
+        {
+          id: "small",
+          provider: "anthropic",
+          model: "claude-haiku-5-5",
+          base_url: null,
+          name: null,
+          key_id: null,
+        },
+        {
+          id: "local",
+          provider: "ollama",
+          model: "qwen3:8b",
+          base_url: null,
+          name: null,
+          key_id: null,
+        },
       ],
       model_id: "standard",
       small_model_id: "small",

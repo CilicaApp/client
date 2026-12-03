@@ -2,7 +2,7 @@
  * A compact choice from a list (input device, language, provider): a secondary button that opens
  * a strong-glass menu with a check on the current option.
  */
-import { Check, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronsUpDown, type LucideIcon } from "lucide-react";
 import { DropdownMenu as DM } from "radix-ui";
 import type { CSSProperties } from "react";
 import { cn } from "./cn";
@@ -66,6 +66,92 @@ export function SelectMenu<V extends string>({
                 <span className="nt-menu-label">
                   {o.label}
                   {o.hint && <span className="nt-select-hint">{o.hint}</span>}
+                </span>
+              </DM.RadioItem>
+            ))}
+          </DM.RadioGroup>
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
+  );
+}
+
+export interface RichSelectOption<V extends string> extends SelectOption<V> {
+  icon?: LucideIcon;
+  disabled?: boolean;
+}
+
+/**
+ * A choice that names more than a word (a model and who serves it): a full-width field showing
+ * the current option's icon, name and second line, opening a strong-glass menu as wide as it.
+ */
+export function RichSelect<V extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  placeholder = "Choose",
+  placeholderHint,
+  disabled,
+  className,
+}: {
+  value: V | null;
+  options: readonly RichSelectOption<V>[];
+  onChange: (value: V) => void;
+  /** Accessible name of the control. */
+  label: string;
+  /** Shown when no option is chosen. */
+  placeholder?: string;
+  placeholderHint?: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const current = options.find((o) => o.value === value);
+  const hint = current ? current.hint : placeholderHint;
+  return (
+    <DM.Root>
+      <DM.Trigger asChild disabled={disabled}>
+        <button
+          type="button"
+          className={cn("nt-rich-select", className)}
+          aria-label={`${label}: ${current?.label ?? placeholder}`}
+        >
+          {current?.icon && <Icon icon={current.icon} size="sm" className="nt-rich-select-icon" />}
+          <span className="nt-rich-select-text">
+            <span className="nt-rich-select-label">{current?.label ?? placeholder}</span>
+            {hint && <span className="nt-rich-select-hint">{hint}</span>}
+          </span>
+          <Icon icon={ChevronsUpDown} size="sm" className="nt-faint" />
+        </button>
+      </DM.Trigger>
+      <DM.Portal>
+        <DM.Content
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          loop
+          className="nt-menu nt-glass-strong nt-menu-layer nt-rich-select-menu"
+          style={
+            { "--origin": "var(--radix-dropdown-menu-content-transform-origin)" } as CSSProperties
+          }
+        >
+          <DM.RadioGroup value={value ?? ""} onValueChange={(v) => onChange(v as V)}>
+            {options.map((o) => (
+              <DM.RadioItem
+                key={o.value}
+                value={o.value}
+                disabled={o.disabled}
+                className="nt-menu-item nt-select-item nt-rich-select-item"
+              >
+                {o.icon && <Icon icon={o.icon} size="sm" className="nt-rich-select-icon" />}
+                <span className="nt-menu-label">
+                  {o.label}
+                  {o.hint && <span className="nt-select-hint">{o.hint}</span>}
+                </span>
+                <span className="nt-select-check">
+                  <DM.ItemIndicator>
+                    <Icon icon={Check} size="sm" />
+                  </DM.ItemIndicator>
                 </span>
               </DM.RadioItem>
             ))}
