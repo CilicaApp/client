@@ -6,20 +6,24 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { create } from "zustand";
 import { useBackendEvent } from "@/app/backendEvents";
+import { SYSTEM_SETTINGS, THIS_DEVICE } from "@/app/platform";
 import { qk } from "@/app/queryKeys";
 import { api, errorMessage } from "@/ipc/client";
 import type {
   LocalLlmModel,
   ModelDownloadProgress,
+  ModelUse,
   PermissionKind,
   Permissions,
-  ProviderKind,
+  Settings,
   SpeakerModel,
   SttEngine,
   SttModel,
 } from "@/ipc/types";
+import type { KeyHolder } from "@/lib/aiModels";
 import { haptic } from "@/lib/haptics";
 import { toast } from "@/lib/toast";
+import type { KeyCheck } from "./fields";
 
 // ───────── Permissions ─────────
 
@@ -53,7 +57,7 @@ export function openPermissionSettings(kind: PermissionKind) {
   api
     .openPermissionSettings(kind)
     .catch((error: unknown) =>
-      toast.error("System Settings did not open", { description: errorMessage(error) }),
+      toast.error(`Cilica could not open ${SYSTEM_SETTINGS}`, { description: errorMessage(error) }),
     );
 }
 
@@ -129,7 +133,7 @@ export function useModelDownloadEvents() {
       if (voiceModel) {
         void queryClient.invalidateQueries({ queryKey: qk.speakerModels });
         toast.success(`${name} is ready`, {
-          description: "Cilica tells speakers apart with it on this Mac.",
+          description: `Cilica tells speakers apart with it on ${THIS_DEVICE}.`,
         });
         return;
       }
@@ -137,7 +141,9 @@ export function useModelDownloadEvents() {
         list?.map((m) => (m.id === progress.model_id ? { ...m, downloaded: true } : m)),
       );
       void queryClient.invalidateQueries({ queryKey: qk.sttModels });
-      toast.success(`${name} is ready`, { description: "Meetings are transcribed on this Mac." });
+      toast.success(`${name} is ready`, {
+        description: `Meetings are transcribed on ${THIS_DEVICE}.`,
+      });
       return;
     }
     if (progress.error) {
@@ -315,7 +321,7 @@ export function useLocalModels(enabled: boolean) {
 }
 
 function refreshLocal(queryClient: ReturnType<typeof useQueryClient>) {
-  for (const key of [qk.localModels, qk.ollamaStatus, qk.providerStatus]) {
+  for (const key of [qk.localModels, qk.ollamaStatus, qk.aiModels]) {
     void queryClient.invalidateQueries({ queryKey: key });
   }
 }
@@ -335,13 +341,27 @@ function onLocalModelProgress(
     store.set(id, null);
     cancelled.delete(id);
     refreshLocal(queryClient);
-    if (!isApp) toast.success(`${name} is ready`, { description: "Cilica now runs on this Mac." });
+    if (!isApp) {
+      const ai = queryClient.getQueryData<Settings>(qk.settings)?.ai;
+      const chosen = (id: string | undefined) => {
+        const model = ai?.models.find((m) => m.id === id);
+        return model?.provider === "ollama" && model.model === tag;
+      };
+      const description = chosen(ai?.model_id)
+        ? `Cilica now runs on ${THIS_DEVICE}.`
+        : chosen(ai?.small_model_id)
+          ? `Small tasks now run on ${THIS_DEVICE}.`
+          : "It is in your models. Choose it as the standard or small model to use it.";
+      // A downloaded model joins your models; what it is used for stays as it was.
+      void api.selectLocalModel(tag, "neither").then(() => refreshLocal(queryClient));
+      toast.success(`${name} is ready`, { description });
+    }
     return;
   }
   if (progress.error) {
     refreshLocal(queryClient);
     const wasCancelled = cancelled.delete(id) || /cancel/i.test(progress.error);
-    // Shown inline on Settings › Cilica, next to the button that tries again.
+    // Shown inline on Settings › AI, next to the button that tries again.
     store.set(id, wasCancelled ? null : { downloaded: null, total: null, error: progress.error });
     return;
   }
@@ -395,26 +415,39 @@ export function useLocalModelActions() {
     },
     onError: fail("The model was not deleted"),
   });
+  /** Add a local model to your models; `useAs` also gives it a job ("both" for a first model). */
   const choose = useMutation({
-    mutationFn: (modelId: string) => api.selectLocalModel(modelId),
+    mutationFn: async ({ modelId, useAs }: { modelId: string; useAs: ModelUse | "both" }) => {
+      if (useAs !== "both") return api.selectLocalModel(modelId, useAs);
+      await api.selectLocalModel(modelId, "standard");
+      return api.selectLocalModel(modelId, "small");
+    },
     onSuccess: refresh,
-    onError: fail("Cilica could not switch models"),
+    onError: fail("Cilica could not add that model"),
   });
   return { setUp, pull, cancel, remove, choose };
 }
 
 // ───────── Providers ─────────
 
+/**
+ * Save or remove a provider's key (for an OpenAI-compatible provider, the key of one server).
+ * Saving resolves with what the check found; a rejected key is an error and is not kept.
+ */
 export function useProviderKey() {
   const queryClient = useQueryClient();
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: qk.providerStatus });
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: qk.aiModels });
   const save = useMutation({
-    mutationFn: ({ kind, key }: { kind: ProviderKind; key: string }) =>
-      api.setProviderKey(kind, key),
+    mutationFn: async ({ kind, base_url, key }: KeyHolder & { key: string }): Promise<KeyCheck> => {
+      const note = await api.setProviderKey(kind, base_url, key);
+      return note
+        ? { ok: false, message: note }
+        : { ok: true, message: "The key works. It is saved in your keychain." };
+    },
     onSuccess: refresh,
   });
   const clear = useMutation({
-    mutationFn: (kind: ProviderKind) => api.clearProviderKey(kind),
+    mutationFn: ({ kind, base_url }: KeyHolder) => api.clearProviderKey(kind, base_url),
     onSuccess: () => {
       refresh();
       toast("Removed the key from your keychain");

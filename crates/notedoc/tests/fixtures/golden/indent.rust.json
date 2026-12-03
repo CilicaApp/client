@@ -1,0 +1,173 @@
+{
+  "markdown": "&#9;Indented with a tab.\n\n&#32; Two spaces kept.\n\nLine with a break  \n&#32;and an indented line after it.\n\n- &#9;An item that starts with a tab\n\n> &#32;A quote that starts with a space",
+  "markdownFromY": "&#9;Indented with a tab.\n\n&#32; Two spaces kept.\n\nLine with a break  \n&#32;and an indented line after it.\n\n- &#9;An item that starts with a tab\n\n> &#32;A quote that starts with a space",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "\tIndented with a tab.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "  Two spaces kept.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Line with a break",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "text": " and an indented line after it.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "\tAn item that starts with a tab",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": " A quote that starts with a space",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "\tIndented with a tab."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "  Two spaces kept."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Line with a break"
+            }
+          ]
+        },
+        {
+          "attrs": {},
+          "children": [],
+          "element": "hardBreak"
+        },
+        {
+          "text": [
+            {
+              "insert": " and an indented line after it."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "\tAn item that starts with a tab"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": " A quote that starts with a space"
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        }
+      ],
+      "element": "blockquote"
+    }
+  ]
+}

@@ -31,6 +31,8 @@ import { rangesOf, useAiGlow } from "./aiGlow";
 import { CilicaAtWork } from "./CilicaAtWork";
 import { noteExtensions } from "./editor/extensions";
 import type { InlineLinkHandlers } from "./editor/inlineLinkHint";
+import type { MathHandlers } from "./editor/math";
+import type { ColumnMenuTarget } from "./editor/tableTools";
 import type { SuggestHandlers } from "./editor/wikiSuggest";
 import { InlineLinkHint, useInlineLinkMatcher } from "./InlineLinkHint";
 import { ImageNodeView } from "./images/ImageNodeView";
@@ -41,8 +43,12 @@ import { imageSaver } from "./images/saver";
 import { useImageFileDrop } from "./images/useImageFileDrop";
 import { useRevealImage } from "./images/useRevealImage";
 import { LinkSuggest } from "./LinkSuggest";
+import { MathEdit } from "./MathEdit";
 import type { NoteDocSession } from "./noteDoc";
+import { useOpenEditor } from "./openEditor";
+import { useActivePane } from "./pane";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { TableColumnMenu } from "./TableColumnMenu";
 import { useNoteDoc } from "./useNoteDoc";
 import { useNoteViewState } from "./viewState";
 
@@ -118,9 +124,11 @@ function BoundEditor({
   openLinkRef.current = openLink;
   const suggest = useRef<SuggestHandlers | null>(null);
   const linkHint = useRef<InlineLinkHandlers | null>(null);
+  const math = useRef<MathHandlers | null>(null);
   const matchTitle = useInlineLinkMatcher(note);
   const readOnlyNow = useRef(readOnly);
   readOnlyNow.current = readOnly;
+  const [columnMenu, setColumnMenu] = useState<ColumnMenuTarget | null>(null);
   const editor = useEditor({
     // ProseMirror's base styles are in ui/prosemirror.css, so no <style> is injected
     injectCSS: false,
@@ -137,13 +145,15 @@ function BoundEditor({
           };
         },
         subscribe: (listener) => useLinkResolver.subscribe(listener),
-        onOpen: (attrs) => openLinkRef.current(attrs.target),
+        onOpen: (attrs, event) => openLinkRef.current(attrs.target, event),
       },
       suggest: () => suggest.current,
       linkHint: { match: matchTitle, handlers: () => linkHint.current },
+      math: () => math.current,
       onOpenTag: (tag) => openGraph(`t:${tag.toLowerCase()}`),
       images: { saver: () => imageSaver, view: ImageNodeView },
       document: session.doc,
+      tableMenu: () => setColumnMenu,
     }),
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
@@ -206,9 +216,28 @@ function BoundEditor({
 
   useImageFileDrop(editor);
   useRevealImage(editor);
-  useAction("note.insertImage", () => {
-    if (editor?.isEditable) void insertImagesFromPicker(editor);
-  });
+  const active = useActivePane();
+  useAction(
+    "note.insertImage",
+    () => {
+      if (editor?.isEditable) void insertImagesFromPicker(editor);
+    },
+    active,
+  );
+  useAction(
+    "note.insertTable",
+    () => {
+      if (editor?.isEditable) editor.chain().focus().insertNoteTable().run();
+    },
+    active,
+  );
+
+  // The active pane's editor is the one "Add to note" writes to.
+  useEffect(() => {
+    if (!editor || !active) return;
+    useOpenEditor.getState().open(note.id, editor);
+    return () => useOpenEditor.getState().close(editor);
+  }, [editor, active, note.id]);
 
   useImperativeHandle(
     ref,
@@ -236,7 +265,9 @@ function BoundEditor({
       <LinkSuggest editor={editor} handlers={suggest} excludeNoteId={note.id} />
       <InlineLinkHint editor={editor} handlers={linkHint} />
       <SelectionToolbar editor={editor} />
+      <MathEdit editor={editor} handlers={math} />
       <ImageToolbar editor={editor} />
+      <TableColumnMenu editor={editor} target={columnMenu} onClose={() => setColumnMenu(null)} />
       <ImageViewerHost />
     </>
   );

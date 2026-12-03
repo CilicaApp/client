@@ -2,6 +2,7 @@
   <img src="apps/desktop/src-tauri/icons/icon.png" alt="Cilica logo" width="160" height="160">
   <h1>Cilica</h1>
   <p><strong>Local notes app with an AI assistant and a bot-free meeting summariser</strong></p>
+  <p><a href="https://github.com/CilicaApp/client/releases/latest"><strong>Download Cilica</strong></a> for macOS, Windows and Linux</p>
 </div>
 
 Cilica is a free, open-source desktop notes app with an AI assistant and a meeting summariser. You write in Markdown and organise notes into categories, and Cilica, the built-in assistant, can read and edit all of them: sort them, summarise them, tidy them up, or answer questions about them. When you're on a call, the meeting summariser records your microphone and your computer's audio, with no bot joining. It transcribes the call on your computer and turns it into a note with a summary, decisions and action items.
@@ -16,8 +17,10 @@ I wanted something like Granola or Anarlog. Granola is a paid subscription, and 
 
 ## Features
 
-- **Markdown notes** in a rich editor, stored as plain Markdown
+- **Markdown notes** in a rich editor, stored as plain Markdown, with full version history you can restore from
 - **Note categories** to keep notes organised
+- **Links and a graph.** Link notes with `[[links]]` as in Obsidian, see what links back to a note and which notes mention it, and explore everything in the graph (⌘G).
+- **Images, tables and equations.** Paste or drop in images and search the text inside them. Filter, sort and sum tables. Write equations in LaTeX.
 - **An assistant with read and write access.** Cilica can sort notes into categories, summarise, find action items, draft follow-ups, and rewrite or tidy notes. Every change can be undone, edits show a diff, and Cilica asks before deleting anything.
 - **Meeting transcription and summaries.** Records any call app with no bot, transcribes on-device with Whisper, labels speakers, and writes a summary with decisions and action items.
 - **Bring your own AI provider:** Anthropic, OpenAI, OpenRouter, or local models through Ollama or LM Studio
@@ -25,7 +28,9 @@ I wanted something like Granola or Anarlog. Granola is a paid subscription, and 
 - **Private by default.** Notes, audio and transcripts stay on your computer, and API keys are stored in the OS keychain.
 - **Search everything** with ⌘K, across notes and transcripts, or ask Cilica straight from the search bar
 - **Saved people.** Cilica learns voices and suggests who is speaking in future meetings.
-- **Import from 45 other apps**, including Obsidian, Notion, Apple Notes, Granola, Otter and Fireflies. Importing again only brings in what changed, and any import can be undone.
+- **Import from 46 other apps**, including Obsidian, Notion, Apple Notes, Granola, Otter and Fireflies. Importing again skips notes you already have, and any import can be undone.
+- **Tabs**, if you like working that way. Turn them on in Settings › Tabs.
+- **Themes** with pixel-art scenes, each in a light and a dark version, and achievements to earn as you write and record
 
 <table>
   <tr>
@@ -54,13 +59,21 @@ Bring your notes with you. **Settings › Import** finds what's already on your 
 
 Anything else comes in from files: Markdown, Word, text, HTML, CSV, Evernote exports, VTT and SRT transcripts, or a zip of any of these.
 
-## Platforms
+## Download
 
-macOS 14.4 or later on Apple Silicon. Windows and Linux support is written but not yet tested.
+Get the latest version from the [releases page](https://github.com/CilicaApp/client/releases/latest). Cilica updates itself after that.
+
+| Platform | File to download |
+| --- | --- |
+| macOS 14.4 or later, Apple Silicon | `Cilica_<version>_aarch64.dmg` |
+| Windows 10 or 11 | `Cilica_<version>_x64_Setup.exe` |
+| Linux (x86_64) | `.AppImage`, `.deb` or `.rpm` |
+
+macOS is the main platform. Windows and Linux builds get less testing, so please [open an issue](https://github.com/CilicaApp/client/issues) if something doesn't work. On Linux, recording meetings needs PipeWire.
 
 ## Build from source
 
-Requirements: Rust (stable), [bun](https://bun.sh), cmake, and the Xcode command line tools on macOS.
+You only need this if you want to change Cilica. Requirements: Rust (stable), [bun](https://bun.sh), cmake, and the Xcode command line tools on macOS.
 
 ```bash
 bun install

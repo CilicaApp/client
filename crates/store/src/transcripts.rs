@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cilica_domain::{AudioChannel, Id, NamedBy, Person, PersonMeeting, PersonVoice, Quote, Segment, Speaker, SpeakerDetection, SpeakerSuggestion, Timestamp, Transcript, VoiceSampleShape, VoiceShape};
+use cilica_domain::{AudioChannel, COLOR_COUNT, Id, NamedBy, Person, PersonMeeting, PersonVoice, Quote, Segment, Speaker, SpeakerDetection, SpeakerSuggestion, Timestamp, Transcript, VoiceSampleShape, VoiceShape};
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 
@@ -33,8 +33,6 @@ pub const SELF_LABEL: &str = "You";
 /// Label of the system-channel speaker before diarization.
 pub const OTHERS_LABEL: &str = "Others";
 
-/// Number of `speaker-N` colour tokens.
-const COLOR_COUNT: u8 = 8;
 /// Voice samples kept per Saved person, the most recent: enough to cover how someone sounds on a
 /// call and in the room, few enough that comparing a voice with everyone stays quick.
 pub const MAX_SAMPLES: usize = 30;
@@ -701,9 +699,7 @@ impl Db {
     }
 
     pub async fn set_person_color(&self, person_id: Id, color_index: u8) -> StoreResult<Person> {
-        if !(1..=COLOR_COUNT).contains(&color_index) {
-            return Err(StoreError::Invalid(format!("Pick a colour from 1 to {COLOR_COUNT}.")));
-        }
+        check_color(color_index)?;
         let done = sqlx::query("UPDATE people SET color_index = ? WHERE id = ?")
             .bind(color_index as i64)
             .bind(person_id.to_string())
@@ -984,6 +980,15 @@ fn clamp_color(c: u8) -> u8 {
     c.clamp(1, COLOR_COUNT)
 }
 
+/// A colour someone picked (a person's, a category's) must be one of the `speaker-N` tokens.
+pub(crate) fn check_color(color_index: u8) -> StoreResult<()> {
+    if (1..=COLOR_COUNT).contains(&color_index) {
+        Ok(())
+    } else {
+        Err(StoreError::Invalid(format!("Pick a colour from 1 to {COLOR_COUNT}.")))
+    }
+}
+
 pub(crate) fn parse_id(s: &str) -> StoreResult<Id> {
     Id::parse_str(s).map_err(|e| StoreError::Invalid(format!("Stored id {s:?} is not valid: {e}")))
 }
@@ -1004,7 +1009,7 @@ fn speaker_from_row(r: &SqliteRow) -> StoreResult<Speaker> {
         note_id: parse_id(&note_id)?,
         label: r.try_get("label")?,
         person_id: person.as_deref().map(parse_id).transpose()?,
-        color_index: clamp_color(color.clamp(1, COLOR_COUNT as i64) as u8),
+        color_index: color.clamp(1, COLOR_COUNT as i64) as u8,
         is_self: r.try_get("is_self")?,
     })
 }

@@ -1,61 +1,42 @@
 /**
- * The panel at rest (no conversation open): one line on what Cilica can see, up to 3 suggestions
- * with an icon each, and the conversations, running ones first.
+ * The panel at rest (no conversation open): Cilica's mark, one question, and one suggested prompt
+ * that changes every few seconds. The prompts are Cilica's suggestions for what you are looking
+ * at; before they arrive, or with suggestions turned off, a few that always make sense stand in.
  */
-import {
-  CalendarCheck,
-  FileText,
-  ListChecks,
-  type LucideIcon,
-  Mail,
-  MessageSquare,
-  PencilLine,
-  Search,
-  Users,
-} from "lucide-react";
-import type { PromptChip, Thread, ViewContext } from "@/ipc/types";
+import type { PromptChip, ViewContext } from "@/ipc/types";
 
-/** Suggestions shown at rest. More than this and the panel stops being calm. */
-export const MAX_SUGGESTIONS = 3;
-/** Conversations listed at rest before "See all". */
-export const RECENT_LIMIT = 4;
+/** How long each prompt stays before the next one takes its place. */
+export const PROMPT_BEAT_MS = 3000;
+/** Prompts in the cycle. More than this and you never see the first one again. */
+export const MAX_PROMPTS = 5;
 
-/** "Cilica can see this note and its transcript." */
-export function seeLine(context: ViewContext): string {
-  if (context.selected_text?.trim()) return "Cilica can see what you selected in this note.";
-  if (context.note_id)
-    return context.panel === "transcript"
-      ? "Cilica can see this note and its transcript."
-      : "Cilica can see this note, and opens others when it needs them.";
-  if (context.search_query) return `Cilica can see your search for “${context.search_query}”.`;
-  if (context.category_id) return "Cilica can see this category.";
-  return "Cilica can read every note and transcript you have.";
+export interface HomePrompt {
+  /** The words on the pill. */
+  label: string;
+  /** What is sent when you press it. */
+  prompt: string;
 }
 
-const ICONS: [RegExp, LucideIcon][] = [
-  [/\b(e-?mail|follow-?up|reply|message)\b/i, Mail],
-  [/\b(action items?|to-?dos?|tasks?|checklist|open items?)\b/i, ListChecks],
-  [/\b(remind|schedule|every|weekly|daily|deadline|due)\b/i, CalendarCheck],
-  [/\b(who|people|person|commit(ted|ments?)?|owners?)\b/i, Users],
-  [/\b(find|search|related|duplicates?|similar|asked)\b/i, Search],
-  [/\b(tighten|rewrite|edit|shorter|clearer|tidy|fix)\b/i, PencilLine],
-  [/\b(summar(y|ise|ize)|digest|recap|overview)\b/i, FileText],
-];
+const same = (label: string): HomePrompt => ({ label, prompt: label });
 
-/** An icon that says what kind of thing a suggestion does. */
-export function suggestionIcon(chip: PromptChip): LucideIcon {
-  const text = `${chip.label} ${chip.prompt}`;
-  return ICONS.find(([pattern]) => pattern.test(text))?.[1] ?? MessageSquare;
-}
+const FOR_TRANSCRIPT = [
+  "Who owns what after this call?",
+  "Draft a follow-up email",
+  "What did we decide?",
+].map(same);
+const FOR_NOTE = ["Summarise this note", "Find related notes", "Pull out the action items"].map(
+  same,
+);
+const FOR_ALL = [
+  "What did I work on this week?",
+  "What is still open across my notes?",
+  "Find notes that cover the same thing",
+].map(same);
 
-/** The conversations at rest: running ones first, then the newest, up to `limit` in all. */
-export function restingConversations(
-  threads: Thread[],
-  running: ReadonlySet<string>,
-  limit: number = RECENT_LIMIT,
-): { shown: Thread[]; more: boolean } {
-  const live = threads.filter((t) => running.has(t.id));
-  const rest = threads.filter((t) => !running.has(t.id));
-  const shown = [...live, ...rest.slice(0, Math.max(0, limit - live.length))];
-  return { shown, more: threads.length > shown.length };
+/** The prompts to cycle through: Cilica's suggestions when there are any, else the built-in ones. */
+export function homePrompts(chips: readonly PromptChip[], context: ViewContext): HomePrompt[] {
+  if (chips.length > 0)
+    return chips.slice(0, MAX_PROMPTS).map((c) => ({ label: c.label, prompt: c.prompt }));
+  if (!context.note_id) return FOR_ALL;
+  return context.panel === "transcript" ? FOR_TRANSCRIPT : FOR_NOTE;
 }

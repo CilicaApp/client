@@ -1,21 +1,17 @@
 /**
- * Cilica at work in the open note: while a turn reads or edits this note, a marker washes the
- * section it is on and springs to the next one as the work moves, like someone moving around your
- * screen. Reading sweeps the note section by section; an edit jumps to the text it changes and
- * brings it into view (unless you are typing). The marker leaves when the turn ends.
+ * Cilica at work in the open note: while a turn edits this note, the section it is changing is
+ * washed and labelled "Cilica is editing". A suggested edit stays marked, "Waiting for your
+ * answer", until you accept or reject it. Only that one section is marked: reading marks nothing,
+ * and the marker never travels through the note. The edit comes into view unless you are typing.
  */
 import type { Node as PmNode } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/react";
-import { Eye, PencilLine } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Focus, useCilicaActivity } from "@/features/assistant/activity";
 import { useProposalStatus } from "@/features/proposals/hooks";
 import { CilicaMarker, type MarkerBox } from "@/ui";
 import { rangesOf } from "./aiGlow";
-
-/** How long the reading sweep stays on a section before moving on. */
-const SWEEP_MS = 650;
 
 type Span = [first: number, last: number];
 
@@ -31,13 +27,18 @@ export function sectionsOf(doc: PmNode): Span[] {
   return spans;
 }
 
-/** The top-level blocks holding `phrases`, as one span; the last block when none is found. */
-export function spanOf(doc: PmNode, phrases: readonly string[]): Span | null {
-  if (doc.childCount === 0) return null;
-  const ranges = rangesOf(doc, phrases);
-  if (ranges.length === 0) return [doc.childCount - 1, doc.childCount - 1];
-  const indexes = ranges.map((r) => doc.resolve(r.from).index(0));
-  return [Math.min(...indexes), Math.max(...indexes)];
+/**
+ * The section an edit lands in: the one holding the first of `phrases` found in the note, or the
+ * last section when none is found (the edit adds to the end).
+ */
+export function sectionOf(doc: PmNode, phrases: readonly string[]): Span | null {
+  const sections = sectionsOf(doc);
+  if (sections.length === 0) return null;
+  const first = rangesOf(doc, phrases)
+    .map((r) => doc.resolve(r.from).index(0))
+    .sort((a, b) => a - b)[0];
+  if (first === undefined) return sections[sections.length - 1] ?? null;
+  return sections.find(([from, to]) => first >= from && first <= to) ?? [first, first];
 }
 
 function blockDom(editor: Editor, index: number): HTMLElement | null {
@@ -68,9 +69,8 @@ function boxOf(editor: Editor, host: HTMLElement, span: Span): MarkerBox | null 
 }
 
 const LABELS: Record<Focus["mode"], string> = {
-  reading: "Cilica is reading",
-  editing: "Cilica is editing here",
-  suggesting: "Cilica suggests a change here",
+  editing: "Cilica is editing",
+  suggesting: "Waiting for your answer",
 };
 
 export function CilicaAtWork({
@@ -89,16 +89,10 @@ export function CilicaAtWork({
   const reduced = useReducedMotion() ?? false;
   const host = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<MarkerBox | null>(null);
-  const [step, setStep] = useState(0);
+  const [place, setPlace] = useState("");
   const [layoutTick, setLayoutTick] = useState(0);
-
-  // The reading sweep: move to the next section on a short beat (in place under Reduce motion).
-  useEffect(() => {
-    setStep(0);
-    if (focus?.mode !== "reading" || reduced) return;
-    const t = setInterval(() => setStep((s) => s + 1), SWEEP_MS);
-    return () => clearInterval(t);
-  }, [focus, reduced]);
+  /** The section last brought into view, so a re-measure does not scroll again. */
+  const shown = useRef<string | null>(null);
 
   // Re-measure when the note's text or the column's width changes.
   useEffect(() => {
@@ -117,34 +111,26 @@ export function CilicaAtWork({
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed || !focus || !host.current) {
       setBox(null);
+      shown.current = null;
       return;
     }
-    const doc = editor.state.doc;
-    let span: Span | null;
-    if (focus.mode === "reading" && focus.phrases.length === 0) {
-      const sections = sectionsOf(doc);
-      span = sections.length ? (sections[step % sections.length] ?? null) : null;
-    } else {
-      span = spanOf(doc, focus.phrases);
-    }
-    const next = span ? boxOf(editor, host.current, span) : null;
-    setBox(next);
-    // An edit you are not typing next to comes into view.
-    if (next && span && focus.mode !== "reading" && !editor.isFocused) {
+    const span = sectionOf(editor.state.doc, focus.phrases);
+    setBox(span ? boxOf(editor, host.current, span) : null);
+    // An edit you are not typing next to comes into view, once.
+    const key = span ? `${focus.turnId}:${span[0]}` : null;
+    if (key) setPlace(key);
+    if (span && key !== shown.current && !editor.isFocused) {
       blockDom(editor, span[0])?.scrollIntoView({
         block: "nearest",
         behavior: reduced ? "auto" : "smooth",
       });
     }
-  }, [editor, focus, step, layoutTick, reduced]);
+    shown.current = key;
+  }, [editor, focus, layoutTick, reduced]);
 
   return (
     <div className="nt-editor-host" ref={host}>
-      <CilicaMarker
-        box={box}
-        label={focus ? LABELS[focus.mode] : ""}
-        icon={focus?.mode === "reading" ? Eye : PencilLine}
-      />
+      <CilicaMarker box={box} place={place} label={focus ? LABELS[focus.mode] : ""} />
       {children}
     </div>
   );

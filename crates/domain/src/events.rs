@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    AccountStatus, AppError, AssistantEvent, AudioLevels, DeviceApprovalRequest, EncryptionStatus, Id, ImageTextStatus,
-    ImportProgress, MeetingDetected, ModelDownloadProgress, RecordingState, Segment, Settings, SyncStatus, TaskRun,
+    AccountStatus, AppError, AssistantEvent, AudioLevels, DeviceApprovalRequest, EncryptionStatus, GistStatus, Id,
+    ImageTextStatus, ImportProgress, MeetingDetected, ModelDownloadProgress, RecordingState, Segment, Settings, SyncStatus, TaskRun,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -77,6 +77,9 @@ pub enum DataScope {
     SwearJar,
     /// Settings › Import: runs and detections.
     Imports,
+    /// Note summaries for previews (`NoteSummary::gist`) were written. Lists only: open notes
+    /// are untouched.
+    Gists,
 }
 
 /// Everything the backend tells the UI. Crates emit these through an [`EventSink`];
@@ -183,6 +186,10 @@ pub enum AppEvent {
         note_id: Id,
         author: String,
         update: String,
+    },
+    /// Summarising existing notes (Settings › AI) moved on: started, wrote another, or stopped.
+    GistProgress {
+        status: GistStatus,
     },
 }
 

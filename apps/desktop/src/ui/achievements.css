@@ -1,0 +1,188 @@
+/* Achievements (Settings › Achievements) and the audio kept here (Settings › Transcription). */
+
+/* ───────── Summary ───────── */
+.nt-ach-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  padding: var(--space-5);
+}
+.nt-ach-summary-count {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.nt-ach-count {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font: 640 32px / 36px var(--font-sans);
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.nt-ach-count small {
+  font: 500 14px / 20px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+.nt-ach-count .nt-roll,
+.nt-kept-number .nt-roll {
+  height: 36px;
+}
+.nt-ach-summary-count .nt-progress {
+  max-width: 320px;
+}
+.nt-ach-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.nt-ach-note-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.nt-ach-note-label {
+  font: 550 11px / 16px var(--font-sans);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.nt-ach-note-name {
+  font: 600 14px / 20px var(--font-sans);
+}
+.nt-ach-note-detail {
+  font: 450 12px / 16px var(--font-sans);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ───────── A shelf ───────── */
+.nt-ach-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nt-ach-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+.nt-ach-row + .nt-ach-row {
+  box-shadow: inset 0 0.5px 0 var(--line);
+}
+/* Three screen pixels to each art pixel: large enough to read, small enough for a row. */
+.nt-pixel-art.nt-ach-art {
+  width: 72px;
+  height: 60px;
+}
+.nt-ach-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nt-ach-name {
+  font: 600 14px / 20px var(--font-sans);
+  text-wrap: balance;
+}
+.nt-ach-how {
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink-2);
+}
+/* A ladder's steps: one mark each, filled once earned. */
+.nt-ach-steps {
+  display: flex;
+  gap: 3px;
+  margin-top: var(--space-1);
+}
+.nt-ach-steps span[aria-hidden] {
+  width: 10px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-press);
+}
+.nt-ach-steps span[data-on] {
+  background: var(--accent);
+}
+.nt-ach-row-ahead .nt-ach-name {
+  color: var(--ink-2);
+}
+.nt-ach-state {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font: 450 12px / 16px var(--font-sans);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.nt-ach-tick {
+  width: var(--size-icon-sm);
+  height: var(--size-icon-sm);
+  color: var(--success);
+}
+.nt-ach-state-ahead {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1-5);
+  width: 148px;
+}
+.nt-ach-state-ahead .nt-progress {
+  width: 100%;
+}
+.nt-ach-progress {
+  text-align: right;
+}
+@media (max-width: 560px) {
+  .nt-ach-row {
+    flex-wrap: wrap;
+  }
+  .nt-ach-state-ahead {
+    width: 100%;
+    align-items: flex-start;
+  }
+}
+
+/* ───────── Audio kept here ───────── */
+.nt-kept {
+  display: grid;
+  grid-template-columns: repeat(var(--kept-cols, 1), minmax(0, 1fr));
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-4) var(--space-5);
+}
+.nt-kept-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.nt-kept-number {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  font: 640 32px / 36px var(--font-sans);
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.nt-kept-number small {
+  margin-right: var(--space-1-5);
+  font: 500 14px / 20px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+.nt-kept-caption {
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink-2);
+}
+@media (max-width: 560px) {
+  .nt-kept {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

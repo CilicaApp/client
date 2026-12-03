@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use cilica_agent::{Agent, DbNoteStore, StaticProviders};
-use cilica_domain::{AiSettings, NullSink, ProviderKind, TaskRun, TaskRunStatus, new_id, now};
+use cilica_domain::{AiSettings, NullSink, TaskRun, TaskRunStatus, new_id, now};
 use cilica_llm::cilica::{AccessLoader, CilicaProvider, GatewayAccess};
 use cilica_llm::{CancellationToken, Provider};
 use cilica_store::Db;
@@ -199,7 +199,9 @@ impl TaskRunner {
             },
         };
         let providers = StaticProviders::new(provider);
-        *providers.settings.lock().unwrap_or_else(|p| p.into_inner()) = AiSettings { provider: ProviderKind::Cilica, model: model.clone(), fast_model: model, ..AiSettings::default() };
+        let mut settings = AiSettings::default();
+        settings.choose_cilica(&model, &model);
+        *providers.settings.lock().unwrap_or_else(|p| p.into_inner()) = settings;
         Ok(Agent::new(db.clone(), Arc::new(DbNoteStore(db.clone())), Arc::new(NullSink), Arc::new(providers)))
     }
 }

@@ -1,0 +1,1972 @@
+{
+  "markdown": "# Equations\n\nEinstein wrote $E = mc^2$ in 1905, and $a_1 * b_2 + c_{n}$ stays one equation.\n\nIt costs $5 and $10, or $20 for both. Shipping is $ 5 or $5 $ maybe, and $x$2nd is not a price.\n\nAn escaped dollar: \\$x$ stays text, and so does $5. A backslash before an equation: \\\\$y$.\n\nDollars that would read as an equation are escaped: \\$a$ and \\$\\$ here.\n\nInline across marks: *bold $x*y$ and\\* plus $\\frac{a}{b}_{c} + d_{e}$ and `$code$`.\n\nA link [with](https://example.com/$q$) $\\pi$ [inside](https://example.com/$q$) and [https://example.com/\\$z$](https://example.com/$z$) bare.\n\n$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$\n\n$$\nx + y = z\n$$\n\nText right before\n\n$$\n\\begin{aligned}\n  a &= b + c \\\\\n  d &= e\n\\end{aligned}\n$$\n\nand right after.\n\n$$\n\n$$\n\nA one-line block in a sentence \\$\\$x\\$\\$ stays inline.\n\n- An item with $\\alpha$ inside\n- An item with a block\n  $$\n  \\beta\n  $$\n\n> Quoted $\\gamma$\n>\n> $$\n> \\delta\n> $$\n\n\n| Name | Formula   |\n| ---- | --------- |\n| area | $\\pi r^2$ |\n| cost | $5 or $6  |\n\n\nEmpty \\$\\$ and \\$\\$\\$ runs.\n\\$\\$x$ at the start.\n\na\n\n$$\nx\n$$\n\n\\\\\n\n$$\ny\n$$\n\n$x$$y$ and $1$ and $1$2 and $a$b.\n\n# Heading with $h$\n\n~~struck~~ $s$ and H~\\$2$~O and x^\\$n$^.\n\n- one\n  $$\n  x\n  $$\n\n- [ ] task $t$\n  - nested $n$\n    $$\n    m\n    $$\n\n$$\na\n\nb\n$$\n\n$$\n+ c\n- d\n$$\n\nPara\n\n$$\nz\n$$\n\n> q\n>\n> $$\n> r\n> $$\n\n$$\nw\n$$\n\n[[Wiki $x$ link]] and\n\n![alt $i$](img.png)\n\nand \\$h$ and [https://a.io/\\$u$](https://a.io/$u$).\n\nEscaped \\\\\\$x$ and \\\\\\\\$x$ end.\n\nLine one  \n$x$ after a break.\n\n$e$ and $f$ and $g$.",
+  "markdownFromY": "# Equations\n\nEinstein wrote $E = mc^2$ in 1905, and $a_1 * b_2 + c_{n}$ stays one equation.\n\nIt costs $5 and $10, or $20 for both. Shipping is $ 5 or $5 $ maybe, and $x$2nd is not a price.\n\nAn escaped dollar: \\$x$ stays text, and so does $5. A backslash before an equation: \\\\$y$.\n\nDollars that would read as an equation are escaped: \\$a$ and \\$\\$ here.\n\nInline across marks: *bold $x*y$ and\\* plus $\\frac{a}{b}_{c} + d_{e}$ and `$code$`.\n\nA link [with](https://example.com/$q$) $\\pi$ [inside](https://example.com/$q$) and [https://example.com/\\$z$](https://example.com/$z$) bare.\n\n$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$\n\n$$\nx + y = z\n$$\n\nText right before\n\n$$\n\\begin{aligned}\n  a &= b + c \\\\\n  d &= e\n\\end{aligned}\n$$\n\nand right after.\n\n$$\n\n$$\n\nA one-line block in a sentence \\$\\$x\\$\\$ stays inline.\n\n- An item with $\\alpha$ inside\n- An item with a block\n  $$\n  \\beta\n  $$\n\n> Quoted $\\gamma$\n>\n> $$\n> \\delta\n> $$\n\n\n| Name | Formula   |\n| ---- | --------- |\n| area | $\\pi r^2$ |\n| cost | $5 or $6  |\n\n\nEmpty \\$\\$ and \\$\\$\\$ runs.\n\\$\\$x$ at the start.\n\na\n\n$$\nx\n$$\n\n\\\\\n\n$$\ny\n$$\n\n$x$$y$ and $1$ and $1$2 and $a$b.\n\n# Heading with $h$\n\n~~struck~~ $s$ and H~\\$2$~O and x^\\$n$^.\n\n- one\n  $$\n  x\n  $$\n\n- [ ] task $t$\n  - nested $n$\n    $$\n    m\n    $$\n\n$$\na\n\nb\n$$\n\n$$\n+ c\n- d\n$$\n\nPara\n\n$$\nz\n$$\n\n> q\n>\n> $$\n> r\n> $$\n\n$$\nw\n$$\n\n[[Wiki $x$ link]] and\n\n![alt $i$](img.png)\n\nand \\$h$ and [https://a.io/\\$u$](https://a.io/$u$).\n\nEscaped \\\\\\$x$ and \\\\\\\\$x$ end.\n\nLine one  \n$x$ after a break.\n\n$e$ and $f$ and $g$.",
+  "markdownTwice": "# Equations\n\nEinstein wrote $E = mc^2$ in 1905, and $a_1 * b_2 + c_{n}$ stays one equation.\n\nIt costs $5 and $10, or $20 for both. Shipping is $ 5 or $5 $ maybe, and $x$2nd is not a price.\n\nAn escaped dollar: \\$x$ stays text, and so does $5. A backslash before an equation: \\\\$y$.\n\nDollars that would read as an equation are escaped: \\$a$ and \\$\\$ here.\n\nInline across marks: *bold $x*y$ and\\* plus $\\frac{a}{b}_{c} + d_{e}$ and `$code$`.\n\nA link [with](https://example.com/$q$) $\\pi$ [inside](https://example.com/$q$) and [https://example.com/\\$z$](https://example.com/$z$) bare.\n\n$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$\n\n$$\nx + y = z\n$$\n\nText right before\n\n$$\n\\begin{aligned}\n  a &= b + c \\\\\n  d &= e\n\\end{aligned}\n$$\n\nand right after.\n\n$$\n\n$$\n\nA one-line block in a sentence \\$\\$x\\$\\$ stays inline.\n\n- An item with $\\alpha$ inside\n- An item with a block\n  $$\n  \\beta\n  $$\n\n> Quoted $\\gamma$\n>\n> $$\n> \\delta\n> $$\n\n\n| Name | Formula   |\n| ---- | --------- |\n| area | $\\pi r^2$ |\n| cost | $5 or $6  |\n\n\nEmpty \\$\\$ and \\$\\$\\$ runs.\n\\$\\$x$ at the start.\n\na\n\n$$\nx\n$$\n\n\\\\\n\n$$\ny\n$$\n\n$x$$y$ and $1$ and $1$2 and $a$b.\n\n# Heading with $h$\n\n~~struck~~ $s$ and H~\\$2$~O and x^\\$n$^.\n\n- one\n  $$\n  x\n  $$\n\n- [ ] task $t$\n  - nested $n$\n    $$\n    m\n    $$\n\n$$\na\n\nb\n$$\n\n$$\n+ c\n- d\n$$\n\nPara\n\n$$\nz\n$$\n\n> q\n>\n> $$\n> r\n> $$\n\n$$\nw\n$$\n\n[[Wiki $x$ link]] and\n\n![alt $i$](img.png)\n\nand \\$h$ and [https://a.io/\\$u$](https://a.io/$u$).\n\nEscaped \\\\\\$x$ and \\\\\\\\$x$ end.\n\nLine one  \n$x$ after a break.\n\n$e$ and $f$ and $g$.",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Equations",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Einstein wrote ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "E = mc^2"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " in 1905, and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "a_1 * b_2 + c_{n}"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " stays one equation.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "It costs $5 and $10, or $20 for both. Shipping is $ 5 or $5 $ maybe, and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "x"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": "2nd is not a price.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "An escaped dollar: $x$ stays text, and so does $5. A backslash before an equation: \\",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "y"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Dollars that would read as an equation are escaped: $a$ and $$ here.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Inline across marks: ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "bold $x",
+            "type": "text"
+          },
+          {
+            "text": "y$ and* plus ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "\\frac{a}{b}_{c} + d_{e}"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "code"
+              }
+            ],
+            "text": "$code$",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "A link ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com/$q$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "with ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "\\pi"
+            },
+            "type": "mathInline"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com/$q$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": " inside",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com/$z$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "https://example.com/$z$",
+            "type": "text"
+          },
+          {
+            "text": " bare.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": "\\int_0^1 x^2 \\, dx = \\frac{1}{3}"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "attrs": {
+          "latex": "x + y = z"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "Text right before",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": "\\begin{aligned}\n  a &= b + c \\\\\n  d &= e\n\\end{aligned}"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "and right after.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": ""
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "A one-line block in a sentence $$x$$ stays inline.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "An item with ",
+                    "type": "text"
+                  },
+                  {
+                    "attrs": {
+                      "latex": "\\alpha"
+                    },
+                    "type": "mathInline"
+                  },
+                  {
+                    "text": " inside",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "An item with a block",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "latex": "\\beta"
+                },
+                "type": "mathBlock"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Quoted ",
+                "type": "text"
+              },
+              {
+                "attrs": {
+                  "latex": "\\gamma"
+                },
+                "type": "mathInline"
+              }
+            ],
+            "type": "paragraph"
+          },
+          {
+            "attrs": {
+              "latex": "\\delta"
+            },
+            "type": "mathBlock"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Name",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Formula",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "area",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "attrs": {
+                          "latex": "\\pi r^2"
+                        },
+                        "type": "mathInline"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "cost",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "$5 or $6",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      },
+      {
+        "content": [
+          {
+            "text": "Empty $$ and $$$ runs.\n$$x$ at the start.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "a",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": "x"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "\\",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": "y"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "latex": "x"
+            },
+            "type": "mathInline"
+          },
+          {
+            "attrs": {
+              "latex": "y"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "1"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " and $1$2 and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "a"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": "b.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Heading with ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "h"
+            },
+            "type": "mathInline"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "strike"
+              }
+            ],
+            "text": "struck ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "s"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " and H",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "subscript"
+              }
+            ],
+            "text": "$2$",
+            "type": "text"
+          },
+          {
+            "text": "O and x",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "superscript"
+              }
+            ],
+            "text": "$n$",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "one",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "latex": "x"
+                },
+                "type": "mathBlock"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "task ",
+                    "type": "text"
+                  },
+                  {
+                    "attrs": {
+                      "latex": "t"
+                    },
+                    "type": "mathInline"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "nested ",
+                            "type": "text"
+                          },
+                          {
+                            "attrs": {
+                              "latex": "n"
+                            },
+                            "type": "mathInline"
+                          }
+                        ],
+                        "type": "paragraph"
+                      },
+                      {
+                        "attrs": {
+                          "latex": "m"
+                        },
+                        "type": "mathBlock"
+                      }
+                    ],
+                    "type": "listItem"
+                  }
+                ],
+                "type": "bulletList"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "attrs": {
+          "latex": "a\n\nb"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "attrs": {
+          "latex": "+ c\n- d"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "Para",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": "z"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "q",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          },
+          {
+            "attrs": {
+              "latex": "r"
+            },
+            "type": "mathBlock"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "attrs": {
+          "latex": "w"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Wiki $x$ link"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "align": null,
+          "alt": "alt $i$",
+          "height": null,
+          "pending": null,
+          "src": "img.png",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
+        "content": [
+          {
+            "text": "and $h$ and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://a.io/$u$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "https://a.io/$u$",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Escaped \\$x$ and \\\\",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "x"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " end.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Line one",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "attrs": {
+              "latex": "x"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " after a break.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "latex": "e"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "f"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "latex": "g"
+            },
+            "type": "mathInline"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Equations"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Einstein wrote "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "E = mc^2"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " in 1905, and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "a_1 * b_2 + c_{n}"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " stays one equation."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "It costs $5 and $10, or $20 for both. Shipping is $ 5 or $5 $ maybe, and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "x"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": "2nd is not a price."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "An escaped dollar: $x$ stays text, and so does $5. A backslash before an equation: \\"
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "y"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Dollars that would read as an equation are escaped: $a$ and $$ here."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Inline across marks: "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "bold $x"
+            },
+            {
+              "insert": "y$ and* plus "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "\\frac{a}{b}_{c} + d_{e}"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "code": {}
+              },
+              "insert": "$code$"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "A link "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://example.com/$q$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "with "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "\\pi"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://example.com/$q$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": " inside"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://example.com/$z$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "https://example.com/$z$"
+            },
+            {
+              "insert": " bare."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "latex": "\\int_0^1 x^2 \\, dx = \\frac{1}{3}"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {
+        "latex": "x + y = z"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Text right before"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "latex": "\\begin{aligned}\n  a &= b + c \\\\\n  d &= e\n\\end{aligned}"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "and right after."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "latex": ""
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "A one-line block in a sentence $$x$$ stays inline."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "An item with "
+                    }
+                  ]
+                },
+                {
+                  "attrs": {
+                    "latex": "\\alpha"
+                  },
+                  "children": [],
+                  "element": "mathInline"
+                },
+                {
+                  "text": [
+                    {
+                      "insert": " inside"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "An item with a block"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            },
+            {
+              "attrs": {
+                "latex": "\\beta"
+              },
+              "children": [],
+              "element": "mathBlock"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "Quoted "
+                }
+              ]
+            },
+            {
+              "attrs": {
+                "latex": "\\gamma"
+              },
+              "children": [],
+              "element": "mathInline"
+            }
+          ],
+          "element": "paragraph"
+        },
+        {
+          "attrs": {
+            "latex": "\\delta"
+          },
+          "children": [],
+          "element": "mathBlock"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Name"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Formula"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "area"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "latex": "\\pi r^2"
+                      },
+                      "children": [],
+                      "element": "mathInline"
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "cost"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "$5 or $6"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        }
+      ],
+      "element": "table"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Empty $$ and $$$ runs.\n$$x$ at the start."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "a"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "latex": "x"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "\\"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "latex": "y"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "latex": "x"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "attrs": {
+            "latex": "y"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "1"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " and $1$2 and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "a"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": "b."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Heading with "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "h"
+          },
+          "children": [],
+          "element": "mathInline"
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "strike": {}
+              },
+              "insert": "struck "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "s"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " and H"
+            },
+            {
+              "attributes": {
+                "subscript--u+herLyy": {}
+              },
+              "insert": "$2$"
+            },
+            {
+              "insert": "O and x"
+            },
+            {
+              "attributes": {
+                "superscript--bvwcCTfA": {}
+              },
+              "insert": "$n$"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "one"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            },
+            {
+              "attrs": {
+                "latex": "x"
+              },
+              "children": [],
+              "element": "mathBlock"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "task "
+                    }
+                  ]
+                },
+                {
+                  "attrs": {
+                    "latex": "t"
+                  },
+                  "children": [],
+                  "element": "mathInline"
+                }
+              ],
+              "element": "paragraph"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "text": [
+                            {
+                              "insert": "nested "
+                            }
+                          ]
+                        },
+                        {
+                          "attrs": {
+                            "latex": "n"
+                          },
+                          "children": [],
+                          "element": "mathInline"
+                        }
+                      ],
+                      "element": "paragraph"
+                    },
+                    {
+                      "attrs": {
+                        "latex": "m"
+                      },
+                      "children": [],
+                      "element": "mathBlock"
+                    }
+                  ],
+                  "element": "listItem"
+                }
+              ],
+              "element": "bulletList"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {
+        "latex": "a\n\nb"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {
+        "latex": "+ c\n- d"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Para"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "latex": "z"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "q"
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        },
+        {
+          "attrs": {
+            "latex": "r"
+          },
+          "children": [],
+          "element": "mathBlock"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {
+        "latex": "w"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Wiki $x$ link"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "alt": "alt $i$",
+        "src": "img.png"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "and $h$ and "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://a.io/$u$",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "https://a.io/$u$"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Escaped \\$x$ and \\\\"
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "x"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " end."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Line one"
+            }
+          ]
+        },
+        {
+          "attrs": {},
+          "children": [],
+          "element": "hardBreak"
+        },
+        {
+          "attrs": {
+            "latex": "x"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " after a break."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "latex": "e"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "f"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": " and "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "latex": "g"
+          },
+          "children": [],
+          "element": "mathInline"
+        },
+        {
+          "text": [
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

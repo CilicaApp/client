@@ -6,7 +6,7 @@
  * is the physical key (from `KeyboardEvent.code`), so shortcuts work on every keyboard layout.
  * Overrides live in `settings.keybinds` (action id → accelerator; "" unbinds an action).
  */
-import { isWeb } from "@/app/platform";
+import { isMac, isWeb } from "@/app/platform";
 
 export type KeybindScope =
   /** Registered by the backend as a global hotkey; works while Cilica is in the background. */
@@ -18,13 +18,25 @@ export type KeybindScope =
   /** Handled by the editor itself; listed for the cheat sheet and rebinding only. */
   | "editor";
 
-export type KeybindGroup = "General" | "Notes" | "View" | "Recording" | "Editing";
+export type KeybindGroup = "General" | "Notes" | "Tabs" | "View" | "Recording" | "Editing";
+
+/** The groups in the order Settings › Keybinds and the cheat sheet list them. */
+export const KEYBIND_GROUPS: readonly KeybindGroup[] = [
+  "General",
+  "Notes",
+  "Tabs",
+  "View",
+  "Recording",
+  "Editing",
+];
 
 export interface ActionDef {
   id: string;
   label: string;
   group: KeybindGroup;
   defaultKeys: string | null;
+  /** The default on Windows and Linux, where it differs from macOS's. */
+  pcKeys?: string;
   scope: KeybindScope;
   /** Fire even when focus is in a text field or the editor. */
   allowInInputs?: boolean;
@@ -78,6 +90,15 @@ export const ACTIONS = [
     label: "Insert image",
     group: "Notes",
     defaultKeys: "Mod+Shift+I",
+    scope: "note",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "note.insertTable",
+    label: "Insert table",
+    group: "Notes",
+    defaultKeys: "Mod+Alt+T",
     scope: "note",
     allowInInputs: true,
     inPalette: true,
@@ -215,19 +236,268 @@ export const ACTIONS = [
     allowInInputs: true,
     inPalette: true,
   },
+  {
+    id: "tab.new",
+    label: "New tab",
+    group: "Tabs",
+    defaultKeys: "Mod+T",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.close",
+    label: "Close tab",
+    group: "Tabs",
+    defaultKeys: "Mod+W",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.reopen",
+    label: "Reopen closed tab",
+    group: "Tabs",
+    defaultKeys: "Mod+Shift+T",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.switcher",
+    label: "Switch tabs",
+    group: "Tabs",
+    defaultKeys: "Ctrl+Tab",
+    pcKeys: "Mod+Tab",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.switcherBack",
+    label: "Switch tabs, going back",
+    group: "Tabs",
+    defaultKeys: "Ctrl+Shift+Tab",
+    pcKeys: "Mod+Shift+Tab",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.next",
+    label: "Next tab",
+    group: "Tabs",
+    defaultKeys: "Mod+Shift+]",
+    pcKeys: "Mod+PageDown",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.previous",
+    label: "Previous tab",
+    group: "Tabs",
+    defaultKeys: "Mod+Shift+[",
+    pcKeys: "Mod+PageUp",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.go1",
+    label: "Go to tab 1",
+    group: "Tabs",
+    defaultKeys: "Mod+1",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.go2",
+    label: "Go to tab 2",
+    group: "Tabs",
+    defaultKeys: "Mod+2",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.go3",
+    label: "Go to tab 3",
+    group: "Tabs",
+    defaultKeys: "Mod+3",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.go4",
+    label: "Go to tab 4",
+    group: "Tabs",
+    defaultKeys: "Mod+4",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.go5",
+    label: "Go to tab 5",
+    group: "Tabs",
+    defaultKeys: "Mod+5",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.go6",
+    label: "Go to tab 6",
+    group: "Tabs",
+    defaultKeys: "Mod+6",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.go7",
+    label: "Go to tab 7",
+    group: "Tabs",
+    defaultKeys: "Mod+7",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.go8",
+    label: "Go to tab 8",
+    group: "Tabs",
+    defaultKeys: "Mod+8",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "tab.goLast",
+    label: "Go to the last tab",
+    group: "Tabs",
+    defaultKeys: "Mod+9",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "nav.back",
+    label: "Back",
+    group: "View",
+    defaultKeys: "Mod+[",
+    pcKeys: "Alt+Left",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "nav.forward",
+    label: "Forward",
+    group: "View",
+    defaultKeys: "Mod+]",
+    pcKeys: "Alt+Right",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.pin",
+    label: "Pin or unpin tab",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+P",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.keep",
+    label: "Keep tab open",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+K",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.beside",
+    label: "Open beside, or show one at a time",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+\\",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.closeOthers",
+    label: "Close other tabs",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+W",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.list",
+    label: "Show every tab",
+    group: "Tabs",
+    defaultKeys: "Mod+Shift+A",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.tidy",
+    label: "Move idle tabs to Earlier",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+E",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "tab.focusBar",
+    label: "Move focus to the tab bar",
+    group: "Tabs",
+    defaultKeys: "Ctrl+F6",
+    pcKeys: "Mod+F6",
+    scope: "app",
+    allowInInputs: true,
+  },
+  {
+    id: "desk.new",
+    label: "New desk",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+N",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "desk.next",
+    label: "Next desk",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+Right",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
+  {
+    id: "desk.previous",
+    label: "Previous desk",
+    group: "Tabs",
+    defaultKeys: "Mod+Alt+Left",
+    scope: "app",
+    allowInInputs: true,
+    inPalette: true,
+  },
   { id: "edit.undo", label: "Undo", group: "Editing", defaultKeys: "Mod+Z", scope: "editor" },
   { id: "edit.redo", label: "Redo", group: "Editing", defaultKeys: "Mod+Shift+Z", scope: "editor" },
   {
-    id: "edit.imageUp",
-    label: "Move image up",
+    id: "edit.moveUp",
+    label: "Move paragraph, list item or image up",
     group: "Editing",
     defaultKeys: "Alt+Up",
     scope: "editor",
     rebindable: false,
   },
   {
-    id: "edit.imageDown",
-    label: "Move image down",
+    id: "edit.moveDown",
+    label: "Move paragraph, list item or image down",
     group: "Editing",
     defaultKeys: "Alt+Down",
     scope: "editor",
@@ -402,13 +672,19 @@ export function isValidBinding(accelerator: string): boolean {
 
 // ───────── Bindings ─────────
 
+/** An action's default accelerator on this platform. */
+export function defaultKeysOf(action: ActionDef, mac: boolean = isMac): string | null {
+  const keys = !mac && action.pcKeys ? action.pcKeys : action.defaultKeys;
+  return keys ? normalizeAccelerator(keys) : null;
+}
+
 /** The accelerator an action is bound to after overrides ("" or null when unbound). */
 export function effectiveKeys(action: ActionDef, overrides: Overrides): string | null {
   if (isRebindable(action) && Object.hasOwn(overrides, action.id)) {
     const value = overrides[action.id];
     return value ? normalizeAccelerator(value) : null;
   }
-  return action.defaultKeys ? normalizeAccelerator(action.defaultKeys) : null;
+  return defaultKeysOf(action);
 }
 
 /** Every action with its effective accelerator. */
@@ -473,7 +749,7 @@ export function rebind(
     const other = findConflict(actionId, normalised, overrides, actions);
     if (other) next[other.id] = "";
   }
-  const def = action.defaultKeys ? normalizeAccelerator(action.defaultKeys) : null;
+  const def = defaultKeysOf(action);
   if (normalised === def) delete next[actionId];
   else next[actionId] = normalised ?? "";
   return next;

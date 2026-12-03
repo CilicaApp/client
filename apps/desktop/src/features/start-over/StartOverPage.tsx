@@ -48,10 +48,7 @@ function StartOverPage() {
   if (state.type === "loading")
     return (
       <ScenePage kind={screen.kind} title={screen.tab}>
-        <SceneWait
-          loader={<AssembleLoader shapes={CHECKING_SHAPES} />}
-          title={screen.title}
-        />
+        <SceneWait loader={<AssembleLoader shapes={CHECKING_SHAPES} />} title={screen.title} />
       </ScenePage>
     );
 
@@ -63,11 +60,7 @@ function StartOverPage() {
         title={screen.title}
         body={bodyFor(state, startOver)}
         actions={actionsFor(state, { goOn, signInAgain, back })}
-        details={
-          state.type === "problem" ? (
-            <SceneDetails rows={faultDetails()} />
-          ) : undefined
-        }
+        details={state.type === "problem" ? <SceneDetails rows={faultDetails()} /> : undefined}
       >
         {screen.line}
       </SceneMessage>
@@ -76,10 +69,7 @@ function StartOverPage() {
 }
 
 /** What a moment shows between its line and its buttons. */
-function bodyFor(
-  state: StartOverState,
-  startOver: (phrase: string) => Promise<void>,
-) {
+function bodyFor(state: StartOverState, startOver: (phrase: string) => Promise<void>) {
   if (state.type === "still_unlocks" && state.devices.length > 0)
     return (
       <ul className="nt-start-over-devices">
@@ -92,13 +82,7 @@ function bodyFor(
       </ul>
     );
   if (state.type === "confirm" || state.type === "working")
-    return (
-      <Confirm
-        email={state.email}
-        working={state.type === "working"}
-        onConfirm={startOver}
-      />
-    );
+    return <Confirm email={state.email} working={state.type === "working"} onConfirm={startOver} />;
   return undefined;
 }
 
@@ -121,26 +105,17 @@ function actionsFor(
         <div className="nt-start-over-choice">
           {back && (
             <Button variant="primary" size="lg" onClick={back}>
-              {state.devices.length > 0
-                ? "Approve from that device"
-                : "Use your passkey"}
+              {state.devices.length > 0 ? "Approve from that device" : "Use your passkey"}
             </Button>
           )}
           <Button variant="ghost" onClick={goOn}>
-            {state.devices.length > 0
-              ? "I don't have it any more"
-              : "My passkey doesn't work"}
+            {state.devices.length > 0 ? "I don't have it any more" : "My passkey doesn't work"}
           </Button>
         </div>
       );
     case "sign_in_again":
       return (
-        <Button
-          variant="primary"
-          size="lg"
-          icon={LogIn}
-          onClick={() => void signInAgain()}
-        >
+        <Button variant="primary" size="lg" icon={LogIn} onClick={() => void signInAgain()}>
           Sign in again
         </Button>
       );
@@ -153,11 +128,7 @@ function actionsFor(
       ) : undefined;
     case "problem":
       return (
-        <Button
-          variant="primary"
-          icon={RotateCw}
-          onClick={() => location.reload()}
-        >
+        <Button variant="primary" icon={RotateCw} onClick={() => location.reload()}>
           Try again
         </Button>
       );

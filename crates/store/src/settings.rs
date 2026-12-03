@@ -21,13 +21,10 @@ pub const SETTINGS_KEY: &str = "settings";
 impl Db {
     /// The settings, with defaults for anything missing or unreadable.
     pub async fn get_settings(&self) -> StoreResult<Settings> {
-        let mut settings = match self.get_value(SETTINGS_KEY).await? {
+        Ok(match self.get_value(SETTINGS_KEY).await? {
             Some(stored) => settings_from_value(&stored),
             None => Settings::default(),
-        };
-        // Models left over from another provider would make every request fail.
-        settings.ai.fit_models_to_provider();
-        Ok(settings)
+        })
     }
 
     /// Replace the settings. Unknown fields already stored are kept.
@@ -158,7 +155,7 @@ fn keep_unknown_fields(stored: Value, new: Value, template: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use cilica_domain::ThemeMode;
+    use cilica_domain::{ColorScheme, ThemeMode};
     use serde_json::json;
 
     use super::*;
@@ -173,7 +170,7 @@ mod tests {
     async fn round_trip() {
         let db = Db::open_in_memory().await.unwrap();
         let mut settings = Settings::default();
-        settings.appearance.theme = ThemeMode::Dark;
+        settings.appearance.theme = ThemeMode::Mesa;
         settings.appearance.transparency = false;
         settings.recording.auto_detect = false;
         settings.keybinds.insert("recording.toggle".into(), "Mod+Alt+R".into());
@@ -201,7 +198,8 @@ mod tests {
         .await
         .unwrap();
         let settings = db.get_settings().await.unwrap();
-        assert_eq!(settings.appearance.theme, ThemeMode::Light);
+        assert_eq!(settings.appearance.theme, ThemeMode::Plain);
+        assert_eq!(settings.appearance.scheme, ColorScheme::Light);
         assert!(settings.appearance.transparency, "missing fields take defaults");
         assert!(settings.launch_at_login);
         assert_eq!(settings.recording, Settings::default().recording);
@@ -211,7 +209,8 @@ mod tests {
         let stored = db.get_value(SETTINGS_KEY).await.unwrap().unwrap();
         assert_eq!(stored["brand_new_section"], json!({ "x": 1 }));
         assert_eq!(stored["appearance"]["future_flag"], json!(3));
-        assert_eq!(stored["appearance"]["theme"], json!("light"));
+        assert_eq!(stored["appearance"]["theme"], json!("plain"));
+        assert_eq!(stored["appearance"]["scheme"], json!("light"));
     }
 
     #[tokio::test]
@@ -229,7 +228,8 @@ mod tests {
         .await
         .unwrap();
         let settings = db.get_settings().await.unwrap();
-        assert_eq!(settings.appearance.theme, ThemeMode::Dark);
+        assert_eq!(settings.appearance.theme, ThemeMode::Plain);
+        assert_eq!(settings.appearance.scheme, ColorScheme::Dark);
         assert!(settings.appearance.transparency);
         assert!(!settings.recording.auto_detect);
         assert_eq!(settings.recording.audio_retention_days, 30);

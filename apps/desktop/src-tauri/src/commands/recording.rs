@@ -20,6 +20,14 @@ use crate::shell::Shell;
 pub struct RecordingArea {
     pub service: RecordingService,
     pub models: Arc<ModelManager>,
+    relay: CilicaRelay,
+}
+
+impl RecordingArea {
+    /// The speech models, cloud keys and Cilica Cloud relay, as a recording uses them.
+    pub(super) fn speech(&self) -> LocalModels {
+        LocalModels { models: self.models.clone(), keys: stt_keys(), relay: self.relay.clone() }
+    }
 }
 
 /// Routes toasts through the shell, which holds them until the UI is listening (an interrupted
@@ -84,16 +92,18 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
     models.set_hardware(hardware_profile());
     let summarizer_app = app.clone();
     let summarizer: SummarizerProvider = Arc::new(move || super::assistant::summarizer(&summarizer_app));
+    let relay = cilica_relay(app);
     let service = RecordingService::new(
         core.db.clone(),
         events,
         Arc::new(DeviceAudio),
-        Arc::new(LocalModels { models: models.clone(), keys: stt_keys(), relay: cilica_relay(app) }),
+        Arc::new(LocalModels { models: models.clone(), keys: stt_keys(), relay: relay.clone() }),
         summarizer,
         ServiceConfig::new(&core.data_dir),
         tauri::async_runtime::handle().inner().clone(),
     );
-    app.manage(RecordingArea { service: service.clone(), models });
+    app.manage(RecordingArea { service: service.clone(), models, relay });
+    app.manage(super::dictation::Dictation::default());
 
     let settings = tauri::async_runtime::block_on(core.db.get_settings())?;
     service.apply_settings(&settings);
@@ -111,7 +121,7 @@ fn people_changed(core: &Core) {
     core.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::People, DataScope::Transcript], note_id: None });
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::internal(format!("Cilica could not finish that: {e}")))
 }
 
@@ -280,6 +290,11 @@ fn read_stt_key(engine: SttEngine) -> Option<String> {
     crate::keychain::read(&stt_account(engine)).ok().flatten().filter(|k| !k.trim().is_empty())
 }
 
+/// Whether a key is kept for a cloud speech service.
+pub(crate) fn has_stt_key(engine: SttEngine) -> bool {
+    read_stt_key(engine).is_some()
+}
+
 /// How the pipeline reads keys: from the keychain, each time a stream opens.
 fn stt_keys() -> SttKeys {
     Arc::new(read_stt_key)
@@ -349,13 +364,13 @@ pub async fn clear_stt_provider_key(engine: SttEngine) -> AppResult<SttProviderS
 /// `transcription_test_progress` events. Takes about as long as the clip (11 s).
 #[tauri::command]
 #[specta::specta]
-pub async fn test_transcription(app: AppHandle, core: State<'_, Core>, area: State<'_, RecordingArea>) -> AppResult<TranscriptionTest> {
+pub async fn test_transcription(core: State<'_, Core>, area: State<'_, RecordingArea>) -> AppResult<TranscriptionTest> {
     if area.service.is_busy() {
         return Err(AppError::invalid("Finish the recording first, then run the test."));
     }
     let settings = core.db.get_settings().await?;
     let engine = settings.transcription.engine;
-    let speech = LocalModels { models: area.models.clone(), keys: stt_keys(), relay: cilica_relay(&app) };
+    let speech = area.speech();
     let events = core.events.clone();
     blocking(move || {
         let transcriber = speech.transcriber(&settings)?;

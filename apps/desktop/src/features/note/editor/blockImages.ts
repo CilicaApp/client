@@ -10,8 +10,8 @@
  * `notedoc.test.ts` checks the two agree.
  */
 import type { JSONContent } from "@tiptap/core";
-import Paragraph from "@tiptap/extension-paragraph";
-import { Table } from "@tiptap/extension-table";
+import { IndentedParagraph } from "./indent";
+import { TableWithTools } from "./tableView";
 
 const isImage = (node: JSONContent) => node.type === "image";
 
@@ -69,16 +69,19 @@ function asList(result: unknown): JSONContent[] {
   return result ? [result as JSONContent] : [];
 }
 
-/** The paragraph, reading images on its line as blocks of their own. */
-export const NoteParagraph = Paragraph.extend({
+/** The paragraph (which keeps its indent), reading images on its line as blocks of their own. */
+export const NoteParagraph = IndentedParagraph.extend({
   parseMarkdown(token, helpers) {
     const parsed = asList(this.parent?.(token, helpers));
     return splitParagraphs(parsed);
   },
 });
 
-/** The table, reading an image in a cell as a block in that cell rather than in its paragraph. */
-export const NoteTable = Table.extend({
+/**
+ * The table (drawn with its filter and sums), reading an image in a cell as a block in that cell
+ * rather than in its paragraph.
+ */
+export const NoteTable = TableWithTools.extend({
   parseMarkdown(token, helpers) {
     const parsed = asList(this.parent?.(token, helpers));
     return parsed.map((table) => ({

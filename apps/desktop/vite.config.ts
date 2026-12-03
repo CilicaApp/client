@@ -13,12 +13,14 @@ function portInUseHint(): Plugin {
   return {
     name: "port-in-use-hint",
     apply: "serve",
-    configureServer() {
+    configureServer(server) {
       // Vitest starts a server of its own that never binds the port: let tests run beside the app.
       if (process.env.VITEST) return;
+      // The port asked for (`--port` overrides PORT, so a second checkout can run beside this one).
+      const port = server.config.server.port ?? PORT;
       let pids = "";
       try {
-        pids = execSync(`lsof -nP -iTCP:${PORT} -sTCP:LISTEN -t`, { encoding: "utf8" }).trim();
+        pids = execSync(`lsof -nP -iTCP:${port} -sTCP:LISTEN -t`, { encoding: "utf8" }).trim();
       } catch {
         return; // lsof exits non-zero when nothing is listening.
       }
@@ -34,7 +36,7 @@ function portInUseHint(): Plugin {
         })
         .join("\n");
       console.error(
-        `\nPort ${PORT} is already in use by:\n${details}\n\nStop it with: kill ${list.join(" ")}\n`,
+        `\nPort ${port} is already in use by:\n${details}\n\nStop it with: kill ${list.join(" ")}\n`,
       );
       process.exit(1);
     },

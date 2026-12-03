@@ -1,0 +1,158 @@
+{
+  "markdown": "## Calm over clever\n\nNothing moves unless it has a reason to. Delight lives in the details.\n\n## Your notes are yours\n\nEverything works offline. Nothing leaves the computer unless you send it.\n\n## One accent\n\nColour is for status, recording and people. Everything else is graphite.",
+  "markdownFromY": "## Calm over clever\n\nNothing moves unless it has a reason to. Delight lives in the details.\n\n## Your notes are yours\n\nEverything works offline. Nothing leaves the computer unless you send it.\n\n## One accent\n\nColour is for status, recording and people. Everything else is graphite.",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Calm over clever",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Nothing moves unless it has a reason to. Delight lives in the details.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Your notes are yours",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Everything works offline. Nothing leaves the computer unless you send it.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "One accent",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Colour is for status, recording and people. Everything else is graphite.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Calm over clever"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Nothing moves unless it has a reason to. Delight lives in the details."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Your notes are yours"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Everything works offline. Nothing leaves the computer unless you send it."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "One accent"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Colour is for status, recording and people. Everything else is graphite."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

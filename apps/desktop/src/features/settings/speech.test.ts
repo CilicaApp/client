@@ -50,7 +50,7 @@ describe("live speakers", () => {
   it("explains each way of labelling speakers", () => {
     expect(speakerSourceHint("local", "soniox")).toContain("Pending");
     expect(speakerSourceHint("service", "deepgram")).toContain("$0.12 an hour");
-    expect(speakerSourceHint("off", "whisper_local")).toContain("You for your microphone");
+    expect(speakerSourceHint("off", "whisper_local")).toContain("without saying who");
   });
 
   it("recommends this computer only where it keeps up", () => {

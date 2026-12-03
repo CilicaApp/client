@@ -9,7 +9,6 @@ import type {
   Permissions,
   Person,
   Proposal,
-  ProviderKind,
   RecordingState,
   Settings,
   SpeakerModel,
@@ -48,8 +47,8 @@ export interface MockState {
   sttModels: SttModel[];
   speakerModels: SpeakerModel[];
   permissions: Permissions;
-  /** Providers with a key "in the keychain". The key itself is never kept. */
-  providerKeys: ProviderKind[];
+  /** Keychain accounts with a key (see `keyAccount`). The key itself is never kept. */
+  providerKeys: string[];
   recording: RecordingState;
 }
 

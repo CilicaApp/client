@@ -351,6 +351,16 @@ fn replaces_and_inserts_blocks() {
     assert!(note.replace_blocks(9, 0, "x").is_err());
 }
 
+/// Rewriting a paragraph around inline atoms keeps the text after the edit in place, even when
+/// atoms before it were removed (the text that follows the new atoms moves after them).
+#[test]
+fn rewrites_text_between_inline_atoms() {
+    let note = NoteDoc::from_markdown("Attendees: [[Priya]], [[Marco]] and more.");
+    let target = "Einstein wrote $E$ in 1905, and $a$ stays.";
+    note.apply_markdown(target).expect("edit");
+    assert_eq!(note.to_node().expect("readable"), markdown_to_node(target));
+}
+
 // ---------- Cross-check with the editor ---------- //
 
 /// Writes (with `NOTEDOC_BLESS=1`) or checks the merge fixture `notedoc.test.ts` replays in the

@@ -140,8 +140,8 @@ const CATALOGUE: readonly ImportProvider[] = [
         reason: "Kept as code blocks. Cilica does not run them.",
       },
       {
-        kind: "Links and embeds",
-        reason: "`[[Links]]` become plain text and an embedded note shows as its name.",
+        kind: "Embedded notes",
+        reason: "An embedded note shows as its name. `[[Links]]` are kept and still work.",
       },
       { kind: "PDFs and other files", reason: "Only images come along, inside their notes." },
     ],
@@ -396,7 +396,6 @@ const CATALOGUE: readonly ImportProvider[] = [
         ],
       },
     ],
-    leftOut: [{ kind: "Backlinks", reason: "`[[Links]]` become plain text." }],
   },
   {
     id: "joplin",
@@ -1040,7 +1039,7 @@ const CATALOGUE: readonly ImportProvider[] = [
       {
         kind: "files",
         label: "Downloads",
-        accept: ["vtt", "txt", "docx", "md", "pdf"],
+        accept: ["vtt", "txt", "docx", "md"],
         steps: [
           "Sign in at `zoom.us`, open **Recordings** and download the **Audio transcript** (.vtt).",
           "For AI Companion summaries, open **AI Companion › Meeting summaries** and export as **Word**.",
@@ -1171,6 +1170,9 @@ export const PROVIDERS: readonly ImportProvider[] = CATALOGUE.map((p) => ({
   logo: logoFor(p.id),
   glyph: p.id === "files" ? FolderOpen : undefined,
 }));
+
+/** How many apps the picker covers ("Files from another app" isn't one). */
+export const IMPORT_APP_COUNT = PROVIDERS.filter((p) => p.id !== "files").length;
 
 export function providerById(id: string): ImportProvider | undefined {
   return PROVIDERS.find((p) => p.id === id);

@@ -56,6 +56,10 @@ pub enum ContentBlock {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ToolImage>,
     },
+    /// An image the user attached to their message. Stored and loaded like a tool result's.
+    Image {
+        image: ToolImage,
+    },
     /// Anthropic thinking. Replayed unchanged (signature included) to the provider that made it.
     Thinking {
         thinking: String,
@@ -100,7 +104,7 @@ impl ContentBlock {
     }
 }
 
-/// An image attached to a tool result.
+/// An image attached to a tool result or to a user message.
 ///
 /// History stores `path` and `media_type` only. `data` (base64 of the bytes as sent: downscaled and
 /// re-encoded) is filled in just before a request and never serialised, so stored rows stay small
@@ -322,13 +326,11 @@ pub(crate) fn receiver_stream<T: Send + 'static>(
 /// What went wrong talking to a provider. `Display` is written for people and never contains a key.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum LlmError {
-    #[error("Add your {provider} API key in Settings › Cilica to use Cilica.")]
+    #[error("Add your {provider} API key in Settings › AI to use Cilica.")]
     MissingKey { provider: String },
     #[error("That key was rejected by {provider}. Check it and paste it again.")]
     Auth { provider: String },
-    #[error(
-        "{provider} does not offer the model “{model}”. Pick another model in Settings › Cilica."
-    )]
+    #[error("{provider} does not offer the model “{model}”. Pick another model in Settings › AI.")]
     ModelNotFound { provider: String, model: String },
     #[error("{provider} is limiting requests right now. Wait a minute and try again.")]
     RateLimited { provider: String },

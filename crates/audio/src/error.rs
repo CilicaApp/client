@@ -7,7 +7,18 @@ pub enum AudioError {
     NoInputDevice,
     #[error("The microphone \"{0}\" is not available. Plug it back in or pick another input in Settings › Recording.")]
     DeviceNotFound(String),
-    #[error("Cilica is not allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.")]
+    #[cfg_attr(
+        target_os = "macos",
+        error("Cilica is not allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.")
+    )]
+    #[cfg_attr(
+        target_os = "windows",
+        error("Cilica is not allowed to use the microphone. Turn on microphone access for desktop apps in Settings › Privacy & security › Microphone, then try again.")
+    )]
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows")),
+        error("Cilica is not allowed to use the microphone. Check that your system's sound or privacy settings let apps use it, then try again.")
+    )]
     MicPermissionDenied,
     #[error("Cilica is not allowed to record system audio. Allow it in System Settings › Privacy & Security › Screen & System Audio Recording, then try again.")]
     SystemPermissionDenied,

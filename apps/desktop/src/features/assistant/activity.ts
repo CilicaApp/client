@@ -1,7 +1,8 @@
 /**
  * What Cilica is doing right now, across every conversation, whether or not its panel is open:
  * the turns still running (for the conversation list and the "Working" header), the notes each
- * turn is touching, and where in a note it is working (the moving marker in the editor).
+ * turn is touching, how long each took, and which part of a note it is editing (the marker in the
+ * editor). Reading a note marks nothing: Cilica reads whatever it needs.
  *
  * `useCilicaActivity` (mounted once in the shell) folds the `assistant` event stream into this
  * store, keeps each remembered thread current so a conversation resumed later shows every step,
@@ -30,12 +31,12 @@ export interface Run {
   touched: Touch[];
 }
 
-/** Where in a note Cilica is working: the editor draws the marker there. */
+/** The part of a note Cilica is editing: the editor marks the section that holds it. */
 export interface Focus {
   noteId: string;
   turnId: string;
-  mode: "reading" | "editing" | "suggesting";
-  /** Text to find in the note; none means the whole note (a reading sweep). */
+  mode: "editing" | "suggesting";
+  /** Text to find in the note. */
   phrases: string[];
   /** A suggested edit stays marked after the turn, until you accept or reject it. */
   proposalId?: string;
@@ -46,6 +47,8 @@ interface ActivityState {
   /** Which conversation each turn this session belongs to. */
   turnThreads: Record<string, string>;
   focus: Focus | null;
+  /** How long each turn finished this session took, in seconds. */
+  took: Record<string, number>;
   apply: (event: AssistantEvent, now: number) => void;
 }
 
@@ -135,32 +138,24 @@ export function changedLines(before: string, after: string): string[] {
   return last ? [plainLine(last)] : [];
 }
 
-/** The marker's target for a tool step on a note, or undefined when the step is elsewhere. */
+/**
+ * The marker's target for a tool step: the text an edit is about to change. Every other step
+ * (reading, searching, renaming, moving) marks nothing.
+ */
 export function focusOfTool(action: AiAction): Focus | undefined {
+  if (action.tool !== "edit_note") return undefined;
   const args = argsOf(action);
   const noteId = str(args.note_id);
   if (!noteId) return undefined;
-  switch (action.tool) {
-    case "get_note":
-    case "get_transcript":
-    case "get_note_history":
-      return { noteId, turnId: action.turn_id, mode: "reading", phrases: [] };
-    case "edit_note": {
-      const edits = Array.isArray(args.edits) ? (args.edits as Record<string, unknown>[]) : [];
-      const phrases = edits
-        .map((e) => str(e?.find))
-        .flatMap((find) => find.split("\n"))
-        .map(plainLine)
-        .filter((l) => l.length > 2);
-      return { noteId, turnId: action.turn_id, mode: "editing", phrases };
-    }
-    case "rename_note":
-    case "move_note":
-    case "label_speaker":
-      return { noteId, turnId: action.turn_id, mode: "editing", phrases: [] };
-    default:
-      return undefined;
-  }
+  const edits = Array.isArray(args.edits) ? (args.edits as Record<string, unknown>[]) : [];
+  const phrases = edits
+    .map((e) => str(e?.find))
+    .flatMap((find) => find.split("\n"))
+    .map(plainLine)
+    .filter((l) => l.length > 2);
+  return phrases.length > 0
+    ? { noteId, turnId: action.turn_id, mode: "editing", phrases }
+    : undefined;
 }
 
 export function focusOfProposal(proposal: Proposal, turnId: string): Focus | undefined {
@@ -174,13 +169,15 @@ export function focusOfProposal(proposal: Proposal, turnId: string): Focus | und
   };
 }
 
+type ActivityFold = Pick<ActivityState, "runs" | "turnThreads" | "focus" | "took">;
+
 /** The pure fold behind the store (tested on its own). */
 export function applyActivity(
-  state: Pick<ActivityState, "runs" | "turnThreads" | "focus">,
+  state: ActivityFold,
   event: AssistantEvent,
   now: number,
-): Pick<ActivityState, "runs" | "turnThreads" | "focus"> {
-  const { runs, turnThreads, focus } = state;
+): ActivityFold {
+  const { runs, turnThreads, focus, took } = state;
   switch (event.type) {
     case "turn_started":
       return {
@@ -196,6 +193,7 @@ export function applyActivity(
         },
         turnThreads: { ...turnThreads, [event.turn_id]: event.thread_id },
         focus,
+        took,
       };
     case "tool": {
       const run = runs[event.thread_id];
@@ -212,8 +210,9 @@ export function applyActivity(
             }
           : runs,
         turnThreads,
-        // A step elsewhere (a search, a list) leaves the marker where it was.
+        // A step that edits nothing leaves the marker where it was.
         focus: nextFocus ?? focus,
+        took,
       };
     }
     case "proposal":
@@ -221,13 +220,18 @@ export function applyActivity(
         runs,
         turnThreads,
         focus: focusOfProposal(event.proposal, event.turn_id) ?? focus,
+        took,
       };
     case "turn_finished": {
-      const { [event.thread_id]: _done, ...rest } = runs;
+      const { [event.thread_id]: done, ...rest } = runs;
+      const mine = done?.turnId === event.turn_id;
       return {
-        runs: runs[event.thread_id]?.turnId === event.turn_id ? rest : runs,
+        runs: mine ? rest : runs,
         turnThreads,
         focus: focus?.turnId === event.turn_id && focus.mode !== "suggesting" ? null : focus,
+        took: mine
+          ? { ...took, [event.turn_id]: Math.max(1, Math.round((now - done.startedAt) / 1000)) }
+          : took,
       };
     }
     case "text_delta":
@@ -239,5 +243,6 @@ export const useCilicaActivity = create<ActivityState>()((set) => ({
   runs: {},
   turnThreads: {},
   focus: null,
+  took: {},
   apply: (event, now) => set((s) => applyActivity(s, event, now)),
 }));

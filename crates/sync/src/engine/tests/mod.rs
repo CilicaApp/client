@@ -253,7 +253,7 @@ async fn a_first_sync_uploads_everything_and_a_new_computer_restores_it() {
     let segment = Segment { id: new_id(), note_id: call, speaker_id: None, channel: AudioChannel::Mic, start_ms: 0, end_ms: 1200, text: "we ship on friday".into(), is_final: true };
     studio.db.upsert_segment(&segment).await.unwrap();
     let mut settings = studio.db.get_settings().await.unwrap();
-    settings.appearance.theme = ThemeMode::Dark;
+    settings.appearance.theme = ThemeMode::Ridgeline;
     studio.db.set_settings(&settings).await.unwrap();
     std::fs::write(studio.attachments().join("cafe.png"), b"\x89PNG not really an image").unwrap();
 
@@ -283,7 +283,7 @@ async fn a_first_sync_uploads_everything_and_a_new_computer_restores_it() {
     assert_eq!(person.name, "Ada");
     assert_eq!(laptop.db.list_voiceprints().await.unwrap().iter().find(|v| v.person_id == ada.id).map(|v| v.similarity(&[0.6, 0.8, 0.0]) > 0.99), Some(true), "with their voice");
     assert_eq!(laptop.db.search_notes("friday", 5).await.unwrap().len(), 1, "the transcript is searchable");
-    assert_eq!(laptop.db.get_settings().await.unwrap().appearance.theme, ThemeMode::Dark);
+    assert_eq!(laptop.db.get_settings().await.unwrap().appearance.theme, ThemeMode::Ridgeline);
     assert_eq!(std::fs::read(laptop.attachments().join("cafe.png")).unwrap(), b"\x89PNG not really an image");
     assert!(laptop.events.0.lock().unwrap().iter().any(|e| matches!(e, AppEvent::SettingsChanged { .. })));
 

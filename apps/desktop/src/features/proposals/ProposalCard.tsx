@@ -319,7 +319,7 @@ function PendingCard({
       rejectLabel = "Keep";
       body = (
         <p className="nt-proposal-note-line">
-          Cilica forgets their voice. Past meetings keep the speaker's name.
+          Cilica forgets their voice. In past meetings they go back to being Person 1, 2 and so on.
         </p>
       );
       break;

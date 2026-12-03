@@ -1,7 +1,7 @@
 {
-  "markdown": "Line with   \n break",
-  "markdownFromY": "Line with   \n break",
-  "markdownTwice": "Line with  \n break",
+  "markdown": "Line with   \n&#32;break",
+  "markdownFromY": "Line with   \n&#32;break",
+  "markdownTwice": "Line with  \n&#32;break",
   "pm": {
     "content": [
       {

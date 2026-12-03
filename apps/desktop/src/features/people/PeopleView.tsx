@@ -89,8 +89,8 @@ function PeopleIndex() {
             <SkeletonText lines={4} />
           ) : people.length === 0 ? (
             <EmptyState art="people" title="No saved people yet">
-              Name a speaker in a meeting transcript and choose Save as person. Cilica then names
-              them when it hears their voice again.
+              Name a speaker in a meeting transcript and choose Add them as a new person. Cilica
+              then names them when it hears their voice again.
             </EmptyState>
           ) : (
             <>

@@ -9,12 +9,7 @@
  * The share page has no account: it proves a link and then sends that link session's token
  * (`Authorization: Bearer cilica-link.…`, held in memory only) instead of a cookie.
  */
-import {
-  type DescMessage,
-  fromBinary,
-  type MessageShape,
-  toBinary,
-} from "@bufbuild/protobuf";
+import { type DescMessage, fromBinary, type MessageShape, toBinary } from "@bufbuild/protobuf";
 import {
   type BlobTicket,
   BlobTicketSchema,
@@ -56,8 +51,7 @@ export class ServerError extends Error {
   }
 }
 
-const OFFLINE =
-  "Can't reach the server. Check your connection; changes wait here until it's back.";
+const OFFLINE = "Can't reach the server. Check your connection; changes wait here until it's back.";
 
 // ---------- Wire types ---------- //
 
@@ -445,26 +439,18 @@ export class ServerClient {
   }
 
   /** Asks the account's devices to approve this one. */
-  requestApproval(
-    device: DeviceWire,
-  ): Promise<{ id: string; expiresAt: string }> {
+  requestApproval(device: DeviceWire): Promise<{ id: string; expiresAt: string }> {
     return this.json("POST", "/api/v1/devices/approvals", { json: device });
   }
 
   /** The answer to this browser's approval request. */
   approvalResult(id: string): Promise<ApprovalResultWire> {
-    return this.json(
-      "GET",
-      `/api/v1/devices/approvals/${encodeURIComponent(id)}/result`,
-    );
+    return this.json("GET", `/api/v1/devices/approvals/${encodeURIComponent(id)}/result`);
   }
 
   /** Ends this browser's approval request. */
   async cancelApproval(id: string): Promise<void> {
-    await this.json(
-      "DELETE",
-      `/api/v1/devices/approvals/${encodeURIComponent(id)}`,
-    );
+    await this.json("DELETE", `/api/v1/devices/approvals/${encodeURIComponent(id)}`);
   }
 
   /** The account keys wrapped by the recovery key. */
@@ -480,10 +466,7 @@ export class ServerClient {
   }
 
   /** Lets one of the account's passkeys unlock it. */
-  async allowPasskey(
-    id: string,
-    body: { certificate: string; wrap: string },
-  ): Promise<void> {
+  async allowPasskey(id: string, body: { certificate: string; wrap: string }): Promise<void> {
     await this.json("PUT", `/api/v1/keys/passkeys/${encodeURIComponent(id)}`, {
       json: body,
     });
@@ -499,10 +482,7 @@ export class ServerClient {
 
   /** Removes a passkey: it no longer signs in or unlocks. */
   async removePasskey(id: string): Promise<void> {
-    await this.json(
-      "DELETE",
-      `/api/v1/keys/passkeys/${encodeURIComponent(id)}`,
-    );
+    await this.json("DELETE", `/api/v1/keys/passkeys/${encodeURIComponent(id)}`);
   }
 
   /** A relay's sealed bundle, or null while it's empty. */
@@ -528,10 +508,7 @@ export class ServerClient {
   }
 
   /** Registers the passkey the browser made. Returns the new passkey's row. */
-  passkeyVerifyRegistration(
-    response: unknown,
-    name?: string,
-  ): Promise<{ id: string } | null> {
+  passkeyVerifyRegistration(response: unknown, name?: string): Promise<{ id: string } | null> {
     return this.json("POST", "/api/auth/passkey/verify-registration", {
       json: { response, ...(name ? { name } : {}) },
     });
@@ -576,28 +553,16 @@ export class ServerClient {
 
   /** A challenge to bind this registered device to the current session. */
   rebindChallenge(deviceId: string): Promise<{ challenge: string }> {
-    return this.json(
-      "POST",
-      `/api/v1/devices/${encodeURIComponent(deviceId)}/challenge`,
-      {
-        json: {},
-      },
-    );
+    return this.json("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/challenge`, {
+      json: {},
+    });
   }
 
   /** Binds this registered device to the current session with its signature. */
-  async rebind(
-    deviceId: string,
-    challenge: string,
-    signature: string,
-  ): Promise<void> {
-    await this.json(
-      "POST",
-      `/api/v1/devices/${encodeURIComponent(deviceId)}/rebind`,
-      {
-        json: { challenge, signature },
-      },
-    );
+  async rebind(deviceId: string, challenge: string, signature: string): Promise<void> {
+    await this.json("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/rebind`, {
+      json: { challenge, signature },
+    });
   }
 
   /** New devices waiting for approval. */
@@ -614,26 +579,18 @@ export class ServerClient {
       certifiedAtMs: number;
     },
   ): Promise<void> {
-    await this.json(
-      "POST",
-      `/api/v1/devices/approvals/${encodeURIComponent(id)}/approve`,
-      {
-        device: true,
-        json: body,
-      },
-    );
+    await this.json("POST", `/api/v1/devices/approvals/${encodeURIComponent(id)}/approve`, {
+      device: true,
+      json: body,
+    });
   }
 
   /** Turns a new device down. */
   async deny(id: string): Promise<void> {
-    await this.json(
-      "POST",
-      `/api/v1/devices/approvals/${encodeURIComponent(id)}/deny`,
-      {
-        device: true,
-        json: {},
-      },
-    );
+    await this.json("POST", `/api/v1/devices/approvals/${encodeURIComponent(id)}/deny`, {
+      device: true,
+      json: {},
+    });
   }
 
   /** Removes a device from the account and ends its session. */
@@ -649,16 +606,10 @@ export class ServerClient {
   }
 
   /** A space's epoch chain. */
-  chain(
-    spaceId: string,
-  ): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
-    return this.json(
-      "GET",
-      `/api/v1/spaces/${encodeURIComponent(spaceId)}/chain`,
-      {
-        device: true,
-      },
-    );
+  chain(spaceId: string): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
+    return this.json("GET", `/api/v1/spaces/${encodeURIComponent(spaceId)}/chain`, {
+      device: true,
+    });
   }
 
   // ---------- Sharing ---------- //
@@ -701,34 +652,23 @@ export class ServerClient {
     invite?: { id: string };
     noAccount?: { email: string; canSignUp: boolean };
   }> {
-    return this.json(
-      "POST",
-      `/api/v1/shares/${encodeURIComponent(spaceId)}/people`,
-      {
-        device: true,
-        json: { email, role, invite },
-      },
-    );
+    return this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/people`, {
+      device: true,
+      json: { email, role, invite },
+    });
   }
 
   /** People in the account's organisations whose name or email has `query` in it. */
   searchPeople(query: string): Promise<{
     people: Array<{ userId: string; name: string; email: string }>;
   }> {
-    return this.json(
-      "GET",
-      `/api/v1/shares/people?q=${encodeURIComponent(query)}`,
-      {
-        device: true,
-      },
-    );
+    return this.json("GET", `/api/v1/shares/people?q=${encodeURIComponent(query)}`, {
+      device: true,
+    });
   }
 
   /** The key for a member at the current epoch. */
-  async grantPerson(
-    spaceId: string,
-    body: GrantBody & { epoch: number },
-  ): Promise<void> {
+  async grantPerson(spaceId: string, body: GrantBody & { epoch: number }): Promise<void> {
     await this.json(
       "POST",
       `/api/v1/shares/${encodeURIComponent(spaceId)}/people/${encodeURIComponent(body.userId)}/grant`,
@@ -737,10 +677,7 @@ export class ServerClient {
   }
 
   /** A new role for a member, with a grant signed for it. */
-  async setPersonRole(
-    spaceId: string,
-    body: GrantBody & { epoch: number },
-  ): Promise<void> {
+  async setPersonRole(spaceId: string, body: GrantBody & { epoch: number }): Promise<void> {
     await this.json(
       "PUT",
       `/api/v1/shares/${encodeURIComponent(spaceId)}/people/${encodeURIComponent(body.userId)}`,
@@ -768,29 +705,18 @@ export class ServerClient {
 
   /** Moves a shared space to its next key. */
   async rotateShare(spaceId: string, body: RotationBody): Promise<void> {
-    await this.json(
-      "POST",
-      `/api/v1/shares/${encodeURIComponent(spaceId)}/rotate`,
-      {
-        device: true,
-        json: body,
-      },
-    );
+    await this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/rotate`, {
+      device: true,
+      json: body,
+    });
   }
 
   /** A rotation that makes `userId` the owner. */
-  async transferShare(
-    spaceId: string,
-    body: RotationBody & { userId: string },
-  ): Promise<void> {
-    await this.json(
-      "POST",
-      `/api/v1/shares/${encodeURIComponent(spaceId)}/owner`,
-      {
-        device: true,
-        json: body,
-      },
-    );
+  async transferShare(spaceId: string, body: RotationBody & { userId: string }): Promise<void> {
+    await this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/owner`, {
+      device: true,
+      json: body,
+    });
   }
 
   /** Turns the link on. */
@@ -805,41 +731,25 @@ export class ServerClient {
       epoch: number;
     },
   ): Promise<void> {
-    await this.json(
-      "POST",
-      `/api/v1/shares/${encodeURIComponent(spaceId)}/link`,
-      {
-        device: true,
-        json: body,
-      },
-    );
+    await this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/link`, {
+      device: true,
+      json: body,
+    });
   }
 
   /** Changes what the link allows. */
-  async setLinkRole(
-    spaceId: string,
-    role: number,
-    certificate: string,
-  ): Promise<void> {
-    await this.json(
-      "PUT",
-      `/api/v1/shares/${encodeURIComponent(spaceId)}/link`,
-      {
-        device: true,
-        json: { role, certificate },
-      },
-    );
+  async setLinkRole(spaceId: string, role: number, certificate: string): Promise<void> {
+    await this.json("PUT", `/api/v1/shares/${encodeURIComponent(spaceId)}/link`, {
+      device: true,
+      json: { role, certificate },
+    });
   }
 
   /** Turns the link off. */
   async deleteLink(spaceId: string): Promise<void> {
-    await this.json(
-      "DELETE",
-      `/api/v1/shares/${encodeURIComponent(spaceId)}/link`,
-      {
-        device: true,
-      },
-    );
+    await this.json("DELETE", `/api/v1/shares/${encodeURIComponent(spaceId)}/link`, {
+      device: true,
+    });
   }
 
   /** Whether the web editor opens for this person, and for what. */
@@ -862,14 +772,10 @@ export class ServerClient {
 
   /** A challenge to sign with the link's key. */
   linkChallenge(linkId: string): Promise<{ challenge: string }> {
-    return this.json(
-      "POST",
-      `/api/v1/links/${encodeURIComponent(linkId)}/challenge`,
-      {
-        anonymous: true,
-        json: {},
-      },
-    );
+    return this.json("POST", `/api/v1/links/${encodeURIComponent(linkId)}/challenge`, {
+      anonymous: true,
+      json: {},
+    });
   }
 
   /** Opens a link session, with a guest key for someone editing. */
@@ -881,38 +787,24 @@ export class ServerClient {
       guest?: { id: string; signPk: string; certificate: string };
     },
   ): Promise<LinkSessionWire> {
-    return this.json(
-      "POST",
-      `/api/v1/links/${encodeURIComponent(linkId)}/session`,
-      {
-        anonymous: true,
-        json: body,
-      },
-    );
+    return this.json("POST", `/api/v1/links/${encodeURIComponent(linkId)}/session`, {
+      anonymous: true,
+      json: body,
+    });
   }
 
   /** The roster, through the link session. */
   linkRoster(linkId: string): Promise<RosterWire> {
-    return this.json(
-      "GET",
-      `/api/v1/links/${encodeURIComponent(linkId)}/roster`,
-      {
-        device: true,
-      },
-    );
+    return this.json("GET", `/api/v1/links/${encodeURIComponent(linkId)}/roster`, {
+      device: true,
+    });
   }
 
   /** The epoch chain, through the link session. */
-  linkChain(
-    linkId: string,
-  ): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
-    return this.json(
-      "GET",
-      `/api/v1/links/${encodeURIComponent(linkId)}/chain`,
-      {
-        device: true,
-      },
-    );
+  linkChain(linkId: string): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }> {
+    return this.json("GET", `/api/v1/links/${encodeURIComponent(linkId)}/chain`, {
+      device: true,
+    });
   }
 
   // ---------- Sync ---------- //
@@ -954,32 +846,22 @@ export class ServerClient {
 
   /** Deletes a note body for good. */
   async deleteDoc(docId: string): Promise<void> {
-    await this.request(
-      "DELETE",
-      `/api/v1/sync/docs/${encodeURIComponent(docId)}`,
-      {
-        device: true,
-      },
-    );
+    await this.request("DELETE", `/api/v1/sync/docs/${encodeURIComponent(docId)}`, {
+      device: true,
+    });
   }
 
   /** Where to download a blob from. */
   blobTicket(blobId: string): Promise<BlobTicket> {
-    return this.proto(
-      "GET",
-      `/api/v1/sync/blobs/${encodeURIComponent(blobId)}`,
-      BlobTicketSchema,
-      {
-        device: true,
-      },
-    );
+    return this.proto("GET", `/api/v1/sync/blobs/${encodeURIComponent(blobId)}`, BlobTicketSchema, {
+      device: true,
+    });
   }
 
   /** A blob's encrypted bytes from its ticket: this server's own endpoint or pre-signed storage. */
   async blobBytes(ticket: BlobTicket): Promise<Uint8Array> {
     const url = new URL(ticket.url, this.origin || globalThis.location?.origin);
-    const sameOrigin =
-      url.origin === (this.origin || globalThis.location?.origin);
+    const sameOrigin = url.origin === (this.origin || globalThis.location?.origin);
     let response: Response;
     try {
       response = await this.fetcher(url, {
@@ -1017,11 +899,7 @@ export class ServerClient {
   // ---------- Transport ---------- //
 
   /** A JSON request, returning the JSON reply (or nothing for an empty one). */
-  private async json<T>(
-    method: string,
-    path: string,
-    options: RequestOptions = {},
-  ): Promise<T> {
+  private async json<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
     const response = await this.request(method, path, options);
     const text = await response.text();
     return (text ? JSON.parse(text) : undefined) as T;
@@ -1039,11 +917,7 @@ export class ServerClient {
   }
 
   /** Sends one request and turns a refusal into a `ServerError`. */
-  private async request(
-    method: string,
-    path: string,
-    options: RequestOptions,
-  ): Promise<Response> {
+  private async request(method: string, path: string, options: RequestOptions): Promise<Response> {
     const headers = new Headers({
       accept: "application/json, application/x-protobuf",
     });
@@ -1059,11 +933,7 @@ export class ServerClient {
       headers.set("authorization", `Bearer ${this.linkToken}`);
     } else if (options.device) {
       if (!this.deviceId) {
-        throw new ServerError(
-          403,
-          "no_device",
-          "This browser isn't set up for this account yet.",
-        );
+        throw new ServerError(403, "no_device", "This browser isn't set up for this account yet.");
       }
       headers.set("x-cilica-device", this.deviceId);
     }
@@ -1075,8 +945,7 @@ export class ServerClient {
         headers,
         body,
         // The share page never sends the account's cookie: a link is all it has
-        credentials:
-          this.linkToken || options.anonymous ? "omit" : "same-origin",
+        credentials: this.linkToken || options.anonymous ? "omit" : "same-origin",
         redirect: "error",
         cache: "no-store",
       });
@@ -1091,8 +960,7 @@ export class ServerClient {
 /** The `ServerError` for a refused response, from the server's error body when it has one. */
 async function errorFrom(response: Response): Promise<ServerError> {
   const retry = response.headers.get("retry-after");
-  const retryAfterMs =
-    retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : null;
+  const retryAfterMs = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : null;
   let code = `http_${response.status}`;
   let message = "The server couldn't do that. Try again in a moment.";
   try {
@@ -1111,7 +979,6 @@ async function errorFrom(response: Response): Promise<ServerError> {
   } catch {
     // Not JSON: keep the generic message
   }
-  if (response.status === 401)
-    message = "You've been signed out. Sign in again to keep going.";
+  if (response.status === 401) message = "You've been signed out. Sign in again to keep going.";
   return new ServerError(response.status, code, message, retryAfterMs);
 }

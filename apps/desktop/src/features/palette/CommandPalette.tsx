@@ -13,6 +13,7 @@ import {
   CalendarClock,
   CircleMinus,
   Clock,
+  FilePlus2,
   FileText,
   Folder,
   FolderPlus,
@@ -59,7 +60,7 @@ import { navigate, openNote, openSettings } from "@/app/router";
 import { askCilica, useAssistantStore } from "@/features/assistant/store";
 import { useImageUi } from "@/features/note/images/store";
 import { useImageSrc } from "@/features/note/images/useImageSrc";
-import { useCategories, useNotes } from "@/features/notes/hooks";
+import { useCategories, useCreateNamedNote, useNotes } from "@/features/notes/hooks";
 import { useSafeForWork } from "@/features/settings/hooks";
 import { ALL_SETTINGS_PAGES, shownPages } from "@/features/settings/pages";
 import { useOverlays } from "@/features/shell/overlays";
@@ -89,6 +90,7 @@ import { useFindNotes, useSearchThreads, useSearchVocabulary } from "./hooks";
 import { saidBy, useNearWords, whereSaid } from "./near";
 import { type FilterKind, parseSearch, withoutFilter } from "./query";
 import { suggestFilters } from "./suggest";
+import { createOffer, matchesWords } from "./titles";
 
 const ACTION_ICONS: Partial<Record<ActionId, LucideIcon>> = {
   "note.new": Plus,
@@ -127,16 +129,6 @@ const FILTER_ICONS: Record<FilterKind, LucideIcon> = {
   phrase: TextQuote,
   exclude: CircleMinus,
 };
-
-/** Every word of the query appears in the text (case-insensitive). */
-function matches(text: string, query: string): boolean {
-  const hay = text.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((w) => hay.includes(w));
-}
 
 export function CommandPalette() {
   const open = useOverlays((s) => s.open === "palette");
@@ -196,7 +188,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
     if (!q) return [...notes].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 6);
     const titleWords = [words, ...(reading?.query.phrases ?? [])].join(" ");
     if (!titleWords.trim()) return [];
-    return notes.filter((n) => matches(displayTitle(n.title), titleWords)).slice(0, 8);
+    return notes.filter((n) => matchesWords(displayTitle(n.title), titleWords)).slice(0, 8);
   }, [notes, q, words, details, reading]);
 
   const shownIds = new Set(noteResults.map((n) => n.id));
@@ -216,18 +208,23 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 
   const taskResults =
     words && !details
-      ? tasks.filter((t) => matches(`${t.name} ${t.prompt}`, words)).slice(0, 3)
+      ? tasks.filter((t) => matchesWords(`${t.name} ${t.prompt}`, words)).slice(0, 3)
       : [];
   const actions = details
     ? []
     : AVAILABLE_ACTIONS.filter(
-        (a) => "inPalette" in a && a.inPalette && canRunAction(a.id) && (!q || matches(a.label, q)),
+        (a) =>
+          "inPalette" in a && a.inPalette && canRunAction(a.id) && (!q || matchesWords(a.label, q)),
       );
   const pages = details
     ? []
     : shownPages(ALL_SETTINGS_PAGES, sfw).filter(
-        (p) => !q || matches(`Settings ${p.label} ${p.keywords.join(" ")}`, q),
+        (p) => !q || matchesWords(`Settings ${p.label} ${p.keywords.join(" ")}`, q),
       );
+
+  // No note has this title: offer to make it (the New group, first).
+  const offer = details ? null : createOffer(notes, words);
+  const createNamed = useCreateNamedNote();
 
   // Nothing anywhere: say so, and offer what was said that comes closest.
   const settled = search.isSuccess && !search.isPlaceholderData && !search.isFetching;
@@ -349,6 +346,19 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
                   {saidBy(w)}
                 </PaletteItem>
               ))}
+            </PaletteGroup>
+          )}
+          {offer && (
+            <PaletteGroup heading="New">
+              <PaletteItem
+                value="create"
+                selected={selected === "create"}
+                icon={FilePlus2}
+                hint="Note"
+                onSelect={() => run(() => createNamed.mutate({ title: offer, categoryId: null }))}
+              >
+                Create note “{offer}”
+              </PaletteItem>
             </PaletteGroup>
           )}
           {suggestions.length > 0 && (

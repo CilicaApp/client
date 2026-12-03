@@ -167,6 +167,7 @@ impl Sync {
             (Some((Item::Char(c, _), place)), _) => Anchor::Text {
                 child: place.child,
                 offset: place.offset + c.len_utf16() as u32,
+                original: place.child,
             },
             (_, Some(place)) if matches!(old_items[old_end], Item::Char(..)) => {
                 // Removed text before it in its child, and removed atoms before its child, shift it
@@ -182,6 +183,7 @@ impl Sync {
                 Anchor::Text {
                     child: place.child - atoms_before,
                     offset: place.offset - removed_before,
+                    original: place.child,
                 }
             }
             (Some((_, place)), _) => Anchor::Child(place.child + 1),
@@ -210,7 +212,11 @@ impl Sync {
         // Write the new middle at the anchor
         let middle = nodes_of(&new_items[prefix..new_end]);
         match anchor {
-            Anchor::Text { child, offset } => {
+            Anchor::Text {
+                child,
+                offset,
+                original,
+            } => {
                 let Some(XmlOut::Text(text)) = element.get(txn, child) else {
                     return;
                 };
@@ -220,7 +226,8 @@ impl Sync {
                     .unwrap_or(middle.len());
                 YWriter::insert_text(txn, &text, offset, &middle[..split]);
                 if split < middle.len() {
-                    // An atom lands inside the text: the rest of the text moves after it
+                    // An atom lands inside the text: the rest of the text (found by the child it
+                    // was in before atoms were removed) moves after it
                     let inserted: u32 = middle[..split]
                         .iter()
                         .map(|n| utf16_len(n.text_str()) as u32)
@@ -229,7 +236,7 @@ impl Sync {
                         &old_items[old_end..]
                             .iter()
                             .zip(&places[old_end..])
-                            .take_while(|(_, p)| p.child == child)
+                            .take_while(|(_, p)| p.child == original)
                             .map(|(it, _)| it.clone())
                             .collect::<Vec<_>>(),
                     );
@@ -248,10 +255,11 @@ impl Sync {
     }
 }
 
-/// Where new inline content goes: inside a text child at a UTF-16 offset, or as new children
-/// before the child at an index.
+/// Where new inline content goes: inside a text child at a UTF-16 offset (`original` is that
+/// child's index before the old content was removed), or as new children before the child at
+/// an index.
 enum Anchor {
-    Text { child: u32, offset: u32 },
+    Text { child: u32, offset: u32, original: u32 },
     Child(u32),
 }
 

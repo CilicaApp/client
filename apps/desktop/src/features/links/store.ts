@@ -13,12 +13,17 @@ export const useGraphOptions = create<GraphOptions>()(
       people: true,
       tags: false,
       missing: true,
-      colorBy: "type",
       set: (patch) => set(patch),
     }),
     {
       name: "cilica.graph",
-      partialize: ({ people, tags, missing, colorBy }) => ({ people, tags, missing, colorBy }),
+      // 1: "Colour by" went; notes take their category's colour whenever it has one.
+      version: 1,
+      migrate: (persisted) => {
+        const { colorBy: _, ...rest } = persisted as GraphFilter & { colorBy?: unknown };
+        return rest;
+      },
+      partialize: ({ people, tags, missing }) => ({ people, tags, missing }),
     },
   ),
 );

@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { qk } from "@/app/queryKeys";
 import { navigate, openNote, useRouter } from "@/app/router";
-import { keepTab, openNoteToWork } from "@/features/tabs/store";
+import { touchNote } from "@/features/tabs/store";
 import { api, errorMessage } from "@/ipc/client";
 import type { Category, Note, NoteSummary } from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
@@ -15,9 +15,18 @@ import { toast } from "@/lib/toast";
 import { byPosition } from "./positions";
 import { countNotes } from "./selection";
 
-export function toSummary(note: Note): NoteSummary {
+/** A list row for a note. `gist` is the one the list already had (notes carry none). */
+export function toSummary(
+  note: Note,
+  gist: Pick<NoteSummary, "gist" | "gist_by_cilica"> = { gist: null, gist_by_cilica: false },
+): NoteSummary {
   const { body_md: body, started_at: _s, ended_at: _e, ...summary } = note;
-  return { ...summary, aliases: noteAliases(body) };
+  return {
+    ...summary,
+    aliases: noteAliases(body),
+    gist: gist.gist,
+    gist_by_cilica: gist.gist_by_cilica,
+  };
 }
 
 export function useNotes() {
@@ -100,7 +109,34 @@ export function useCreateNote() {
         toSummary(note),
         ...(list ?? []),
       ]);
-      openNoteToWork(note.id);
+      openNote(note.id, { how: "work" });
+    },
+    onError: (error) =>
+      toast.error("The note was not created", { description: errorMessage(error) }),
+  });
+}
+
+/**
+ * A new note with this title, opened to work on: a link to a note not created yet, or a search
+ * that found nothing (the palette, a New tab).
+ */
+export function useCreateNamedNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ title, categoryId }: { title: string; categoryId: string | null }) => {
+      const note = await api.createNote(categoryId);
+      const summary = await api.renameNote(note.id, title.trim());
+      return { ...note, ...summary } satisfies Note;
+    },
+    onSuccess: (note) => {
+      queryClient.setQueryData(qk.note(note.id), note);
+      queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) => [
+        toSummary(note),
+        ...(list ?? []),
+      ]);
+      // Links that named it now lead somewhere.
+      void queryClient.invalidateQueries({ queryKey: qk.links });
+      openNote(note.id, { how: "work" });
     },
     onError: (error) =>
       toast.error("The note was not created", { description: errorMessage(error) }),
@@ -145,7 +181,8 @@ export function useRenameNote() {
       toast.error("The note was not renamed", { description: errorMessage(error) });
     },
     onSuccess: (summary) => {
-      keepTab(summary.id);
+      // Renamed: the note's tab stays when another note opens.
+      touchNote(summary.id);
       queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) =>
         list?.map((n) => (n.id === summary.id ? summary : n)),
       );
@@ -511,6 +548,23 @@ export function useSetCategoryCollapsed() {
     },
     onError: (_error, _v, context) => {
       if (context?.previous) set(() => context.previous ?? []);
+    },
+  });
+}
+
+export function useSetCategoryColor() {
+  const { set, get } = useCategoriesCache();
+  return useMutation({
+    mutationFn: ({ categoryId, color }: { categoryId: string; color: number | null }) =>
+      api.setCategoryColor(categoryId, color),
+    onMutate: ({ categoryId, color }) => {
+      const previous = get();
+      set((list) => list.map((c) => (c.id === categoryId ? { ...c, color_index: color } : c)));
+      return { previous };
+    },
+    onError: (error, _v, context) => {
+      if (context?.previous) set(() => context.previous ?? []);
+      toast.error("The colour was not changed", { description: errorMessage(error) });
     },
   });
 }

@@ -1,6 +1,7 @@
 /** Settings › Recording: meeting detection, the meeting apps list, input device, permissions, audio retention. */
 import { Plus, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
+import { SYSTEM_SETTINGS } from "@/app/platform";
 import type { DetectMode } from "@/ipc/types";
 import {
   Button,
@@ -174,7 +175,7 @@ export function RecordingPage() {
       </SettingsGroup>
       <SettingsGroup
         title="Permissions"
-        footer="Cilica asks the system for each one. You can change them later in System Settings."
+        footer={`Cilica asks the system for each one. You can change them later in ${SYSTEM_SETTINGS}.`}
       >
         <div className="nt-settings-perms">
           <PermissionRows permissions={permissions} />

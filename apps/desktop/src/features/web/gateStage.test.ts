@@ -25,12 +25,8 @@ describe("gateStage", () => {
   });
 
   it("asks for the recovery key once picked, even while approval waits", () => {
-    expect(gateStage(locked, { keyOnScreen: false, usingKey: true })).toBe(
-      "recovery_key",
-    );
-    expect(gateStage(waiting, { keyOnScreen: false, usingKey: true })).toBe(
-      "recovery_key",
-    );
+    expect(gateStage(locked, { keyOnScreen: false, usingKey: true })).toBe("recovery_key");
+    expect(gateStage(waiting, { keyOnScreen: false, usingKey: true })).toBe("recovery_key");
   });
 
   it("makes keys for an account without them", () => {
@@ -43,18 +39,12 @@ describe("gateStage", () => {
       server_name: "Cilica Cloud",
       at: "2026-11-30T09:00:00Z",
     };
-    expect(gateStage(startedOver, { keyOnScreen: false, usingKey: true })).toBe(
-      "started_over",
-    );
+    expect(gateStage(startedOver, { keyOnScreen: false, usingKey: true })).toBe("started_over");
   });
 
   it("keeps the recovery key on screen until it's saved", () => {
-    expect(
-      gateStage({ type: "ready", recovery_key_saved: false }, neither),
-    ).toBe("save_key");
-    expect(gateStage(locked, { keyOnScreen: true, usingKey: false })).toBe(
-      "save_key",
-    );
+    expect(gateStage({ type: "ready", recovery_key_saved: false }, neither)).toBe("save_key");
+    expect(gateStage(locked, { keyOnScreen: true, usingKey: false })).toBe("save_key");
   });
 
   it("puts a problem before an earlier choice", () => {
@@ -62,9 +52,7 @@ describe("gateStage", () => {
       type: "keys_changed",
       server_name: "Cilica Cloud",
     };
-    expect(gateStage(changed, { keyOnScreen: false, usingKey: true })).toBe(
-      "keys_changed",
-    );
+    expect(gateStage(changed, { keyOnScreen: false, usingKey: true })).toBe("keys_changed");
     const away: EncryptionStatus = {
       type: "unavailable",
       problem: "Cilica Cloud didn't answer.",
@@ -114,8 +102,6 @@ describe("gatePage", () => {
 
   it("holds Sign out back while keys are made and an unsaved recovery key is on screen", () => {
     for (const stage of stages)
-      expect(gatePage(stage).signOut).toBe(
-        stage !== "save_key" && stage !== "set_up",
-      );
+      expect(gatePage(stage).signOut).toBe(stage !== "save_key" && stage !== "set_up");
   });
 });

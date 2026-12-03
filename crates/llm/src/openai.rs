@@ -19,7 +19,7 @@ use crate::{
 
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
-const NO_TOOLS_NOTICE: &str = "This model can't use tools, so Cilica answered without reading your notes. Pick a model with tool support in Settings › Cilica.";
+const NO_TOOLS_NOTICE: &str = "This model can't use tools, so Cilica answered without reading your notes. Pick a model with tool support in Settings › AI.";
 
 pub struct OpenAiCompatProvider {
     http: reqwest::Client,
@@ -218,6 +218,12 @@ impl Provider for OpenAiCompatProvider {
 
 // ── Request conversion ───────────────────────────────────────────────────
 
+/// One image as an `image_url` part, or `None` when its bytes were not loaded.
+fn image_part(image: &crate::ToolImage) -> Option<Value> {
+    let data = image.data.as_ref()?;
+    Some(json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{}", image.media_type, data)}}))
+}
+
 fn to_wire_messages(req: &ChatRequest) -> Value {
     let mut out = Vec::new();
     if !req.system.is_empty() {
@@ -227,16 +233,18 @@ fn to_wire_messages(req: &ChatRequest) -> Value {
         match msg.role {
             ChatRole::User => {
                 // Tool results become `tool` messages, then their images (tool messages can't carry
-                // any) as one user message, then any text as a user message.
+                // any) as one user message, then any text as a user message, with the images the
+                // user attached to it.
                 let mut text = String::new();
                 let mut images = Vec::new();
+                let mut attached_images = Vec::new();
                 for block in &msg.content {
                     match block {
                         ContentBlock::ToolResult { tool_use_id, content, is_error, images: attached } => {
                             let mut content = if *is_error { format!("Error: {content}") } else { content.clone() };
                             for image in attached {
-                                match &image.data {
-                                    Some(data) => images.push(json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{}", image.media_type, data)}})),
+                                match image_part(image) {
+                                    Some(part) => images.push(part),
                                     None => content.push_str(&format!("\n{} {}", image.path, crate::IMAGE_NOT_LOADED)),
                                 }
                             }
@@ -248,6 +256,10 @@ fn to_wire_messages(req: &ChatRequest) -> Value {
                             }
                             text.push_str(t);
                         }
+                        ContentBlock::Image { image } => match image_part(image) {
+                            Some(part) => attached_images.push(part),
+                            None => text.push_str(&format!("\n{} {}", image.path, crate::IMAGE_NOT_LOADED)),
+                        },
                         _ => {}
                     }
                 }
@@ -256,7 +268,11 @@ fn to_wire_messages(req: &ChatRequest) -> Value {
                     parts.extend(images);
                     out.push(json!({"role": "user", "content": parts}));
                 }
-                if !text.is_empty() {
+                if !attached_images.is_empty() {
+                    let mut parts = vec![json!({"type": "text", "text": text})];
+                    parts.extend(attached_images);
+                    out.push(json!({"role": "user", "content": parts}));
+                } else if !text.is_empty() {
                     out.push(json!({"role": "user", "content": text}));
                 }
             }
@@ -446,6 +462,23 @@ mod tests {
         assert_eq!(msgs[2]["tool_calls"][0]["function"]["arguments"], "{\"query\":\"a\"}");
         assert_eq!(msgs[3]["role"], "tool");
         assert!(body.get("max_completion_tokens").is_some());
+    }
+
+    #[test]
+    fn an_attached_image_rides_in_the_users_own_message() {
+        let image = |data: Option<&str>| crate::ToolImage { path: "attachments/a.png".into(), media_type: "image/png".into(), data: data.map(Into::into) };
+        let mut req = req_with_tools();
+        req.messages.push(ChatMessage {
+            role: ChatRole::User,
+            content: vec![ContentBlock::text("What is on the board?"), ContentBlock::Image { image: image(Some("iVBORw0K")) }, ContentBlock::Image { image: image(None) }],
+        });
+        let body = OpenAiCompatProvider::ollama(None).build_body(&req, true);
+        let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["role"], "user");
+        let parts = last["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 2, "only the loaded image is sent");
+        assert_eq!(parts[0]["text"], "What is on the board?\nattachments/a.png [image not loaded]");
+        assert_eq!(parts[1], json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0K"}}));
     }
 
     #[test]

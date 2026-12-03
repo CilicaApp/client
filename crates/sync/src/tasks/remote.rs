@@ -425,7 +425,8 @@ impl RemoteTasks {
     /// The gateway model to run with: the person's Cilica model when they use Cilica's own.
     async fn model(&self) -> Option<String> {
         let settings = self.db.get_settings().await.ok()?;
-        (settings.ai.provider == ProviderKind::Cilica && !settings.ai.model.trim().is_empty()).then(|| settings.ai.model.clone())
+        let model = settings.ai.standard().filter(|m| m.provider == ProviderKind::Cilica)?;
+        (!model.model.trim().is_empty()).then(|| model.model.clone())
     }
 }
 

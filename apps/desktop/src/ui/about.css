@@ -1,0 +1,556 @@
+/* ───────── About this note ───────── */
+/* The section under a note that says how it came to be (ui/About.tsx). Closed until opened. */
+.nt-about {
+  margin-top: var(--space-10);
+  /* In line with the note's text, which .nt-note insets by the same amount. */
+  margin-inline: var(--space-10);
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-8);
+  border-top: 0.5px solid var(--line);
+}
+/* Under Connections the two read as one foot of the page. */
+.nt-connections + .nt-about {
+  margin-top: 0;
+}
+.nt-connections:has(+ .nt-about) {
+  padding-bottom: var(--space-5);
+}
+.nt-about-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--size-control-sm);
+  margin: 0 0 0 calc(-1 * var(--space-1-5));
+  padding: 0 var(--space-2) 0 var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-3);
+  font: 600 11px / 14px var(--font-sans);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  cursor: default;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.nt-about-toggle:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+.nt-about-toggle:active {
+  background: var(--fill-press);
+}
+.nt-about-toggle:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.nt-about-chevron {
+  transition: transform var(--spring-snappy-dur) var(--spring-snappy);
+}
+.nt-about-toggle[aria-expanded="true"] .nt-about-chevron {
+  transform: rotate(90deg);
+}
+.nt-about-body {
+  display: grid;
+  /* minmax(0, …): a long line in a row shortens with an ellipsis instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  padding-top: var(--space-4);
+}
+.nt-about-sentence {
+  margin: 0;
+  max-width: 58ch;
+  color: var(--ink);
+  font: italic 400 18px / 26px var(--font-serif);
+  text-wrap: balance;
+}
+.nt-about-loading {
+  max-width: 420px;
+}
+
+/* Counts */
+.nt-about-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: var(--space-4) var(--space-5);
+  margin: 0;
+}
+.nt-about-fact {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.nt-about-fact dd {
+  margin: 0;
+  color: var(--ink);
+  font: 500 22px / 26px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.nt-about-fact dt {
+  color: var(--ink-3);
+  font: 400 12px / 16px var(--font-sans);
+}
+
+/* Blocks */
+.nt-about-block {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  align-content: start;
+}
+.nt-about-block-title {
+  margin: 0;
+  color: var(--ink-3);
+  font: 600 11px / 14px var(--font-sans);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+/* Charts */
+.nt-about-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.nt-about-layer {
+  fill: var(--c);
+  opacity: 0.86;
+}
+.nt-about-layer[data-ridge] {
+  opacity: 0.8;
+}
+.nt-about-baseline {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+/* Layers rise from the baseline as the section opens. */
+.nt-about-rise {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: nt-about-rise var(--spring-gentle-dur) var(--spring-gentle) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+}
+@keyframes nt-about-rise {
+  from {
+    opacity: 0;
+    transform: scaleY(0.4);
+  }
+}
+.nt-about-captions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  color: var(--ink-3);
+  font: 400 11px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.nt-about-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font: 400 12px / 16px var(--font-sans);
+}
+.nt-about-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.nt-about-legend-value {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.nt-about-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+/* When you wrote it */
+.nt-about-hours-wrap {
+  display: grid;
+  gap: var(--space-1-5);
+}
+.nt-about-hours {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  align-items: end;
+  gap: 2px;
+  height: 44px;
+}
+.nt-about-hour {
+  height: max(3px, calc(var(--h) * 100%));
+  border-radius: 1.5px;
+  background: var(--accent);
+  transform-origin: 50% 100%;
+  animation: nt-about-rise var(--spring-gentle-dur) var(--spring-gentle) both;
+  animation-delay: calc(var(--i, 0) * 12ms);
+}
+.nt-about-hour[data-empty] {
+  height: 3px;
+  background: var(--line-strong);
+}
+
+/* Moments */
+.nt-about-moment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  margin: 0;
+  color: var(--ink);
+  font: 400 13px / 20px var(--font-sans);
+}
+.nt-about-moment-label {
+  color: var(--ink-2);
+}
+.nt-about-moment-value {
+  min-width: 0;
+}
+.nt-about-moment-detail {
+  color: var(--ink-3);
+  font: 400 12px / 20px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ───────── Written notes: straight on the page, no card ───────── */
+.nt-about-card {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+/* Every state sits in one cell; the hidden ones only hold the height of the tallest. */
+.nt-about-headline {
+  display: grid;
+  align-items: start;
+}
+.nt-about-stack {
+  grid-area: 1 / 1;
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.nt-about-ghost {
+  visibility: hidden;
+  pointer-events: none;
+}
+/* The old and new text cross in one cell. */
+.nt-about-swap {
+  display: inline-grid;
+}
+.nt-about-swap-block {
+  display: grid;
+}
+.nt-about-swap > * {
+  grid-area: 1 / 1;
+}
+.nt-about-big {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  margin: 0;
+}
+.nt-about-value {
+  color: var(--ink);
+  font: 640 28px / 34px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.022em;
+}
+.nt-about-value-detail {
+  color: var(--ink-3);
+  font: 450 13px / 18px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.nt-about-line {
+  margin: 0;
+  max-width: 64ch;
+  color: var(--ink-2);
+  font: 430 14px / 20px var(--font-sans);
+  text-wrap: pretty;
+}
+@keyframes nt-about-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.nt-about-term {
+  border-bottom: 1px dotted currentColor;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.nt-about-term[data-active] {
+  color: var(--ink);
+}
+
+/* The growth line */
+.nt-about-growth {
+  display: grid;
+  gap: var(--space-2);
+}
+.nt-about-growth-plot {
+  position: relative;
+  height: 72px;
+  /* A sideways drag scrubs the line; an upright one still scrolls the page. */
+  touch-action: pan-y;
+  /* Room for the first and last stops, which sit on the edges, inside the section's clip. */
+  margin-inline: var(--space-1);
+}
+.nt-about-growth-plot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.nt-about-growth-area {
+  fill: var(--fill-hover);
+  transition: fill var(--dur-fast) var(--ease-out);
+}
+.nt-about-growth[data-glow="area"] .nt-about-growth-area {
+  fill: var(--fill-press);
+}
+.nt-about-growth-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+/* The cursor and the marker are whole-plot layers placed with transform. They jump straight to
+   the stop pointed at, and only fade in and out as the pointer arrives and leaves. */
+.nt-about-growth-cursor,
+.nt-about-growth-marker {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.nt-about-growth-cursor {
+  transform: translateX(var(--x));
+}
+.nt-about-growth-cursor::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.5px;
+  width: 1px;
+  background: var(--line-strong);
+}
+.nt-about-growth-marker {
+  transform: translate(var(--x), var(--y));
+}
+.nt-about-growth-marker::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  outline: 3px solid var(--bg-canvas);
+}
+.nt-about-growth-plot[data-active] .nt-about-growth-cursor,
+.nt-about-growth-plot[data-active] .nt-about-growth-marker {
+  opacity: 1;
+}
+.nt-about-stop {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  background: var(--bg-canvas);
+  box-sizing: border-box;
+  pointer-events: none;
+  transition:
+    transform var(--spring-bouncy-dur) var(--spring-bouncy),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.nt-about-growth[data-glow="stops"] .nt-about-stop {
+  background: var(--accent);
+  transform: scale(1.45);
+}
+.nt-about-zones {
+  position: absolute;
+  inset: 0 -8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.nt-about-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: default;
+}
+.nt-about-zone:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.nt-about-growth-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--ink-3);
+  font: 400 12px / 16px var(--font-sans);
+}
+
+/* Rows */
+.nt-about-list {
+  gap: 0;
+}
+.nt-about-row {
+  min-width: 0;
+  border-top: 0.5px solid var(--line);
+}
+.nt-about-row:last-child {
+  border-bottom: 0.5px solid var(--line);
+}
+.nt-about-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  /* The wash reaches a little past the text, which stays in line with the note's. */
+  width: calc(100% + 2 * var(--space-2));
+  min-height: 40px;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 430 14px / 20px var(--font-sans);
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+button.nt-about-row-head:hover {
+  background: var(--fill-hover);
+}
+button.nt-about-row-head:active {
+  background: var(--fill-press);
+}
+button.nt-about-row-head:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.nt-about-row-label {
+  flex: none;
+}
+.nt-about-row-value {
+  flex: 1;
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--ink-2);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.nt-about-row-detail {
+  flex: none;
+  color: var(--ink-3);
+  font: 430 13px / 20px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.nt-about-row-chevron {
+  flex: none;
+  color: var(--ink-3);
+  transition: transform var(--spring-bouncy-dur) var(--spring-bouncy);
+}
+.nt-about-row-head[aria-expanded="true"] .nt-about-row-chevron {
+  transform: rotate(90deg);
+}
+.nt-about-row-body {
+  padding: var(--space-1) 0 var(--space-4);
+  animation: nt-about-reveal var(--spring-smooth-dur) var(--spring-smooth) both;
+}
+@keyframes nt-about-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.nt-about-share {
+  display: grid;
+  gap: var(--space-2);
+}
+.nt-about-share-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+}
+.nt-about-share-bar span {
+  flex-basis: 0;
+  min-width: 4px;
+  background: var(--line-strong);
+}
+.nt-about-share-bar span[data-part="0"] {
+  background: var(--accent);
+}
+.nt-about-share-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--ink-3);
+  font: 400 12px / 16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nt-about-stop,
+  .nt-about-row-chevron {
+    transition: none;
+  }
+  .nt-about-row-body {
+    animation: nt-about-fade-in var(--dur-fast) linear both;
+  }
+}
+
+/* With Connections beside the note (see .nt-note-shell in links.css), this stays under the text. */
+@container note-shell (min-width: 1200px) {
+  .nt-note-shell[data-aside] > .nt-page > .nt-about {
+    grid-column: 2;
+    grid-row: 2;
+    margin-top: var(--space-10);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nt-about-chevron {
+    transition: none;
+  }
+  .nt-about-rise,
+  .nt-about-hour {
+    animation: nt-about-fade var(--dur-fast) linear both;
+    animation-delay: 0s;
+  }
+  @keyframes nt-about-fade {
+    from {
+      opacity: 0;
+    }
+  }
+}

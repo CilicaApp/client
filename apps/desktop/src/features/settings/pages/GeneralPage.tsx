@@ -27,7 +27,7 @@ export function GeneralPage() {
         <SettingsRow
           id="launch-label"
           label="Open Cilica when you log in"
-          description="Cilica starts in the background so it can listen for meetings."
+          description="So Cilica is open and ready to listen for meetings from the start."
           control={
             <Switch
               aria-labelledby="launch-label"
@@ -70,20 +70,6 @@ export function GeneralPage() {
           checked={settings.writing.find_text_in_images}
           onChange={(find_text_in_images) =>
             update((s) => ({ ...s, writing: { ...s.writing, find_text_in_images } }))
-          }
-        />
-      </SettingsGroup>
-      <SettingsGroup title="Tabs">
-        <SettingsRow
-          id="tabs-label"
-          label="Open notes in tabs"
-          description="Keeps several notes open in a bar along the bottom of the window. A note you only look at shares one preview tab; notes you create or write in keep their own. Middle-click a note to open it in a new tab."
-          control={
-            <Switch
-              aria-labelledby="tabs-label"
-              checked={settings.tabs}
-              onCheckedChange={(tabs) => update((s) => ({ ...s, tabs }))}
-            />
           }
         />
       </SettingsGroup>
@@ -248,8 +234,9 @@ function downloadedLabel({ downloaded, total }: UpdateProgress): string {
 }
 
 /**
- * "Find text in images": macOS reads the words in every note image on this Mac, so search and
- * Cilica find them. Hidden where the system has no text recognition. Shows the work in progress
+ * "Find text in images": the system's own text recognition (macOS, Windows) reads the words in
+ * every note image on this computer, so search and Cilica find them. Hidden where the system has
+ * none. Shows the work in progress
  * after an import or on first run.
  */
 function ImageTextRow({
@@ -269,8 +256,8 @@ function ImageTextRow({
       label="Find text in images"
       description={
         <>
-          Reads the words in your images on this Mac, so search and Cilica can find them. Nothing
-          leaves your computer.
+          Reads the words in your images, so search and Cilica can find them. Nothing leaves your
+          computer.
           {line && (
             <>
               <br />

@@ -33,7 +33,7 @@ export function useChooseCilicaAssistant() {
     mutationFn: (model: string | null) => api.chooseCilicaAssistant(model),
     onSuccess: (settings) => {
       queryClient.setQueryData(qk.settings, settings);
-      void queryClient.invalidateQueries({ queryKey: qk.providerStatus });
+      void queryClient.invalidateQueries({ queryKey: qk.aiModels });
     },
     onError: (error) =>
       toast.error("Cilica's own models weren't turned on", { description: errorMessage(error) }),

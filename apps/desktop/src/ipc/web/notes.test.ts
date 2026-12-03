@@ -154,20 +154,22 @@ describe("WebSettings", () => {
       localId: "settings",
       change: 3,
       dirty: false,
-      state: { fields: { "/appearance/theme": ["dark", at], "/tabs": [true, at] }, deleted: null },
+      state: {
+        fields: { "/appearance/theme": ["ridgeline", at], "/appearance/scheme": ["dark", at] },
+        deleted: null,
+      },
     });
     const settings = new WebSettings(store, () => "setting-record", {});
-    expect(settings.current().appearance.theme).toBe("dark");
-    expect(settings.current().tabs).toBe(true);
+    expect(settings.current().appearance).toMatchObject({ theme: "ridgeline", scheme: "dark" });
 
     const { settings: next, local } = settings.update({
-      appearance: { theme: "light" },
+      appearance: { theme: "plain" },
       launch_at_login: true,
     });
-    expect(next.appearance.theme).toBe("light");
+    expect(next.appearance.theme).toBe("plain");
     expect(store.recordFor("setting", "settings")?.dirty).toBe(true);
     const synced = stateOf("setting", "settings");
-    expect(Object.keys(synced ?? {}).sort()).toEqual(["/appearance/theme", "/tabs"]);
+    expect(Object.keys(synced ?? {}).sort()).toEqual(["/appearance/scheme", "/appearance/theme"]);
     expect(local.launch_at_login).toBe(true);
   });
 });

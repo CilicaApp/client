@@ -4,20 +4,21 @@ import {
   AVAILABLE_ACTIONS,
   effectiveKeys,
   formatAccelerator,
-  type KeybindGroup,
+  KEYBIND_GROUPS,
   useKeybindStore,
 } from "@/app/keybinds";
 import { isMac } from "@/app/platform";
 import { openSettings } from "@/app/router";
 import { useOverlays } from "@/features/shell/overlays";
+import { useTabs } from "@/features/tabs/store";
 import { Button, DialogRoot, DialogSurface, DialogTitle, Kbd } from "@/ui";
-
-const GROUPS: KeybindGroup[] = ["General", "Notes", "View", "Recording", "Editing"];
 
 export function CheatSheet() {
   const open = useOverlays((s) => s.open === "cheatsheet");
   const close = useOverlays((s) => s.close);
   const overrides = useKeybindStore((s) => s.overrides);
+  // Desks are experimental: their shortcuts show once desks are on.
+  const desks = useTabs((s) => Boolean(s.settings?.desks));
   return (
     <DialogRoot open={open} onOpenChange={(o) => !o && close()}>
       {open && (
@@ -42,9 +43,12 @@ export function CheatSheet() {
             </Button>
           </div>
           <div className="nt-cheats">
-            {GROUPS.map((group) => {
+            {KEYBIND_GROUPS.map((group) => {
               const actions = AVAILABLE_ACTIONS.filter(
-                (a) => a.group === group && effectiveKeys(a, overrides),
+                (a) =>
+                  a.group === group &&
+                  effectiveKeys(a, overrides) &&
+                  (desks || !a.id.startsWith("desk.")),
               );
               if (actions.length === 0) return null;
               return (

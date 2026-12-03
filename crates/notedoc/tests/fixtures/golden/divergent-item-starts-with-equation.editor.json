@@ -1,0 +1,69 @@
+{
+  "markdown": "- \n\n$$\nx\n$$\n\nNext.",
+  "markdownFromY": "- \n\n$$\nx\n$$\n\nNext.",
+  "markdownTwice": "- \n\n$$\nx\n$$\n\nNext.",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "- ",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "latex": "  x"
+        },
+        "type": "mathBlock"
+      },
+      {
+        "content": [
+          {
+            "text": "Next.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "- "
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "latex": "  x"
+      },
+      "children": [],
+      "element": "mathBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Next."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

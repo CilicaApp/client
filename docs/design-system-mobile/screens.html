@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cilica mobile screens</title>
-<link rel="stylesheet" href="components/bundle.css">
+<link rel="stylesheet" href="components/bundle.css?v=2">
 <style>
   body { padding: 24px 16px 64px; }
   header { max-width: 1100px; margin: 0 auto 24px; display: flex; flex-wrap: wrap; align-items: end; gap: 16px; justify-content: space-between; }
@@ -32,7 +32,7 @@
 </header>
 <main id="out"></main>
 
-<script src="components/icons.js"></script>
+<script src="components/icons.js?v=2"></script>
 <script>
 const I = (n, c) => cicon(n, c);
 const lvl = (n = 14) => Array.from({ length: n }, (_, i) => `<i style="height:${20 + Math.round(70 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * .6)))}%"></i>`).join("");
@@ -76,7 +76,7 @@ const S = {
       <div class="item">Product</div><div class="item">Team</div><div class="item">Personal</div>
       <div class="sec">Recents</div>
       <div class="item">Design review notes</div><div class="item">Call with Marco</div>
-      <div class="foot"><span class="avatar">S</span><button class="btn primary">${I("edit", "sm")}New note</button></div>
+      <div class="foot"><span class="avatar">S</span>${p === "ios" ? `<button class="gbtn prominent">${I("edit", "sm")}New note</button>` : `<button class="btn primary">${I("edit", "sm")}New note</button>`}</div>
     </div>
     <div class="scrim" style="z-index:15;left:86%"></div>`),
 
@@ -137,7 +137,7 @@ const S = {
       <div class="step">${I("search", "sm")}Read this note and the transcript</div>
       <div class="reply"><p>Nothing was settled. Lena will send a draft by Friday <span class="cite">${I("wave", "sm")}<span class="tc">18:40</span></span>, and you agreed to review it together next week.</p></div>
       <div class="reply-acts"><button class="ibtn">${I("copy", "sm")}</button><button class="ibtn">${I("retry", "sm")}</button></div>
-      <div style="margin-top:auto">${composer(p, "Ask about this note", "This note", false)}</div>
+      <div style="margin-top:auto;background:var(--fill-press);box-shadow:none" class="composer pill"><div class="ph">Ask a follow-up</div><button class="send" aria-label="Send" style="opacity:.4">${I("up", "sm")}</button></div>
     </div>`),
 
   settings: p => phone(p, p === "ios" ? `
@@ -177,12 +177,12 @@ const S = {
 };
 
 const sections = [
-  ["home", "Home", "Greeting, Up next and recent notes on bg-canvas. The composer is docked at the bottom; its round button is Record while the composer is empty and morphs into Send as you type. iOS: glass circles and a glass composer. Android: a tonal composer, no blur."],
+  ["home", "Home", "Greeting, Up next and recent notes on bg-canvas. The composer is docked at the bottom; its round button is Record while the composer is empty and morphs into Send as you type. iOS: every top and bottom bar button is a Liquid Glass button, and the composer is glass. Android: a tonal composer, no blur."],
   ["drawer", "Drawer", "Places, not actions. Search, Home / Notes / Meetings, Folders, Recents, then the avatar (Settings) and New note. iOS: bg-sunken with a peek of the page. Android: ModalNavigationDrawer with a primaryContainer pill on the selected item."],
   ["notes", "Notes list", "Grouped by date in sentence case. iOS: large title, glass search pill and compose button at the bottom. Android: search bar in the top app bar, an extended FAB for New note."],
   ["note", "Meeting note", "Note font for the title and body. Meta chips under the title. The Notes / Transcript switch is a segmented control on iOS and an M3 segmented button on Android. Ask about this note is pinned at the bottom."],
   ["recording", "Recording", "The live transcript with speaker rings and Geist Mono timecodes. The recorder bar replaces the composer: rec dot, timer, level, Pause and Stop. Stop is the one accent control."],
-  ["ask", "Cilica on a note", "Cilica opens as a sheet over the note, so the note stays in view. iOS: a partial-height glass sheet you can keep scrolling behind. Android: a ModalBottomSheet with a scrim."],
+  ["ask", "Cilica on a note", "Cilica opens as a sheet over the note, so the note stays in view. The follow-up field is a single pill at the foot of the sheet, not a second composer card. iOS: a partial-height glass sheet you can keep scrolling behind. Android: a ModalBottomSheet with a scrim."],
   ["settings", "Settings", "iOS: a sheet with ✕, grouped inset rows and the three Appearance cards (as in Claude). Android: a full-screen page with a large top app bar and M3 list items in rounded groups."]
 ];
 

@@ -9,8 +9,8 @@
 //! - neighbouring text nodes form one `XmlText`; each mark is a formatting attribute named after
 //!   the mark (hash-suffixed for marks that may overlap, see [`MarkType::y_key`]) whose value is
 //!   the mark's full attribute object (`{}` for most, all five keys for links);
-//! - marks on inline atoms (a wiki link, an image, a hard break) are not stored, as in
-//!   y-prosemirror.
+//! - marks on inline atoms (a wiki link, an equation, an image, a hard break) are not stored,
+//!   as in y-prosemirror.
 
 use std::sync::Arc;
 

@@ -87,6 +87,12 @@
   height: var(--size-icon);
   color: var(--ink-2);
 }
+/* A pixel illustration as the icon (an achievement): room for its 24 by 20 grid at twice size.
+   Here and not with the illustration's own styles, which sit in a layer these rules outrank. */
+.nt-toast-icon:has(.nt-pixel-art) {
+  width: 48px;
+  height: 40px;
+}
 .nt-toast-icon[data-variant="success"],
 .nt-toast-icon[data-variant="undo"] {
   color: var(--success);

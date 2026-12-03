@@ -3,12 +3,33 @@
  * backend: summaries, plain text, snippets and search excerpts, the way the Rust store makes them.
  */
 import type { Note, NoteSummary } from "@/ipc/types";
-import { bodyOf, noteAliases } from "@/lib/properties";
+import { bodyOf, listProperty, noteAliases, splitProperties } from "@/lib/properties";
 
-/** A note as lists show it: everything but the body, with its aliases. */
+/** A note's one-line summary for its hover preview. */
+export type NoteGist = Pick<NoteSummary, "gist" | "gist_by_cilica">;
+
+/** A note's `description` property, spaces folded: the gist it has for free (crates/store/src/gists.rs). */
+export function description(markdown: string): string | null {
+  const { yaml } = splitProperties(markdown);
+  const text = yaml ? (listProperty(yaml, "description")[0] ?? "").trim() : "";
+  return text ? text.replace(/\s+/g, " ") : null;
+}
+
+/** Where summaries read a note's gist: its `description`, unless a backend keeps its own. */
+let gistSource = (note: Note): NoteGist => ({
+  gist: description(note.body_md),
+  gist_by_cilica: false,
+});
+
+/** Read gists from `source` (the mock, whose "small model" writes them) from now on. */
+export function setGistSource(source: (note: Note) => NoteGist): void {
+  gistSource = source;
+}
+
+/** A note as lists show it: everything but the body, with its aliases and gist. */
 export function summaryOf(note: Note): NoteSummary {
   const { body_md: body, started_at: _s, ended_at: _e, ...rest } = note;
-  return { ...rest, aliases: noteAliases(body) };
+  return { ...rest, aliases: noteAliases(body), ...gistSource(note) };
 }
 
 /** Strip Markdown to plain text (for snippets and search). */

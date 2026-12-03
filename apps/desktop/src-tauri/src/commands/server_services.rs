@@ -108,15 +108,18 @@ fn reconcile(settings: &mut Settings, offers: &Offers) -> Vec<SwitchNote> {
     // The assistant: switch back when the models are gone
     let ai = &mut settings.ai;
     if let Offer::No { signed_out } = &offers.ai
-        && ai.provider == ProviderKind::Cilica
+        && ai.models.iter().any(|m| m.provider == ProviderKind::Cilica)
     {
-        let previous = ai.before_cilica.take().map(|c| *c).filter(|c| c.provider != ProviderKind::Cilica).unwrap_or_else(|| AiSettings::default().choice());
-        ai.apply(previous);
-        notes.push(SwitchNote {
-            title: format!("Cilica is back on {}", provider_name(ai.provider)),
-            description: format!("{} Check the provider in Settings › AI.", why(*signed_out, "its own models")),
-            page: "cilica",
-        });
+        let was_in_use = ai.uses_cilica();
+        ai.leave_cilica();
+        let now = ai.standard().map_or(ProviderKind::Anthropic, |m| m.provider);
+        if was_in_use {
+            notes.push(SwitchNote {
+                title: format!("Cilica is back on {}", provider_name(now)),
+                description: format!("{} Check the models in Settings › AI.", why(*signed_out, "its own models")),
+                page: "cilica",
+            });
+        }
     }
     notes
 }
@@ -125,10 +128,12 @@ fn reconcile(settings: &mut Settings, offers: &Offers) -> Vec<SwitchNote> {
 /// offers: the one asked for, else the one in use, else the first Claude model, else the first.
 fn choose_models(models: &[GatewayModel], wanted: Option<&str>, current: &AiSettings) -> Option<(String, String)> {
     let offered = |id: &str| models.iter().any(|m| m.id == id);
+    // The server model a choice uses now, when it's one of Cilica's still on offer
+    let in_use = |model: Option<&AiModel>| model.filter(|m| m.provider == ProviderKind::Cilica && offered(&m.model)).map(|m| m.model.clone());
     let main = wanted
         .filter(|id| offered(id))
-        .or_else(|| (current.provider == ProviderKind::Cilica && offered(&current.model)).then_some(current.model.as_str()))
         .map(str::to_owned)
+        .or_else(|| in_use(current.standard()))
         .or_else(|| models.iter().find(|m| m.protocol == GatewayProtocol::Anthropic).or(models.first()).map(|m| m.id.clone()))?;
 
     // A small model where the server has one: the name says so
@@ -136,9 +141,9 @@ fn choose_models(models: &[GatewayModel], wanted: Option<&str>, current: &AiSett
         let name = format!("{} {}", m.id, m.display_name).to_lowercase();
         m.id != main && ["haiku", "mini", "fast", "small", "lite", "flash"].iter().any(|word| name.contains(word))
     };
-    let fast = match current.provider == ProviderKind::Cilica && offered(&current.fast_model) && wanted.is_none() {
-        true => current.fast_model.clone(),
-        false => models.iter().find(small).map_or_else(|| main.clone(), |m| m.id.clone()),
+    let fast = match in_use(current.small()).filter(|_| wanted.is_none()) {
+        Some(fast) => fast,
+        None => models.iter().find(small).map_or_else(|| main.clone(), |m| m.id.clone()),
     };
     Some((main, fast))
 }
@@ -270,6 +275,13 @@ impl ServerServices {
             }
         }
         (!matches!(self.keys.status(), EncryptionStatus::Ready { .. })).then(|| GatewayRefusal::DeviceNotSetUp.to_string())
+    }
+
+    /// The name the server gives one of its models, when it still offers it.
+    pub fn model_name(&self, id: &str) -> Option<String> {
+        let status = self.status();
+        let AccountStatus::SignedIn { details: Some(details), .. } = &*status else { return None };
+        details.server.ai_models.iter().find(|m| m.id == id).map(|m| m.display_name.clone())
     }
 
     // ---------- Following the account ---------- //
@@ -406,7 +418,7 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
 type Svc<'a> = State<'a, Arc<ServerServices>>;
 
 /// Use Cilica's own models for the assistant (the person chose it), with `model` if given. The
-/// provider in use before is remembered and comes back on sign-out.
+/// models chosen before are remembered and come back on sign-out.
 #[tauri::command]
 #[specta::specta]
 pub async fn choose_cilica_assistant(core: State<'_, Core>, services: Svc<'_>, model: Option<String>) -> AppResult<Settings> {
@@ -421,13 +433,10 @@ pub async fn choose_cilica_assistant(core: State<'_, Core>, services: Svc<'_>, m
         }
     };
 
-    // Switch, remembering the provider in use
+    // Switch, remembering the models in use
     let mut settings = core.db.get_settings().await?;
     let (main, fast) = choose_models(&models, model.as_deref(), &settings.ai).ok_or_else(|| AppError::unavailable("The server doesn't offer any models right now."))?;
-    if settings.ai.provider != ProviderKind::Cilica {
-        settings.ai.before_cilica = Some(Box::new(settings.ai.choice()));
-    }
-    settings.ai.apply(AiChoice { provider: ProviderKind::Cilica, model: main, fast_model: fast, base_url: None });
+    settings.ai.choose_cilica(&main, &fast);
     save(&core, settings).await
 }
 
@@ -498,8 +507,10 @@ mod tests {
         settings.transcription.engine = SttEngine::CilicaCloud;
         settings.transcription.engine_before_cilica = Some(SttEngine::Soniox);
         settings.transcription.cloud.relay = Some(Box::new(soniox()));
-        settings.ai.before_cilica = Some(Box::new(AiChoice { provider: ProviderKind::Ollama, model: "qwen3:8b".into(), fast_model: "qwen3:8b".into(), base_url: None }));
-        settings.ai.apply(AiChoice { provider: ProviderKind::Cilica, model: "sonnet".into(), fast_model: "sonnet".into(), base_url: None });
+        let qwen = settings.ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", None));
+        settings.ai.model_id = qwen.clone();
+        settings.ai.small_model_id = qwen;
+        settings.ai.choose_cilica("sonnet", "sonnet");
         settings
     }
 
@@ -510,8 +521,10 @@ mod tests {
         assert_eq!(settings.transcription.engine, SttEngine::Soniox);
         assert_eq!(settings.transcription.engine_before_cilica, None);
         assert_eq!(settings.transcription.cloud.relay, None);
-        assert_eq!(settings.ai.provider, ProviderKind::Ollama);
-        assert_eq!(settings.ai.model, "qwen3:8b");
+        let standard = settings.ai.standard().unwrap();
+        assert_eq!((standard.provider, standard.model.as_str()), (ProviderKind::Ollama, "qwen3:8b"));
+        assert_eq!(settings.ai.small().unwrap().model, "qwen3:8b");
+        assert!(settings.ai.models.iter().all(|m| m.provider != ProviderKind::Cilica));
         assert_eq!(notes.len(), 2);
         assert_eq!(notes[0].title, "Transcription is back on Soniox");
         assert!(notes[0].description.starts_with("You signed out"));
@@ -526,7 +539,7 @@ mod tests {
         let offers = Offers { ai: Offer::No { signed_out: false }, transcription: Offer::No { signed_out: false }, server: "Home".into() };
         let notes = reconcile(&mut settings, &offers);
         assert_eq!(settings.transcription.engine, SttEngine::WhisperLocal);
-        assert_eq!(settings.ai.provider, ProviderKind::Anthropic);
+        assert_eq!(settings.ai.standard().unwrap().provider, ProviderKind::Anthropic);
         assert_eq!(notes[0].title, "Transcription is back on this computer");
         assert!(notes[0].description.starts_with("Home doesn't offer cloud transcription any more."));
     }
@@ -534,9 +547,10 @@ mod tests {
     #[test]
     fn nothing_changes_while_unknown_or_offered_except_the_description() {
         let mut settings = using_both();
+        let before = settings.clone();
         let unknown = Offers { ai: Offer::Unknown, transcription: Offer::Unknown, server: "Cilica Cloud".into() };
         assert!(reconcile(&mut settings, &unknown).is_empty());
-        assert_eq!(settings, using_both());
+        assert_eq!(settings, before);
 
         let mut offers = offering();
         offers.transcription = Offer::Yes(TranscriptionService { provider: "Deepgram".into(), ..soniox() });

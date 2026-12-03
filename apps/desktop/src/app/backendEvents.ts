@@ -49,6 +49,7 @@ export function useBackendEvent<T extends BackendEventType>(
 const SETTINGS_PAGES: readonly string[] = [
   "general",
   "appearance",
+  "tabs",
   "keybinds",
   "recording",
   "transcription",
@@ -193,7 +194,7 @@ function handle(queryClient: QueryClient, event: BackendEvent) {
       // Storage use and the plan come with the account
       void queryClient.invalidateQueries({ queryKey: qk.syncOverview });
       // Cilica's own models depend on the account
-      void queryClient.invalidateQueries({ queryKey: qk.providerStatus });
+      void queryClient.invalidateQueries({ queryKey: qk.aiModels });
       break;
     case "encryption_changed":
       queryClient.setQueryData(qk.encryption, event.status);

@@ -21,6 +21,7 @@ import { ErrorBoundary } from "@/app/ErrorBoundary";
 import { isMac } from "@/app/platform";
 import { Providers } from "@/app/providers";
 import { ImportWatcher } from "@/features/import/ImportPage";
+import { IMPORT_APP_COUNT } from "@/features/import/providers";
 import { useModelDownloadEvents } from "@/features/settings/system";
 import { useWindowControls } from "@/features/shell/useWindowControls";
 import { api, errorMessage, isTauri } from "@/ipc/client";
@@ -71,7 +72,7 @@ const FEATURES: readonly SetupFeature[] = [
   },
   {
     icon: FolderInput,
-    title: "Bring notes from 45 apps",
+    title: `Bring notes from ${IMPORT_APP_COUNT} apps`,
     text: "Including Obsidian, Notion, Apple Notes and Granola.",
   },
 ];

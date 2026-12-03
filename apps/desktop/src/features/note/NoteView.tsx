@@ -19,6 +19,7 @@ import {
   ImagePlus,
   Inbox,
   NotebookPen,
+  Table,
   Trash2,
   X,
 } from "lucide-react";
@@ -28,11 +29,13 @@ import { useBackendEvent } from "@/app/backendEvents";
 import { runAction, useAction, useShortcut } from "@/app/keybinds";
 import { reducedTransition, springs, tweens } from "@/app/motion";
 import { can } from "@/app/platform";
-import { useRouter } from "@/app/router";
+import { useRouter, type View } from "@/app/router";
 import { type Collaborator, editingLine, firstName, presenceLabel } from "@/features/collab";
 import { ipcPresenceTransport } from "@/features/collab/ipcTransport";
 import { Connections } from "@/features/links/Connections";
 import { LinkSuggestions } from "@/features/links/LinkSuggestions";
+import { AboutNote } from "@/features/note/about/AboutNote";
+import { useNoteLeft } from "@/features/notes/gists";
 import {
   useCategories,
   useDiscardEmptyNote,
@@ -49,6 +52,7 @@ import { canEdit } from "@/features/sharing/model";
 import { ShareButton } from "@/features/sharing/ShareButton";
 import { CanvasBand } from "@/features/shell/CanvasBand";
 import { usePanels } from "@/features/shell/panels";
+import { rememberPanel } from "@/features/tabs/store";
 import { useTranscript } from "@/features/transcript/hooks";
 import { TranscriptPanel } from "@/features/transcript/TranscriptPanel";
 import type { AppError, Note, NotePanel } from "@/ipc/types";
@@ -84,6 +88,7 @@ import { useBandSlot } from "./bandSlot";
 import { FindBar } from "./FindBar";
 import { HistoryView } from "./HistoryView";
 import { NoteEditor, type NoteEditorHandle } from "./NoteEditor";
+import { ActivePane } from "./pane";
 import { useNoteActions } from "./useNoteActions";
 import { useNoteViewState } from "./viewState";
 
@@ -92,14 +97,27 @@ const PANELS = [
   { value: "transcript", label: "Transcript", icon: AudioLines },
 ] as const;
 
-export function NoteView({ noteId }: { noteId: string }) {
+/**
+ * One note. Two can show side by side (tabs open beside each other): only the `active` one
+ * answers shortcuts, holds the band's player slot and tells Cilica what you are looking at.
+ */
+export function NoteView({
+  noteId,
+  active = true,
+  panel,
+}: {
+  noteId: string;
+  active?: boolean;
+  /** The panel to open on when the router doesn't say (a note beside another). */
+  panel?: NotePanel;
+}) {
   const { data: note, isLoading, isError, error } = useNote(noteId);
   const navigate = useRouter((s) => s.navigate);
   const missing = isError && (error as unknown as AppError | null)?.code === "not_found";
   // A remembered note that no longer exists (deleted, fresh install): go home quietly.
   useEffect(() => {
-    if (missing) navigate({ name: "home" });
-  }, [missing, navigate]);
+    if (missing && active) navigate({ name: "home" });
+  }, [missing, active, navigate]);
   if (isLoading || missing) return <NoteSkeleton />;
   if (isError || !note) {
     return (
@@ -113,7 +131,11 @@ export function NoteView({ noteId }: { noteId: string }) {
       </ViewLayer>
     );
   }
-  return <LoadedNote note={note} />;
+  return (
+    <ActivePane.Provider value={active}>
+      <LoadedNote note={note} active={active} initialPanel={panel} />
+    </ActivePane.Provider>
+  );
 }
 
 function NoteSkeleton() {
@@ -133,16 +155,29 @@ function NoteSkeleton() {
   );
 }
 
-function LoadedNote({ note }: { note: Note }) {
+function LoadedNote({
+  note,
+  active,
+  initialPanel,
+}: {
+  note: Note;
+  active: boolean;
+  initialPanel?: NotePanel;
+}) {
   const setBandSlot = useBandSlot((s) => s.setEl);
   const reduced = useReducedMotion();
-  const routePanel = useRouter((s) => (s.view.name === "note" ? s.view.panel : undefined));
-  const atMs = useRouter((s) => (s.view.name === "note" ? s.view.atMs : undefined));
+  // Leaving a note you changed lets Cilica write its preview summary (Settings › AI).
+  useNoteLeft(note.id, note.updated_at);
+  const here = (view: View) => view.name === "note" && view.noteId === note.id;
+  const routePanel = useRouter((s) =>
+    here(s.view) && s.view.name === "note" ? s.view.panel : undefined,
+  );
+  const atMs = useRouter((s) => (here(s.view) && s.view.name === "note" ? s.view.atMs : undefined));
   const recording = useRecordingState();
   const isRecordingHere = isLive(recording) && recording.note_id === note.id;
   const [panel, setPanel] = useState<NotePanel>(
     // Transcripts don't open in the web editor: always the notes there
-    (can.record && routePanel) || (isRecordingHere ? "transcript" : "notes"),
+    (can.record && (routePanel ?? initialPanel)) || (isRecordingHere ? "transcript" : "notes"),
   );
   const [mode, setMode] = useState<"view" | "history">("view");
   const [find, setFind] = useState<{ open: boolean; tick: number }>({ open: false, tick: 0 });
@@ -186,6 +221,7 @@ function LoadedNote({ note }: { note: Note }) {
     find: useShortcut("note.find"),
     history: useShortcut("note.history"),
     insertImage: useShortcut("note.insertImage"),
+    insertTable: useShortcut("note.insertTable"),
   };
 
   // Keep the title in sync with renames from elsewhere (sidebar, Cilica), unless editing it.
@@ -236,10 +272,11 @@ function LoadedNote({ note }: { note: Note }) {
     setPanel(next);
   };
 
-  // The assistant sees which panel is showing.
+  // The assistant sees which panel is showing; the note's tab remembers it.
   useEffect(() => {
-    useNoteViewState.getState().setPanel(note.id, panel);
-  }, [note.id, panel]);
+    if (active) useNoteViewState.getState().setPanel(note.id, panel);
+    rememberPanel(note.id, panel);
+  }, [note.id, panel, active]);
   useEffect(() => () => useNoteViewState.getState().clear(note.id), [note.id]);
 
   // When Cilica starts writing the meeting summary, the view slides to Notes to show it.
@@ -250,10 +287,14 @@ function LoadedNote({ note }: { note: Note }) {
     }
   });
 
-  useAction("note.togglePanel", () => switchPanel(panel === "notes" ? "transcript" : "notes"));
+  useAction(
+    "note.togglePanel",
+    () => switchPanel(panel === "notes" ? "transcript" : "notes"),
+    active,
+  );
   // With notes selected in the sidebar, ⌘⌫ trashes those instead (see NoteTree).
   const hasSelection = useHasSelection();
-  useAction("note.trash", () => trash.mutate(note.id), !hasSelection);
+  useAction("note.trash", () => trash.mutate(note.id), active && !hasSelection);
   // On the Transcript side, the transcript's own find takes ⌘F.
   useAction(
     "note.find",
@@ -261,12 +302,16 @@ function LoadedNote({ note }: { note: Note }) {
       if (mode !== "view") setMode("view");
       setFind((f) => ({ open: true, tick: f.tick + 1 }));
     },
-    panel === "notes" || mode === "history",
+    active && (panel === "notes" || mode === "history"),
   );
-  useAction("note.history", () => {
-    void flush();
-    setMode((m) => (m === "history" ? "view" : "history"));
-  });
+  useAction(
+    "note.history",
+    () => {
+      void flush();
+      setMode((m) => (m === "history" ? "view" : "history"));
+    },
+    active,
+  );
 
   const direction = panel === "transcript" ? 1 : -1;
   const slide = {
@@ -308,7 +353,7 @@ function LoadedNote({ note }: { note: Note }) {
           mode === "history" ? undefined : (
             <>
               {can.record && <RecordingChip noteId={note.id} />}
-              <span ref={setBandSlot} className="nt-band-slot" />
+              <span ref={active ? setBandSlot : undefined} className="nt-band-slot" />
             </>
           )
         }
@@ -342,14 +387,23 @@ function LoadedNote({ note }: { note: Note }) {
                   <IconButton icon={Ellipsis} label="More" />
                 </MenuTrigger>
                 <MenuContent>
-                  {panel === "notes" && can.files && !readOnly && (
+                  {panel === "notes" && !readOnly && (
                     <>
+                      {can.files && (
+                        <MenuItem
+                          icon={ImagePlus}
+                          shortcut={keys.insertImage}
+                          onSelect={() => runAction("note.insertImage")}
+                        >
+                          Insert image…
+                        </MenuItem>
+                      )}
                       <MenuItem
-                        icon={ImagePlus}
-                        shortcut={keys.insertImage}
-                        onSelect={() => runAction("note.insertImage")}
+                        icon={Table}
+                        shortcut={keys.insertTable}
+                        onSelect={() => runAction("note.insertTable")}
                       >
-                        Insert image…
+                        Insert table
                       </MenuItem>
                       <MenuSeparator />
                     </>
@@ -486,7 +540,7 @@ function LoadedNote({ note }: { note: Note }) {
                           </Chip>
                         )}
                         {people.length > 0 && (
-                          <Chip leading={<AvatarStack people={people} />}>
+                          <Chip leading={<AvatarStack people={people} popIn />}>
                             {people.length === 1 ? "1 person" : `${people.length} people`}
                           </Chip>
                         )}
@@ -557,7 +611,14 @@ function LoadedNote({ note }: { note: Note }) {
                       />
                     </article>
                     {!streaming && (note.title.trim() || note.body_md.trim()) && (
-                      <Connections noteId={note.id} categoryId={note.category_id} />
+                      <Connections
+                        noteId={note.id}
+                        categoryId={note.category_id}
+                        bodyMd={note.body_md}
+                      />
+                    )}
+                    {can.about && !streaming && (note.title.trim() || note.body_md.trim()) && (
+                      <AboutNote noteId={note.id} kind={note.kind} updatedAt={note.updated_at} />
                     )}
                   </PageColumn>
                 </div>

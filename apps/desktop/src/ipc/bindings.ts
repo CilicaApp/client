@@ -14,6 +14,12 @@ export const commands = {
 	 *  hearing again. Counted locally; nothing leaves the machine.
 	 */
 	getHomeGlance: () => __TAURI_INVOKE<HomeGlance_Serialize>("get_home_glance"),
+	/**
+	 *  What a note's own history says about it, for About this note: how it grew and when it was
+	 *  written (from its saved versions), its links, and for a meeting who spoke when. Counted
+	 *  locally, in this computer's time zone.
+	 */
+	noteAbout: (noteId: string) => __TAURI_INVOKE<NoteAbout_Serialize>("note_about", { noteId }),
 	/**  Notes in Trash, most recently deleted first. */
 	listTrash: () => __TAURI_INVOKE<NoteSummary_Serialize[]>("list_trash"),
 	getNote: (noteId: string) => __TAURI_INVOKE<Note_Serialize>("get_note", { noteId }),
@@ -70,11 +76,13 @@ export const commands = {
 	 *  from `position` up to the next note, or to the top when `position` is `None`.
 	 */
 	moveNotes: (noteIds: string[], categoryId: string | null, position: number | null) => __TAURI_INVOKE<NoteSummary_Serialize[]>("move_notes", { noteIds, categoryId, position }),
-	listCategories: () => __TAURI_INVOKE<Category[]>("list_categories"),
-	createCategory: (name: string) => __TAURI_INVOKE<Category>("create_category", { name }),
-	renameCategory: (categoryId: string, name: string) => __TAURI_INVOKE<Category>("rename_category", { categoryId, name }),
-	reorderCategory: (categoryId: string, position: number | null) => __TAURI_INVOKE<Category>("reorder_category", { categoryId, position }),
-	setCategoryCollapsed: (categoryId: string, collapsed: boolean) => __TAURI_INVOKE<Category>("set_category_collapsed", { categoryId, collapsed }),
+	listCategories: () => __TAURI_INVOKE<Category_Serialize[]>("list_categories"),
+	createCategory: (name: string) => __TAURI_INVOKE<Category_Serialize>("create_category", { name }),
+	renameCategory: (categoryId: string, name: string) => __TAURI_INVOKE<Category_Serialize>("rename_category", { categoryId, name }),
+	reorderCategory: (categoryId: string, position: number | null) => __TAURI_INVOKE<Category_Serialize>("reorder_category", { categoryId, position }),
+	setCategoryCollapsed: (categoryId: string, collapsed: boolean) => __TAURI_INVOKE<Category_Serialize>("set_category_collapsed", { categoryId, collapsed }),
+	/**  Give the category a colour (1..=8), or take it away with `None`. */
+	setCategoryColor: (categoryId: string, colorIndex: number | null) => __TAURI_INVOKE<Category_Serialize>("set_category_color", { categoryId, colorIndex }),
 	/**  Deletes the category; its notes move to uncategorised. */
 	deleteCategory: (categoryId: string) => __TAURI_INVOKE<null>("delete_category", { categoryId }),
 	/**  Full-text search over titles, bodies and transcripts. */
@@ -114,6 +122,11 @@ export const commands = {
 	acceptLinkSuggestion: (noteId: string, targetNoteId: string) => __TAURI_INVOKE<NoteSummary_Serialize>("accept_link_suggestion", { noteId, targetNoteId }),
 	/**  Turn a suggested link down, so it is not suggested again. */
 	dismissLinkSuggestion: (noteId: string, targetNoteId: string) => __TAURI_INVOKE<NoteSummary_Serialize>("dismiss_link_suggestion", { noteId, targetNoteId }),
+	/**
+	 *  Take an added link off a note (one in its hidden `related` property, not its text), so it is
+	 *  not suggested again. `target` is the title or name the link points at.
+	 */
+	removeRelatedLink: (noteId: string, target: string) => __TAURI_INVOKE<NoteSummary_Serialize>("remove_related_link", { noteId, target }),
 	/**  Synonyms for a selected word or short phrase, grouped by meaning. Empty groups when there are none. */
 	getSynonyms: (text: string) => __TAURI_INVOKE<Synonyms>("get_synonyms", { text }),
 	getSettings: () => __TAURI_INVOKE<Settings_Serialize>("get_settings"),
@@ -189,6 +202,15 @@ export const commands = {
 	 *  `transcription_test_progress` events. Takes about as long as the clip (11 s).
 	 */
 	testTranscription: () => __TAURI_INVOKE<TranscriptionTest_Serialize>("test_transcription"),
+	/**
+	 *  Start listening. Fails with what to do when a recording is running, the transcription model
+	 *  is not ready, or the microphone cannot be opened.
+	 */
+	startDictation: () => __TAURI_INVOKE<null>("start_dictation"),
+	/**  Stop listening and return what was said, transcribed. Empty when nothing was said. */
+	stopDictation: () => __TAURI_INVOKE<string>("stop_dictation"),
+	/**  Stop listening and throw the audio away. */
+	cancelDictation: () => __TAURI_INVOKE<null>("cancel_dictation"),
 	cancelSttModelDownload: (modelId: string) => __TAURI_INVOKE<null>("cancel_stt_model_download", { modelId }),
 	deleteSttModel: (modelId: string) => __TAURI_INVOKE<null>("delete_stt_model", { modelId }),
 	getTranscript: (noteId: string) => __TAURI_INVOKE<Transcript_Serialize>("get_transcript", { noteId }),
@@ -236,7 +258,17 @@ export const commands = {
 	deleteThread: (threadId: string) => __TAURI_INVOKE<null>("delete_thread", { threadId }),
 	getThreadMessages: (threadId: string) => __TAURI_INVOKE<Message_Serialize[]>("get_thread_messages", { threadId }),
 	/**  Start an assistant turn. Returns the turn id at once; progress streams as Assistant events. */
-	sendMessage: (threadId: string, text: string, view: ViewContext_Deserialize) => __TAURI_INVOKE<string>("send_message", { threadId, text, view }),
+	sendMessage: (threadId: string, text: string, view: ViewContext_Deserialize, options: TurnOptions_Deserialize) => __TAURI_INVOKE<string>("send_message", { threadId, text, view, options }),
+	/**
+	 *  Keep an answer (the bookmark under it), or stop keeping it. A conversation with a kept answer
+	 *  is never cleared by Delete conversations after.
+	 */
+	setMessageKept: (messageId: string, kept: boolean) => __TAURI_INVOKE<null>("set_message_kept", { messageId, kept }),
+	/**
+	 *  Two things you might ask after the newest answer in a conversation. Empty when suggestions
+	 *  are off. Costs one small model call: ask once per answer.
+	 */
+	getFollowUps: (threadId: string) => __TAURI_INVOKE<string[]>("get_follow_ups", { threadId }),
 	cancelTurn: (turnId: string) => __TAURI_INVOKE<null>("cancel_turn", { turnId }),
 	/**  Three or four suggested prompts for the current view. Cached per note. */
 	getPromptChips: (view: ViewContext_Deserialize) => __TAURI_INVOKE<PromptChip[]>("get_prompt_chips", { view }),
@@ -252,11 +284,30 @@ export const commands = {
 	undoAiAction: (actionId: string) => __TAURI_INVOKE<AiAction_Serialize>("undo_ai_action", { actionId }),
 	/**  Undo every applied action of a turn as one step. Returns how many were undone. */
 	undoTurn: (turnId: string) => __TAURI_INVOKE<number>("undo_turn", { turnId }),
-	/**  Status of the provider chosen in settings. */
-	getProviderStatus: () => __TAURI_INVOKE<ProviderStatus_Serialize>("get_provider_status"),
-	/**  Store an API key in the OS keychain and verify it. */
-	setProviderKey: (kind: ProviderKind, key: string) => __TAURI_INVOKE<ProviderStatus_Serialize>("set_provider_key", { kind, key }),
-	clearProviderKey: (kind: ProviderKind) => __TAURI_INVOKE<null>("clear_provider_key", { kind }),
+	/**  Every added model, in the order of Settings › AI, with whether each can answer now. */
+	getAiModels: () => __TAURI_INVOKE<AiModelStatus_Serialize[]>("get_ai_models"),
+	/**
+	 *  The editor left a note. `opened_at` is the note's `updated_at` when it opened. If it changed
+	 *  meanwhile and Summarise notes you change is on, the small model writes its preview summary in
+	 *  the background. Returns at once.
+	 */
+	noteLeft: (noteId: string, openedAt: string) => __TAURI_INVOKE<null>("note_left", { noteId, openedAt }),
+	/**  How many notes Summarise existing notes would send, and how a run is going. */
+	getGistStatus: () => __TAURI_INVOKE<GistStatus_Serialize>("get_gist_status"),
+	/**
+	 *  Summarise every note that has no summary yet, one after another. Progress arrives as
+	 *  `gist_progress` events.
+	 */
+	startGistBackfill: () => __TAURI_INVOKE<GistStatus_Serialize>("start_gist_backfill"),
+	/**  Stop summarising existing notes. Summaries already written stay. */
+	cancelGistBackfill: () => __TAURI_INVOKE<null>("cancel_gist_backfill"),
+	/**
+	 *  Store an API key in the OS keychain and check it against the server it is for (`base_url`,
+	 *  for an OpenAI-compatible provider). A rejected key is an error and is not kept. `Some(note)`
+	 *  means the key is saved but could not be checked just now.
+	 */
+	setProviderKey: (kind: ProviderKind, baseUrl: string | null, key: string) => __TAURI_INVOKE<string | null>("set_provider_key", { kind, baseUrl, key }),
+	clearProviderKey: (kind: ProviderKind, baseUrl: string | null) => __TAURI_INVOKE<null>("clear_provider_key", { kind, baseUrl }),
 	detectClaudeCode: () => __TAURI_INVOKE<ClaudeCodeStatus_Serialize>("detect_claude_code"),
 	/**
 	 *  Whether Cilica, with the provider and model chosen now, can look at the images in notes.
@@ -274,8 +325,8 @@ export const commands = {
 	pullLocalModel: (modelId: string) => __TAURI_INVOKE<null>("pull_local_model", { modelId }),
 	cancelLocalModelPull: (modelId: string) => __TAURI_INVOKE<null>("cancel_local_model_pull", { modelId }),
 	deleteLocalModel: (modelId: string) => __TAURI_INVOKE<null>("delete_local_model", { modelId }),
-	/**  Use a pulled model for the assistant and quick tasks. */
-	selectLocalModel: (modelId: string) => __TAURI_INVOKE<null>("select_local_model", { modelId }),
+	/**  Add a pulled model to the user's models, and use it as the standard or small model when asked. */
+	selectLocalModel: (modelId: string, useAs: ModelUse) => __TAURI_INVOKE<null>("select_local_model", { modelId, useAs }),
 	listTasks: () => __TAURI_INVOKE<Task_Serialize[]>("list_tasks"),
 	createTask: (draft: TaskDraft) => __TAURI_INVOKE<Task_Serialize>("create_task", { draft }),
 	/**
@@ -330,6 +381,16 @@ export const commands = {
 	addSwearCoin: (noteId: string | null, word: string) => __TAURI_INVOKE<null>("add_swear_coin", { noteId, word }),
 	/**  Empty this week's jar. Past weeks keep their coins. */
 	emptySwearJar: () => __TAURI_INVOKE<null>("empty_swear_jar"),
+	/**  How much audio this computer has transcribed, and whether any of it left the computer. */
+	transcriptionTotals: () => __TAURI_INVOKE<TranscriptionTotals>("transcription_totals"),
+	/**
+	 *  Every achievement with its earned date or how far along it is. Counting records the ones
+	 *  newly earned; those come back `unseen` until [`mark_achievements_seen`]. Clean week and Clean
+	 *  month are left out while the swear jar is off or Safe for work is on.
+	 */
+	listAchievements: () => __TAURI_INVOKE<Achievement_Serialize[]>("list_achievements"),
+	/**  The toasts for these achievements were shown (or toasts are off), so they are not new any more. */
+	markAchievementsSeen: (ids: AchievementId[]) => __TAURI_INVOKE<null>("mark_achievements_seen", { ids }),
 	/**  Ask GitHub whether a newer version exists. Returns `None` when Cilica is up to date. */
 	checkForUpdate: () => __TAURI_INVOKE<UpdateInfo_Serialize | null>("check_for_update"),
 	/**
@@ -363,6 +424,11 @@ export const commands = {
 	importUndo: (runId: string) => __TAURI_INVOKE<number>("import_undo", { runId }),
 	/**  Save a pasted image (base64, with or without a `data:` prefix). `name` suggests the alt text. */
 	saveImage: (data: string, name: string | null) => __TAURI_INVOKE<SavedImage>("save_image", { data, name }),
+	/**
+	 *  Let the person pick a window with the system's own screenshot tool and save the picture to
+	 *  the attachments folder, for a message to Cilica. `None` when they pressed Esc.
+	 */
+	captureWindow: () => __TAURI_INVOKE<SavedImage | null>("capture_window"),
 	/**  Save an image file dropped from Finder or picked in the file picker. */
 	importImageFile: (path: string) => __TAURI_INVOKE<SavedImage>("import_image_file", { path }),
 	/**  Download an image from a web link and save it. Only public http and https sites are reached. */
@@ -510,7 +576,7 @@ export const commands = {
 	sharingPresence: (noteId: string, update: string) => __TAURI_INVOKE<null>("sharing_presence", { noteId, update }),
 	/**
 	 *  Use Cilica's own models for the assistant (the person chose it), with `model` if given. The
-	 *  provider in use before is remembered and comes back on sign-out.
+	 *  models chosen before are remembered and come back on sign-out.
 	 */
 	chooseCilicaAssistant: (model: string | null) => __TAURI_INVOKE<Settings_Serialize>("choose_cilica_assistant", { model }),
 	/**
@@ -526,6 +592,36 @@ export const events = {
 };
 
 /* Types */
+export type AboutSilence = {
+	gap_ms: number,
+	/**  Where the silence starts. */
+	at_ms: number,
+};
+
+/**  One person's speech across a meeting. */
+export type AboutSpeaker = {
+	name: string,
+	/**  1..=8, the `speaker-N` colour. */
+	color_index: number,
+	is_self: boolean,
+	/**  Time spent speaking. */
+	ms: number,
+	/**
+	 *  Speaking time in each slice of the meeting, first slice first. Every speaker has the same
+	 *  number of slices.
+	 */
+	bins: number[],
+};
+
+export type AboutTurn = {
+	name: string,
+	color_index: number,
+	is_self: boolean,
+	ms: number,
+	/**  Where the turn starts. */
+	at_ms: number,
+};
+
 /**  What the server said when the app last asked. */
 export type AccountDetails = AccountDetails_Serialize | AccountDetails_Deserialize;
 
@@ -635,6 +731,192 @@ export type AccountUsage = {
 	storage_bytes: number | null,
 };
 
+/**  One achievement as Settings shows it: earned with its date, or how far along it is. */
+export type Achievement = Achievement_Serialize | Achievement_Deserialize;
+
+export type AchievementGroup = "writing" | "meetings" | "cilica" | "time";
+
+/**  Every achievement there is. The UI owns each one's name, picture and wording. */
+export type AchievementId = 
+/**  Wrote a note. */
+"first_note" | 
+/**  Wrote 10 notes. */
+"double_digits" | 
+/**  Wrote 50 notes. */
+"fifty" | 
+/**  Wrote 100 notes. */
+"hundred" | 
+/**  Wrote 250 notes. */
+"shelf" | 
+/**  Wrote 500 notes. */
+"bookcase" | 
+/**  Wrote 1,000 notes. */
+"library" | 
+/**  Wrote 2,500 notes. */
+"archive" | 
+/**  Wrote 5,000 notes. */
+"the_stacks" | 
+/**  Wrote 10,000 notes. */
+"ten_thousand_notes" | 
+/**  10,000 words across your notes. */
+"short_story" | 
+/**  50,000 words across your notes. */
+"novel_length" | 
+/**  100,000 words across your notes. */
+"hundred_thousand_words" | 
+/**  250,000 words across your notes. */
+"quarter_million" | 
+/**  1,000,000 words across your notes. */
+"million_words" | 
+/**  Linked notes together 10 times. */
+"first_threads" | 
+/**  Linked notes together 50 times. */
+"joined_up" | 
+/**  Linked notes together 250 times. */
+"network" | 
+/**  Linked notes together 1,000 times. */
+"web" | 
+/**  Wrote 10,000 words in one month. */
+"ten_thousand_words" | 
+/**  One note that 25 others link to. */
+"hub" | 
+/**  One note over 5,000 words. */
+"long_read" | 
+/**  50 drafts of one note in its history (the most a note keeps). */
+"fifty_drafts" | 
+/**  Edited a note a year after writing it. */
+"back_to_it" | 
+/**  50 images across your notes. */
+"picture_this" | 
+/**  Made a table. */
+"tabled" | 
+/**  Brought notes over from another app. */
+"moved_in" | 
+/**  Recorded a meeting. */
+"first_meeting" | 
+/**  Recorded 10 meetings. */
+"ten_meetings" | 
+/**  Recorded 100 meetings. */
+"hundred_meetings" | 
+/**  Recorded 500 meetings. */
+"five_hundred_meetings" | 
+/**  Recorded 1,000 meetings. */
+"thousand_meetings" | 
+/**  Transcribed 10 hours on this computer. */
+"ten_hours" | 
+/**  Transcribed 100 hours on this computer. */
+"off_the_record" | 
+/**  Transcribed 500 hours on this computer. */
+"five_hundred_hours" | 
+/**  Transcribed 1,000 hours on this computer. */
+"thousand_hours" | 
+/**  Sat through a 3 hour meeting. */
+"marathon" | 
+/**  Spoke for under a fifth of a meeting. */
+"good_listener" | 
+/**  Recorded a meeting with 8 people. */
+"full_house" | 
+/**  A meeting under 15 minutes that still got written up. */
+"short_and_sweet" | 
+/**  Saved 10 people. */
+"name_to_a_voice" | 
+/**  Met the same saved person in 25 meetings. */
+"regulars" | 
+/**  A week of meetings with an empty swear jar. */
+"clean_week" | 
+/**  Four weeks of meetings in a row with an empty swear jar. */
+"clean_month" | 
+/**  Asked Cilica something. */
+"first_question" | 
+/**  Let Cilica edit a note. */
+"hand_it_over" | 
+/**  Kept one of Cilica's answers. */
+"bookmarked" | 
+/**  Had 100 conversations with Cilica. */
+"hundred_conversations" | 
+/**  Scheduled tasks ran 10 times. */
+"housekeeping" | 
+/**  Used Cilica for a year. */
+"year_in" | 
+/**  Used Cilica for two years. */
+"two_years_in" | 
+/**  Used Cilica for five years. */
+"five_years_in" | 
+/**  Wrote after midnight on 10 nights. */
+"night_owl" | 
+/**  Wrote before 6 am on 10 mornings. */
+"early_bird" | 
+/**  Wrote on 7 days in a row. */
+"week_in" | 
+/**  Wrote on 10 weekends. */
+"weekend_writer" | 
+/**  Wrote on 1 January. */
+"new_year" | 
+/**  Wrote on 29 February. */
+"leap_day";
+
+/**
+ *  A run of achievements for the same thing at growing numbers (10 notes, 50, 100…). Settings
+ *  shows a ladder as one row at the highest step reached, and only the highest step reached at
+ *  once gets a toast.
+ */
+export type AchievementLadder = "notes" | "words" | "links" | "meetings" | "hours" | "years";
+
+/**  Settings › Achievements. */
+export type AchievementSettings = AchievementSettings_Serialize | AchievementSettings_Deserialize;
+
+/**  Settings › Achievements. */
+export type AchievementSettings_Deserialize = {
+	/**  Show a toast when one is earned. Off keeps the shelf and stays quiet. */
+	toasts?: boolean,
+};
+
+/**  Settings › Achievements. */
+export type AchievementSettings_Serialize = {
+	/**  Show a toast when one is earned. Off keeps the shelf and stays quiet. */
+	toasts: boolean,
+};
+
+/**  One achievement as Settings shows it: earned with its date, or how far along it is. */
+export type Achievement_Deserialize = {
+	id: AchievementId,
+	group: AchievementGroup,
+	/**  The ladder it is a step of, if it is one. */
+	ladder?: AchievementLadder | null,
+	/**  When it was earned; `None` while it is still ahead. */
+	earned_at?: string | null,
+	/**  Earned and not yet shown as a toast. */
+	unseen: boolean,
+	/**
+	 *  How far along it is, in the achievement's own unit (notes, words, links, meetings, hours,
+	 *  minutes, people, saves, images, nights, days, weekends…; for Good listener the smallest
+	 *  share of a meeting spoken so far, in percent). `None` when there is nothing to count yet.
+	 */
+	current?: number | null,
+	/**  What `current` has to reach (for Good listener, get under). */
+	target: number,
+};
+
+/**  One achievement as Settings shows it: earned with its date, or how far along it is. */
+export type Achievement_Serialize = {
+	id: AchievementId,
+	group: AchievementGroup,
+	/**  The ladder it is a step of, if it is one. */
+	ladder: AchievementLadder | null,
+	/**  When it was earned; `None` while it is still ahead. */
+	earned_at: string | null,
+	/**  Earned and not yet shown as a toast. */
+	unseen: boolean,
+	/**
+	 *  How far along it is, in the achievement's own unit (notes, words, links, meetings, hours,
+	 *  minutes, people, saves, images, nights, days, weekends…; for Good listener the smallest
+	 *  share of a meeting spoken so far, in percent). `None` when there is nothing to count yet.
+	 */
+	current: number | null,
+	/**  What `current` has to reach (for Good listener, get under). */
+	target: number,
+};
+
 /**
  *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
  *  that email (nothing was created; the dialog offers the note's link instead).
@@ -702,59 +984,92 @@ export type AiAction_Serialize = {
 	created_at: string,
 };
 
-/**  A provider with the models and address chosen for it. */
-export type AiChoice = AiChoice_Serialize | AiChoice_Deserialize;
+/**  Which added models the standard and small choices point at. */
+export type AiChoice = {
+	model_id: string,
+	small_model_id: string,
+};
 
-/**  A provider with the models and address chosen for it. */
-export type AiChoice_Deserialize = {
+/**  A model the user added in Settings › AI: where it runs and what the provider calls it. */
+export type AiModel = AiModel_Serialize | AiModel_Deserialize;
+
+/**  An added model as Settings and the composer show it: what it is and whether it can answer. */
+export type AiModelStatus = AiModelStatus_Serialize | AiModelStatus_Deserialize;
+
+/**  An added model as Settings and the composer show it: what it is and whether it can answer. */
+export type AiModelStatus_Deserialize = {
+	id: string,
 	provider: ProviderKind,
 	model: string,
-	fast_model: string,
+	base_url?: string | null,
+	/**  The model as people know it: "Sonnet 5.5", "Qwen3 8B", "Claude Code", or the model id. */
+	name: string,
+	/**  Who serves it: "Anthropic", "OpenRouter", "Ollama", "Claude Code". */
+	provider_name: string,
+	/**  It runs on this computer, so nothing is sent anywhere. */
+	on_device: boolean,
+	/**  A key is stored in the OS keychain (the key itself never crosses IPC). */
+	has_key: boolean,
+	/**  Ready to answer: key present, server reachable or CLI signed in. */
+	ready: boolean,
+	/**  When not ready, what to do about it. */
+	problem?: string | null,
+};
+
+/**  An added model as Settings and the composer show it: what it is and whether it can answer. */
+export type AiModelStatus_Serialize = {
+	id: string,
+	provider: ProviderKind,
+	model: string,
+	base_url: string | null,
+	/**  The model as people know it: "Sonnet 5.5", "Qwen3 8B", "Claude Code", or the model id. */
+	name: string,
+	/**  Who serves it: "Anthropic", "OpenRouter", "Ollama", "Claude Code". */
+	provider_name: string,
+	/**  It runs on this computer, so nothing is sent anywhere. */
+	on_device: boolean,
+	/**  A key is stored in the OS keychain (the key itself never crosses IPC). */
+	has_key: boolean,
+	/**  Ready to answer: key present, server reachable or CLI signed in. */
+	ready: boolean,
+	/**  When not ready, what to do about it. */
+	problem: string | null,
+};
+
+/**  A model the user added in Settings › AI: where it runs and what the provider calls it. */
+export type AiModel_Deserialize = {
+	/**  Stable id the standard and small choices point at. Never shown. */
+	id: string,
+	provider: ProviderKind,
+	/**  The name as the provider lists it. Empty for Claude Code, which picks its own. */
+	model: string,
+	/**  The server, for OpenAI-compatible and Ollama providers. `None` is the provider's default. */
 	base_url?: string | null,
 };
 
-/**  A provider with the models and address chosen for it. */
-export type AiChoice_Serialize = {
+/**  A model the user added in Settings › AI: where it runs and what the provider calls it. */
+export type AiModel_Serialize = {
+	/**  Stable id the standard and small choices point at. Never shown. */
+	id: string,
 	provider: ProviderKind,
+	/**  The name as the provider lists it. Empty for Claude Code, which picks its own. */
 	model: string,
-	fast_model: string,
+	/**  The server, for OpenAI-compatible and Ollama providers. `None` is the provider's default. */
 	base_url: string | null,
 };
 
 export type AiSettings = AiSettings_Serialize | AiSettings_Deserialize;
 
 export type AiSettings_Deserialize = {
-	provider?: ProviderKind,
-	/**  Model for the assistant and summaries. */
-	model?: string,
-	/**  Model for titles, snippets and prompt chips. */
-	fast_model?: string,
-	/**  For OpenAI-compatible and Ollama providers. */
-	base_url?: string | null,
-	/**  Promote the Edit tier to auto-apply (still versioned). Destructive can never be promoted. */
-	auto_apply_edits?: boolean,
-	/**  Conversations with no new message for this many days are deleted. 0 keeps them for ever. */
-	conversation_retention_days?: number,
+	/**  Every model the user added. Never empty once loaded. */
+	models: AiModel_Deserialize[],
+	/**  The standard model: the assistant and meeting notes. An id in [`Self::models`]. */
+	model_id: string,
 	/**
-	 *  Suggest up to 3 things to do with the open note while Cilica is idle (prompt chips).
-	 *  Off: Cilica only calls the model when you ask it something.
+	 *  The small model: titles, snippets, prompt chips and note summaries. An id in
+	 *  [`Self::models`].
 	 */
-	suggestions?: boolean,
-	/**
-	 *  The provider and models in use before the person chose Cilica's own, restored when they
-	 *  sign out or the server stops offering it.
-	 */
-	before_cilica?: AiChoice_Deserialize | null,
-};
-
-export type AiSettings_Serialize = {
-	provider: ProviderKind,
-	/**  Model for the assistant and summaries. */
-	model: string,
-	/**  Model for titles, snippets and prompt chips. */
-	fast_model: string,
-	/**  For OpenAI-compatible and Ollama providers. */
-	base_url: string | null,
+	small_model_id: string,
 	/**  Promote the Edit tier to auto-apply (still versioned). Destructive can never be promoted. */
 	auto_apply_edits: boolean,
 	/**  Conversations with no new message for this many days are deleted. 0 keeps them for ever. */
@@ -765,10 +1080,46 @@ export type AiSettings_Serialize = {
 	 */
 	suggestions: boolean,
 	/**
-	 *  The provider and models in use before the person chose Cilica's own, restored when they
-	 *  sign out or the server stops offering it.
+	 *  When you leave a note you changed, the small model writes a one-line summary for its
+	 *  hover preview. Off: no summaries are written unless you ask for them in Settings › AI.
 	 */
-	before_cilica: AiChoice_Serialize | null,
+	note_summaries: boolean,
+	/**
+	 *  The standard and small choices in use before the person chose Cilica's own models,
+	 *  restored when they sign out or the server stops offering them.
+	 */
+	before_cilica?: AiChoice | null,
+};
+
+export type AiSettings_Serialize = {
+	/**  Every model the user added. Never empty once loaded. */
+	models: AiModel_Serialize[],
+	/**  The standard model: the assistant and meeting notes. An id in [`Self::models`]. */
+	model_id: string,
+	/**
+	 *  The small model: titles, snippets, prompt chips and note summaries. An id in
+	 *  [`Self::models`].
+	 */
+	small_model_id: string,
+	/**  Promote the Edit tier to auto-apply (still versioned). Destructive can never be promoted. */
+	auto_apply_edits: boolean,
+	/**  Conversations with no new message for this many days are deleted. 0 keeps them for ever. */
+	conversation_retention_days: number,
+	/**
+	 *  Suggest up to 3 things to do with the open note while Cilica is idle (prompt chips).
+	 *  Off: Cilica only calls the model when you ask it something.
+	 */
+	suggestions: boolean,
+	/**
+	 *  When you leave a note you changed, the small model writes a one-line summary for its
+	 *  hover preview. Off: no summaries are written unless you ask for them in Settings › AI.
+	 */
+	note_summaries: boolean,
+	/**
+	 *  The standard and small choices in use before the person chose Cilica's own models,
+	 *  restored when they sign out or the server stops offering them.
+	 */
+	before_cilica: AiChoice | null,
 };
 
 /**
@@ -833,7 +1184,9 @@ export type AppEvent_Deserialize =
  *  Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
  *  `author` is their device or guest id. Never stored.
  */
-{ type: "presence"; note_id: string; author: string; update: string };
+{ type: "presence"; note_id: string; author: string; update: string } | 
+/**  Summarising existing notes (Settings › AI) moved on: started, wrote another, or stopped. */
+{ type: "gist_progress"; status: GistStatus_Deserialize };
 
 /**
  *  Everything the backend tells the UI. Crates emit these through an [`EventSink`];
@@ -882,7 +1235,9 @@ export type AppEvent_Serialize =
  *  Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
  *  `author` is their device or guest id. Never stored.
  */
-{ type: "presence"; note_id: string; author: string; update: string };
+{ type: "presence"; note_id: string; author: string; update: string } | 
+/**  Summarising existing notes (Settings › AI) moved on: started, wrote another, or stopped. */
+{ type: "gist_progress"; status: GistStatus_Serialize };
 
 /**  Facts about this build and machine that the UI needs to pick its chrome. */
 export type AppInfo = {
@@ -900,6 +1255,8 @@ export type AppearanceSettings = AppearanceSettings_Serialize | AppearanceSettin
 
 export type AppearanceSettings_Deserialize = {
 	theme?: ThemeMode,
+	/**  Light or dark, for whichever theme is chosen. */
+	scheme?: ColorScheme,
 	/**  When false every glass layer paints its opaque ground. */
 	transparency?: boolean,
 	note_font?: NoteFont,
@@ -910,6 +1267,8 @@ export type AppearanceSettings_Deserialize = {
 
 export type AppearanceSettings_Serialize = {
 	theme: ThemeMode,
+	/**  Light or dark, for whichever theme is chosen. */
+	scheme: ColorScheme,
 	/**  When false every glass layer paints its opaque ground. */
 	transparency: boolean,
 	note_font: NoteFont,
@@ -989,6 +1348,13 @@ export type BareNote = {
 	created_at: string,
 };
 
+export type BiggestDay = {
+	/**  Local date, `YYYY-MM-DD`. */
+	day: string,
+	/**  Words added that day. */
+	words: number,
+};
+
 /**  A sign-in waiting for the person to finish it in their browser. */
 export type BrowserSignIn = BrowserSignIn_Serialize | BrowserSignIn_Deserialize;
 
@@ -1010,18 +1376,61 @@ export type BrowserSignIn_Serialize = {
 	server: ServerInfo_Serialize,
 };
 
-export type Category = {
-	id: string,
-	name: string,
-	position: number | null,
-	collapsed: boolean,
-};
+export type Category = Category_Serialize | Category_Deserialize;
 
 /**  One category inside a `DeleteCategories` card. */
 export type CategoryDeletion = {
 	category_id: string,
 	name: string,
 	note_count: number,
+};
+
+export type Category_Deserialize = {
+	id: string,
+	name: string,
+	position: number | null,
+	collapsed: boolean,
+	/**
+	 *  1..=8, maps to the `speaker-N` colour tokens; shown as a dot in the sidebar and colours the
+	 *  category's notes in the graph. `None` (the default) has no colour.
+	 */
+	color_index?: number | null,
+};
+
+export type Category_Serialize = {
+	id: string,
+	name: string,
+	position: number | null,
+	collapsed: boolean,
+	/**
+	 *  1..=8, maps to the `speaker-N` colour tokens; shown as a dot in the sidebar and colours the
+	 *  category's notes in the graph. `None` (the default) has no colour.
+	 */
+	color_index: number | null,
+};
+
+/**  Something already in Cilica that a message points at. */
+export type ChatMention = ChatMention_Serialize | ChatMention_Deserialize;
+
+/**  What a mention (`@` in the composer) points at. */
+export type ChatMentionKind = "note" | "person" | "category" | 
+/**  The transcript of a meeting note; `id` is the note's. */
+"transcript";
+
+/**  Something already in Cilica that a message points at. */
+export type ChatMention_Deserialize = {
+	kind: ChatMentionKind,
+	id?: string | null,
+	/**  The name as the user saw it when they picked it. */
+	label: string,
+};
+
+/**  Something already in Cilica that a message points at. */
+export type ChatMention_Serialize = {
+	kind: ChatMentionKind,
+	id: string | null,
+	/**  The name as the user saw it when they picked it. */
+	label: string,
 };
 
 export type ClaudeCodeStatus = ClaudeCodeStatus_Serialize | ClaudeCodeStatus_Deserialize;
@@ -1069,12 +1478,25 @@ export type CloudSttSettings_Serialize = {
 	relay: TranscriptionService | null,
 };
 
+/**  Light or dark, for whichever theme is chosen. */
+export type ColorScheme = 
+/**
+ *  Follows the computer. All day and Open water follow the clock instead, and Night sky stays
+ *  dark.
+ */
+"auto" | "light" | "dark";
+
 /**  Which lists the UI should refetch. Coarse on purpose: the UI invalidates query keys. */
 export type DataScope = "notes" | "categories" | "trash" | "versions" | "transcript" | "people" | "tasks" | "proposals" | "ai_actions" | "threads" | 
 /**  The swear jar's counts (coins typed or emptied by hand). */
 "swear_jar" | 
 /**  Settings › Import: runs and detections. */
-"imports";
+"imports" | 
+/**
+ *  Note summaries for previews (`NoteSummary::gist`) were written. Lists only: open notes
+ *  are untouched.
+ */
+"gists";
 
 /**  Which date of a note a search's date range and time of day apply to. */
 export type DateField = 
@@ -1294,6 +1716,43 @@ export type Ghostwriter = {
 	words: number,
 };
 
+/**  Where summarising existing notes stands (Settings › AI › Summarise existing notes). */
+export type GistStatus = GistStatus_Serialize | GistStatus_Deserialize;
+
+/**  Where summarising existing notes stands (Settings › AI › Summarise existing notes). */
+export type GistStatus_Deserialize = {
+	/**
+	 *  Notes that would be sent to the small model: long enough, no description, and no summary
+	 *  or one that no longer fits.
+	 */
+	waiting: number,
+	/**  A run is going now. */
+	running: boolean,
+	/**  Notes summarised so far in this run. */
+	done: number,
+	/**  Notes this run set out to summarise. */
+	total: number,
+	/**  Why the last run stopped early, written for people. `None` when it finished or was stopped. */
+	error?: string | null,
+};
+
+/**  Where summarising existing notes stands (Settings › AI › Summarise existing notes). */
+export type GistStatus_Serialize = {
+	/**
+	 *  Notes that would be sent to the small model: long enough, no description, and no summary
+	 *  or one that no longer fits.
+	 */
+	waiting: number,
+	/**  A run is going now. */
+	running: boolean,
+	/**  Notes summarised so far in this run. */
+	done: number,
+	/**  Notes this run set out to summarise. */
+	total: number,
+	/**  Why the last run stopped early, written for people. `None` when it finished or was stopped. */
+	error: string | null,
+};
+
 /**  An undirected edge between two entries of `LinkGraph::nodes`. */
 export type GraphEdge = {
 	source: number,
@@ -1348,6 +1807,28 @@ export type GraphNode_Serialize = {
 	/**  When the note was created (notes only). Orders the graph's "grow" replay. */
 	created_at: string | null,
 };
+
+/**  A gain or a cut between two versions. */
+export type GrowthChange = {
+	at: string,
+	words: number,
+};
+
+/**  The note's size at one moment, split by who the words came from. */
+export type GrowthPoint = {
+	at: string,
+	yours: number,
+	cilica: number,
+};
+
+/**  How much Cilica may do in one turn (the composer's "Ask first" control). */
+export type Hands = 
+/**  Only read tools are offered: nothing in the notes can change. */
+"read_only" | 
+/**  Edits become diff cards (the default). */
+"ask_first" | 
+/**  Edits apply at once, still versioned. Destructive changes always ask. */
+"apply_edits";
 
 /**  The three NSHapticFeedbackManager patterns Cilica uses. */
 export type HapticKind = 
@@ -1827,7 +2308,7 @@ export type LinkSuggestion = {
 	shared: string[],
 };
 
-/**  A local model Cilica can pull into Ollama (Settings › Cilica › Local model). */
+/**  A local model Cilica can pull into Ollama (Settings › AI › Local model). */
 export type LocalLlmModel = {
 	/**  Ollama tag, e.g. `qwen3:8b`. */
 	id: string,
@@ -1838,6 +2319,39 @@ export type LocalLlmModel = {
 	min_ram_gb: number,
 	recommended: boolean,
 	downloaded: boolean,
+};
+
+/**  A meeting, from its transcript. */
+export type MeetingAbout = MeetingAbout_Serialize | MeetingAbout_Deserialize;
+
+/**  A meeting, from its transcript. */
+export type MeetingAbout_Deserialize = {
+	started_at?: string | null,
+	duration_ms?: number | null,
+	/**  People who said something. */
+	people: number,
+	words_spoken: number,
+	/**  Questions asked, counted by question marks. */
+	questions: number,
+	/**  Who spoke, most first. */
+	speakers: AboutSpeaker[],
+	longest_silence?: AboutSilence | null,
+	longest_turn?: AboutTurn | null,
+};
+
+/**  A meeting, from its transcript. */
+export type MeetingAbout_Serialize = {
+	started_at: string | null,
+	duration_ms: number | null,
+	/**  People who said something. */
+	people: number,
+	words_spoken: number,
+	/**  Questions asked, counted by question marks. */
+	questions: number,
+	/**  Who spoke, most first. */
+	speakers: AboutSpeaker[],
+	longest_silence: AboutSilence | null,
+	longest_turn: AboutTurn | null,
 };
 
 /**  A meeting and when in it each decision was made. */
@@ -1887,14 +2401,24 @@ export type MessagePart_Deserialize = { type: "text"; text: string } |
 /**  A compact tool row: "Searched 14 notes". */
 { type: "tool"; action: AiAction_Deserialize } | 
 /**  A diff or confirm card. Look the proposal up by id for its current status. */
-{ type: "proposal"; proposal_id: string } | { type: "error"; message: string };
+{ type: "proposal"; proposal_id: string } | { type: "error"; message: string } | 
+/**
+ *  What one of your messages pointed at, shown above its words: the text selected in the
+ *  note, mentions, and the names of attached files and images.
+ */
+{ type: "refs"; quote?: string | null; mentions: ChatMention_Deserialize[]; files: string[]; images: string[] };
 
 /**  One piece of a chat message, in display order. */
 export type MessagePart_Serialize = { type: "text"; text: string } | 
 /**  A compact tool row: "Searched 14 notes". */
 { type: "tool"; action: AiAction_Serialize } | 
 /**  A diff or confirm card. Look the proposal up by id for its current status. */
-{ type: "proposal"; proposal_id: string } | { type: "error"; message: string };
+{ type: "proposal"; proposal_id: string } | { type: "error"; message: string } | 
+/**
+ *  What one of your messages pointed at, shown above its words: the text selected in the
+ *  note, mentions, and the names of attached files and images.
+ */
+{ type: "refs"; quote: string | null; mentions: ChatMention_Serialize[]; files: string[]; images: string[] };
 
 export type Message_Deserialize = {
 	id: string,
@@ -1902,6 +2426,8 @@ export type Message_Deserialize = {
 	turn_id: string,
 	role: Role,
 	parts: MessagePart_Deserialize[],
+	/**  You kept this answer: its conversation is never cleared by the retention setting. */
+	kept: boolean,
 	created_at: string,
 };
 
@@ -1911,6 +2437,8 @@ export type Message_Serialize = {
 	turn_id: string,
 	role: Role,
 	parts: MessagePart_Serialize[],
+	/**  You kept this answer: its conversation is never cleared by the retention setting. */
+	kept: boolean,
 	created_at: string,
 };
 
@@ -1931,6 +2459,15 @@ export type ModelDownloadProgress_Serialize = {
 	done: boolean,
 	error: string | null,
 };
+
+/**  What a locally chosen model is used for, beyond being added to the list. */
+export type ModelUse = 
+/**  The assistant and meeting summaries. */
+"standard" | 
+/**  Titles, suggestions and note summaries. */
+"small" | 
+/**  Only added: both choices stay as they are. */
+"neither";
 
 export type Monologue = Monologue_Serialize | Monologue_Deserialize;
 
@@ -2061,6 +2598,37 @@ export type NoAccount = {
  *  see `crates/store/src/docs.rs`), with the note's properties on top.
  */
 export type Note = Note_Serialize | Note_Deserialize;
+
+/**  Everything the section shows for one note. */
+export type NoteAbout = NoteAbout_Serialize | NoteAbout_Deserialize;
+
+/**  Everything the section shows for one note. */
+export type NoteAbout_Deserialize = {
+	note_id: string,
+	kind: NoteKind,
+	created_at: string,
+	updated_at: string,
+	/**  Words in the body now. */
+	words: number,
+	/**  How a written note came to be. None for a meeting note. */
+	written?: WrittenAbout_Deserialize | null,
+	/**  What the transcript says about a meeting. None without a transcript. */
+	meeting?: MeetingAbout_Deserialize | null,
+};
+
+/**  Everything the section shows for one note. */
+export type NoteAbout_Serialize = {
+	note_id: string,
+	kind: NoteKind,
+	created_at: string,
+	updated_at: string,
+	/**  Words in the body now. */
+	words: number,
+	/**  How a written note came to be. None for a meeting note. */
+	written: WrittenAbout_Serialize | null,
+	/**  What the transcript says about a meeting. None without a transcript. */
+	meeting: MeetingAbout_Serialize | null,
+};
 
 /**
  *  What saving the editor's changes to a note's document stored: the note's summary and the
@@ -2273,6 +2841,16 @@ export type NoteSummary_Deserialize = {
 	/**  Other names for the note, from its `aliases` property, as written. */
 	aliases: string[],
 	snippet: string,
+	/**
+	 *  Cilica's one-line summary for hover previews: the note's `description` property, or one the
+	 *  small model wrote. `None` when there is none or the note has changed a lot since.
+	 */
+	gist?: string | null,
+	/**
+	 *  Whether Cilica wrote `gist` (previews mark it), rather than it being the note's own
+	 *  `description`. Meaningless while `gist` is `None`.
+	 */
+	gist_by_cilica: boolean,
 	category_id?: string | null,
 	kind: NoteKind,
 	meeting_app?: string | null,
@@ -2289,6 +2867,16 @@ export type NoteSummary_Serialize = {
 	/**  Other names for the note, from its `aliases` property, as written. */
 	aliases: string[],
 	snippet: string,
+	/**
+	 *  Cilica's one-line summary for hover previews: the note's `description` property, or one the
+	 *  small model wrote. `None` when there is none or the note has changed a lot since.
+	 */
+	gist: string | null,
+	/**
+	 *  Whether Cilica wrote `gist` (previews mark it), rather than it being the note's own
+	 *  `description`. Meaningless while `gist` is `None`.
+	 */
+	gist_by_cilica: boolean,
 	category_id: string | null,
 	kind: NoteKind,
 	meeting_app: string | null,
@@ -2743,28 +3331,6 @@ export type ProviderKind = "anthropic" | "openai_compat" | "ollama" |
 /**  The signed-in Cilica server's AI gateway: the server's models, no key of the person's own. */
 "cilica";
 
-export type ProviderStatus = ProviderStatus_Serialize | ProviderStatus_Deserialize;
-
-export type ProviderStatus_Deserialize = {
-	kind: ProviderKind,
-	/**  A key is stored in the OS keychain (the key itself never crosses IPC). */
-	has_key: boolean,
-	/**  Ready to answer: key present, server reachable or CLI signed in. */
-	ready: boolean,
-	/**  When not ready, what to do about it. */
-	problem?: string | null,
-};
-
-export type ProviderStatus_Serialize = {
-	kind: ProviderKind,
-	/**  A key is stored in the OS keychain (the key itself never crosses IPC). */
-	has_key: boolean,
-	/**  Ready to answer: key present, server reachable or CLI signed in. */
-	ready: boolean,
-	/**  When not ready, what to do about it. */
-	problem: string | null,
-};
-
 /**  One line worth keeping from a meeting. The speaker comes from the segment at `at_ms`. */
 export type Quote = {
 	at_ms: number,
@@ -2965,6 +3531,13 @@ export type RemoteTasksInfo_Serialize = {
 	tasks: RemoteTaskInfo_Serialize[],
 };
 
+/**  A line of the note as it reads now, and how many saved versions hold a different wording of it. */
+export type RewrittenLine = {
+	text: string,
+	/**  Wordings seen, the current one included. */
+	versions: number,
+};
+
 export type Role = "user" | "assistant";
 
 /**  An image Cilica saved into its attachments folder, ready to be written into a note. */
@@ -3151,6 +3724,7 @@ export type Settings_Deserialize = {
 	sounds?: SoundSettings_Deserialize,
 	swear_jar?: SwearJarSettings_Deserialize,
 	writing?: WritingSettings_Deserialize,
+	tabs?: TabSettings_Deserialize,
 	/**  Overrides of the default keybinds: action id → accelerator ("Mod+Shift+R"). */
 	keybinds?: { [key in string]: string },
 	launch_at_login?: boolean,
@@ -3159,11 +3733,11 @@ export type Settings_Deserialize = {
 	 *  entirely. Notes, transcripts and anything else you or other people wrote or said stay as they are.
 	 */
 	safe_for_work?: boolean,
-	/**  Keep several notes open as tabs in a bar along the bottom of the window. Off by default. */
-	tabs?: boolean,
 	onboarding_done?: boolean,
 	updates?: UpdateSettings_Deserialize,
 	sync?: SyncSettings_Deserialize,
+	/**  Settings › Achievements. */
+	achievements?: AchievementSettings_Deserialize,
 };
 
 /**  Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here. */
@@ -3175,6 +3749,7 @@ export type Settings_Serialize = {
 	sounds: SoundSettings_Serialize,
 	swear_jar: SwearJarSettings_Serialize,
 	writing: WritingSettings_Serialize,
+	tabs: TabSettings_Serialize,
 	/**  Overrides of the default keybinds: action id → accelerator ("Mod+Shift+R"). */
 	keybinds: { [key in string]: string },
 	launch_at_login: boolean,
@@ -3183,11 +3758,11 @@ export type Settings_Serialize = {
 	 *  entirely. Notes, transcripts and anything else you or other people wrote or said stay as they are.
 	 */
 	safe_for_work: boolean,
-	/**  Keep several notes open as tabs in a bar along the bottom of the window. Off by default. */
-	tabs: boolean,
 	onboarding_done: boolean,
 	updates: UpdateSettings_Serialize,
 	sync: SyncSettings_Serialize,
+	/**  Settings › Achievements. */
+	achievements: AchievementSettings_Serialize,
 };
 
 /**  Someone invited by email who doesn't have an account with keys yet. */
@@ -3760,6 +4335,49 @@ export type Synonyms = {
 	groups: SynonymGroup[],
 };
 
+/**  Settings › Tabs. */
+export type TabSettings = TabSettings_Serialize | TabSettings_Deserialize;
+
+/**  Settings › Tabs. */
+export type TabSettings_Deserialize = {
+	/**  Keep notes open as tabs in a bar along the bottom of the window. */
+	enabled?: boolean,
+	/**  A note you only look at borrows one shared preview tab instead of getting its own. */
+	preview?: boolean,
+	/**  Tabs you only looked at move to Earlier once you have not opened them for a while. */
+	earlier?: boolean,
+	/**  How long a tab you only looked at stays in the bar before it moves to Earlier. */
+	earlier_after_minutes?: number,
+	/**  How long a tab stays in Earlier before it is let go. 0 keeps it until you close it. */
+	forget_after_minutes?: number,
+	/**  Show a preview of the note when you rest the pointer on its tab. */
+	peek?: boolean,
+	/**  Tell Cilica which notes you have open, so "my tabs" means something to it. */
+	share_with_cilica?: boolean,
+	/**  Experimental: keep separate sets of tabs (desks) and switch between them. */
+	desks?: boolean,
+};
+
+/**  Settings › Tabs. */
+export type TabSettings_Serialize = {
+	/**  Keep notes open as tabs in a bar along the bottom of the window. */
+	enabled: boolean,
+	/**  A note you only look at borrows one shared preview tab instead of getting its own. */
+	preview: boolean,
+	/**  Tabs you only looked at move to Earlier once you have not opened them for a while. */
+	earlier: boolean,
+	/**  How long a tab you only looked at stays in the bar before it moves to Earlier. */
+	earlier_after_minutes: number,
+	/**  How long a tab stays in Earlier before it is let go. 0 keeps it until you close it. */
+	forget_after_minutes: number,
+	/**  Show a preview of the note when you rest the pointer on its tab. */
+	peek: boolean,
+	/**  Tell Cilica which notes you have open, so "my tabs" means something to it. */
+	share_with_cilica: boolean,
+	/**  Experimental: keep separate sets of tabs (desks) and switch between them. */
+	desks: boolean,
+};
+
 export type TalkShare = TalkShare_Serialize | TalkShare_Deserialize;
 
 export type TalkShare_Deserialize = {
@@ -3960,29 +4578,45 @@ export type Task_Serialize = {
 	runner: TaskRunner_Serialize,
 };
 
-export type ThemeMode = "system" | "light" | "dark" | 
-/**  Light, with the pixel ridgeline at dawn behind the window. */
-"ridgeline_dawn" | 
-/**  Dark, with the ridgeline at night. */
-"ridgeline_night" | 
-/**  A cool light palette over a misty blue ridgeline. */
-"tide" | 
-/**  A plum dark palette over a violet ridgeline. */
+/**
+ *  The theme: which palette and pixel scene the window wears. Each one has a light and a dark
+ *  version; [`ColorScheme`] picks between them.
+ */
+export type ThemeMode = 
+/**  Cilica's own colours, with no scene. */
+"plain" | 
+/**  The pixel ridgeline: dawn in light, night with stars in dark. */
+"ridgeline" | 
+/**  Plum and lilac over a violet ridgeline. */
 "dusk" | 
-/**  A sage light palette over a pine forest. */
+/**  Sage and green over a pine forest. */
 "pines" | 
-/**  A sand light palette over desert buttes. */
+/**  Sand and rust over desert buttes. */
 "mesa" | 
-/**  A sea-glass light palette over open sea, a headland and a lighthouse. */
+/**  Sea-glass and cobalt over a headland and a lighthouse. */
 "ocean" | 
-/**  A navy dark palette over the same sea by moonlight. */
-"ocean_night";
+/**  Steel and indigo over a skyline: glass by day, lit windows by night. */
+"city" | 
+/**  Living: the ridgeline through the day, by the clock. */
+"all_day" | 
+/**  Living: the pine forest through the year, by the month. */
+"four_seasons" | 
+/**  Living: the ridgeline with a star for every note. */
+"night_sky" | 
+/**  Living: deep water far from land, where rare things pass through. */
+"open_water";
 
 export type Thread = {
 	id: string,
 	title: string,
 	created_at: string,
 	updated_at: string,
+	/**  Messages in it, yours and Cilica's. */
+	message_count: number,
+	/**  The start of Cilica's newest reply, on one line. Empty before the first reply. */
+	last_reply: string,
+	/**  It holds a kept answer, so the retention setting never clears it. */
+	kept: boolean,
 };
 
 /**  A conversation with Cilica that matched a search. `excerpt` marks matches with `<mark>…</mark>`. */
@@ -4236,10 +4870,59 @@ export type TranscriptionTest_Serialize = {
 	took_ms: number,
 };
 
+/**  How much audio this computer has turned into text, for Settings › Transcription. */
+export type TranscriptionTotals = {
+	/**  Minutes transcribed on this computer. */
+	local_minutes: number,
+	/**  Minutes a cloud service transcribed. */
+	cloud_minutes: number,
+	/**  Minutes recorded before Cilica kept count, when it can't tell which engine did them. */
+	unknown_minutes: number,
+	/**
+	 *  True only when no audio has gone to a service and none can now: nothing counted as cloud
+	 *  or unknown, and the engine in use is the one on this computer.
+	 */
+	nothing_sent: boolean,
+};
+
 /**  Whether a search looks at notes in Trash. */
 export type TrashScope = "exclude" | "include" | "only";
 
 export type TurnEnd = { type: "completed" } | { type: "cancelled" } | { type: "error"; message: string };
+
+/**  A text file brought into a message from outside Cilica. */
+export type TurnFile = {
+	name: string,
+	text: string,
+};
+
+/**  An image brought into a message: saved to the attachments folder first. */
+export type TurnImage = {
+	name: string,
+	/**  `attachments/<hash>.<ext>`, as `save_image` returned it. */
+	path: string,
+};
+
+/**  What goes with one message besides its words and the view. */
+export type TurnOptions = TurnOptions_Serialize | TurnOptions_Deserialize;
+
+/**  What goes with one message besides its words and the view. */
+export type TurnOptions_Deserialize = {
+	/**  `None` follows Settings › AI › Apply edits without asking. */
+	hands?: Hands | null,
+	mentions?: ChatMention_Deserialize[],
+	files?: TurnFile[],
+	images?: TurnImage[],
+};
+
+/**  What goes with one message besides its words and the view. */
+export type TurnOptions_Serialize = {
+	/**  `None` follows Settings › AI › Apply edits without asking. */
+	hands: Hands | null,
+	mentions: ChatMention_Serialize[],
+	files: TurnFile[],
+	images: TurnImage[],
+};
 
 export type UndoneEdit = UndoneEdit_Serialize | UndoneEdit_Deserialize;
 
@@ -4349,6 +5032,11 @@ export type ViewContext_Deserialize = {
 	category_id?: string | null,
 	search_query?: string | null,
 	is_recording: boolean,
+	/**
+	 *  The other notes open in tabs, in bar order, when tabs are on and you let Cilica see them
+	 *  (Settings › Tabs). Empty otherwise.
+	 */
+	open_tabs?: NoteRef[],
 };
 
 /**
@@ -4363,6 +5051,11 @@ export type ViewContext_Serialize = {
 	category_id: string | null,
 	search_query: string | null,
 	is_recording: boolean,
+	/**
+	 *  The other notes open in tabs, in bar order, when tabs are on and you let Cilica see them
+	 *  (Settings › Tabs). Empty otherwise.
+	 */
+	open_tabs: NoteRef[],
 };
 
 /**  One sample: binned like the voiceprint, and placed on a 2D map around it (0, 0). */
@@ -4500,6 +5193,73 @@ export type WritingSettings_Serialize = {
 	shrink_large_images: boolean,
 	/**  Read the text in note images on this device so search and Cilica can find it. */
 	find_text_in_images: boolean,
+};
+
+/**  A written note's history, from its saved versions. */
+export type WrittenAbout = WrittenAbout_Serialize | WrittenAbout_Deserialize;
+
+/**  A written note's history, from its saved versions. */
+export type WrittenAbout_Deserialize = {
+	/**  Calendar days from the first write to the last, local time, counting both. */
+	days: number,
+	/**
+	 *  Times you sat down to it (writes more than half an hour apart). None when older versions
+	 *  have been pruned, so the count would be short.
+	 */
+	sittings?: number | null,
+	/**  When each sitting began, oldest first. Empty when `sittings` is None. */
+	sitting_starts: string[],
+	/**  Your writes per hour of the day, local time, midnight first. Always 24 long. */
+	hours: number[],
+	/**
+	 *  The body's size at each saved version, oldest first, ending with now. Empty with fewer
+	 *  than three points: not enough to draw.
+	 */
+	growth: GrowthPoint[],
+	/**  Words in the note now that came from your writes, and from Cilica's. */
+	your_words: number,
+	cilica_words: number,
+	/**  The largest single gain and the largest single cut between two versions. */
+	biggest_jump?: GrowthChange | null,
+	biggest_cut?: GrowthChange | null,
+	/**  The local day the note grew most, when it was written on more than one. */
+	biggest_day?: BiggestDay | null,
+	/**  The lines changed in the most versions, most first. At most three. */
+	rewritten: RewrittenLine[],
+	/**  True when the oldest versions have been pruned: the history starts later than the note. */
+	history_trimmed: boolean,
+};
+
+/**  A written note's history, from its saved versions. */
+export type WrittenAbout_Serialize = {
+	/**  Calendar days from the first write to the last, local time, counting both. */
+	days: number,
+	/**
+	 *  Times you sat down to it (writes more than half an hour apart). None when older versions
+	 *  have been pruned, so the count would be short.
+	 */
+	sittings: number | null,
+	/**  When each sitting began, oldest first. Empty when `sittings` is None. */
+	sitting_starts: string[],
+	/**  Your writes per hour of the day, local time, midnight first. Always 24 long. */
+	hours: number[],
+	/**
+	 *  The body's size at each saved version, oldest first, ending with now. Empty with fewer
+	 *  than three points: not enough to draw.
+	 */
+	growth: GrowthPoint[],
+	/**  Words in the note now that came from your writes, and from Cilica's. */
+	your_words: number,
+	cilica_words: number,
+	/**  The largest single gain and the largest single cut between two versions. */
+	biggest_jump: GrowthChange | null,
+	biggest_cut: GrowthChange | null,
+	/**  The local day the note grew most, when it was written on more than one. */
+	biggest_day: BiggestDay | null,
+	/**  The lines changed in the most versions, most first. At most three. */
+	rewritten: RewrittenLine[],
+	/**  True when the oldest versions have been pruned: the history starts later than the note. */
+	history_trimmed: boolean,
 };
 
 /* Tauri Specta runtime */

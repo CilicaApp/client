@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cilica mobile explorations</title>
+<link rel="stylesheet" href="components/bundle.css?v=2">
+<style>
+  /* Page */
+  body { padding: 24px 16px 80px; }
+  header { max-width: 1760px; margin: 0 auto 28px; display: flex; flex-wrap: wrap; align-items: end; gap: 16px; justify-content: space-between; }
+  header h1 { font: 640 28px/34px var(--note); letter-spacing: -.022em; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--ink-2); max-width: 640px; }
+  .ctrls { display: flex; gap: 10px; flex-wrap: wrap; }
+  .toggle { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--fill-press); }
+  .toggle button { border: 0; background: none; font: 500 13px/1 var(--note); padding: 8px 14px; border-radius: 999px; color: var(--ink-2); cursor: pointer; }
+  .toggle button.on { background: var(--bg-raised); color: var(--ink); box-shadow: var(--shadow-sm); }
+  section.screen-set { max-width: 1760px; margin: 0 auto 64px; }
+  section.screen-set > h2 { font: 640 22px/28px var(--note); letter-spacing: -.015em; margin: 0 0 4px; }
+  section.screen-set > p { margin: 0 0 20px; color: var(--ink-2); max-width: 760px; }
+  .variants { display: flex; flex-wrap: wrap; gap: 40px 28px; }
+  .variant { display: grid; gap: 12px; align-content: start; }
+  .variant .phones { display: flex; gap: 16px; }
+  .variant .lab { max-width: 320px; }
+  .variant .lab b { display: block; font: 600 14px/20px var(--note); }
+  .variant .lab b span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--ink); color: var(--bg-canvas); font: 600 12px/1 var(--note); margin-right: 8px; vertical-align: 1px; }
+  .variant .lab small { display: block; font: 400 13px/18px var(--note); color: var(--ink-2); margin-top: 2px; }
+  .variant .lab em { font-style: normal; color: var(--ink-3); }
+
+  /* ── Shared bits for the explorations (preview only) ── */
+  .sunken-screen .screen { background: var(--bg-sunken); }
+  .eyebrow { font: var(--t-sec); color: var(--ink-3); }
+  .ios .eyebrow { text-transform: none; }
+  .hd-row { display: flex; align-items: baseline; justify-content: space-between; }
+  .hd-row .link { font: var(--t-meta); color: var(--ink-2); }
+  .avs { display: inline-flex; }
+  .avs i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 600 10px/1 var(--ui); font-style: normal; color: var(--ink); box-shadow: 0 0 0 2px var(--bg-raised); margin-left: -6px; }
+  .avs i:first-child { margin-left: 0; }
+  .pill-k { display: inline-flex; align-items: center; gap: 5px; font: var(--t-cap); color: var(--ink-3); }
+  .and .ibtn.tonal { background: var(--accent-soft); color: var(--accent-text); box-shadow: none; }
+  .meta-dot::before { content: "·"; margin: 0 5px; color: var(--ink-4); }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* Home A: composer first */
+  .h-center { flex: 1; display: grid; align-content: center; justify-items: center; text-align: center; gap: 6px; padding: 0 24px 160px; }
+  .h-center .mark { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--bg-raised); box-shadow: var(--shadow-sm); margin-bottom: 10px; color: var(--ink-2); }
+  .h-center .g { font: 600 26px/32px var(--ui); letter-spacing: -.02em; }
+  .and .h-center .g { font: 400 28px/36px var(--ui); letter-spacing: 0; }
+  .h-center .s { font: var(--t-meta); color: var(--ink-3); }
+  .sugg { display: grid; gap: 8px; margin-bottom: 10px; }
+  .sugg div { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 44px; border-radius: 14px; background: var(--bg-raised); box-shadow: var(--shadow-sm); font: var(--t-meta); color: var(--ink); }
+  .and .sugg div { border-radius: 12px; box-shadow: none; background: var(--bg-sunken); height: 48px; }
+  .sugg div .ic { color: var(--ink-3); }
+
+  /* Home B: today hero */
+  .hero { background: var(--bg-raised); border-radius: 22px; padding: 16px; box-shadow: var(--shadow-sm); display: grid; gap: 10px; }
+  .and .hero { border-radius: 24px; box-shadow: none; background: var(--accent-soft); }
+  .hero .top { display: flex; justify-content: space-between; align-items: center; }
+  .hero .when { font: var(--t-chip); color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
+  .hero .when b { color: var(--rec); font-weight: 600; }
+  .hero .t { font: 600 22px/28px var(--ui); letter-spacing: -.015em; }
+  .and .hero .t { font: 400 22px/28px var(--ui); letter-spacing: 0; }
+  .hero .bot { display: flex; align-items: center; justify-content: space-between; }
+  .hero .recbtn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 14px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: var(--t-chip); font-weight: 600; border: 0; }
+  .and .hero .recbtn { height: 40px; border-radius: 999px; }
+  .hero .recbtn::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--rec); box-shadow: 0 0 0 2px color-mix(in srgb, var(--on-accent) 50%, transparent); }
+  .tiles { display: flex; gap: 10px; margin-right: -16px; overflow: hidden; }
+  .tile { flex: none; width: 196px; background: var(--bg-raised); border-radius: 18px; padding: 14px; box-shadow: var(--shadow-sm); display: grid; gap: 6px; align-content: start; }
+  .and .tile { box-shadow: none; background: var(--bg-sunken); border-radius: 16px; }
+  .tile .t { font: 600 15px/20px var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .and .tile .t { font-weight: 500; }
+  .tile .s { font: 420 13px/19px var(--note); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .tile .m { font: var(--t-cap); color: var(--ink-3); display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+
+  /* Grouped (Home C, Notes A, Drawer B) */
+  .ig { background: var(--bg-raised); border-radius: 18px; padding: 0 0 0 16px; overflow: hidden; }
+  .and .ig { border-radius: 20px; padding-left: 16px; }
+  .ig .r { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px 8px 0; position: relative; }
+  .ig .r + .r::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: .5px; background: var(--line); }
+  .ig .r.icon + .r.icon::before { left: 36px; }
+  .and .ig .r + .r::before { left: 0; right: 16px; }
+  .ig .r .lead { color: var(--ink-2); flex: none; }
+  .ig .r .tx { flex: 1; min-width: 0; }
+  .ig .r .t { font: var(--t-row); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ig .r .t.b { font-weight: 600; }
+  .and .ig .r .t.b { font-weight: 500; }
+  .ig .r .m { font: var(--t-meta); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ig .r .m .tm { color: var(--ink); margin-right: 6px; }
+  .ig .r .tr-t { font: var(--t-meta); color: var(--ink-3); flex: none; display: inline-flex; align-items: center; gap: 4px; }
+  .ig .r .chev { color: var(--ink-4); flex: none; }
+  .ig .r .chev .ic { width: 15px; height: 15px; stroke-width: 2.4; }
+  .sec-hd { font: var(--t-sec); color: var(--ink-3); padding: 18px 16px 6px; display: flex; justify-content: space-between; align-items: baseline; }
+  .sec-hd .link { font: var(--t-meta); color: var(--ink-2); font-weight: 400; }
+  .ios .sec-hd.big { font: 700 20px/25px var(--ui); color: var(--ink); padding-left: 2px; letter-spacing: -.01em; }
+  .and .sec-hd.big { font: 500 16px/24px var(--ui); color: var(--ink); padding-left: 4px; }
+  .rec-mini { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: var(--t-chip); font-weight: 600; flex: none; }
+  .rec-mini::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--rec); }
+
+  /* Home D: agenda */
+  .tl { display: grid; grid-template-columns: 46px 1fr; column-gap: 12px; }
+  .tl .tm { font: 450 13px/20px var(--mono); color: var(--ink-3); padding-top: 14px; font-variant-numeric: tabular-nums; }
+  .tl .ev { position: relative; padding: 12px 0 12px 16px; border-left: 2px solid var(--line-strong); }
+  .tl .ev::before { content: ""; position: absolute; left: -6px; top: 18px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg-canvas); box-shadow: inset 0 0 0 2px var(--ink-4); }
+  .tl .ev.done::before { background: var(--ink-3); box-shadow: none; }
+  .tl .ev.now { border-left-color: var(--ink); }
+  .tl .ev.now::before { background: var(--rec); box-shadow: 0 0 0 3px var(--rec-soft); }
+  .tl .ev .t { font: 600 17px/22px var(--ui); }
+  .and .tl .ev .t { font: 500 16px/24px var(--ui); }
+  .tl .ev .m { font: var(--t-meta); color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+  .tl .ev.later .t { color: var(--ink-2); font-weight: 500; }
+  .tl .ev .sum { margin-top: 8px; font: 420 14px/20px var(--note); color: var(--ink-2); background: var(--bg-raised); border-radius: 12px; padding: 10px 12px; box-shadow: var(--shadow-sm); }
+  .and .tl .ev .sum { box-shadow: none; background: var(--bg-sunken); }
+  .tl .ev .acts { margin-top: 10px; display: flex; gap: 8px; }
+
+  /* Home E / Notes D: gallery */
+  .gal { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .gcard { background: var(--bg-raised); border-radius: 18px; padding: 12px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 6px; height: 168px; }
+  .and .gcard { box-shadow: none; background: var(--bg-sunken); border-radius: 16px; }
+  .gcard .t { font: 600 14px/19px var(--ui); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .and .gcard .t { font-weight: 500; }
+  .gcard .s { font: 420 12px/17px var(--note); color: var(--ink-2); flex: 1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; flex: none; max-height: 85px; }
+  .gcard .m { font: var(--t-cap); color: var(--ink-3); display: flex; align-items: center; gap: 4px; }
+  .gcard.meet { background: var(--accent-soft); box-shadow: none; }
+
+  /* Chips row */
+  .chips { display: flex; gap: 8px; overflow: hidden; margin: 0 -16px; padding: 2px 16px 8px; }
+  .chips .chip { flex: none; height: 34px; padding: 0 14px; }
+  .ios .chips .chip.on { background: var(--accent); color: var(--on-accent); }
+  .and .chips .chip.on { background: var(--accent-soft); color: var(--accent-text); box-shadow: none; }
+
+  /* Notes B: snippet rows */
+  .sn { padding: 12px 0; display: grid; gap: 3px; position: relative; }
+  .sn + .sn::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: .5px; background: var(--line); }
+  .and .sn + .sn::before { display: none; }
+  .sn .t { font: 600 17px/22px var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+  .and .sn .t { font: 500 16px/24px var(--ui); }
+  .sn .s { font: 420 14px/20px var(--note); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sn .m { font: var(--t-cap); color: var(--ink-3); display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+  .sn .m .ic { width: 13px; height: 13px; }
+  .and .sn { padding: 12px 16px; margin: 0 -16px; }
+
+  /* Notes C: cards */
+  .ncard { background: var(--bg-raised); border-radius: 20px; padding: 14px 16px; box-shadow: var(--shadow-sm); display: grid; gap: 6px; margin-bottom: 10px; }
+  .and .ncard { box-shadow: none; background: var(--bg-sunken); border-radius: 16px; }
+  .ncard .t { font: 600 17px/22px var(--ui); }
+  .and .ncard .t { font: 500 16px/24px var(--ui); }
+  .ncard .s { font: 420 14px/20px var(--note); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ncard .f { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  .ncard .chip { height: 26px; padding: 0 10px; font: var(--t-cap); }
+  .ncard .f .tm { font: var(--t-cap); color: var(--ink-3); }
+
+  /* Notes E: icon-led rows */
+  .ir { display: flex; gap: 12px; align-items: center; padding: 10px 0; position: relative; }
+  .ir + .ir::before { content: ""; position: absolute; top: 0; left: 50px; right: 0; height: .5px; background: var(--line); }
+  .and .ir + .ir::before { display: none; }
+  .and .ir { padding: 10px 0; min-height: 72px; }
+  .ir .tile-i { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: var(--fill-press); color: var(--ink-2); flex: none; }
+  .ir .tile-i.meet { background: var(--speaker-1-soft); color: var(--speaker-1); }
+  .and .ir .tile-i { width: 40px; height: 40px; border-radius: 50%; }
+  .ir .tx { flex: 1; min-width: 0; }
+  .ir .t { font: var(--t-row); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .and .ir .t { font-weight: 500; }
+  .ir .m { font: var(--t-meta); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ir .tm { font: var(--t-cap); color: var(--ink-3); align-self: start; padding-top: 3px; flex: none; }
+  .stick { font: var(--t-sec); color: var(--ink-3); padding: 14px 0 2px; }
+
+  /* Drawers */
+  .dr { position: absolute; top: 0; bottom: 0; left: 0; width: 86%; background: var(--bg-sunken); z-index: 16; padding: 52px 14px 24px; display: flex; flex-direction: column; overflow: hidden; }
+  .and .dr { width: calc(100% - 56px); border-radius: 0 16px 16px 0; padding: 44px 12px 20px; background: var(--bg-raised); }
+  [data-theme="dark"] .and .dr, .and[data-theme="dark"] .dr { background: var(--bg-raised); }
+  .dr .toprow { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+  .dr .toprow .search { height: 44px; font: var(--t-row); }
+  .ios .dr .toprow .search { background: var(--glass-btn); border: .5px solid var(--glass-btn-edge); box-shadow: var(--glass-btn-shadow); padding: 0 14px; }
+  .and .dr .toprow .search { height: 48px; }
+  .dr .nv { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 12px; border-radius: 12px; font: var(--t-row); color: var(--ink); }
+  .dr .nv .ct { margin-left: auto; font: var(--t-meta); color: var(--ink-3); }
+  .dr .nv.on { background: var(--fill-press); font-weight: 600; }
+  .and .dr .nv { height: 56px; border-radius: 999px; padding: 0 16px 0 16px; font: var(--t-chip); }
+  .and .dr .nv.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+  .dr .ds { font: var(--t-sec); color: var(--ink-3); padding: 18px 12px 6px; display: flex; justify-content: space-between; }
+  .and .dr .ds { padding-left: 16px; }
+  .dr .rc { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; font: var(--t-row); color: var(--ink); }
+  .dr .rc span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dr .rc small { font: var(--t-cap); color: var(--ink-3); flex: none; }
+  .dr .rc .ic { color: var(--ink-3); }
+  .and .dr .rc { height: 48px; padding: 0 16px; font: var(--t-meta); }
+  .dr .ft { margin-top: auto; display: flex; align-items: center; gap: 10px; padding-top: 10px; }
+  .dr .ft .who { flex: 1; min-width: 0; }
+  .dr .ft .who b { display: block; font: var(--t-meta); font-weight: 600; }
+  .dr .ft .who small { display: block; font: var(--t-cap); color: var(--ink-3); }
+  .dr .word { font: 640 24px/30px var(--note); letter-spacing: -.02em; padding: 0 4px; }
+  .dr .qt { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0 4px; }
+  .dr .qt div { background: var(--bg-raised); border-radius: 16px; padding: 12px 10px 10px; display: grid; gap: 8px; font: var(--t-chip); color: var(--ink); box-shadow: var(--shadow-sm); }
+  .dr .qt div.on { background: var(--accent); color: var(--on-accent); }
+  .and .dr .qt div { background: var(--bg-sunken); box-shadow: none; }
+  .and .dr .qt div.on { background: var(--accent-soft); color: var(--accent-text); }
+  .dr .acct { display: flex; align-items: center; gap: 12px; padding: 4px 8px 16px; border-bottom: .5px solid var(--line); margin-bottom: 8px; }
+  .dr .acct .avatar { width: 48px; height: 48px; font-size: 18px; }
+  .dr .acct b { display: block; font: 600 17px/22px var(--ui); }
+  .dr .acct small { display: flex; align-items: center; gap: 4px; font: var(--t-cap); color: var(--ink-3); }
+  .dr .acct small .ic { width: 13px; height: 13px; color: var(--success); }
+  .fdot { width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 6px; }
+  .dr .big { display: flex; align-items: center; gap: 14px; height: 54px; padding: 0 8px; font: 600 22px/28px var(--ui); letter-spacing: -.015em; }
+  .and .dr .big { font: 400 22px/28px var(--ui); letter-spacing: 0; height: 60px; padding: 0 16px; }
+  .dr .big { white-space: nowrap; }
+  .dr .big .ic { width: 24px; height: 24px; color: var(--ink-3); }
+  .dr .big .ct { margin-left: auto; font: var(--t-meta); color: var(--ink-3); letter-spacing: 0; }
+  .dr .big.on { color: var(--ink); }
+  .dr .big.on .ic { color: var(--ink); }
+  .dr .big.dim { color: var(--ink-2); font-weight: 500; }
+  .dr .ig { background: var(--bg-raised); }
+  .and .dr .ig { background: var(--bg-sunken); }
+  .peek { position: absolute; top: 0; bottom: 0; left: 86%; right: -40%; background: var(--bg-canvas); border-radius: 40px 0 0 40px; box-shadow: -10px 0 30px rgba(0,0,0,.1); z-index: 14; padding: 56px 20px; }
+  .peek i { display: block; height: 8px; border-radius: 4px; background: var(--fill-press); margin-bottom: 10px; width: 140px; }
+  .and .peek { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Home, drawer and notes list: options</h1>
+    <p>Five directions for each screen, on iOS (Liquid Glass) and Android (Material 3 Expressive). Pick one per screen, or mix parts, and the chosen ones move into <a href="screens.html" style="color:inherit">the key screens</a>. Mock data.</p>
+  </div>
+  <div class="ctrls">
+    <div class="toggle" role="group" aria-label="Platform" id="pf"><button data-v="ios">iOS</button><button data-v="and">Android</button><button data-v="both">Both</button></div>
+    <div class="toggle" role="group" aria-label="Theme" id="th"><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
+  </div>
+</header>
+<main id="out"></main>
+
+<script src="components/icons.js?v=2"></script>
+<script>
+const I = (n, c) => cicon(n, c);
+const status = p => `<div class="status"><span>9:41</span><span>${p === "ios" ? "●●● ▮" : "▾ ▮"}</span></div>`;
+const phone = (p, body, cls = "") => `<div class="phone ${p} ${cls}">${status(p)}<div class="screen">${body}</div><div class="home-ind"></div></div>`;
+
+// Bar buttons: Liquid Glass circles on iOS, plain 48dp icon buttons on Android
+const gb = (p, icon, extra = "") => p === "ios" ? `<button class="ibtn glass ${extra}">${I(icon)}</button>` : `<button class="ibtn ${extra === "prominent" ? "tonal" : ""}">${I(icon === "back" ? "backA" : icon === "more" ? "moreV" : icon)}</button>`;
+const gGroup = (p, icons) => p === "ios"
+  ? (icons.length > 1 ? `<span class="ibtn-group glass">${icons.map(i => `<button class="ibtn">${I(i)}</button>`).join("")}</span>` : gb(p, icons[0]))
+  : icons.map(i => gb(p, i)).join("");
+const bar = (p, { left = "menu", title = "", right = [] } = {}) =>
+  `<div class="bar">${gb(p, left)}<div class="title">${title}</div>${right.length ? gGroup(p, right) : `<span style="width:44px"></span>`}</div>`;
+// Primary labelled button: glassProminent on iOS, filled button on Android
+const pbtn = (p, label, icon = "edit") => p === "ios" ? `<button class="gbtn prominent">${I(icon, "sm")}${label}</button>` : `<button class="btn primary">${I(icon, "sm")}${label}</button>`;
+
+const composer = (p, ph = "Ask Cilica", chip = "All notes") => `<div class="composer ${p === "ios" ? "glass" : ""}">
+  <div class="ph">${ph}</div>
+  <div class="acts"><button class="ibtn">${I("plus", "sm")}</button><span class="chip">${I("doc", "sm")}${chip}</span><span class="sp"></span><button class="send rec" aria-label="Record"></button></div></div>`;
+
+const av = (l, n) => `<i style="background:var(--speaker-${n}-soft, var(--fill-press))">${l}</i>`;
+const N = [
+  { t: "Design review notes", d: "Today", tm: "9:12", f: "Product", s: "Keep the drawer for places and move actions into the bar. Rows need a clearer title weight." },
+  { t: "Standup", d: "Today", tm: "8:30", f: "Team", dur: "12 min", s: "Lena is blocked on the importer flag. Marco is reviewing the migration guide." },
+  { t: "Call with Marco", d: "Yesterday", tm: "16:04", f: "Product", dur: "42 min", s: "Ship the importer behind a flag on 4 Dec. Marco owns the migration guide." },
+  { t: "Reading list", d: "Yesterday", tm: "11:20", f: "Personal", s: "Ways of Seeing, The Design of Everyday Things, Thinking in Systems." },
+  { t: "Hiring plan draft", d: "Sun", tm: "Sun", f: "Team", s: "Two designers in Q1 and one engineer in Q2. Budget review with finance." }
+];
+const metaIc = n => n.dur ? `${I("wave", "sm")}${n.dur}` : `${I("folder", "sm")}${n.f}`;
+
+/* ─────────────────────────── HOME ─────────────────────────── */
+const HOME = [
+  ["Composer first", "Like Claude. A quiet greeting and three starters; notes live in the drawer. Fastest path to asking or recording, least to look at.", "Claude, ChatGPT",
+    p => phone(p, `
+      ${bar(p, { right: ["edit"] })}
+      <div class="h-center">
+        <div class="mark">${I("spark")}</div>
+        <div class="g">Good morning, Sam</div>
+        <div class="s">Q3 planning sync starts at 10:30</div>
+      </div>
+      <div class="dock">
+        <div class="sugg">
+          <div>${I("wave", "sm")}Record Q3 planning sync</div>
+          <div>${I("search", "sm")}What did I promise this week?</div>
+          <div>${I("doc", "sm")}Summarise yesterday's calls</div>
+        </div>
+        ${composer(p)}
+      </div>`)],
+
+  ["Today", "A date eyebrow over a large title, one hero card for the next meeting with Record on it, then recent notes as tiles you can swipe. Clear top-down order: now, recent, ask.", "Apple Fitness, Granola",
+    p => phone(p, `
+      ${bar(p, { right: ["search", "edit"] })}
+      <div class="scroll" style="display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start">
+        <div><div class="eyebrow">Wednesday 3 December</div><div class="large-title" style="padding:0">Today</div></div>
+        <div class="hero">
+          <div class="top"><span class="when">${I("cal", "sm")}10:30 · <b>in 20 min</b></span><span class="avs">${av("M", 1)}${av("L", 2)}${av("+3", 0)}</span></div>
+          <div class="t">Q3 planning sync</div>
+          <div class="bot"><span class="pill-k">45 min · Zoom</span><button class="recbtn">Record</button></div>
+        </div>
+        <div>
+          <div class="hd-row" style="padding-bottom:8px"><span class="eyebrow">Pick up where you left off</span><span class="link">See all</span></div>
+          <div class="tiles">
+            <div class="tile"><div class="t">Call with Marco</div><div class="s">Ship the importer behind a flag on 4 Dec. Marco owns the migration guide.</div><div class="m">${I("wave", "sm")}Yesterday · 42 min</div></div>
+            <div class="tile"><div class="t">Design review notes</div><div class="s">Keep the drawer for places and move actions into the bar.</div><div class="m">${I("folder", "sm")}9:12 · Product</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="dock">${composer(p)}</div>`)],
+
+  ["Grouped", "Inset groups on bg-sunken, like Settings and Apple Notes folders. Up next, Pinned and Recent each get their own card, so the hierarchy comes from structure, not type size.", "Apple Notes, Craft",
+    p => phone(p, `
+      ${bar(p, { right: ["search", "edit"] })}
+      <div class="scroll">
+        <div class="large-title">Home</div>
+        <div class="sec-hd" style="padding-top:4px">Up next</div>
+        <div class="ig"><div class="r"><span class="lead">${I("cal")}</span><div class="tx"><div class="t b">Q3 planning sync</div><div class="m">10:30 · in 20 min</div></div><span class="rec-mini">Record</span></div></div>
+        <div class="sec-hd">Pinned</div>
+        <div class="ig">
+          <div class="r icon"><span class="lead">${I("pin")}</span><div class="tx"><div class="t">Roadmap 2027</div></div><span class="chev">${I("chev")}</span></div>
+          <div class="r icon"><span class="lead">${I("pin")}</span><div class="tx"><div class="t">1:1 with Lena</div></div><span class="chev">${I("chev")}</span></div>
+        </div>
+        <div class="sec-hd">Recent<span class="link">See all</span></div>
+        <div class="ig">
+          ${N.slice(0, 3).map(n => `<div class="r"><div class="tx"><div class="t b">${n.t}</div><div class="m"><span class="tm">${n.tm}</span>${n.s}</div></div></div>`).join("")}
+        </div>
+      </div>
+      <div class="dock">${composer(p)}</div>`, "sunken-screen")],
+
+  ["Agenda", "Today as a timeline. Finished meetings show their summary inline, the current one carries Record, later ones are quiet. Built around the meeting summariser.", "Fantastical, Amie",
+    p => phone(p, `
+      ${bar(p, { right: ["cal", "edit"] })}
+      <div class="scroll">
+        <div class="eyebrow">Wednesday 3 December</div>
+        <div class="large-title" style="padding-top:0">Today</div>
+        <div class="tl">
+          <div class="tm">8:30</div>
+          <div class="ev done"><div class="t">Standup</div><div class="m">${I("wave", "sm")}12 min · summary ready</div><div class="sum">Lena is blocked on the importer flag. Marco reviews the guide today.</div></div>
+          <div class="tm">10:30</div>
+          <div class="ev now"><div class="t">Q3 planning sync</div><div class="m">in 20 min · Marco, Lena +3</div><div class="acts"><span class="rec-mini">Record</span></div></div>
+          <div class="tm">14:00</div>
+          <div class="ev later"><div class="t">Design crit</div><div class="m">1 h · Studio</div></div>
+        </div>
+      </div>
+      <div class="dock">${composer(p)}</div>`)],
+
+  ["Gallery", "A two-column grid of note cards with the opening lines in the note font, filtered by chips. Most visual; reads like a notebook. Meetings get a tinted card.", "Apple Notes gallery, Bear, Craft",
+    p => phone(p, `
+      ${bar(p, { right: ["search", "edit"] })}
+      <div class="scroll">
+        <div class="large-title">Home</div>
+        <div class="chips"><span class="chip on">Recent</span><span class="chip">Pinned</span><span class="chip">Meetings</span><span class="chip">Product</span></div>
+        <div class="gal">
+          ${N.slice(0, 4).map(n => `<div class="gcard ${n.dur ? "meet" : ""}"><div class="t">${n.t}</div><div class="s">${n.s}</div><div class="m">${n.dur ? I("wave", "sm") + n.dur : n.tm + " · " + n.f}</div></div>`).join("")}
+        </div>
+      </div>
+      <div class="dock">${composer(p)}</div>`)]
+];
+
+/* ─────────────────────────── DRAWER ─────────────────────────── */
+const scrim = `<div class="scrim" style="z-index:15;left:86%"></div>`;
+const peek = `<div class="peek"><i></i><i style="width:90px"></i><i style="width:120px"></i></div>`;
+const DRAWER = [
+  ["Search and compose on top", "Search field and a glass compose button share the top row. Places, Pinned, then a long Recents list. You, and Settings, sit at the foot.", "ChatGPT, Muse, Bevel",
+    p => phone(p, `${peek}
+      <div class="dr">
+        <div class="toprow"><div class="search">${I("search", "sm")}Search</div>${p === "ios" ? `<button class="ibtn glass">${I("edit")}</button>` : `<button class="ibtn tonal">${I("edit")}</button>`}</div>
+        <div class="nv on">${I("home")}Home</div>
+        <div class="nv">${I("doc")}Notes</div>
+        <div class="nv">${I("wave")}Meetings</div>
+        <div class="ds">Pinned</div>
+        <div class="rc">${I("pin", "sm")}<span>Roadmap 2027</span></div>
+        <div class="ds">Recents</div>
+        ${N.map(n => `<div class="rc"><span>${n.t}</span><small>${n.tm}</small></div>`).join("")}
+        <div class="ft"><span class="avatar">S</span><div class="who"><b>Sam Rivera</b><small>On this iPhone</small></div>${gb(p, "gear")}</div>
+      </div>${scrim}`)],
+
+  ["Library with counts", "Everything as inset groups with counts and chevrons: Library, then Folders. Best when people file notes into folders. New note is the one prominent button.", "Craft, Apple Notes folders, Bear",
+    p => phone(p, `${peek}
+      <div class="dr">
+        <div class="hd-row" style="align-items:center;padding:0 4px 12px"><div class="word" style="padding:0">Cilica</div>${gb(p, "search")}</div>
+        <div class="ig">
+          <div class="r icon"><span class="lead">${I("home")}</span><div class="tx"><div class="t">Home</div></div></div>
+          <div class="r icon"><span class="lead">${I("doc")}</span><div class="tx"><div class="t">All notes</div></div><span class="tr-t">128</span></div>
+          <div class="r icon"><span class="lead">${I("wave")}</span><div class="tx"><div class="t">Meetings</div></div><span class="tr-t">24</span></div>
+          <div class="r icon"><span class="lead">${I("pin")}</span><div class="tx"><div class="t">Pinned</div></div><span class="tr-t">3</span></div>
+        </div>
+        <div class="ds" style="padding-left:16px">Folders<span>${I("plus", "sm")}</span></div>
+        <div class="ig">
+          <div class="r icon"><span class="lead">${I("folder")}</span><div class="tx"><div class="t">Product</div></div><span class="tr-t">41</span><span class="chev">${I("chev")}</span></div>
+          <div class="r icon"><span class="lead">${I("folder")}</span><div class="tx"><div class="t">Team</div></div><span class="tr-t">18</span><span class="chev">${I("chev")}</span></div>
+          <div class="r icon"><span class="lead">${I("folder")}</span><div class="tx"><div class="t">Personal</div></div><span class="tr-t">9</span><span class="chev">${I("chev")}</span></div>
+        </div>
+        <div class="ft">${gb(p, "gear")}<span style="flex:1"></span>${pbtn(p, "New note")}</div>
+      </div>${scrim}`)],
+
+  ["Recents first", "Closest to Claude. Three tiles for the places, then Recents grouped by day takes the rest of the drawer. Good if people mostly jump back into the last few notes.", "Claude, Perplexity",
+    p => phone(p, `${peek}
+      <div class="dr">
+        <div class="hd-row" style="align-items:center;padding:0 4px"><div class="word" style="padding:0">Cilica</div>${gb(p, "search")}</div>
+        <div class="qt">
+          <div class="on">${I("home")}Home</div>
+          <div>${I("doc")}Notes</div>
+          <div>${I("wave")}Meetings</div>
+        </div>
+        <div class="ds">Today</div>
+        <div class="rc"><span>Design review notes</span></div>
+        <div class="rc">${I("wave", "sm")}<span>Standup</span></div>
+        <div class="ds">Yesterday</div>
+        <div class="rc">${I("wave", "sm")}<span>Call with Marco</span></div>
+        <div class="rc"><span>Reading list</span></div>
+        <div class="ds">This week</div>
+        <div class="rc"><span>Hiring plan draft</span></div>
+        <div class="ft"><span class="avatar">S</span><span style="flex:1"></span>${pbtn(p, "New note")}</div>
+      </div>${scrim}`)],
+
+  ["Account header", "You at the top with sync status, then places, then colour-coded folders, with Settings and Help as plain rows at the foot. The most conventional drawer; reads instantly on Android.", "Gmail, Google Calendar, Notion",
+    p => phone(p, `${peek}
+      <div class="dr">
+        <div class="acct"><span class="avatar">S</span><div><b>Sam Rivera</b><small>${I("check", "sm")}Synced just now</small></div></div>
+        <div class="nv on">${I("home")}Home</div>
+        <div class="nv">${I("doc")}All notes<span class="ct">128</span></div>
+        <div class="nv">${I("wave")}Meetings<span class="ct">24</span></div>
+        <div class="ds">Folders</div>
+        <div class="nv"><span class="fdot" style="background:var(--speaker-1)"></span>Product<span class="ct">41</span></div>
+        <div class="nv"><span class="fdot" style="background:var(--speaker-2)"></span>Team<span class="ct">18</span></div>
+        <div class="nv"><span class="fdot" style="background:var(--speaker-4)"></span>Personal<span class="ct">9</span></div>
+        <div style="margin-top:auto;border-top:.5px solid var(--line);padding-top:8px">
+          <div class="nv">${I("gear")}Settings</div>
+        </div>
+      </div>${scrim}`)],
+
+  ["Big type, places only", "Five places in large type with counts, nothing else. Recents and search move to the screens themselves. The calmest option; search and New note are glass buttons at the foot.", "Things, Apple Music library",
+    p => phone(p, `${peek}
+      <div class="dr" style="padding-top:64px">
+        <div class="big on">${I("home")}Home</div>
+        <div class="big dim">${I("doc")}Notes<span class="ct">128</span></div>
+        <div class="big dim">${I("wave")}Meetings<span class="ct">24</span></div>
+        <div class="big dim">${I("folder")}Folders<span class="ct">3</span></div>
+        <div class="big dim">${I("trash")}Recently deleted</div>
+        <div class="ft">${gb(p, "gear")}<span style="flex:1"></span>${gb(p, "search")}${p === "ios" ? `<button class="ibtn glass prominent">${I("edit")}</button>` : `<button class="ibtn tonal">${I("edit")}</button>`}</div>
+      </div>${scrim}`)]
+];
+
+/* ─────────────────────────── NOTES LIST ─────────────────────────── */
+// Bottom of the list: glass search + glass compose on iOS; FAB on Android (search sits in the top bar there)
+const listFoot = p => p === "ios"
+  ? `<div class="dock" style="display:flex;gap:10px;align-items:center"><div class="search glass" style="height:48px">${I("search", "sm")}Search</div><button class="ibtn glass prominent" style="width:48px;height:48px">${I("edit")}</button></div>`
+  : `<div class="dock" style="left:auto;right:16px"><button class="fab">${I("edit")}New note</button></div>`;
+const andSearch = p => p === "and" ? `<div class="search" style="margin:0 0 4px">${I("search")}Search notes</div>` : "";
+const listBar = p => bar(p, { right: [p === "ios" ? "more" : "filter"] });
+
+const NOTES = [
+  ["Inset grouped", "Apple Notes. Each date group is one rounded card on bg-sunken, the title is bold and the second line is the time plus the first line of the note.", "Apple Notes",
+    p => phone(p, `
+      ${listBar(p)}
+      <div class="scroll">
+        ${andSearch(p)}
+        <div class="large-title">Notes</div>
+        <div class="sec-hd big" style="padding-top:2px">Today</div>
+        <div class="ig">${N.slice(0, 2).map(n => `<div class="r"><div class="tx"><div class="t b">${n.t}</div><div class="m"><span class="tm">${n.tm}</span>${n.s}</div></div></div>`).join("")}</div>
+        <div class="sec-hd big">Yesterday</div>
+        <div class="ig">${N.slice(2, 4).map(n => `<div class="r"><div class="tx"><div class="t b">${n.t}</div><div class="m"><span class="tm">${n.tm}</span>${n.s}</div></div></div>`).join("")}</div>
+      </div>
+      ${listFoot(p)}`, "sunken-screen")],
+
+  ["Snippet rows", "Plain rows on the canvas: a strong title, two lines of the note in the note font, then a small meta line. More text per note, still a list.", "Bear, Drafts, Mail",
+    p => phone(p, `
+      ${listBar(p)}
+      <div class="scroll">
+        ${andSearch(p)}
+        <div class="large-title">Notes</div>
+        <div class="stick" style="padding-top:2px">Today</div>
+        ${N.slice(0, 2).map(n => `<div class="sn"><div class="t">${n.t}</div><div class="s">${n.s}</div><div class="m">${n.tm}<span class="meta-dot"></span>${metaIc(n)}</div></div>`).join("")}
+        <div class="stick">Yesterday</div>
+        ${N.slice(2, 4).map(n => `<div class="sn"><div class="t">${n.t}</div><div class="s">${n.s}</div><div class="m">${n.tm}<span class="meta-dot"></span>${metaIc(n)}</div></div>`).join("")}
+      </div>
+      ${listFoot(p)}`)],
+
+  ["Cards", "Each note is its own card with a snippet and a folder or duration chip. Strongest separation between notes; fewer per screen.", "Places, Reflect, Mem",
+    p => phone(p, `
+      ${listBar(p)}
+      <div class="scroll">
+        ${andSearch(p)}
+        <div class="large-title">Notes</div>
+        ${N.slice(0, 4).map(n => `<div class="ncard"><div class="t">${n.t}</div><div class="s">${n.s}</div><div class="f"><span class="chip">${metaIc(n)}</span><span class="tm">${n.d === "Today" ? n.tm : n.d}</span></div></div>`).join("")}
+      </div>
+      ${listFoot(p)}`, "sunken-screen")],
+
+  ["Filters and pinned", "Filter chips under the title, pinned notes as two tiles, then the list. One screen does the work of the drawer's folders.", "Google Keep, Notion, Craft",
+    p => phone(p, `
+      ${listBar(p)}
+      <div class="scroll">
+        ${andSearch(p)}
+        <div class="large-title">Notes</div>
+        <div class="chips"><span class="chip on">${p === "and" ? I("check", "sm") : ""}All</span><span class="chip">${I("wave", "sm")}Meetings</span><span class="chip">Product</span><span class="chip">Team</span></div>
+        <div class="stick" style="padding-top:6px">Pinned</div>
+        <div class="gal" style="margin:6px 0 4px">
+          <div class="gcard" style="height:112px"><div class="t">Roadmap 2027</div><div class="s" style="-webkit-line-clamp:3">Three bets: import, mobile, shared notes.</div></div>
+          <div class="gcard" style="height:112px"><div class="t">1:1 with Lena</div><div class="s" style="-webkit-line-clamp:3">Growth plan, the importer, time off in Jan.</div></div>
+        </div>
+        <div class="stick">Today</div>
+        ${N.slice(0, 2).map(n => `<div class="row"><div class="txt"><div class="t" style="font-weight:600">${n.t}</div><div class="m">${n.tm}<span class="meta-dot"></span>${metaIc(n)}</div></div></div>`).join("")}
+      </div>
+      ${listFoot(p)}`)],
+
+  ["Icon-led", "A leading tile tells notes and meetings apart at a glance, the time sits top-right like Mail. The densest option, best for long lists.", "Mail, Messages, Otter",
+    p => phone(p, `
+      ${listBar(p)}
+      <div class="scroll">
+        ${andSearch(p)}
+        <div class="large-title">Notes</div>
+        <div class="stick" style="padding-top:2px">Today</div>
+        ${N.slice(0, 2).map(n => `<div class="ir"><span class="tile-i ${n.dur ? "meet" : ""}">${I(n.dur ? "wave" : "doc", "sm")}</span><div class="tx"><div class="t">${n.t}</div><div class="m">${n.s}</div></div><span class="tm">${n.tm}</span></div>`).join("")}
+        <div class="stick">Yesterday</div>
+        ${N.slice(2, 4).map(n => `<div class="ir"><span class="tile-i ${n.dur ? "meet" : ""}">${I(n.dur ? "wave" : "doc", "sm")}</span><div class="tx"><div class="t">${n.t}</div><div class="m">${n.s}</div></div><span class="tm">${n.tm}</span></div>`).join("")}
+        <div class="stick">Previous 7 days</div>
+        ${N.slice(4).map(n => `<div class="ir"><span class="tile-i">${I("doc", "sm")}</span><div class="tx"><div class="t">${n.t}</div><div class="m">${n.s}</div></div><span class="tm">${n.tm}</span></div>`).join("")}
+      </div>
+      ${listFoot(p)}`)]
+];
+
+const SETS = [
+  ["Home", "What you see when you open the app. Every option keeps the docked composer (Record while empty, Send while typing) and glass bar buttons on iOS.", HOME],
+  ["Drawer", "Places, not actions. No Ask card in any of them; Cilica is always the composer on the page underneath.", DRAWER],
+  ["Notes list", "All notes, newest first. iOS: glass search and a glass prominent compose button at the bottom. Android: search bar on top and an extended FAB.", NOTES]
+];
+
+let theme = "light", pf = "ios";
+try { theme = localStorage.getItem("cilica-mobile-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); pf = localStorage.getItem("cilica-mobile-pf") || "ios"; } catch (e) {}
+
+function render() {
+  document.documentElement.dataset.theme = theme;
+  const plats = pf === "both" ? ["ios", "and"] : [pf];
+  document.getElementById("out").innerHTML = SETS.map(([h, d, vs]) => `
+    <section class="screen-set"><h2>${h}</h2><p>${d}</p>
+      <div class="variants">${vs.map(([name, desc, refs, fn], i) => `
+        <div class="variant">
+          <div class="phones">${plats.map(p => `<div class="${p}" data-theme="${theme}">${fn(p)}</div>`).join("")}</div>
+          <div class="lab"><b><span>${"ABCDE"[i]}</span>${name}</b><small>${desc} <em>Like ${refs}.</em></small></div>
+        </div>`).join("")}</div>
+    </section>`).join("");
+}
+function wire(id, get, set, key) {
+  document.querySelectorAll(`#${id} button`).forEach(b => {
+    b.classList.toggle("on", b.dataset.v === get());
+    b.onclick = () => { set(b.dataset.v); try { localStorage.setItem(key, b.dataset.v); } catch (e) {} document.querySelectorAll(`#${id} button`).forEach(x => x.classList.toggle("on", x === b)); render(); };
+  });
+}
+wire("th", () => theme, v => theme = v, "cilica-mobile-theme");
+wire("pf", () => pf, v => pf = v, "cilica-mobile-pf");
+render();
+</script>
+</body>
+</html>

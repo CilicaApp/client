@@ -6,18 +6,25 @@
 @import "@fontsource-variable/geist-mono/wght.css";
 /* Pull quotes under a transcript are the one place this face appears. */
 @import "@fontsource-variable/playfair-display/wght-italic.css";
+/* Equations: KaTeX's layout and fonts, which the visual equation editor (MathLive) shares. */
+@import "katex/dist/katex.min.css";
 @import "./tokens.css";
 @import "tailwindcss";
 @import "./theme.css";
 @import "./components.css" layer(components);
 @import "../ui/prosemirror.css" layer(components);
 @import "../ui/ui.css" layer(components);
+@import "../ui/assistant.css" layer(components);
 @import "../ui/links.css" layer(components);
+@import "../ui/about.css" layer(components);
 @import "../ui/tabs.css" layer(components);
+@import "../ui/peek.css" layer(components);
 @import "../ui/voice.css" layer(components);
 @import "../ui/formatbar.css" layer(components);
+@import "../ui/math.css" layer(components);
 @import "../ui/images.css" layer(components);
 @import "../ui/sharing.css" layer(components);
+@import "../ui/achievements.css" layer(components);
 @import "../ui/setup.css" layer(components);
 @import "../ui/installer.css" layer(components);
 

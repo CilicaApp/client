@@ -109,7 +109,8 @@ async fn rows_read_as_fields_with_properties() {
     assert!(!row.fields.contains_key("body_md") && !row.fields.contains_key("audio_path"));
     assert!(db.sync_read_local("note", &codec::id(new_id())).await.unwrap().is_none());
     let settings = db.sync_read_local("setting", "settings").await.unwrap().unwrap();
-    assert_eq!(settings.fields["/appearance/theme"], "system");
+    assert_eq!(settings.fields["/appearance/theme"], "plain");
+    assert_eq!(settings.fields["/achievements/toasts"], true);
     assert!(!settings.fields.contains_key("/transcription/engine"), "device settings stay here");
 }
 
@@ -218,11 +219,11 @@ async fn personal_settings_apply_and_device_ones_stay() {
     let mut settings = Settings::default();
     settings.transcription.model_id = "small".into();
     db.set_settings(&settings).await.unwrap();
-    let incoming = fields(json!({ "/appearance/theme": "dark", "/transcription/model_id": "tiny", "/sounds/enabled": "loud" }));
+    let incoming = fields(json!({ "/appearance/theme": "ridgeline", "/transcription/model_id": "tiny", "/sounds/enabled": "loud" }));
     let report = db.sync_apply(&[RemoteRow { collection: "setting".into(), local_id: "settings".into(), fields: Some(incoming) }]).await.unwrap();
     assert!(report.settings_changed);
     let after = db.get_settings().await.unwrap();
-    assert_eq!(after.appearance.theme, ThemeMode::Dark);
+    assert_eq!(after.appearance.theme, ThemeMode::Ridgeline);
     assert_eq!(after.transcription.model_id, "small", "not a personal setting");
     assert!(after.sounds.enabled, "a value that doesn't fit is dropped");
 }

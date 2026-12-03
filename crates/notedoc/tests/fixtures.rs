@@ -31,6 +31,10 @@ const KNOWN_DIFFERENCES: &[(&str, &str)] = &[
         "divergent-break-indent",
         "marked keeps spaces at the start of the line after a hard break; CommonMark drops them",
     ),
+    (
+        "divergent-item-starts-with-equation",
+        "marked reads `- ` then indented lines as text and a block; CommonMark as one item",
+    ),
 ];
 
 /// Fixed so blessed updates are reproducible.

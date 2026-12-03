@@ -17,7 +17,14 @@ import type {
   Note,
   NoteSummary,
 } from "@/ipc/types";
-import { findUnlinked, linkingLine, linkKey, parseRefs, rewriteWikiLinks } from "@/lib/links";
+import {
+  findUnlinked,
+  linkingLine,
+  linkKey,
+  parseRefs,
+  rewriteWikiLinks,
+  withoutAddedLink,
+} from "@/lib/links";
 import {
   ALIASES,
   bodyOf,
@@ -300,6 +307,18 @@ export function linksCommands({ state }: MockContext) {
         if (!unrelated.some((v) => linkKey(linkTarget(v)) === linkKey(title)))
           unrelated.push(title);
         return setListProperty(yaml, UNRELATED, unrelated);
+      });
+    },
+
+    removeRelatedLink(noteId: string, target: string): NoteSummary {
+      return editProperties(noteId, (yaml) => {
+        const next = withoutAddedLink(yaml, target);
+        if (next === null)
+          throw appError(
+            "invalid",
+            "That link is written in the note's text, so it can't be removed from here. Delete it in the note instead.",
+          );
+        return next;
       });
     },
 

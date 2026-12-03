@@ -6,6 +6,8 @@
 //! - No `i64`/`u64` in IPC types (they do not fit a JS number): use `u32`, `i32` or `f64`.
 //! - Enums are `snake_case` on the wire; data-carrying enums are internally tagged with `type`.
 
+mod achievements;
+mod about;
 mod assistant;
 mod attachment;
 mod error;
@@ -24,6 +26,8 @@ mod tasks;
 mod thesaurus;
 mod transcript;
 
+pub use achievements::*;
+pub use about::*;
 pub use assistant::*;
 pub use attachment::*;
 pub use error::*;

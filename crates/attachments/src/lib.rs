@@ -16,9 +16,10 @@ mod image_text;
 mod library;
 pub mod markdown;
 mod store;
+pub mod text_layout;
 
 pub use fetch::{FetchLimits, WebFetcher, is_public};
-pub use format::{HeicConverter, MODEL_MAX_SIDE, ModelImage, StoredFormat};
+pub use format::{HeicConverter, MODEL_MAX_SIDE, ModelImage, StoredFormat, TextImage};
 pub use image_text::ImageTextQueue;
 pub use library::{ExternalizeReport, NoteImages};
 pub use markdown::{Externalized, NoteImageRef, externalize_inline_images, note_images, referenced_names};

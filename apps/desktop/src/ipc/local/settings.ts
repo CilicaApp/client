@@ -22,7 +22,8 @@ export const DEFAULT_MEETING_APPS = [
 export function defaultSettings(onboardingDone: boolean): Settings {
   return {
     appearance: {
-      theme: "system",
+      theme: "plain",
+      scheme: "auto",
       transparency: true,
       note_font: "sans",
       scene_headings: true,
@@ -48,13 +49,16 @@ export function defaultSettings(onboardingDone: boolean): Settings {
       engine_before_cilica: null,
     },
     ai: {
-      provider: "anthropic",
-      model: "claude-sonnet-5-5",
-      fast_model: "claude-haiku-5-5",
-      base_url: null,
+      models: [
+        { id: "standard", provider: "anthropic", model: "claude-sonnet-5-5", base_url: null },
+        { id: "small", provider: "anthropic", model: "claude-haiku-5-5", base_url: null },
+      ],
+      model_id: "standard",
+      small_model_id: "small",
       auto_apply_edits: false,
       conversation_retention_days: 7,
       suggestions: true,
+      note_summaries: true,
       before_cilica: null,
     },
     sounds: {
@@ -74,13 +78,23 @@ export function defaultSettings(onboardingDone: boolean): Settings {
       clink: false,
     },
     writing: { check_spelling: true, shrink_large_images: false, find_text_in_images: true },
+    tabs: {
+      enabled: false,
+      preview: true,
+      earlier: true,
+      earlier_after_minutes: 180,
+      forget_after_minutes: 7 * 24 * 60,
+      peek: true,
+      share_with_cilica: true,
+      desks: false,
+    },
     keybinds: {},
     launch_at_login: false,
     safe_for_work: false,
-    tabs: false,
     onboarding_done: onboardingDone,
     updates: { auto_install: true },
     sync: { back_up_recordings: false },
+    achievements: { toasts: true },
   };
 }
 
@@ -116,21 +130,20 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
       current.ai,
       input.ai && {
         ...input.ai,
-        before_cilica: input.ai.before_cilica && {
-          ...input.ai.before_cilica,
-          base_url: input.ai.before_cilica.base_url ?? null,
-        },
+        // A model sent without a server has none, as serde reads a missing Option.
+        models: input.ai.models.map((m) => ({ ...m, base_url: m.base_url ?? null })),
       },
     ),
     sounds: pick(current.sounds, input.sounds),
     swear_jar: pick(current.swear_jar, input.swear_jar),
     writing: pick(current.writing, input.writing),
+    tabs: pick(current.tabs, input.tabs),
     keybinds: input.keybinds ? { ...input.keybinds } : { ...current.keybinds },
     launch_at_login: input.launch_at_login ?? current.launch_at_login,
     safe_for_work: input.safe_for_work ?? current.safe_for_work,
-    tabs: input.tabs ?? current.tabs,
     onboarding_done: input.onboarding_done ?? current.onboarding_done,
     updates: pick(current.updates, input.updates),
     sync: pick(current.sync, input.sync),
+    achievements: pick(current.achievements, input.achievements),
   };
 }

@@ -20,9 +20,7 @@ function signInPath(visit: StartOverVisit): string {
 
 export function useStartOver() {
   const client = useRef(new ServerClient());
-  const [visit, setVisit] = useState<StartOverVisit>(() =>
-    readVisit(location.search),
-  );
+  const [visit, setVisit] = useState<StartOverVisit>(() => readVisit(location.search));
   const [state, setState] = useState<StartOverState>({ type: "loading" });
 
   // Where the account stands, whenever what's been said changes

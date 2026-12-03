@@ -47,7 +47,13 @@ pub enum UndoOp {
     RenameNote { note_id: Id, title: String, expected_title: String },
     RestoreNotes { note_ids: Vec<Id> },
     UnMerge { merged_note_id: Id, source_ids: Vec<Id> },
-    RecreateCategory { name: String, position: f64, note_ids: Vec<Id> },
+    RecreateCategory {
+        name: String,
+        position: f64,
+        #[serde(default)]
+        color_index: Option<u8>,
+        note_ids: Vec<Id>,
+    },
     RecreateCategories { categories: Vec<RecreatedCategory> },
 }
 
@@ -56,6 +62,9 @@ pub enum UndoOp {
 pub struct RecreatedCategory {
     pub name: String,
     pub position: f64,
+    /// Older undo records have none.
+    #[serde(default)]
+    pub color_index: Option<u8>,
     pub note_ids: Vec<Id>,
 }
 
@@ -448,8 +457,8 @@ pub async fn apply(notes: &dyn NoteStore, db: &Db, op: &WriteOp, action_id: Id) 
             Some(UndoOp::UnMerge { merged_note_id: merged.id, source_ids: sources.iter().map(|s| s.id).collect() })
         }
         WriteOp::DeleteCategory { category_id, .. } => {
-            let RecreatedCategory { name, position, note_ids } = delete_category(notes, *category_id).await?;
-            Some(UndoOp::RecreateCategory { name, position, note_ids })
+            let RecreatedCategory { name, position, color_index, note_ids } = delete_category(notes, *category_id).await?;
+            Some(UndoOp::RecreateCategory { name, position, color_index, note_ids })
         }
         WriteOp::DeleteCategories { categories } => {
             // Check every category still exists before deleting any, so a stale card changes nothing.
@@ -519,10 +528,12 @@ pub async fn undo(notes: &dyn NoteStore, db: &Db, op: &UndoOp, action_id: Id) ->
             }
             notes.trash_note(*merged_note_id).await?;
         }
-        UndoOp::RecreateCategory { name, position, note_ids } => recreate_category(notes, name, *position, note_ids).await?,
+        UndoOp::RecreateCategory { name, position, color_index, note_ids } => {
+            recreate_category(notes, name, *position, *color_index, note_ids).await?
+        }
         UndoOp::RecreateCategories { categories } => {
             for c in categories {
-                recreate_category(notes, &c.name, c.position, &c.note_ids).await?;
+                recreate_category(notes, &c.name, c.position, c.color_index, &c.note_ids).await?;
             }
         }
     }
@@ -535,13 +546,16 @@ async fn delete_category(notes: &dyn NoteStore, category_id: Id) -> AppResult<Re
     let note_ids: Vec<Id> =
         notes.list_notes().await?.into_iter().filter(|n| n.category_id == Some(category_id)).map(|n| n.id).collect();
     notes.delete_category(category_id).await?;
-    Ok(RecreatedCategory { name: c.name, position: c.position, note_ids })
+    Ok(RecreatedCategory { name: c.name, position: c.position, color_index: c.color_index, note_ids })
 }
 
-/// Bring a deleted category back and refile its notes.
-async fn recreate_category(notes: &dyn NoteStore, name: &str, position: f64, note_ids: &[Id]) -> AppResult<()> {
+/// Bring a deleted category back (its place and colour) and refile its notes.
+async fn recreate_category(notes: &dyn NoteStore, name: &str, position: f64, color_index: Option<u8>, note_ids: &[Id]) -> AppResult<()> {
     let c = notes.create_category(name).await?;
     notes.reorder_category(c.id, position).await?;
+    if color_index.is_some() {
+        notes.set_category_color(c.id, color_index).await?;
+    }
     let current = notes.list_notes().await?;
     let mut pos = 0.0;
     for id in note_ids {

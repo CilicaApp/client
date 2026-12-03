@@ -38,13 +38,43 @@ pub(crate) fn enum_from<T: DeserializeOwned>(s: &str) -> StoreResult<T> {
 
 // ── Rows ─────────────────────────────────────────────────────────────────
 
-fn thread_from(row: &SqliteRow) -> StoreResult<Thread> {
+/// A thread row with what the conversations menu shows beside its title: how many messages it
+/// has, the newest reply's parts and whether it holds a kept answer. Append `WHERE …` to it.
+pub(crate) const SELECT_THREADS: &str = "SELECT t.id, t.title, t.created_at, t.updated_at, \
+     (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id) AS message_count, \
+     EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.kept = 1) AS kept, \
+     (SELECT m.parts_json FROM messages m WHERE m.thread_id = t.id AND m.role = 'assistant' \
+      ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_parts \
+     FROM threads t";
+
+/// How much of the newest reply a thread carries.
+const LAST_REPLY_CHARS: usize = 160;
+
+pub(crate) fn thread_from(row: &SqliteRow) -> StoreResult<Thread> {
+    let last_parts: Option<String> = row.try_get("last_parts")?;
     Ok(Thread {
         id: parse_id(row.try_get("id")?)?,
         title: row.try_get("title")?,
         created_at: parse_ts(row.try_get("created_at")?)?,
         updated_at: parse_ts(row.try_get("updated_at")?)?,
+        message_count: row.try_get::<i64, _>("message_count")?.max(0) as u32,
+        last_reply: last_parts.as_deref().map(last_reply).unwrap_or_default(),
+        kept: row.try_get("kept")?,
     })
+}
+
+/// The start of a reply's last text part, on one line.
+fn last_reply(parts_json: &str) -> String {
+    let parts: Vec<MessagePart> = serde_json::from_str(parts_json).unwrap_or_default();
+    let text = parts.iter().rev().find_map(|p| match p {
+        MessagePart::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
+        _ => None,
+    });
+    let line = text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(LAST_REPLY_CHARS) {
+        Some((at, _)) => format!("{}…", line[..at].trim_end()),
+        None => line,
+    }
 }
 
 fn message_from(row: &SqliteRow) -> StoreResult<(Message, Option<String>)> {
@@ -56,6 +86,7 @@ fn message_from(row: &SqliteRow) -> StoreResult<(Message, Option<String>)> {
             turn_id: parse_id(row.try_get("turn_id")?)?,
             role: enum_from::<Role>(row.try_get("role")?)?,
             parts,
+            kept: row.try_get("kept")?,
             created_at: parse_ts(row.try_get("created_at")?)?,
         },
         row.try_get("raw_json")?,
@@ -121,7 +152,15 @@ impl Db {
 
     pub async fn create_thread(&self, title: &str) -> StoreResult<Thread> {
         let now = cilica_domain::now();
-        let thread = Thread { id: cilica_domain::new_id(), title: title.to_string(), created_at: now, updated_at: now };
+        let thread = Thread {
+            id: cilica_domain::new_id(),
+            title: title.to_string(),
+            created_at: now,
+            updated_at: now,
+            message_count: 0,
+            last_reply: String::new(),
+            kept: false,
+        };
         sqlx::query("INSERT INTO threads (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)")
             .bind(thread.id.to_string())
             .bind(&thread.title)
@@ -134,12 +173,12 @@ impl Db {
 
     /// Newest activity first.
     pub async fn list_threads(&self) -> StoreResult<Vec<Thread>> {
-        let rows = sqlx::query("SELECT * FROM threads ORDER BY updated_at DESC, rowid DESC").fetch_all(self.pool()).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT_THREADS} ORDER BY t.updated_at DESC, t.rowid DESC"))).fetch_all(self.pool()).await?;
         rows.iter().map(thread_from).collect()
     }
 
     pub async fn get_thread(&self, id: Id) -> StoreResult<Thread> {
-        let row = sqlx::query("SELECT * FROM threads WHERE id = ?")
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT_THREADS} WHERE t.id = ?")))
             .bind(id.to_string())
             .fetch_optional(self.pool())
             .await?
@@ -172,9 +211,16 @@ impl Db {
     }
 
     /// Delete every thread with no activity since `cutoff`, except those in `keep` (threads with a
-    /// running turn). Returns the ids deleted. Proposals and audit rows stay, as with [`Db::delete_thread`].
+    /// running turn) and those holding a kept answer. Returns the ids deleted. Proposals and audit
+    /// rows stay, as with [`Db::delete_thread`].
     pub async fn delete_threads_idle_since(&self, cutoff: Timestamp, keep: &[Id]) -> StoreResult<Vec<Id>> {
-        let rows = sqlx::query("SELECT id FROM threads WHERE updated_at < ?").bind(ts(cutoff)).fetch_all(self.pool()).await?;
+        let rows = sqlx::query(
+            "SELECT id FROM threads t WHERE t.updated_at < ? \
+             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.kept = 1)",
+        )
+        .bind(ts(cutoff))
+        .fetch_all(self.pool())
+        .await?;
         let mut deleted = Vec::new();
         for row in &rows {
             let id = parse_id(row.try_get("id")?)?;
@@ -216,6 +262,17 @@ impl Db {
         .execute(self.pool())
         .await?;
         Ok(())
+    }
+
+    /// Keep an answer, or stop keeping it. Returns the conversation it is in.
+    pub async fn set_message_kept(&self, id: Id, kept: bool) -> StoreResult<Id> {
+        let row = sqlx::query("UPDATE messages SET kept = ? WHERE id = ? RETURNING thread_id")
+            .bind(kept)
+            .bind(id.to_string())
+            .fetch_optional(self.pool())
+            .await?
+            .ok_or_else(|| StoreError::NotFound("That answer".into()))?;
+        parse_id(row.try_get("thread_id")?)
     }
 
     /// Oldest first, with the raw provider content of each.
@@ -469,6 +526,7 @@ mod tests {
             turn_id: turn,
             role: Role::User,
             parts: vec![MessagePart::Text { text: "hi".into() }],
+            kept: false,
             created_at: now(),
         };
         db.save_message(&m, Some("[]")).await.unwrap();
@@ -505,6 +563,35 @@ mod tests {
         assert_eq!(deleted, vec![old.id]);
         let left: Vec<Id> = db.list_threads().await.unwrap().iter().map(|t| t.id).collect();
         assert!(left.contains(&busy.id) && left.contains(&fresh.id) && !left.contains(&old.id));
+    }
+
+    #[tokio::test]
+    async fn threads_carry_their_count_last_reply_and_kept_answers() {
+        let db = Db::open_in_memory().await.unwrap();
+        let t = db.create_thread("Staging").await.unwrap();
+        assert_eq!((t.message_count, t.last_reply.as_str(), t.kept), (0, "", false));
+        let turn = new_id();
+        let message = |role, parts| Message { id: new_id(), thread_id: t.id, turn_id: turn, role, parts, kept: false, created_at: now() };
+        db.save_message(&message(Role::User, vec![MessagePart::Text { text: "Who owns staging?".into() }]), None).await.unwrap();
+        let reply = message(Role::Assistant, vec![MessagePart::Text { text: "Sam.\n\nHe said   Wednesday.".into() }]);
+        db.save_message(&reply, None).await.unwrap();
+
+        let listed = db.get_thread(t.id).await.unwrap();
+        assert_eq!(listed.message_count, 2);
+        assert_eq!(listed.last_reply, "Sam. He said Wednesday.");
+        assert!(!listed.kept);
+
+        // Keeping the answer marks its conversation, survives the message being saved again,
+        // and exempts the conversation from the retention sweep.
+        assert_eq!(db.set_message_kept(reply.id, true).await.unwrap(), t.id);
+        db.save_message(&reply, None).await.unwrap();
+        assert!(db.list_messages(t.id).await.unwrap()[1].0.kept);
+        assert!(db.list_threads().await.unwrap()[0].kept);
+        let later = now() + cilica_domain::chrono::TimeDelta::days(30);
+        assert!(db.delete_threads_idle_since(later, &[]).await.unwrap().is_empty());
+        db.set_message_kept(reply.id, false).await.unwrap();
+        assert_eq!(db.delete_threads_idle_since(later, &[]).await.unwrap(), vec![t.id]);
+        assert!(db.set_message_kept(reply.id, true).await.is_err());
     }
 
     #[tokio::test]

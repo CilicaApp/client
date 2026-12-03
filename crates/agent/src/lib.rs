@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use cilica_domain::{
-    AiAction, AiActionStatus, AiSettings, AppError, AppEvent, AppResult, DataScope, ErrorCode, Events, Id, Message,
+    AiAction, AiActionStatus, AiModel, AiSettings, AppError, AppEvent, AppResult, DataScope, ErrorCode, Events, Id, Message,
     MeetingSummarizer, PromptChip, Proposal, ProposalStatus, ProviderKind, Thread, new_id, now,
 };
 use cilica_llm::{CancellationToken, Provider};
@@ -22,6 +22,7 @@ use cilica_store::Db;
 
 mod bridge;
 mod chips;
+pub mod gists;
 pub mod images;
 pub mod ops;
 pub mod patch;
@@ -44,10 +45,10 @@ pub use task::{TaskOutcome, scope_notes};
 /// tests hand in a mock.
 #[async_trait::async_trait]
 pub trait ProviderSource: Send + Sync {
-    /// Current AI settings (provider, models, auto-apply).
+    /// Current AI settings (models, auto-apply).
     async fn ai_settings(&self) -> AiSettings;
-    /// A provider for the given settings, or an `Unavailable` error saying what to set up.
-    fn provider(&self, settings: &AiSettings) -> AppResult<Arc<dyn Provider>>;
+    /// A provider for the given model, or an `Unavailable` error saying what to set up.
+    fn provider(&self, model: &AiModel) -> AppResult<Arc<dyn Provider>>;
     /// How to launch Cilica's MCP server for the Claude Code bridge, when this build supports it.
     fn bridge(&self) -> Option<BridgeConfig> {
         None
@@ -86,10 +87,13 @@ impl ProviderSource for StaticProviders {
     async fn ai_settings(&self) -> AiSettings {
         self.settings.lock().unwrap().clone()
     }
-    fn provider(&self, _settings: &AiSettings) -> AppResult<Arc<dyn Provider>> {
-        self.provider.clone().ok_or_else(|| AppError::unavailable("Add your Anthropic API key in Settings › Cilica to use Cilica."))
+    fn provider(&self, _model: &AiModel) -> AppResult<Arc<dyn Provider>> {
+        self.provider.clone().ok_or_else(|| AppError::unavailable("Add your Anthropic API key in Settings › AI to use Cilica."))
     }
 }
+
+/// The small model and the provider that serves it.
+pub(crate) type SmallModel = (AiModel, Arc<dyn Provider>);
 
 /// Limits for one turn.
 #[derive(Debug, Clone, Copy)]
@@ -122,6 +126,10 @@ pub(crate) struct Inner {
     pub busy_threads: Mutex<HashSet<Id>>,
     pub chips: Mutex<HashMap<String, Vec<PromptChip>>>,
     pub chip_jobs: Mutex<HashSet<String>>,
+    /// Notes whose gist is being written right now.
+    pub gist_jobs: Mutex<HashSet<Id>>,
+    /// Summarising existing notes (Settings › AI).
+    pub backfill: Mutex<gists::Backfill>,
 }
 
 /// The assistant service. Cheap to clone.
@@ -149,6 +157,8 @@ impl Agent {
                 busy_threads: Mutex::default(),
                 chips: Mutex::default(),
                 chip_jobs: Mutex::default(),
+                gist_jobs: Mutex::default(),
+                backfill: Mutex::default(),
             }),
         }
     }
@@ -168,31 +178,38 @@ impl Agent {
 
     /// Whether the chosen provider and model can see images in tool results, so `view_images`
     /// is offered. Needs an attachments folder too.
-    pub(crate) async fn sees_images(&self, settings: &AiSettings, provider: &dyn Provider) -> bool {
-        self.inner.runner.images.available() && provider.sees_images(&settings.model).await
+    pub(crate) async fn sees_images(&self, model: &AiModel, provider: &dyn Provider) -> bool {
+        self.inner.runner.images.available() && provider.sees_images(&model.model).await
     }
 
     /// Whether Cilica, as set up now, can look at note images, and the model's name for the UI.
     pub async fn image_support(&self) -> cilica_domain::AssistantImageSupport {
         let settings = self.inner.providers.ai_settings().await;
-        let model_name = match settings.provider {
-            ProviderKind::ClaudeCode => "Claude Code".to_string(),
-            ProviderKind::Anthropic => cilica_llm::anthropic::model_display_name(&settings.model),
-            ProviderKind::Ollama => cilica_llm::ollama::display_name(&settings.model).map(str::to_string).unwrap_or_else(|| settings.model.clone()),
-            ProviderKind::OpenaiCompat => settings.model.clone(),
-            // The server's ids are often Claude's own names; anything else reads as it is
-            ProviderKind::Cilica => cilica_llm::anthropic::model_display_name(&settings.model),
+        let Some(model) = settings.standard() else {
+            return cilica_domain::AssistantImageSupport { sees_images: false, model_name: String::new() };
         };
-        let sees_images = match settings.provider {
+        let sees_images = match model.provider {
             // The CLI shows MCP image results to its Claude models.
             ProviderKind::ClaudeCode => true,
-            _ => match self.inner.providers.provider(&settings) {
-                Ok(provider) => provider.sees_images(&settings.model).await,
+            _ => match self.inner.providers.provider(model) {
+                Ok(provider) => provider.sees_images(&model.model).await,
                 // Not set up yet (no key): every Claude model can see images.
-                Err(_) => settings.provider == ProviderKind::Anthropic,
+                Err(_) => model.provider == ProviderKind::Anthropic,
             },
         };
-        cilica_domain::AssistantImageSupport { sees_images, model_name }
+        cilica_domain::AssistantImageSupport { sees_images, model_name: Self::model_name(model) }
+    }
+
+    /// The model as people know it: "Qwen3 8B", "Claude Sonnet 5.5", "Claude Code", or the model id.
+    pub fn model_name(model: &AiModel) -> String {
+        match model.provider {
+            ProviderKind::ClaudeCode => "Claude Code".to_string(),
+            ProviderKind::Anthropic => cilica_llm::anthropic::model_display_name(&model.model),
+            ProviderKind::Ollama => cilica_llm::ollama::display_name(&model.model).map(str::to_string).unwrap_or_else(|| model.model.clone()),
+            ProviderKind::OpenaiCompat => model.model.clone(),
+            // The server's ids are often Claude's own names; anything else reads as it is
+            ProviderKind::Cilica => cilica_llm::anthropic::model_display_name(&model.model),
+        }
     }
 
     pub fn summarizer(&self) -> Arc<dyn MeetingSummarizer> {
@@ -203,11 +220,23 @@ impl Agent {
         self.inner.events.emit(AppEvent::DataChanged { scopes, note_id });
     }
 
-    /// The provider for the current settings, or an error saying what to set up.
-    pub(crate) async fn provider(&self) -> AppResult<(AiSettings, Arc<dyn Provider>)> {
+    /// The small model and its provider. `None` when it is not set up, or when it would run
+    /// through the Claude Code bridge, which is too slow for small jobs.
+    pub(crate) async fn small_provider(&self) -> Option<SmallModel> {
+        let model = self.inner.providers.ai_settings().await.small()?.clone();
+        if Agent::is_bridge(&model) {
+            return None;
+        }
+        let provider = self.inner.providers.provider(&model).ok()?;
+        Some((model, provider))
+    }
+
+    /// The settings, the standard model and its provider, or an error saying what to set up.
+    pub(crate) async fn provider(&self) -> AppResult<(AiSettings, AiModel, Arc<dyn Provider>)> {
         let settings = self.inner.providers.ai_settings().await;
-        let provider = self.inner.providers.provider(&settings)?;
-        Ok((settings, provider))
+        let model = settings.standard().cloned().ok_or_else(Agent::no_model)?;
+        let provider = self.inner.providers.provider(&model)?;
+        Ok((settings, model, provider))
     }
 
     // ── Threads ──────────────────────────────────────────────────────────
@@ -250,6 +279,14 @@ impl Agent {
     pub async fn get_thread_messages(&self, thread_id: Id) -> AppResult<Vec<Message>> {
         self.inner.db.get_thread(thread_id).await?;
         Ok(self.inner.db.list_messages(thread_id).await?.into_iter().map(|(m, _)| m).collect())
+    }
+
+    /// Keep an answer (its conversation is then never cleared by the retention setting), or stop
+    /// keeping it.
+    pub async fn set_message_kept(&self, message_id: Id, kept: bool) -> AppResult<()> {
+        self.inner.db.set_message_kept(message_id, kept).await?;
+        self.emit_changed(vec![DataScope::Threads], None);
+        Ok(())
     }
 
     /// Stop a running turn. Unknown or finished turns are a no-op.
@@ -426,15 +463,26 @@ impl Agent {
         chips::prompt_chips(self, view).await
     }
 
+    /// Two things the user might ask after the newest answer of a conversation. Costs one small
+    /// model call: callers keep the answer for the turn.
+    pub async fn get_follow_ups(&self, thread_id: Id) -> AppResult<Vec<String>> {
+        chips::follow_ups(self, thread_id).await
+    }
+
     /// One short line about the last seven days of notes, or `None` when there is nothing to say
     /// (few notes, no model). Costs one small model call: callers keep the answer for the day.
     pub async fn get_week_line(&self) -> AppResult<Option<String>> {
         week::week_line(self).await
     }
 
-    /// Whether the chosen provider is the Claude Code bridge.
-    pub(crate) fn is_bridge(settings: &AiSettings) -> bool {
-        settings.provider == ProviderKind::ClaudeCode
+    /// No model is added at all.
+    pub(crate) fn no_model() -> AppError {
+        AppError::unavailable("Add a model in Settings › AI to use Cilica.")
+    }
+
+    /// Whether the model runs through the Claude Code bridge.
+    pub(crate) fn is_bridge(model: &AiModel) -> bool {
+        model.provider == ProviderKind::ClaudeCode
     }
 }
 

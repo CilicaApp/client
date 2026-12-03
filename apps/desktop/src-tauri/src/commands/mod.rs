@@ -1,8 +1,10 @@
+pub mod achievements;
 pub mod notes;
 pub mod attachments;
 pub mod image_text;
 pub mod settings;
 pub mod recording;
+pub mod dictation;
 pub mod assistant;
 pub mod tasks;
 pub mod swears;

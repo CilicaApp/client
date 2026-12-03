@@ -106,6 +106,19 @@ pub async fn import_image_file(app: AppHandle, core: State<'_, Core>, images: St
     Ok(saved)
 }
 
+/// Let the person pick a window with the system's own screenshot tool and save the picture to
+/// the attachments folder, for a message to Cilica. `None` when they pressed Esc.
+#[tauri::command]
+#[specta::specta]
+pub async fn capture_window(core: State<'_, Core>, images: State<'_, NoteImages>) -> AppResult<Option<SavedImage>> {
+    let shot = tauri::async_runtime::spawn_blocking(screenshot::window)
+        .await
+        .map_err(|e| AppError::internal(format!("Cilica could not take the screenshot: {e}")))??;
+    let Some(png) = shot else { return Ok(None) };
+    let options = save_options(&core).await?;
+    Ok(Some(images.store().save_bytes(png, Some("Screenshot.png"), options).await?))
+}
+
 /// Download an image from a web link and save it. Only public http and https sites are reached.
 #[tauri::command]
 #[specta::specta]
@@ -132,6 +145,49 @@ pub async fn save_image_copy(images: State<'_, NoteImages>, path: String, dest: 
         return Err(AppError::invalid("Choose where to save the image."));
     }
     images.store().copy_to(&path, &PathBuf::from(dest)).await
+}
+
+// ---------- Screenshots ---------- //
+
+/// A screenshot of one window, through macOS's built-in `screencapture`.
+#[cfg(target_os = "macos")]
+mod screenshot {
+    use std::process::{Command, Stdio};
+
+    use cilica_domain::{AppError, AppResult};
+
+    /// Start window selection (the pointer becomes a camera) and wait for a click or Esc. The
+    /// PNG bytes of the window, without its shadow, or `None` when the person pressed Esc.
+    pub fn window() -> AppResult<Option<Vec<u8>>> {
+        let failed = || AppError::unavailable("Cilica could not take the screenshot. Allow Cilica under System Settings › Privacy & Security › Screen & System Audio Recording, then try again.");
+        let file = std::env::temp_dir().join(format!("cilica-shot-{}-{}.png", std::process::id(), cilica_domain::new_id()));
+        // -i interactive, -W starting in window mode, -o no shadow, -x no shutter sound.
+        let status = Command::new("/usr/sbin/screencapture")
+            .args(["-i", "-W", "-o", "-x"])
+            .arg(&file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|_| failed())?;
+        // Esc leaves no file behind.
+        let png = std::fs::read(&file).ok().filter(|bytes| !bytes.is_empty());
+        let _ = std::fs::remove_file(&file);
+        match png {
+            Some(png) => Ok(Some(png)),
+            None if status.success() => Ok(None),
+            None => Err(failed()),
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod screenshot {
+    use cilica_domain::{AppError, AppResult};
+
+    pub fn window() -> AppResult<Option<Vec<u8>>> {
+        Err(AppError::unavailable("Cilica can take a screenshot of a window on macOS only. Attach an image file instead."))
+    }
 }
 
 // ---------- HEIC ---------- //

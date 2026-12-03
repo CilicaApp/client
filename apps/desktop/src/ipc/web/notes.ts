@@ -134,6 +134,7 @@ export class WebNotes implements NoteIndex, LinkIndex {
         name: text(values.name),
         position: number(values.position),
         collapsed: this.collapsed.has(record.localId),
+        color_index: colorIndex(values.color_index),
       });
     }
     this.notes.clear();
@@ -423,6 +424,19 @@ export class WebNotes implements NoteIndex, LinkIndex {
     return this.category(categoryId);
   }
 
+  /** Gives a category one of the eight colours (1 to 8), or takes its colour off with null. */
+  setColor(categoryId: string, colorIndex: number | null): Category {
+    this.category(categoryId);
+    if (colorIndex !== null && (!Number.isInteger(colorIndex) || colorIndex < 1 || colorIndex > 8))
+      throw new NotesError("invalid", "Pick a colour from 1 to 8.");
+    this.store.edit("category", categoryId, () => this.recordId("category", categoryId), {
+      color_index: colorIndex,
+    });
+    this.rebuild();
+    this.wrote({});
+    return this.category(categoryId);
+  }
+
   /** Folds or unfolds a category in this browser's sidebar. */
   setCollapsed(categoryId: string, collapsed: boolean): Category {
     const category = this.category(categoryId);
@@ -636,6 +650,13 @@ function text(value: FieldValue | undefined): string {
 /** A nullable text field. */
 function optionalText(value: FieldValue | undefined): string | null {
   return typeof value === "string" ? value : null;
+}
+
+/** A category's colour, 1 to 8, or null for none. */
+function colorIndex(value: FieldValue | undefined): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 8
+    ? value
+    : null;
 }
 
 /** A number field, or 0. */

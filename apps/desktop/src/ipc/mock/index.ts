@@ -6,11 +6,15 @@
  * notes.ts (notes, categories, versions, Trash, search, settings), recording.ts, assistant.ts, tasks.ts,
  * sharing.ts (the share dialog, Shared with me, a pretend collaborator in shared notes).
  */
+import { setGistSource } from "@/ipc/local/notes";
 import type { BackendEvent, Commands } from "@/ipc/types";
+import { aboutCommands } from "./about";
 import { accountCommands } from "./account";
+import { achievementCommands } from "./achievements";
 import { assistantCommands } from "./assistant";
 import { attachmentsCommands } from "./attachments";
 import { encryptionCommands } from "./encryption";
+import { gistCommands, gistOf, resetGists, seedGists } from "./gists";
 import { homeCommands } from "./home";
 import { importsCommands } from "./imports";
 import { linksCommands } from "./links";
@@ -65,10 +69,13 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     for (const handler of [...subscribers]) handler(clone(event));
   };
   const ctx: MockContext = { state: createState(options.seed ?? "demo"), emit };
+  resetGists();
+  seedGists(ctx);
+  setGistSource((note) => gistOf(note.id));
 
   const { dispose: disposeRecording, simulate, ...recording } = recordingCommands(ctx);
   const {
-    cilicaProblem,
+    cilica,
     follow: followServices,
     ...services
   } = servicesCommands(
@@ -76,7 +83,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     () => account.accountStatus(),
     () => encryption.encryptionStatus(),
   );
-  const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx, cilicaProblem);
+  const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx, cilica);
   const { dispose: disposeTasks, ...tasks } = tasksCommands(
     ctx,
     () => encryption.devicesList(),
@@ -111,16 +118,19 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     options.seed ?? "demo",
     noteDocs,
   );
+  const { dispose: disposeGists, ...gists } = gistCommands(ctx);
   const impl: Impl = {
     ...notes,
     ...noteDocCmds,
     ...attachmentsCommands(ctx),
     ...linksCommands(ctx),
     ...homeCommands(ctx),
+    ...aboutCommands(ctx),
     ...nearCommands(ctx),
     ...searchCommands(ctx),
     ...settingsCommands(ctx),
     ...swearCommands(ctx),
+    ...achievementCommands(ctx),
     ...recording,
     ...assistant,
     ...tasks,
@@ -130,6 +140,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...services,
     ...sync,
     ...sharing,
+    ...gists,
     ...windowCommands(),
     ...updatesCommands(ctx),
     getSynonyms: (text: string) => mockSynonyms(text),
@@ -169,6 +180,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       disposeEncryption();
       disposeSync();
       disposeSharing();
+      disposeGists();
     },
   };
 }

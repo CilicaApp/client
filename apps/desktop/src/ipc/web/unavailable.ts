@@ -48,6 +48,10 @@ export function unavailableCommands(): Partial<Impl> {
     listSwearWords: () => [],
     nearWords: () => [],
     checkForUpdate: () => null,
+    getAiModels: () => [],
+    listAchievements: () => [],
+    // Note summaries are written on a computer: leaving a note here asks for none
+    noteLeft: () => null,
     getSynonyms: () => ({ word: "", groups: [] }),
     imageTextStatus: () => ({
       supported: false,

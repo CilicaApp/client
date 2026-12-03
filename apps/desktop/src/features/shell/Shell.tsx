@@ -8,7 +8,6 @@
 import { useEffect, useState } from "react";
 import { can } from "@/app/platform";
 import { useRouter } from "@/app/router";
-import { themeOption } from "@/app/theme/themes";
 import { useFollowNotes } from "@/features/account/useSync";
 import { AssistantPanel } from "@/features/assistant/AssistantPanel";
 import { useCilicaFeed } from "@/features/assistant/feed";
@@ -16,11 +15,15 @@ import { CheatSheet } from "@/features/palette/CheatSheet";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import { ConsentNotice } from "@/features/recorder/ConsentNotice";
 import { useRecordingEffects } from "@/features/recorder/hooks";
+import { useLiveScene } from "@/features/scenes/useLiveScene";
 import { useSettings } from "@/features/settings/hooks";
 import { useModelDownloadEvents } from "@/features/settings/system";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { OpenTabs } from "@/features/tabs/OpenTabs";
-import { useTabsFollowRouter } from "@/features/tabs/store";
+import { useBesidePair } from "@/features/tabs/panes";
+import { Switcher } from "@/features/tabs/Switcher";
+import { useTabsSync } from "@/features/tabs/store";
+import { useTabActions } from "@/features/tabs/useTabActions";
 import { useLiveTranscripts } from "@/features/transcript/hooks";
 import { useBackgroundUpdates } from "@/features/updates/hooks";
 import { haptic } from "@/lib/haptics";
@@ -55,11 +58,15 @@ export function Shell() {
   const lastOpened = usePanels((s) => s.lastOpened);
   // A scene theme paints its art behind the panels and the canvas.
   const settings = useSettings().data;
-  const scene = themeOption(settings?.appearance.theme).scene;
-  useTabsFollowRouter(settings?.tabs);
-  // The open note's changes from other devices arrive live
+  const { scene, live } = useLiveScene();
+  useTabsSync(settings?.tabs);
+  useTabActions();
+  // The open notes' changes from other devices arrive live
   const view = useRouter((s) => s.view);
-  useFollowNotes(view.name === "note" ? [view.noteId] : []);
+  const pair = useBesidePair();
+  useFollowNotes(
+    pair ? [pair.left.noteId, pair.right.noteId] : view.name === "note" ? [view.noteId] : [],
+  );
 
   // Both panels and the canvas must fit: the panel opened earlier closes when they do not.
   useEffect(() => {
@@ -79,7 +86,7 @@ export function Shell() {
       data-intro={intro === "done" ? undefined : intro}
       data-scene={scene ?? undefined}
     >
-      {scene && <SceneBackdrop scene={scene} />}
+      {scene && <SceneBackdrop scene={scene} live={live} />}
       <SidePanel
         side="left"
         open={sidebarOpen}
@@ -153,6 +160,7 @@ export function Shell() {
       )}
       <CommandPalette />
       <CheatSheet />
+      <Switcher />
       {can.record && <ConsentNotice />}
     </WindowFrame>
   );

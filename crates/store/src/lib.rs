@@ -14,7 +14,9 @@
 //! | `home`        | reads notes and segments for Home (no tables)  |
 //! | `near`        | reads segments for close search matches (none) |
 //! | `written`     | reads notes and versions for Home (no tables)  |
+//! | `about`       | reads versions, links and segments (no tables) |
 //! | `swears`      | swear_coins, swear_jar_emptied; reads segments |
+//! | `achievements`| achievements; the transcription totals (a key) |
 //! | `imports`     | writes imported notes (import_* on notes)      |
 //! | `links`       | note_links (the link index behind the graph)   |
 //! | `welcome`     | writes the welcome note after setup (none)     |
@@ -28,9 +30,12 @@ use std::sync::Arc;
 use cilica_domain::{AppError, ErrorCode, Id, Timestamp};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+mod about;
+mod achievements;
 mod assistant;
 mod attachments;
 mod docs;
+pub mod gists;
 mod home;
 mod image_text;
 mod imports;
@@ -49,6 +54,7 @@ mod welcome;
 mod written;
 
 pub use docs::{NOTE_DOCS_BACKUP, NoteDocConversion};
+pub use achievements::{AchievementFacts, Standing, TranscribedTotals, evaluate as evaluate_achievements};
 pub use image_text::{ImageTextBacklog, image_names};
 pub use imports::{ImportSegment, ImportSpeaker, ImportWrite};
 pub use notes::NewNote;
@@ -181,7 +187,11 @@ impl Db {
     }
 
     async fn migrate(pool: sqlx::SqlitePool) -> StoreResult<Self> {
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        let mut migrator = sqlx::migrate!("./migrations");
+        // Worktrees share one database, so a debug build may meet migrations from a newer branch.
+        // They only ever add tables and columns, so skip them here; release builds stay strict.
+        migrator.set_ignore_missing(cfg!(debug_assertions));
+        migrator.run(&pool).await?;
         Ok(Self { pool, data_dir: None, merged_speakers: Arc::default(), doc_client: Arc::default() })
     }
 

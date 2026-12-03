@@ -7,6 +7,11 @@ async function currentWindow() {
   return getCurrentWindow();
 }
 
+/** Close this window, as Window › Close Window does. */
+export function closeWindow() {
+  if (isTauri) void currentWindow().then((w) => w.close());
+}
+
 export function useWindowControls() {
   return useMemo(
     () => ({
@@ -16,9 +21,7 @@ export function useWindowControls() {
       onToggleMaximize: () => {
         if (isTauri) void currentWindow().then((w) => w.toggleMaximize());
       },
-      onClose: () => {
-        if (isTauri) void currentWindow().then((w) => w.close());
-      },
+      onClose: closeWindow,
     }),
     [],
   );

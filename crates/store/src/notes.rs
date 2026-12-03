@@ -21,7 +21,9 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqliteExecutor, Transaction};
 
 use crate::docs::{BodyEdit, DocWrite, edit_body, exact_body, new_body, store_doc};
+use crate::gists::sync_gist;
 use crate::image_text::sync_note_image_text;
+use crate::transcripts::check_color;
 use crate::{Db, StoreError, StoreResult, codec};
 
 /// Fields for a new note. Everything else gets a default.
@@ -68,7 +70,7 @@ macro_rules! note_columns {
 }
 macro_rules! summary_columns {
     () => {
-        "id, title, aliases, snippet, category_id, kind, meeting_app, position, created_at, updated_at, deleted_at"
+        "id, title, aliases, snippet, CASE WHEN gist_stale = 0 THEN gist END AS gist, gist_by_cilica, category_id, kind, meeting_app, position, created_at, updated_at, deleted_at"
     };
 }
 macro_rules! version_columns {
@@ -78,7 +80,7 @@ macro_rules! version_columns {
 }
 macro_rules! category_columns {
     () => {
-        "id, name, position, collapsed"
+        "id, name, position, collapsed, color_index"
     };
 }
 
@@ -237,6 +239,7 @@ impl Db {
                 .execute(&mut *tx)
                 .await?;
             fts_set_text(&mut tx, id, &current.title, body_md).await?;
+            sync_gist(&mut tx, id, &current.body_md, body_md).await?;
         }
 
         // The document itself, which may have changed without the Markdown showing it
@@ -619,6 +622,20 @@ impl Db {
         self.get_category(id).await
     }
 
+    /// Give a category one of the `speaker-N` colours, or take its colour away with `None`.
+    pub async fn set_category_color(&self, id: Id, color_index: Option<u8>) -> StoreResult<Category> {
+        if let Some(color) = color_index {
+            check_color(color)?;
+        }
+        let done = sqlx::query("UPDATE categories SET color_index = ? WHERE id = ?")
+            .bind(color_index.map(i64::from))
+            .bind(codec::id(id))
+            .execute(self.pool())
+            .await?;
+        expect_one(done.rows_affected(), "That category")?;
+        self.get_category(id).await
+    }
+
     /// Delete a category; its notes become uncategorised. Contract.
     pub async fn delete_category(&self, id: Id) -> StoreResult<()> {
         let mut tx = self.begin_write().await?;
@@ -685,6 +702,7 @@ impl Db {
                 .execute(&mut *tx)
                 .await?;
             fts_set_text(&mut tx, current.id, &version.title, body_md).await?;
+            sync_gist(&mut tx, current.id, &current.body_md, body_md).await?;
             store_doc(&mut tx, current.id, &edited.doc, DocWrite::Updates(&edited.updates)).await?;
             prune_versions(&mut *tx, current.id, at).await?;
         }
@@ -1022,6 +1040,8 @@ pub(crate) fn summary_from_row(row: &SqliteRow) -> StoreResult<NoteSummary> {
         title: row.try_get("title")?,
         aliases: aliases.lines().filter(|a| !a.is_empty()).map(str::to_string).collect(),
         snippet: row.try_get("snippet")?,
+        gist: row.try_get("gist")?,
+        gist_by_cilica: row.try_get("gist_by_cilica")?,
         category_id: codec::parse_opt_id(row.try_get("category_id")?)?,
         kind: kind_from_sql(&row.try_get::<String, _>("kind")?),
         meeting_app: row.try_get("meeting_app")?,
@@ -1038,6 +1058,7 @@ fn category_from_row(row: &SqliteRow) -> StoreResult<Category> {
         name: row.try_get("name")?,
         position: row.try_get("position")?,
         collapsed: row.try_get::<i64, _>("collapsed")? != 0,
+        color_index: row.try_get::<Option<i64>, _>("color_index")?.and_then(|c| u8::try_from(c).ok()),
     })
 }
 
@@ -1142,10 +1163,14 @@ pub fn with_kept_properties(current: &str, incoming: &str) -> String {
     }
 }
 
-/// The sidebar preview of a Markdown body: its first line with words in it, Markdown removed,
-/// cut to about [`SNIPPET_MAX_CHARS`] characters on a word boundary. Properties are skipped.
+/// The sidebar preview of a Markdown body: its first line of text with words in it, Markdown
+/// removed, cut to about [`SNIPPET_MAX_CHARS`] characters on a word boundary. Headings are
+/// skipped (they mostly repeat the title) unless the note has nothing else. Properties are skipped.
+///
+/// Changing these rules? Bump [`crate::gists::SNIPPET_REV`] so existing notes catch up at launch.
 pub fn snippet_from_markdown(markdown: &str) -> String {
     let mut in_fence = false;
+    let mut heading = None;
     for line in properties::body(markdown).lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
@@ -1156,11 +1181,22 @@ pub fn snippet_from_markdown(markdown: &str) -> String {
             continue;
         }
         let plain = strip_markdown_line(trimmed);
-        if plain.chars().any(char::is_alphanumeric) {
-            return truncate_words(&plain, SNIPPET_MAX_CHARS);
+        if !plain.chars().any(char::is_alphanumeric) {
+            continue;
         }
+        if is_heading(trimmed) {
+            heading.get_or_insert(plain);
+            continue;
+        }
+        return truncate_words(&plain, SNIPPET_MAX_CHARS);
     }
-    String::new()
+    heading.map(|h| truncate_words(&h, SNIPPET_MAX_CHARS)).unwrap_or_default()
+}
+
+/// An ATX heading line (`# Title`, `### Title`).
+fn is_heading(line: &str) -> bool {
+    let rest = line.trim_start_matches('#');
+    rest.len() < line.len() && line.len() - rest.len() <= 6 && (rest.is_empty() || rest.starts_with(' '))
 }
 
 /// The whole body as plain text for the search index (code blocks kept, syntax removed). Of the
@@ -1253,8 +1289,10 @@ fn wiki_link_at(chars: &[char], i: usize) -> Option<(String, usize)> {
 }
 
 /// Remove inline Markdown: emphasis, code ticks, links (keep the text), images (keep the alt
-/// text), HTML tags and backslash escapes.
+/// text), HTML tags and backslash escapes. A saved indent reads as a space.
 fn strip_inline(text: &str) -> String {
+    // The editor writes the first tab or space of an indented line as a reference
+    let text = text.replace("&#9;", " ").replace("&#32;", " ");
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -1538,6 +1576,13 @@ mod tests {
         assert!(db.set_category_collapsed(one.id, true).await.unwrap().collapsed);
         assert_eq!(db.rename_category(one.id, "Uno").await.unwrap().name, "Uno");
 
+        assert_eq!(one.color_index, None, "categories start without a colour");
+        assert_eq!(db.set_category_color(one.id, Some(6)).await.unwrap().color_index, Some(6));
+        assert_eq!(db.list_categories().await.unwrap().iter().find(|c| c.id == one.id).unwrap().color_index, Some(6));
+        assert!(matches!(db.set_category_color(one.id, Some(9)).await, Err(StoreError::Invalid(_))));
+        assert!(matches!(db.set_category_color(one.id, Some(0)).await, Err(StoreError::Invalid(_))));
+        assert_eq!(db.set_category_color(one.id, None).await.unwrap().color_index, None);
+
         let n = db.create_note(NewNote { title: "In one".into(), category_id: Some(one.id), ..Default::default() }).await.unwrap();
         db.delete_category(one.id).await.unwrap();
         assert_eq!(db.get_note(n.id).await.unwrap().category_id, None);
@@ -1667,8 +1712,10 @@ mod tests {
     async fn snippets_follow_manual_notes_but_not_meeting_summaries() {
         let db = db().await;
         let n = note(&db, "Manual", "").await;
+        let s = db.set_note_body(n.id, "\n\n# Heading with **bold** and [a link](https://x.y)", Author::User, None).await.unwrap();
+        assert_eq!(s.snippet, "Heading with bold and a link", "a heading is the snippet when there is nothing else");
         let s = db.set_note_body(n.id, "\n\n# Heading with **bold** and [a link](https://x.y)\nmore", Author::User, None).await.unwrap();
-        assert_eq!(s.snippet, "Heading with bold and a link");
+        assert_eq!(s.snippet, "more", "text under a heading says more than the heading");
 
         let meeting = db
             .create_note(NewNote { title: "Zoom meeting".into(), kind: NoteKind::Meeting, meeting_app: Some("Zoom".into()), ..Default::default() })
@@ -1692,6 +1739,11 @@ mod tests {
         assert_eq!(snippet_from_markdown("Plan for <Q3> when a < b > c"), "Plan for <Q3> when a < b > c");
         assert_eq!(snippet_from_markdown("![diagram](a.png) of snake_case_names"), "diagram of snake_case_names");
         assert_eq!(snippet_from_markdown("Price \\*not bold\\*"), "Price *not bold*");
+        assert_eq!(snippet_from_markdown("&#9;\tIndented, with a\ttab"), "Indented, with a tab");
+        assert_eq!(snippet_from_markdown("&#32;   Four spaces"), "Four spaces");
+        assert_eq!(snippet_from_markdown("# Plan\n## Goals\n\n- Ship the beta"), "Ship the beta");
+        assert_eq!(snippet_from_markdown("# Plan\n## Goals"), "Plan");
+        assert_eq!(snippet_from_markdown("#hashtag at the start"), "#hashtag at the start");
         let long = "lorem ipsum ".repeat(30);
         let s = snippet_from_markdown(&long);
         assert!(s.chars().count() <= SNIPPET_MAX_CHARS);

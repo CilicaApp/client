@@ -29,26 +29,15 @@ import type {
   SettingsInput,
   SyncOverview,
 } from "@/ipc/types";
-import { findUnlinked, linkKey } from "@/lib/links";
-import {
-  linkTarget,
-  listProperty,
-  RELATED,
-  setListProperty,
-  UNRELATED,
-} from "@/lib/properties";
+import { findUnlinked, linkKey, withoutAddedLink } from "@/lib/links";
+import { linkTarget, listProperty, RELATED, setListProperty, UNRELATED } from "@/lib/properties";
 import { fromBase64Url } from "./bytes";
 import { CoreError, loadWebCore, type WebCore } from "./core/core";
 import { browserOs, deviceName } from "./device";
 import { Keys, KeysError } from "./keys";
 import { NotesError, WebNotes } from "./notes";
 import { PasskeyError } from "./passkeys";
-import {
-  type CapabilitiesWire,
-  type MeWire,
-  ServerClient,
-  ServerError,
-} from "./server/client";
+import { type CapabilitiesWire, type MeWire, ServerClient, ServerError } from "./server/client";
 import { WebSettings } from "./settings";
 import { removedNotice, SharingError, WebSharing } from "./sharing/sharing";
 import { SyncEngine } from "./sync/engine";
@@ -89,9 +78,7 @@ interface LocalPrefs {
 type Impl = {
   [K in keyof Commands]: (
     ...args: Parameters<Commands[K]>
-  ) =>
-    | Awaited<ReturnType<Commands[K]>>
-    | Promise<Awaited<ReturnType<Commands[K]>>>;
+  ) => Awaited<ReturnType<Commands[K]>> | Promise<Awaited<ReturnType<Commands[K]>>>;
 };
 
 // ---------- The backend ---------- //
@@ -144,14 +131,7 @@ class WebBackendService {
     }
     await vault.write([["account", me.account.id]]);
 
-    const keys = new Keys(
-      core,
-      client,
-      vault,
-      me.account.id,
-      deviceName(),
-      capabilities.name,
-    );
+    const keys = new Keys(core, client, vault, me.account.id, deviceName(), capabilities.name);
     const service = new WebBackendService(
       core,
       client,
@@ -216,24 +196,13 @@ class WebBackendService {
       () => sharing?.notes() ?? new Map(),
       this.onlyShared,
     );
-    const settings = new WebSettings(
-      store,
-      () => recordId("setting", "settings"),
-      prefs.settings,
-    );
-    engine = new SyncEngine(
-      this.core,
-      this.client,
-      this.keys,
-      store,
-      identity,
-      {
-        changed: (scopes, noteIds) => this.dataArrived(scopes, noteIds),
-        status: (status) => this.emit({ type: "sync_changed", status }),
-        entitlementsChanged: () => void this.refreshAccount(),
-        sessionEnded: goSignIn,
-      },
-    );
+    const settings = new WebSettings(store, () => recordId("setting", "settings"), prefs.settings);
+    engine = new SyncEngine(this.core, this.client, this.keys, store, identity, {
+      changed: (scopes, noteIds) => this.dataArrived(scopes, noteIds),
+      status: (status) => this.emit({ type: "sync_changed", status }),
+      entitlementsChanged: () => void this.refreshAccount(),
+      sessionEnded: goSignIn,
+    });
     sharing = new WebSharing(
       this.core,
       this.client,
@@ -245,8 +214,7 @@ class WebBackendService {
       recordId,
       () => this.sharingFeatures(),
       {
-        sharingChanged: (noteId) =>
-          this.emit({ type: "sharing_changed", note_id: noteId }),
+        sharingChanged: (noteId) => this.emit({ type: "sharing_changed", note_id: noteId }),
         notesChanged: (noteIds) => this.dataArrived(["notes"], noteIds),
         presence: (noteId, author, update) =>
           this.emit({
@@ -298,8 +266,7 @@ class WebBackendService {
   /** What this account may do with sharing here: the server's features and the plan's. */
   private sharingFeatures() {
     const has = (name: string) =>
-      !!this.capabilities.features[name] &&
-      !!this.me.entitlements.features?.[name];
+      !!this.capabilities.features[name] && !!this.me.entitlements.features?.[name];
     return {
       sharing: has("sharing"),
       links: has("sharing") && has("linkSharing"),
@@ -312,8 +279,7 @@ class WebBackendService {
       if (globalThis.document?.visibilityState === "hidden") return;
       this.keys.approvals().then(
         (requests) => {
-          if (JSON.stringify(requests) === JSON.stringify(this.approvals))
-            return;
+          if (JSON.stringify(requests) === JSON.stringify(this.approvals)) return;
           this.approvals = requests;
           this.emit({ type: "device_approvals_changed", requests });
         },
@@ -328,11 +294,7 @@ class WebBackendService {
 
   /** The notes, or an error saying the browser has to be unlocked first. */
   private need(): Unlocked {
-    if (!this.unlocked)
-      throw appError(
-        "unavailable",
-        "Unlock this browser first, then try again.",
-      );
+    if (!this.unlocked) throw appError("unavailable", "Unlock this browser first, then try again.");
     return this.unlocked;
   }
 
@@ -348,9 +310,7 @@ class WebBackendService {
       .categoryList()
       .filter((c) => c.collapsed)
       .map((c) => c.id);
-    await this.vault.write([
-      ["prefs", { collapsed, settings: local ?? current.settings }],
-    ]);
+    await this.vault.write([["prefs", { collapsed, settings: local ?? current.settings }]]);
   }
 
   // ---------- Account ---------- //
@@ -441,17 +401,14 @@ class WebBackendService {
       createNote: (categoryId) => notes().create(categoryId),
       renameNote: (noteId, title) => notes().rename(noteId, title),
       updateNoteBody: (noteId, bodyMd) => notes().setBody(noteId, bodyMd),
-      getNoteDocUpdate: (noteId, stateVector) =>
-        notes().docUpdate(noteId, stateVector),
+      getNoteDocUpdate: (noteId, stateVector) => notes().docUpdate(noteId, stateVector),
       applyNoteDocUpdate: (noteId, update) => {
         const saved = notes().applyDocUpdate(noteId, update);
         sync().poke();
         return saved;
       },
-      moveNote: (noteId, categoryId, position) =>
-        notes().move(noteId, categoryId, position),
-      moveNotes: (noteIds, categoryId, position) =>
-        notes().moveMany(noteIds, categoryId, position),
+      moveNote: (noteId, categoryId, position) => notes().move(noteId, categoryId, position),
+      moveNotes: (noteIds, categoryId, position) => notes().moveMany(noteIds, categoryId, position),
       trashNote: (noteId) => {
         notes().note(noteId);
         notes().trashMany([noteId]);
@@ -479,15 +436,12 @@ class WebBackendService {
       listNoteVersions: () => [],
 
       // Categories
-      listCategories: () =>
-        this.unlocked ? this.unlocked.notes.categoryList() : [],
+      listCategories: () => (this.unlocked ? this.unlocked.notes.categoryList() : []),
       createCategory: (name) => notes().createCategory(name),
-      renameCategory: (categoryId, name) =>
-        notes().renameCategory(categoryId, name),
-      reorderCategory: (categoryId, position) =>
-        notes().reorderCategory(categoryId, position),
-      setCategoryCollapsed: (categoryId, collapsed) =>
-        notes().setCollapsed(categoryId, collapsed),
+      renameCategory: (categoryId, name) => notes().renameCategory(categoryId, name),
+      reorderCategory: (categoryId, position) => notes().reorderCategory(categoryId, position),
+      setCategoryCollapsed: (categoryId, collapsed) => notes().setCollapsed(categoryId, collapsed),
+      setCategoryColor: (categoryId, colorIndex) => notes().setColor(categoryId, colorIndex),
       deleteCategory: (categoryId) => {
         notes().deleteCategory(categoryId);
         return null;
@@ -514,16 +468,12 @@ class WebBackendService {
         const title = notes().note(targetNoteId).title;
         const source = notes().live(sourceNoteId);
         const hit = findUnlinked(source.body_md, title);
-        if (!hit)
-          throw appError("invalid", "That mention is no longer in the note.");
+        if (!hit) throw appError("invalid", "That mention is no longer in the note.");
         const written = source.body_md.slice(hit.start, hit.end);
-        const link =
-          written === title ? `[[${title}]]` : `[[${title}|${written}]]`;
+        const link = written === title ? `[[${title}]]` : `[[${title}|${written}]]`;
         return notes().setBody(
           sourceNoteId,
-          source.body_md.slice(0, hit.start) +
-            link +
-            source.body_md.slice(hit.end),
+          source.body_md.slice(0, hit.start) + link + source.body_md.slice(hit.end),
         );
       },
       getLinkSuggestions: () => [],
@@ -532,16 +482,11 @@ class WebBackendService {
         return notes().setProperties(noteId, (yaml) => {
           const key = linkKey(title);
           const related = listProperty(yaml, RELATED);
-          if (!related.some((v) => linkKey(linkTarget(v)) === key))
-            related.push(`[[${title}]]`);
+          if (!related.some((v) => linkKey(linkTarget(v)) === key)) related.push(`[[${title}]]`);
           const unrelated = listProperty(yaml, UNRELATED).filter(
             (v) => linkKey(linkTarget(v)) !== key,
           );
-          return setListProperty(
-            setListProperty(yaml, RELATED, related),
-            UNRELATED,
-            unrelated,
-          );
+          return setListProperty(setListProperty(yaml, RELATED, related), UNRELATED, unrelated);
         });
       },
       dismissLinkSuggestion: (noteId, targetNoteId) => {
@@ -553,12 +498,19 @@ class WebBackendService {
           return setListProperty(yaml, UNRELATED, unrelated);
         });
       },
+      removeRelatedLink: (noteId, target) =>
+        notes().setProperties(noteId, (yaml) => {
+          const next = withoutAddedLink(yaml, target);
+          if (next === null)
+            throw new NotesError(
+              "invalid",
+              "That link is written in the note's text, so it can't be removed from here. Delete it in the note instead.",
+            );
+          return next;
+        }),
 
       // Settings and app
-      getSettings: () =>
-        this.unlocked
-          ? this.unlocked.settings.current()
-          : defaultSettings(true),
+      getSettings: () => (this.unlocked ? this.unlocked.settings.current() : defaultSettings(true)),
       updateSettings: (input) => {
         const unlocked = this.need();
         const { settings, local } = unlocked.settings.update(input);
@@ -622,8 +574,7 @@ class WebBackendService {
       devicesDeny: (id) => this.keys.deny(id),
 
       // Sync
-      syncStatus: () =>
-        this.unlocked ? this.unlocked.engine.status() : { type: "off" },
+      syncStatus: () => (this.unlocked ? this.unlocked.engine.status() : { type: "off" }),
       syncOverview: (): SyncOverview => ({
         status: this.unlocked ? this.unlocked.engine.status() : { type: "off" },
         last_synced_at: this.unlocked?.engine.lastSyncedAt() ?? null,
@@ -652,18 +603,12 @@ class WebBackendService {
       sharingAddPerson: (noteId, email, role, invite) =>
         this.need().sharing.addPerson(noteId, email, role, invite),
       sharingSearchPeople: (query) => this.need().sharing.searchPeople(query),
-      sharingSetRole: (noteId, userId, role) =>
-        this.need().sharing.setRole(noteId, userId, role),
-      sharingRemovePerson: (noteId, userId) =>
-        this.need().sharing.removePerson(noteId, userId),
-      sharingCancelInvite: (noteId, inviteId) =>
-        this.need().sharing.cancelInvite(noteId, inviteId),
-      sharingSetLink: (noteId, access) =>
-        this.need().sharing.setLink(noteId, access),
-      sharingTransfer: (noteId, userId) =>
-        this.need().sharing.transfer(noteId, userId),
-      sharingTrustNewKeys: (noteId, userId) =>
-        this.need().sharing.trustNewKeys(noteId, userId),
+      sharingSetRole: (noteId, userId, role) => this.need().sharing.setRole(noteId, userId, role),
+      sharingRemovePerson: (noteId, userId) => this.need().sharing.removePerson(noteId, userId),
+      sharingCancelInvite: (noteId, inviteId) => this.need().sharing.cancelInvite(noteId, inviteId),
+      sharingSetLink: (noteId, access) => this.need().sharing.setLink(noteId, access),
+      sharingTransfer: (noteId, userId) => this.need().sharing.transfer(noteId, userId),
+      sharingTrustNewKeys: (noteId, userId) => this.need().sharing.trustNewKeys(noteId, userId),
       sharingStop: async (noteId) => {
         await this.need().sharing.stop(noteId);
         return null;
@@ -672,8 +617,7 @@ class WebBackendService {
         await this.need().sharing.leave(noteId);
         return null;
       },
-      sharingSharedWithMe: () =>
-        this.unlocked ? this.unlocked.sharing.sharedWithMe() : [],
+      sharingSharedWithMe: () => (this.unlocked ? this.unlocked.sharing.sharedWithMe() : []),
       sharingPresence: (noteId, update) => {
         this.unlocked?.sharing.sendOwnPresence(noteId, fromBase64(update));
         return null;
@@ -683,8 +627,7 @@ class WebBackendService {
 
   /** The title a link suggestion is about, checking both notes. */
   private suggestionTitle(noteId: string, targetNoteId: string): string {
-    if (noteId === targetNoteId)
-      throw appError("invalid", "A note cannot link to itself.");
+    if (noteId === targetNoteId) throw appError("invalid", "A note cannot link to itself.");
     const title = this.need().notes.note(targetNoteId).title.trim();
     if (!title)
       throw appError(
@@ -714,20 +657,13 @@ class WebBackendService {
     const { store, engine } = this.need();
     const record = store.recordFor("attachment", name);
     const values = record ? recordValues(record.state) : null;
-    if (
-      !values ||
-      typeof values.blob !== "string" ||
-      typeof values.key !== "string"
-    ) {
+    if (!values || typeof values.blob !== "string" || typeof values.key !== "string") {
       throw appError(
         "not_found",
         "That image hasn't reached the server yet. It shows here once the computer it's on has synced.",
       );
     }
-    const bytes = await engine.fileBytes(
-      values.blob,
-      fromBase64Url(values.key),
-    );
+    const bytes = await engine.fileBytes(values.blob, fromBase64Url(values.key));
     return URL.createObjectURL(
       new Blob([bytes as Uint8Array<ArrayBuffer>], { type: imageType(name) }),
     );
@@ -765,9 +701,7 @@ function serverInfo(caps: CapabilitiesWire): ServerInfo {
       social: caps.signIn.social,
     },
     sign_up: caps.signUp,
-    features: FEATURES.filter(([name]) => caps.features[name]).map(
-      ([, feature]) => feature,
-    ),
+    features: FEATURES.filter(([name]) => caps.features[name]).map(([, feature]) => feature),
     links: {
       upgrade: caps.links.upgrade ?? null,
       billing: caps.links.billing ?? null,
@@ -787,9 +721,7 @@ function entitlements(me: MeWire): Entitlements {
   return {
     plan: e.plan,
     addons: e.addons ?? [],
-    features: FEATURES.filter(([name]) => e.features?.[name]).map(
-      ([, feature]) => feature,
-    ),
+    features: FEATURES.filter(([name]) => e.features?.[name]).map(([, feature]) => feature),
     quotas: {
       storage_bytes: quota("storageBytes"),
       transcription_seconds_per_month: quota("transcriptionSecondsPerMonth"),
@@ -820,11 +752,7 @@ function appError(code: AppError["code"], message: string): AppError {
 
 /** Any error from the web backend as an `AppError` with a message for people. */
 export function webAppError(error: unknown): AppError {
-  if (
-    error instanceof NotesError ||
-    error instanceof KeysError ||
-    error instanceof SharingError
-  )
+  if (error instanceof NotesError || error instanceof KeysError || error instanceof SharingError)
     return appError(error.code, error.message);
   if (error instanceof PasskeyError)
     return appError(
@@ -853,12 +781,7 @@ export function webAppError(error: unknown): AppError {
       "invalid",
       "Something this browser received didn't verify, so it was left out. Reload the page and try again.",
     );
-  if (
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    "message" in error
-  )
+  if (error && typeof error === "object" && "code" in error && "message" in error)
     return error as AppError;
   return appError(
     "internal",
@@ -893,9 +816,7 @@ export function webService(): Promise<WebBackendService> {
 }
 
 /** The backend for `client.ts`: every command, each rejecting with an `AppError`. */
-export async function createWebBackend(
-  names: (keyof Commands)[],
-): Promise<WebBackend> {
+export async function createWebBackend(names: (keyof Commands)[]): Promise<WebBackend> {
   const service = await webService();
   const impl = service.commands();
   const commands = Object.fromEntries(

@@ -12,14 +12,11 @@
 
 use std::collections::HashSet;
 
-use cilica_domain::{Id, MovedLine, Segment, Speaker, WordPoint};
+use cilica_domain::{COLOR_COUNT, Id, MovedLine, Segment, Speaker, WordPoint};
 use sqlx::Row;
 
 use crate::transcripts::{NewSpeaker, channel_str, normalized, parse_id, refresh_voiceprints, vec_to_blob};
 use crate::{Db, StoreError, StoreResult};
-
-/// Number of `speaker-N` colour tokens.
-const COLOR_COUNT: usize = 8;
 
 /// One piece of a split line.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,7 +155,7 @@ impl Db {
         }
         let speakers = self.list_speakers(note_id).await?;
         let used: HashSet<u8> = speakers.iter().map(|s| s.color_index).collect();
-        let color = (1..=COLOR_COUNT as u8).find(|c| !used.contains(c)).unwrap_or((speakers.len() % COLOR_COUNT) as u8 + 1);
+        let color = (1..=COLOR_COUNT).find(|c| !used.contains(c)).unwrap_or((speakers.len() % COLOR_COUNT as usize) as u8 + 1);
         let speaker = self.create_speaker(note_id, NewSpeaker { label: name.into(), color_index: color, is_self: false, embedding: None }).await?;
         sqlx::query("UPDATE speakers SET person_picked = 1 WHERE id = ?").bind(speaker.id.to_string()).execute(self.pool()).await?;
         Ok(speaker)

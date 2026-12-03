@@ -150,6 +150,8 @@ export function recordingCommands({ state, emit }: MockContext) {
   const onDownloaded = new Map<string, () => void>();
   /** Cloud speech services with a key in the "keychain". */
   const sttKeys = new Set<SttEngine>();
+  /** A dictation take is running (the preview has no microphone). */
+  let dictating = false;
   /** Call lines heard so far in this recording, to alternate the two people on the call. */
   let callLines = 0;
   const switchToSpeakerModel = (modelId: string) => {
@@ -747,6 +749,33 @@ _From ${minutes} ${minutes === 1 ? "minute" : "minutes"} of conversation._
     clearSttProviderKey(engine: SttEngine): SttProviderStatus {
       sttKeys.delete(engine);
       return { engine, has_key: false, problem: null };
+    },
+
+    /** Dictation: the preview has no microphone, so stopping returns a line as if it was said. */
+    startDictation(): null {
+      if (state.recording.phase !== "idle") {
+        throw appError("invalid", "Cilica is recording a meeting. Finish it first, then dictate.");
+      }
+      const engine = state.settings.transcription.engine;
+      if (engine !== "whisper_local" && !sttKeys.has(engine)) {
+        throw appError(
+          "unavailable",
+          "There is no API key for this service. Add one in Settings › Transcription.",
+        );
+      }
+      dictating = true;
+      return null;
+    },
+    stopDictation(): Promise<string> {
+      if (!dictating) return Promise.resolve("");
+      dictating = false;
+      return new Promise((resolve) =>
+        setTimeout(() => resolve("Who owns what after this call"), 500),
+      );
+    },
+    cancelDictation(): null {
+      dictating = false;
+      return null;
     },
 
     /** Plays the sample's words back over about three seconds, as a service would. */

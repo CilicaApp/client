@@ -108,7 +108,7 @@ fn flush_plain(out: &mut Vec<Segment>, plain: &mut String) {
 /// not empty, has no unescaped whitespace, and neither marker is doubled. A backslash inside
 /// escapes the next character (Pandoc's `\ ` included). Returns the kind, the body's text and
 /// how many pieces it spans.
-fn script_at(pieces: &[Piece], start: usize) -> Option<(bool, String, usize)> {
+pub(crate) fn script_at(pieces: &[Piece], start: usize) -> Option<(bool, String, usize)> {
     let marker = match pieces[start].plain_char()? {
         '^' => '^',
         '~' => '~',
@@ -161,7 +161,7 @@ fn autolink_at(pieces: &[Piece], start: usize) -> Option<(String, String, usize)
 
 /// A URL: a scheme or `www.`, a domain character, then everything up to whitespace or `<`,
 /// minus trailing punctuation and unbalanced closing brackets.
-fn url_at(pieces: &[Piece], start: usize) -> Option<(String, String, usize)> {
+pub(crate) fn url_at(pieces: &[Piece], start: usize) -> Option<(String, String, usize)> {
     let head: String = pieces[start..]
         .iter()
         .take(8)

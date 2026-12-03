@@ -18,10 +18,7 @@ import {
 } from "@/features/account/hooks";
 import { featureList, signUpLine } from "@/features/account/plan";
 import { isBusy, shownServer } from "@/features/account/signIn";
-import {
-  useEncryptionFlow,
-  useEncryptionStatus,
-} from "@/features/account/useEncryption";
+import { useEncryptionFlow, useEncryptionStatus } from "@/features/account/useEncryption";
 import { SetupServiceOffers } from "@/features/services/ServiceOffers";
 import type { ServerConnection, ServerInfo } from "@/ipc/types";
 import {
@@ -178,8 +175,8 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
 
       {mode === "cloud" && !waiting && (
         <SetupNote>
-          You sign in, or create an account, in your browser. Nothing else
-          changes until you choose it.
+          You sign in, or create an account, in your browser. Nothing else changes until you choose
+          it.
         </SetupNote>
       )}
 
@@ -264,10 +261,7 @@ function SignedIn({
       actions={
         // A recovery key on screen has to be saved first
         flow.recoveryKey || making ? null : (
-          <Button
-            variant={pending ? "secondary" : "primary"}
-            onClick={() => onNext(false)}
-          >
+          <Button variant={pending ? "secondary" : "primary"} onClick={() => onNext(false)}>
             {pending ? "Not now" : "Continue"}
           </Button>
         )

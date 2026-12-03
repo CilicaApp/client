@@ -65,8 +65,8 @@ To refresh after changing the editor or the crate: `NOTEDOC_BLESS=1 bun run --cw
 
 | Suite | Result |
 | --- | --- |
-| `cargo test -p cilica-notedoc` | 22 tests pass: unit tests, the fixture cross-check, merge properties (192 cases each; also run once at 3,000), scenarios, and the perf test |
-| `notedoc.test.ts` | 122 tests pass: 42 goldens current, 37 fixtures equal to Rust (5 known differences skipped), 42 Rust updates open in the editor, and the live merge |
+| `cargo test -p cilica-notedoc` | 33 tests pass: unit tests, the fixture cross-check, merge properties (192 cases each; also run once at 3,000), scenarios, and the perf test |
+| `notedoc.test.ts` | 137 tests pass: 47 goldens current, 42 fixtures equal to Rust (5 known differences skipped), 47 Rust updates open in the editor, and the live merge |
 | `cargo clippy -p cilica-notedoc --all-targets` | clean |
 | `cargo build -p cilica-notedoc --target wasm32-unknown-unknown` | builds |
 | The app's whole vitest suite and `tsc` | still pass |
@@ -78,8 +78,8 @@ Beyond the per-fixture comparison, `apply_markdown_reaches_any_target` applies e
 These are the decisions the rest of the plan builds on. They are what y-prosemirror does; the crate follows it rather than choosing.
 
 - **Fragment name: `default`.** TipTap's Collaboration extension binds to `document.getXmlFragment(field)` with `field: "default"` unless configured otherwise. One `Y.Doc` per note, one fragment per doc. The `doc` node is the fragment itself; its blocks are the fragment's children.
-- **Elements are named after the node type** (`paragraph`, `heading`, `bulletList`, `orderedList`, `listItem`, `taskList`, `taskItem`, `blockquote`, `codeBlock`, `horizontalRule`, `hardBreak`, `image`, `table`, `tableRow`, `tableHeader`, `tableCell`, `wikiLink`).
-- **Attributes are stored as JSON values, `null`s left out.** Numbers stay numbers (`level: 2`, `start: 5`, `width: 400`), booleans stay booleans (`checked`, `embed`). Defaults that are not `null` are stored (`heading.level`, `orderedList.start`, `taskItem.checked`, `tableCell.colspan`/`rowspan`, `wikiLink.target`/`embed`); readers fill missing ones from the schema's defaults, as ProseMirror does.
+- **Elements are named after the node type** (`paragraph`, `heading`, `bulletList`, `orderedList`, `listItem`, `taskList`, `taskItem`, `blockquote`, `codeBlock`, `horizontalRule`, `hardBreak`, `image`, `table`, `tableRow`, `tableHeader`, `tableCell`, `wikiLink`, `mathInline`, `mathBlock`).
+- **Attributes are stored as JSON values, `null`s left out.** Numbers stay numbers (`level: 2`, `start: 5`, `width: 400`), booleans stay booleans (`checked`, `embed`). Defaults that are not `null` are stored (`heading.level`, `orderedList.start`, `taskItem.checked`, `tableCell.colspan`/`rowspan`, `wikiLink.target`/`embed`, an equation's `latex`, `""` when empty); readers fill missing ones from the schema's defaults, as ProseMirror does.
 - **Text:** neighbouring text nodes become one `XmlText`. Each mark is a formatting attribute whose value is the mark's full attribute object: `{ bold: {} }`, and for links all five keys, `{ link: { href, title, target: "_blank", rel: "noopener noreferrer nofollow", class: null } }`.
 - **Superscript and subscript keys are hashed**: `superscript--bvwcCTfA` and `subscript--u+herLyy`. y-prosemirror suffixes any mark that does not exclude itself with a hash of its JSON, so several can overlap; ours exclude each other but not themselves. The keys are constants because the marks have no attributes. Readers strip any `--xxxxxxxx` suffix.
 - **Marks on inline atoms are not stored.** y-prosemirror keeps only attributes on elements. The Markdown reader never puts marks on atoms, and the writer already closes marks around them, so nothing new is lost in practice.
@@ -95,6 +95,14 @@ These are the decisions the rest of the plan builds on. They are what y-prosemir
 ## Markdown parity
 
 The writer is a port of `@tiptap/markdown`'s serializer and the `renderMarkdown` of each extension the note editor uses. That includes the mark-boundary algorithm (whitespace moved outside delimiters, `<strong>`/`<em>` when delimiters would cross, `\!` before `[`), entity and backslash escaping, code fences sized to the code, `^x^` falling back to `<sup>` for runs with spaces, the note image's `alt|center|400` and `<path with spaces>`, wiki links, padded GFM tables measured in UTF-16 units, 2-space list indentation (3 or 4 under numbered markers), task items, `&nbsp;` for repeated empty paragraphs, and an empty document writing `""`. It matches the editor byte for byte on every fixture, before and after `normalizeMarkdown`, including the second-pass check.
+
+Equations (`math.ts`, fixture `math`) are `mathInline` and `mathBlock` atoms holding their LaTeX. They are written as `$…$` (one line, trimmed, nothing for an empty one) and `$$`, the LaTeX, `$$` on their own lines, and a plain `$` that would read back as an equation is written `\$` (`MathEscape`: one that opens an inline equation, and every `$` in a `$$` run, judged within its own text node). A paragraph keeps its indent (`keepIndent` in `indent.ts`, fixture `indent`): the first space or tab of each of its lines is written `&#32;` or `&#9;`, and those read back as the space or tab.
+
+Reading equations follows the editor's marked tokenizers, not a regular expression over the text, because where marked meets a `$` decides what it is. `markdown/math.rs` finds them before the real parse and masks them so pulldown-cmark cannot read LaTeX as Markdown (`a_1 * b_2`):
+
+- A block starts at the start of any paragraph line, inside its blockquote or list item, and runs to the first line `$$` ends; it may hold blank lines and list-like lines. It is masked as an HTML comment block, which ends the paragraph above it as marked does. marked also looks for one from a paragraph's second character, so `a$$x$$` is a paragraph `a` and an equation; that is mirrored outside list items.
+- An inline equation follows Pandoc's rules (no space inside the dollars; a body starting with a digit may not be followed by one, so "$5 and $10" is text; `\$` is a dollar). marked tries one at every `$` where a token starts, and at any other `$` not right after a `$`, so `$$x$` at the start of a paragraph is `$` and an equation but in the middle of a sentence it is text. Code, a link's target, a bare URL, a sub- or superscript and an HTML element (`<span>$x$</span>`, which TipTap reads as HTML) keep their dollars; an equation stays inside the emphasis, link text or table cell it starts in. It is masked by replacing its LaTeX with `x`s of the same length.
+- Marks never land on an equation (as with every atom), so `**$x$**` reads as the equation alone, as in the editor.
 
 The reader matches the editor on everything the editor writes (each fixture's editor output is read back and written again, and must equal the editor's own second pass). It also matches on most hand-written Markdown, including escapes, entities, bare URLs and emails, HTML mark tags, setext headings, indented code, mixed bullet and task lists, lists that start at 0, blank lines as empty paragraphs, and Obsidian aliases with spaces.
 
@@ -119,10 +127,12 @@ These matter only for Markdown the editor did not write: imports, a note someone
 - **Crossing delimiters** (`**bold *both** italic*`): marked and CommonMark pair them differently.
 - **A child indented less than a wide marker** (`12. item` then a 3-space `- child`): marked nests it, CommonMark does not.
 - **A bare `- ` after an empty item**: marked reads it as text, CommonMark as an empty item.
-- **Spaces at the start of the line after a hard break**: marked keeps them, CommonMark drops them.
+- **Spaces at the start of the line after a hard break**: marked keeps them, CommonMark drops them. The editor now writes the first of them as `&#32;` (`keepIndent`), and so does the crate.
+- **A list item whose first line is a bare `- ` followed by indented blocks** (`divergent-item-starts-with-equation`): marked reads the `- ` as a paragraph of text and the indented lines as blocks after the list (an equation keeps the indent in its LaTeX; a code block is dropped), CommonMark as one item holding them. The editor writes this shape itself for an equation inserted into an empty top-level list item (`insertMath` puts the block after the item's empty paragraph), so the editor alone moves that equation out of its list on the next load; the crate keeps it in the item. The fix belongs in the editor (write `&nbsp;` for the empty first paragraph at every level, as it does for nested items).
 
 Known but without a fixture:
 
+- An inline equation whose LaTeX runs onto the next line through a backslash (`$a\` then a line break) is an equation in the editor and text in the crate.
 - `1.` and `1)` items in one run make one list in the editor and two in CommonMark.
 - A task item whose first line continues on the next becomes two paragraphs in the editor and one in the crate.
 - HTML is read without a DOM: mark tags (`<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<del>`, `<code>`, `<sup>`, `<sub>`) with a closing tag become marks, `<br>` becomes a line break, other HTML tags are dropped and their text kept, non-HTML tags stay as literal text, and an HTML block becomes one paragraph of its text. The editor parses HTML with the browser and the schema, so `<a href>`, `<img>` and structured HTML blocks come out differently.

@@ -8,6 +8,7 @@
 import { AudioLines, Bot, Check } from "lucide-react";
 import { useState } from "react";
 import { useSettings } from "@/features/settings/hooks";
+import { usesCilica } from "@/lib/aiModels";
 import { Button, Chip, ConfirmDialog, Icon, SettingsRow, SetupCard, SetupList } from "@/ui";
 import { useChooseCilicaAssistant, useChooseCilicaTranscription, useServerServices } from "./hooks";
 import { relayConsent, relayProvider } from "./offers";
@@ -49,7 +50,7 @@ function useOffers(device: string) {
       key: "ai",
       title: "Use Cilica's own models",
       description: `Cilica answers and writes summaries with models from ${server}, in your plan. No API key needed. Your own key or a local model stays available in Settings › AI.`,
-      inUse: settings?.ai.provider === "cilica",
+      inUse: settings ? usesCilica(settings.ai) : false,
       action: "Use them",
       busy: chooseAssistant.isPending,
       onChoose: () => chooseAssistant.mutate(null),

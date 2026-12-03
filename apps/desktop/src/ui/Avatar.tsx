@@ -8,7 +8,7 @@ export interface AvatarProps {
   color: number;
   size?: "xs" | "sm" | "md" | "lg";
   className?: string;
-  /** Position in a stack, used for the hover fan-out. */
+  /** Position in a stack or row: the hover fan-out and the order faces pop in. */
   index?: number;
   /** Nobody yet (a speaker Cilica is still working out): an empty dashed ring. */
   pending?: boolean;
@@ -51,14 +51,23 @@ export interface AvatarStackProps {
   people: readonly { name: string; color: number }[];
   size?: AvatarProps["size"];
   max?: number;
+  /** Faces pop in one after another when they first appear (people found in a meeting). */
+  popIn?: boolean;
 }
 
 /** Overlapping avatars that fan out 4px each on hover. */
-export function AvatarStack({ people, size = "xs", max = 3 }: AvatarStackProps) {
+export function AvatarStack({ people, size = "xs", max = 3, popIn }: AvatarStackProps) {
   return (
     <span className="nt-avatar-stack">
       {people.slice(0, max).map((p, i) => (
-        <Avatar key={p.name} name={p.name} color={p.color} size={size} index={i} />
+        <Avatar
+          key={p.name}
+          name={p.name}
+          color={p.color}
+          size={size}
+          index={i}
+          className={popIn ? "nt-dot-pop-face" : undefined}
+        />
       ))}
     </span>
   );

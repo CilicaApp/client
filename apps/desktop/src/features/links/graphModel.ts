@@ -1,23 +1,28 @@
 /** From the backend's link graph to what the canvas draws: filtered, coloured, re-indexed. */
-import type { Category, LinkGraph } from "@/ipc/types";
+import { FilePlus, FileText, Hash, type LucideIcon, UserRound } from "lucide-react";
+import type { Category, GraphNode, LinkGraph } from "@/ipc/types";
 import type { GraphViewEdge, GraphViewNode } from "@/ui";
 
 export interface GraphFilter {
   people: boolean;
   tags: boolean;
   missing: boolean;
-  colorBy: "type" | "category";
 }
 
-export const SHOW_ALL: GraphFilter = { people: true, tags: true, missing: true, colorBy: "type" };
+/** What a node's context menu offers first: what clicking it does. */
+export const OPEN_ACTION: Record<GraphNode["kind"], { label: string; icon: LucideIcon }> = {
+  note: { label: "Open note", icon: FileText },
+  person: { label: "Open in Saved people", icon: UserRound },
+  tag: { label: "Show in graph", icon: Hash },
+  missing: { label: "Create note", icon: FilePlus },
+};
 
-/** A category's colour: its place in the sidebar, cycling through the eight speaker colours. */
-export function categoryColor(categories: readonly Category[], id: string | null): number | null {
-  if (!id) return null;
-  const at = categories.findIndex((c) => c.id === id);
-  return at < 0 ? null : (at % 8) + 1;
-}
+export const SHOW_ALL: GraphFilter = { people: true, tags: true, missing: true };
 
+/**
+ * A note takes its category's colour when the category has one (picked in the sidebar);
+ * otherwise it is drawn as a plain note.
+ */
 export function toView(
   graph: LinkGraph,
   filter: GraphFilter = SHOW_ALL,
@@ -25,6 +30,9 @@ export function toView(
   /** Always kept, whatever the filter (the node the view was opened on). */
   keep: string | null = null,
 ): { nodes: GraphViewNode[]; edges: GraphViewEdge[] } {
+  const colors = new Map(
+    categories.flatMap((c) => (c.color_index ? [[c.id, c.color_index] as const] : [])),
+  );
   const index = new Map<number, number>();
   const nodes: GraphViewNode[] = [];
   graph.nodes.forEach((n, i) => {
@@ -36,10 +44,7 @@ export function toView(
       (n.kind === "missing" && filter.missing);
     if (!shown) return;
     index.set(i, nodes.length);
-    const group =
-      filter.colorBy === "category" && n.kind === "note"
-        ? categoryColor(categories, n.category_id)
-        : null;
+    const group = n.kind === "note" && n.category_id ? colors.get(n.category_id) : undefined;
     nodes.push({
       key: n.key,
       label: n.label || "Untitled",

@@ -17,14 +17,10 @@ import type { ServerClient } from "./server/client";
 import { Vault } from "./vault/vault";
 
 const core = testCore();
-const VECTORS = join(
-  import.meta.dirname,
-  "../../../../../crates/crypto/tests/vectors",
-);
+const VECTORS = join(import.meta.dirname, "../../../../../crates/crypto/tests/vectors");
 const hex = (v: unknown) =>
   Uint8Array.from(String(v).match(/../g) ?? [], (h) => Number.parseInt(h, 16));
-const vector = (name: string) =>
-  JSON.parse(readFileSync(join(VECTORS, `${name}.json`), "utf8"));
+const vector = (name: string) => JSON.parse(readFileSync(join(VECTORS, `${name}.json`), "utf8"));
 
 // The account from the grant vector: its keys, a granting device and a space. The vector's grant
 // is an editor's, so the browser opens the key and then refuses it as the personal space's (only
@@ -46,9 +42,7 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
       platform: "macos",
       signPk: toBase64Url(granterKeys.signPk),
       encPk: toBase64Url(granterKeys.encPk),
-      certificate: toBase64Url(
-        core.certify(accountSecret, ACCOUNT, GRANTER, granterKeys, 1),
-      ),
+      certificate: toBase64Url(core.certify(accountSecret, ACCOUNT, GRANTER, granterKeys, 1)),
       certifiedAtMs: 1,
     },
   ];
@@ -79,8 +73,7 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
         expiresAt: new Date(Date.now() + 600_000).toISOString(),
       };
     },
-    approvalResult: async (id: string) =>
-      approvals.get(id)?.answer ?? { status: "pending" },
+    approvalResult: async (id: string) => approvals.get(id)?.answer ?? { status: "pending" },
     cancelApproval: async (id: string) => void approvals.delete(id),
     spaces: async () => ({
       spaces: [
@@ -110,13 +103,7 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
           encPk: fromBase64Url(String(entry.device.encPk)),
         };
         const bundle = core.bundleFirst(ACCOUNT, secret);
-        const { sealed, certificate } = core.sealAccountKeys(
-          bundle,
-          ACCOUNT,
-          id,
-          keys,
-          at,
-        );
+        const { sealed, certificate } = core.sealAccountKeys(bundle, ACCOUNT, id, keys, at);
         entry.answer = {
           status: "approved",
           sealedAccountKeys: toBase64Url(sealed),
@@ -183,16 +170,13 @@ describe("Keys", { timeout: 10_000 }, () => {
 
     const waiting = await keys.requestApproval();
     expect(waiting.type).toBe("awaiting_approval");
-    const code =
-      waiting.type === "awaiting_approval" ? waiting.pairing_code : "";
+    const code = waiting.type === "awaiting_approval" ? waiting.pairing_code : "";
     expect(server.pairingCodes()).toEqual([code]);
 
     server.approveAll();
     await settled(keys, "unavailable");
     const status = keys.current();
-    expect(status.type === "unavailable" && status.problem).toContain(
-      "couldn't verify",
-    );
+    expect(status.type === "unavailable" && status.problem).toContain("couldn't verify");
     expect(keys.unlocked()).toBeNull();
   });
 
@@ -206,9 +190,7 @@ describe("Keys", { timeout: 10_000 }, () => {
     await settled(keys, "needs_unlock");
     const status = keys.current();
     expect(status.type).toBe("needs_unlock");
-    expect(status.type === "needs_unlock" && status.problem).toContain(
-      "couldn't verify",
-    );
+    expect(status.type === "needs_unlock" && status.problem).toContain("couldn't verify");
     expect(keys.unlocked()).toBeNull();
   });
 
@@ -324,12 +306,10 @@ describe("Keys", { timeout: 10_000 }, () => {
     await keys.requestApproval();
     server.approveAll();
     await settled(keys, "unavailable");
-    const stored = await vault.get<{ deviceId: string; bundle: string }>(
-      "keys:identity",
+    const stored = await vault.get<{ deviceId: string; bundle: string }>("keys:identity");
+    expect(core.bundleOpen(fromBase64Url(String(stored?.bundle))).accountSecret).toEqual(
+      accountSecret,
     );
-    expect(
-      core.bundleOpen(fromBase64Url(String(stored?.bundle))).accountSecret,
-    ).toEqual(accountSecret);
 
     // A second visit finds the keys in the vault without asking for approval again
     const again = new Keys(
@@ -391,8 +371,7 @@ function freshServer() {
     pendingApprovals: async () => ({ approvals: server.pending }),
     approve: async (id: string, body: Record<string, unknown>) =>
       void server.approved.push({ id, ...body }),
-    replaceRecovery: async (wrapped: string) =>
-      void server.recoveryWraps.push(wrapped),
+    replaceRecovery: async (wrapped: string) => void server.recoveryWraps.push(wrapped),
   };
   return server;
 }
@@ -441,13 +420,7 @@ describe("Keys as the account's first device", () => {
     ).toBe(true);
     expect(init.recoveryVersion).toBe(2);
     expect(
-      core.recoveryOpen(
-        code,
-        server.accountId,
-        fromBase64Url(init.recoveryWrap),
-        published,
-        0,
-      ),
+      core.recoveryOpen(code, server.accountId, fromBase64Url(init.recoveryWrap), published, 0),
     ).toEqual(keys.unlocked()?.bundle);
     expect((await keys.personalKeys()).epoch).toBe(0);
 
@@ -481,9 +454,7 @@ describe("Keys as the account's first device", () => {
     );
     await keys.check();
     await keys.setUp();
-    const published = core.publicKeys(
-      keys.unlocked()?.accountSecret ?? new Uint8Array(),
-    );
+    const published = core.publicKeys(keys.unlocked()?.accountSecret ?? new Uint8Array());
 
     // A computer asks to join: the request has its own id, the device another
     const computer = core.deviceNew();
@@ -498,9 +469,7 @@ describe("Keys as the account's first device", () => {
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
     });
     const [request] = await keys.approvals();
-    expect(request?.pairing_code).toBe(
-      core.pairingCode(server.accountId, deviceId, computer),
-    );
+    expect(request?.pairing_code).toBe(core.pairingCode(server.accountId, deviceId, computer));
 
     await keys.approve("019a0000-0000-7000-8000-00000000a0a0");
     const answer = server.approved[0] as {
@@ -566,9 +535,7 @@ describe("Keys following the account's rotations", () => {
       name: id === DESKTOP ? "Desktop" : "Chrome on macOS",
       platform: id === DESKTOP ? "macos" : "web",
       ...pair(keys),
-      certificate: toBase64Url(
-        core.certify(next.accountSecret, account, id, keys, 7),
-      ),
+      certificate: toBase64Url(core.certify(next.accountSecret, account, id, keys, 7)),
       certifiedAtMs: 7,
       generation: 1,
     });
@@ -619,13 +586,11 @@ describe("Keys following the account's rotations", () => {
         handoff: {
           generation: 1,
           sealed: toBase64Url(
-            core.sealAccountKeys(nextBundle, account, BROWSER, browser, 7)
-              .sealed,
+            core.sealAccountKeys(nextBundle, account, BROWSER, browser, 7).sealed,
           ),
         },
       }),
-      collectedHandoff: async (generation: number) =>
-        void collected.push(generation),
+      collectedHandoff: async (generation: number) => void collected.push(generation),
     };
     return server;
   }
@@ -645,14 +610,7 @@ describe("Keys following the account's rotations", () => {
       ],
       ["keys:pin", { accountId: account, ...pair(firstPub) }],
     ]);
-    return new Keys(
-      core,
-      server as unknown as ServerClient,
-      vault,
-      account,
-      "Chrome",
-      "Cilica",
-    );
+    return new Keys(core, server as unknown as ServerClient, vault, account, "Chrome", "Cilica");
   }
 
   it("follows a verified rotation, collects its handoff and checks devices by generation", async () => {
@@ -667,9 +625,7 @@ describe("Keys following the account's rotations", () => {
     expect(server.collected).toEqual([1]);
     expect(keys.generations()).toEqual([firstPub, nextPub]);
     const trusted = await keys.trustedDevices();
-    expect([...trusted.current.keys()].sort()).toEqual(
-      [BROWSER, DESKTOP].sort(),
-    );
+    expect([...trusted.current.keys()].sort()).toEqual([BROWSER, DESKTOP].sort());
   });
 
   it("stops when a rotation doesn't follow from the pinned keys", async () => {
@@ -684,10 +640,7 @@ describe("Keys following the account's rotations", () => {
 });
 
 /** `sign_pk || enc_pk`. */
-function concatKeys(keys: {
-  signPk: Uint8Array;
-  encPk: Uint8Array;
-}): Uint8Array {
+function concatKeys(keys: { signPk: Uint8Array; encPk: Uint8Array }): Uint8Array {
   const out = new Uint8Array(64);
   out.set(keys.signPk, 0);
   out.set(keys.encPk, 32);

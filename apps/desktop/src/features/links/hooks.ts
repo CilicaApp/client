@@ -2,12 +2,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { qk } from "@/app/queryKeys";
-import { navigate, openNote } from "@/app/router";
-import { toSummary, useNotes } from "@/features/notes/hooks";
+import { howFromClick, navigate, openNote } from "@/app/router";
+import { useCreateNamedNote, useNotes } from "@/features/notes/hooks";
 import { usePeople } from "@/features/people/hooks";
-import { openNoteToWork } from "@/features/tabs/store";
 import { api, errorMessage } from "@/ipc/client";
-import type { LinkSuggestion, Note, NoteSummary } from "@/ipc/types";
+import type { LinkSuggestion, NoteSummary } from "@/ipc/types";
 import { toast } from "@/lib/toast";
 import { resolveLink, useLinkResolver } from "./resolver";
 
@@ -94,6 +93,29 @@ export function useAnswerLinkSuggestion(noteId: string) {
   });
 }
 
+/**
+ * Take an added link (one in the note's hidden `related` property, not its text) off the note. It
+ * is also turned down, so it is not suggested again.
+ */
+export function useRemoveAddedLink(noteId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (target: string) => api.removeRelatedLink(noteId, target),
+    onSuccess: (summary) => {
+      queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) =>
+        list?.map((n) => (n.id === summary.id ? summary : n)),
+      );
+      // Only the properties changed, so the editor stays as it is.
+      void queryClient.invalidateQueries({ queryKey: qk.note(noteId) });
+      void queryClient.invalidateQueries({ queryKey: qk.versions(noteId) });
+      void queryClient.invalidateQueries({ queryKey: qk.links });
+      void queryClient.invalidateQueries({ queryKey: qk.linkSuggestions(noteId) });
+    },
+    onError: (error) =>
+      toast.error("The link was not removed", { description: errorMessage(error) }),
+  });
+}
+
 /** Keep the editor's link styling in step with the notes list and Saved people. */
 export function useLinkResolverSync() {
   const { data: notes } = useNotes();
@@ -103,38 +125,18 @@ export function useLinkResolverSync() {
   }, [notes, people]);
 }
 
-/** A new note with this title, for a link to a note not created yet. Opens it. */
-export function useCreateLinkedNote() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ title, categoryId }: { title: string; categoryId: string | null }) => {
-      const note = await api.createNote(categoryId);
-      const summary = await api.renameNote(note.id, title);
-      return { ...note, ...summary } satisfies Note;
-    },
-    onSuccess: (note) => {
-      queryClient.setQueryData(qk.note(note.id), note);
-      queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) => [
-        toSummary(note),
-        ...(list ?? []),
-      ]);
-      void queryClient.invalidateQueries({ queryKey: qk.links });
-      openNoteToWork(note.id);
-    },
-    onError: (error) =>
-      toast.error("The note was not created", { description: errorMessage(error) }),
-  });
-}
-
-/** Follow a link: open the note, the person, or create the note it names. */
+/**
+ * Follow a link: open the note, the person, or create the note it names. The tab you are in goes
+ * there; ⌘-click, ⌘⇧-click, ⇧-click and middle-click open it in another tab (`howFromClick`).
+ */
 export function useOpenLink(categoryId: string | null = null) {
-  const create = useCreateLinkedNote();
+  const create = useCreateNamedNote();
   return useCallback(
-    (target: string) => {
+    (target: string, event?: Pick<MouseEvent, "button" | "metaKey" | "ctrlKey" | "shiftKey">) => {
       const resolved = resolveLink(target);
       switch (resolved.kind) {
         case "note":
-          openNote(resolved.noteId);
+          openNote(resolved.noteId, { how: event ? howFromClick(event, "link") : "link" });
           return;
         case "person":
           navigate({ name: "people", personId: resolved.personId });

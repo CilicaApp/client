@@ -42,7 +42,7 @@ pub fn welcome_body(style: ShortcutStyle) -> String {
          ## Ask Cilica\n\n\
          Press **{ask}** to open the assistant. Ask it to sort notes into categories, summarise a meeting or tidy up this note. Every change can be undone.\n\n\
          ## Record a meeting\n\n\
-         Press **{record}** from anywhere, or click Record in the sidebar. Cilica hears your microphone and the call, transcribes it on this computer, and writes a summary with decisions and action items when you stop.\n\n\
+         Press **{record}** from anywhere, or press **{search}** and choose Start or stop recording. Cilica hears your microphone and the call, transcribes it on this computer, and writes a summary with decisions and action items when you stop.\n\n\
          ## Find anything\n\n\
          Press **{search}** to search every note and transcript, or to ask Cilica a question about them.\n"
     )
@@ -76,5 +76,12 @@ mod tests {
         assert!(body.contains("**Ctrl+Shift+R**"));
         assert!(body.contains("**Ctrl+J**"));
         assert!(!body.contains('⌘'));
+    }
+
+    #[test]
+    fn points_at_recording_controls_that_exist() {
+        let body = welcome_body(ShortcutStyle::Mac);
+        assert!(body.contains("choose Start or stop recording"));
+        assert!(!body.contains("in the sidebar"));
     }
 }

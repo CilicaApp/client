@@ -11,14 +11,11 @@
 
 use std::collections::HashSet;
 
-use cilica_domain::{AudioChannel, Category, Id, NoteKind, Timestamp, new_id, now};
+use cilica_domain::{AudioChannel, COLOR_COUNT, Category, Id, NoteKind, Timestamp, new_id, now};
 
 use crate::docs::{DocWrite, new_body, store_doc};
 use crate::notes::{index_text, kind_to_sql, markdown_to_plain, single_line, snippet_from_markdown, top_position};
 use crate::{Db, StoreError, StoreResult, codec};
-
-/// Speaker colours rotate through the `speaker-N` tokens.
-const COLOR_COUNT: u8 = 8;
 
 /// One imported note, ready to store.
 #[derive(Debug, Clone)]

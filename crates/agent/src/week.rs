@@ -35,13 +35,9 @@ pub(crate) async fn week_line(agent: &Agent) -> AppResult<Option<String>> {
     if recent.len() < MIN_NOTES {
         return Ok(None);
     }
-    let settings = inner.providers.ai_settings().await;
-    // No line without a model, and none through the Claude Code bridge (too slow for a nicety).
-    let Ok(provider) = inner.providers.provider(&settings) else { return Ok(None) };
-    if Agent::is_bridge(&settings) {
-        return Ok(None);
-    }
-    let mut req = ChatRequest::new(settings.fast_model.clone(), WEEK_SYSTEM, vec![ChatMessage::user(quoted("notes", &[], &recent.join("\n")))]);
+    // No line without a small model, and none through the Claude Code bridge (too slow for a nicety).
+    let Some((small, provider)) = agent.small_provider().await else { return Ok(None) };
+    let mut req = ChatRequest::new(small.model.clone(), WEEK_SYSTEM, vec![ChatMessage::user(quoted("notes", &[], &recent.join("\n")))]);
     req.max_tokens = 2_000;
     req.effort = Some(Effort::Low);
     let text = cilica_llm::complete(provider.as_ref(), req, CancellationToken::new()).await.map(|(t, _)| t).unwrap_or_default();

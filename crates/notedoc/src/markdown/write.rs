@@ -2,12 +2,14 @@
 //!
 //! This is a port of `@tiptap/markdown`'s `MarkdownManager` serializer together with the
 //! `renderMarkdown` of every extension the note editor uses (StarterKit, lists, tasks, tables,
-//! the note image, sub/superscript and wiki links). Its quirks are kept on purpose, so the
+//! the note image, sub/superscript, wiki links, equations and the paragraph that keeps its
+//! indent). Its quirks are kept on purpose, so the
 //! derived Markdown of a note does not change when the editor moves to Yjs: for example `#`,
 //! `>` and `1.` are never escaped, and list items do not indent their own continuation lines.
 
 use std::collections::{HashMap, HashSet};
 
+use crate::markdown::math::{escape_dollars, math_markdown};
 use crate::markdown::text::{is_js_space, js_trim, utf16_len};
 use crate::node::{Mark, Node};
 use crate::schema::{MarkType, NodeType};
@@ -59,6 +61,8 @@ impl MarkdownWriter {
             NodeType::HardBreak => "  \n".into(),
             NodeType::Image => image_markdown(node),
             NodeType::WikiLink => wiki_markdown(node),
+            NodeType::MathInline => math_markdown(node.attr_str("latex").unwrap_or(""), false),
+            NodeType::MathBlock => math_markdown(node.attr_str("latex").unwrap_or(""), true),
             NodeType::Table => Self::table(node, level),
             NodeType::TableRow | NodeType::TableHeader | NodeType::TableCell => String::new(),
         }
@@ -66,10 +70,11 @@ impl MarkdownWriter {
 
     // ---------- Blocks ---------- //
 
-    /// A paragraph: its inline content, or a marker for the second of two empty paragraphs.
+    /// A paragraph: its inline content with its indent kept, or a marker for the second of two
+    /// empty paragraphs.
     fn paragraph(node: &Node, parent: Option<&Node>, index: usize, level: usize) -> String {
         if !node.content.is_empty() {
-            return Self::render_nodes(&node.content, node, "", level);
+            return keep_indent(&Self::render_nodes(&node.content, node, "", level));
         }
         // An empty paragraph is a blank line; a run of them needs a visible marker
         let previous = index.checked_sub(1).and_then(|i| parent?.content.get(i));
@@ -750,7 +755,7 @@ fn script_delimiter<'s>(span: Option<&str>, short: &'s str, tag: &'s str) -> &'s
 // ---------- Text and atoms ---------- //
 
 /// Text as Markdown: HTML-significant characters as entities and inline syntax characters
-/// backslash-escaped, except inside code.
+/// backslash-escaped (a `$` only where it would read back as an equation), except inside code.
 fn encode_text(node: &Node, parent: Option<&Node>) -> String {
     let in_code = parent.is_some_and(|p| p.kind.is_code())
         || node.marks.iter().any(|m| m.kind == MarkType::Code);
@@ -769,6 +774,28 @@ fn encode_text(node: &Node, parent: Option<&Node>) -> String {
             }
             _ => out.push(c),
         }
+    }
+    escape_dollars(&out)
+}
+
+/// A paragraph's Markdown with its indent kept (`keepIndent` in `indent.ts`): Markdown drops a
+/// line's leading spaces and tabs (or reads four as code), so the first one on each line is
+/// written as a character reference (`&#32;`, `&#9;`) and the rest follow as they are.
+fn keep_indent(paragraph: &str) -> String {
+    let mut out = String::with_capacity(paragraph.len());
+    for (i, line) in paragraph.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        match line.as_bytes().first() {
+            Some(b' ') => out.push_str("&#32;"),
+            Some(b'\t') => out.push_str("&#9;"),
+            _ => {
+                out.push_str(line);
+                continue;
+            }
+        }
+        out.push_str(&line[1..]);
     }
     out
 }

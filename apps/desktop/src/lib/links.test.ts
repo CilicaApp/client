@@ -1,10 +1,12 @@
 import {
+  addedLinkKeys,
   findUnlinked,
   linkKey,
   parseRefs,
   plainLine,
   refsSignature,
   rewriteWikiLinks,
+  withoutAddedLink,
 } from "./links";
 
 const refs = (md: string) => parseRefs(md).map((r) => [r.kind, r.target]);
@@ -107,5 +109,24 @@ describe("mentions and renames", () => {
       "Agreed on the pricing with Marco Diaz.",
     );
     expect(linkKey("  Q3   Planning ")).toBe("q3 planning");
+  });
+});
+
+describe("added links", () => {
+  const body =
+    '---\nrelated:\n  - "[[Pricing]]"\n  - "[[Sam Ortiz|Sam]]"\nunrelated:\n  - "SSO"\n---\n\nSee [[Roadmap]].';
+
+  it("reads only the links in the related property", () => {
+    expect([...addedLinkKeys(body)]).toEqual(["pricing", "sam ortiz"]);
+    expect(addedLinkKeys("See [[Roadmap]].").size).toBe(0);
+  });
+
+  it("removes one and turns it down, like the store", () => {
+    const yaml = body.slice(4, body.indexOf("\n---"));
+    expect(withoutAddedLink(yaml, " pricing ")).toBe(
+      'related:\n  - "[[Sam Ortiz|Sam]]"\nunrelated:\n  - "SSO"\n  - "pricing"',
+    );
+    expect(withoutAddedLink(yaml, "Roadmap")).toBeNull();
+    expect(withoutAddedLink(yaml, "")).toBeNull();
   });
 });

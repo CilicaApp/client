@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ShortcutTip } from "@/app/keybinds";
-import { formatArgs } from "@/features/assistant/AssistantPanel";
+import { formatArgs } from "@/features/assistant/turns";
 import { ProposalCard } from "@/features/proposals/ProposalCard";
 import { TIER_LABEL, toolIcon, toolName } from "@/features/proposals/tools";
 import { CanvasBand } from "@/features/shell/CanvasBand";

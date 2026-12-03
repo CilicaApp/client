@@ -206,6 +206,8 @@ fn install_error(error: &UpdaterError) -> AppError {
         | UpdaterError::TempDirNotOnSameMountPoint
         | UpdaterError::FailedToDetermineExtractPath => AppError::upstream(if cfg!(windows) {
             "Cilica could not start the update's installer. Try again, or download Cilica Setup from GitHub."
+        } else if cfg!(target_os = "linux") {
+            "Cilica could not replace itself. Check you can write to the folder its AppImage is in, then try again."
         } else {
             "Cilica could not replace itself. Check it is in Applications and you can write there, then try again."
         }),

@@ -8,7 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useBackendEvent } from "@/app/backendEvents";
 import { qk } from "@/app/queryKeys";
-import { keepTab } from "@/features/tabs/store";
+import { touchNote } from "@/features/tabs/store";
 import { api, errorMessage } from "@/ipc/client";
 import type { Note, NoteBodySaved, NoteSummary } from "@/ipc/types";
 import { refsSignature } from "@/lib/links";
@@ -47,7 +47,7 @@ export function useNoteDoc(
         const linksChanged = refsSignature(known.current) !== refsSignature(saved.body_md);
         known.current = saved.body_md;
         // Written in: the note's tab stays when another note opens.
-        keepTab(noteId);
+        touchNote(noteId);
         if (linksChanged) void queryClient.invalidateQueries({ queryKey: qk.links });
         queryClient.setQueryData<Note>(qk.note(noteId), (note) =>
           note ? { ...note, ...saved.summary, body_md: saved.body_md } : note,

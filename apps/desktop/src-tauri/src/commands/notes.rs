@@ -58,6 +58,12 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
             Ok(n) => tracing::info!(notes = n, "indexed links"),
             Err(error) => tracing::warn!(%error, "could not index links"),
         }
+        // Snippets written by older rules catch up once, and descriptions become preview summaries.
+        match db.refresh_snippets().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(notes = n, "refreshed snippets"),
+            Err(error) => tracing::warn!(%error, "could not refresh snippets"),
+        }
         // Wall-clock check every hour, so a laptop that sleeps through the night still purges.
         let mut last_purge: Option<Timestamp> = None;
         loop {
@@ -84,6 +90,15 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
 #[specta::specta]
 pub async fn get_home_glance(core: State<'_, Core>) -> AppResult<HomeGlance> {
     Ok(core.db.home_glance(now() - chrono::TimeDelta::days(7)).await?)
+}
+
+/// What a note's own history says about it, for About this note: how it grew and when it was
+/// written (from its saved versions), its links, and for a meeting who spoke when. Counted
+/// locally, in this computer's time zone.
+#[tauri::command]
+#[specta::specta]
+pub async fn note_about(core: State<'_, Core>, note_id: Id) -> AppResult<NoteAbout> {
+    Ok(core.db.note_about(note_id).await?)
 }
 
 /// Every note that is not in Trash, newest first within its category.
@@ -167,6 +182,14 @@ pub async fn accept_link_suggestion(core: State<'_, Core>, note_id: Id, target_n
 #[specta::specta]
 pub async fn dismiss_link_suggestion(core: State<'_, Core>, note_id: Id, target_note_id: Id) -> AppResult<NoteSummary> {
     Ok(core.db.dismiss_link_suggestion(note_id, target_note_id).await?)
+}
+
+/// Take an added link off a note (one in its hidden `related` property, not its text), so it is
+/// not suggested again. `target` is the title or name the link points at.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_related_link(core: State<'_, Core>, note_id: Id, target: String) -> AppResult<NoteSummary> {
+    Ok(core.db.remove_related_link(note_id, &target).await?)
 }
 
 /// Write a note's body as Markdown (History's undo of a restore). It lands on the note's document
@@ -360,6 +383,13 @@ pub async fn reorder_category(core: State<'_, Core>, category_id: Id, position: 
 #[specta::specta]
 pub async fn set_category_collapsed(core: State<'_, Core>, category_id: Id, collapsed: bool) -> AppResult<Category> {
     Ok(core.db.set_category_collapsed(category_id, collapsed).await?)
+}
+
+/// Give the category a colour (1..=8), or take it away with `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_category_color(core: State<'_, Core>, category_id: Id, color_index: Option<u8>) -> AppResult<Category> {
+    Ok(core.db.set_category_color(category_id, color_index).await?)
 }
 
 /// Deletes the category; its notes move to uncategorised.

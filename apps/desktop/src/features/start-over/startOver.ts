@@ -38,10 +38,7 @@ export interface StartOverVisit {
 }
 
 /** The moment for an account as the server described it. */
-export function startOverStage(
-  check: StartOverCheckWire,
-  visit: StartOverVisit,
-): StartOverState {
+export function startOverStage(check: StartOverCheckWire, visit: StartOverVisit): StartOverState {
   if (!check.hasKeys) return { type: "no_keys" };
   if (!visit.sure && (check.devices.length > 0 || check.unlockingPasskeys > 0))
     return {
@@ -86,10 +83,7 @@ export interface StartOverScreen {
 }
 
 /** The screen for `state`. `confirm` and `working` draw their own body under this heading. */
-export function startOverScreen(
-  state: StartOverState,
-  visit: StartOverVisit,
-): StartOverScreen {
+export function startOverScreen(state: StartOverState, visit: StartOverVisit): StartOverScreen {
   const back = backLabel(visit);
   switch (state.type) {
     case "loading":
@@ -161,14 +155,10 @@ export function backLabel(visit: StartOverVisit): string {
 }
 
 /** Names what still unlocks: the newest device, or the passkeys. */
-function stillUnlocksTitle(
-  state: Extract<StartOverState, { type: "still_unlocks" }>,
-): string {
+function stillUnlocksTitle(state: Extract<StartOverState, { type: "still_unlocks" }>): string {
   const [newest] = state.devices;
   if (newest) return `${newest.name} still has your keys`;
-  return state.passkeys === 1
-    ? "Your passkey can still unlock"
-    : "Your passkeys can still unlock";
+  return state.passkeys === 1 ? "Your passkey can still unlock" : "Your passkeys can still unlock";
 }
 
 /** When a device was last used, in words ("today", "3 days ago"). */

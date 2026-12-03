@@ -37,12 +37,16 @@ pub enum NodeType {
     TableCell,
     /// An Obsidian `[[link]]` or `![[embed]]`: an inline atom.
     WikiLink,
+    /// An equation inside a sentence (`$E = mc^2$`): an inline atom holding its LaTeX.
+    MathInline,
+    /// An equation on its own lines (`$$ … $$`): a block atom holding its LaTeX.
+    MathBlock,
     Text,
 }
 
 impl NodeType {
     /// Every type, for lookups by name.
-    const ALL: [NodeType; 19] = [
+    const ALL: [NodeType; 21] = [
         NodeType::Doc,
         NodeType::Paragraph,
         NodeType::Heading,
@@ -61,6 +65,8 @@ impl NodeType {
         NodeType::TableHeader,
         NodeType::TableCell,
         NodeType::WikiLink,
+        NodeType::MathInline,
+        NodeType::MathBlock,
         NodeType::Text,
     ];
 
@@ -85,6 +91,8 @@ impl NodeType {
             NodeType::TableHeader => "tableHeader",
             NodeType::TableCell => "tableCell",
             NodeType::WikiLink => "wikiLink",
+            NodeType::MathInline => "mathInline",
+            NodeType::MathBlock => "mathBlock",
             NodeType::Text => "text",
         }
     }
@@ -111,6 +119,7 @@ impl NodeType {
                 json!({ "colspan": 1, "rowspan": 1, "colwidth": null, "align": null })
             }
             NodeType::WikiLink => json!({ "target": "", "alias": null, "embed": false }),
+            NodeType::MathInline | NodeType::MathBlock => json!({ "latex": "" }),
             _ => json!({}),
         };
         match pairs {

@@ -94,7 +94,7 @@ export function speakerSourceHint(source: SpeakerSource, engine: SttEngine, rela
           return "AssemblyAI labels each person as they talk, on the call and in the room. In beta: very short turns may stay unlabelled.";
       }
     case "off":
-      return "The transcript shows You for your microphone and Others for the call.";
+      return "The transcript shows what was said without saying who said it.";
   }
 }
 

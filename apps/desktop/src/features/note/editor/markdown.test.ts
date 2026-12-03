@@ -44,6 +44,9 @@ const EXACT = [
   "#tag at the start and #nested/tag in the middle",
   "Code stays code: `[[not a link]]`",
   "```\n[[not a link]]\n```",
+  // An indent stays text instead of turning the paragraph into code.
+  "&#9;Indented\n\n&#9;\tTwice, with a\ttab inside",
+  "&#32;   Four spaces",
 ];
 
 describe("editor Markdown round-trip", () => {

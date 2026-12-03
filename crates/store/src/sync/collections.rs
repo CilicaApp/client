@@ -130,7 +130,7 @@ static COLLECTIONS: &[Collection] = &[
         name: "category",
         rank: 0,
         scope: Some(DataScope::Categories),
-        source: Source::Table(TableSpec { table: "categories", columns: &[("name", Text), ("position", Real)], singleton: None, stamp: None, note_column: None }),
+        source: Source::Table(TableSpec { table: "categories", columns: &[("name", Text), ("position", Real), ("color_index", Int)], singleton: None, stamp: None, note_column: None }),
     },
     Collection {
         name: "attachment",
@@ -250,7 +250,7 @@ static COLLECTIONS: &[Collection] = &[
         scope: Some(DataScope::Threads),
         source: Source::Table(TableSpec {
             table: "messages",
-            columns: &[("thread_id", Text), ("turn_id", Text), ("role", Text), ("parts_json", Text), ("raw_json", Text), ("created_at", Text)],
+            columns: &[("thread_id", Text), ("turn_id", Text), ("role", Text), ("parts_json", Text), ("raw_json", Text), ("created_at", Text), ("kept", Int)],
             singleton: None,
             stamp: Some("created_at"),
             note_column: None,
@@ -323,6 +323,7 @@ pub(crate) const PROPERTIES: &str = "properties";
 /// keys live in this computer's keychain, window and login items, updates) stays per computer.
 pub const PERSONAL_SETTINGS: &[&str] = &[
     "/appearance/theme",
+    "/appearance/scheme",
     "/appearance/note_font",
     "/appearance/scene_headings",
     "/appearance/home_face",
@@ -334,6 +335,7 @@ pub const PERSONAL_SETTINGS: &[&str] = &[
     "/ai/auto_apply_edits",
     "/ai/conversation_retention_days",
     "/ai/suggestions",
+    "/ai/note_summaries",
     "/sounds/enabled",
     "/sounds/recording_start_stop",
     "/sounds/notes_ready",
@@ -351,6 +353,7 @@ pub const PERSONAL_SETTINGS: &[&str] = &[
     "/keybinds",
     "/safe_for_work",
     "/tabs",
+    "/achievements/toasts",
 ];
 
 /// The personal settings as fields, defaults filled in, with the defaults themselves.

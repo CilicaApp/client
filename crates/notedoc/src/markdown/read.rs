@@ -5,7 +5,8 @@
 //! Markdown reading (marked plus TipTap's handlers) does differently: blank lines become empty
 //! paragraphs, entities other than `&lt; &gt; &quot; &amp;` and numeric ones stay as written,
 //! `^x^`/`~x~` follow `scripts.ts`, bare URLs are linked, mixed task and bullet items split into
-//! separate lists, a lone image is a block, and inline HTML maps onto marks.
+//! separate lists, a lone image is a block, inline HTML maps onto marks, and `$…$` and
+//! `$$…$$` are equations (found and masked before the parse, see [`math`](super::math)).
 
 use std::ops::Range;
 
@@ -14,6 +15,7 @@ use serde_json::Value;
 
 use crate::markdown::html::{self, HtmlTag};
 use crate::markdown::inline::{Piece, Segment, segments};
+use crate::markdown::math::{Equations, Part};
 use crate::markdown::text::decode_entity;
 use crate::node::{Mark, Node};
 use crate::schema::{MarkType, NodeType};
@@ -45,6 +47,8 @@ pub struct MarkdownReader<'a> {
     src: &'a str,
     events: Vec<(Event<'a>, Range<usize>)>,
     pos: usize,
+    /// The equations masked in `src`.
+    equations: Equations,
 }
 
 impl<'a> MarkdownReader<'a> {
@@ -52,7 +56,8 @@ impl<'a> MarkdownReader<'a> {
     pub fn read(markdown: &str) -> Node {
         // The editor reads `\r\n` and `\r` as `\n`
         let src = markdown.replace("\r\n", "\n").replace('\r', "\n");
-        let mut reader = MarkdownReader::new(&src);
+        let (src, equations) = Equations::mask(src, parse);
+        let mut reader = MarkdownReader::new(&src, equations);
         let blocks = reader.blocks(None);
         let mut content = reader.with_gaps(blocks, Gaps::Document);
 
@@ -63,19 +68,13 @@ impl<'a> MarkdownReader<'a> {
         Node::with_content(NodeType::Doc, content)
     }
 
-    /// A reader over `src` with the extensions the editor's dialect needs.
-    fn new(src: &'a str) -> Self {
-        let options = Options::ENABLE_TABLES
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_WIKILINKS
-            // Read so a single `~` is never strikethrough; the runs are re-read as text below
-            | Options::ENABLE_SUBSCRIPT;
-        let events = Parser::new_ext(src, options).into_offset_iter().collect();
+    /// A reader over `src`, whose `equations` are masked already.
+    fn new(src: &'a str, equations: Equations) -> Self {
         MarkdownReader {
             src,
-            events,
+            events: parse(src),
             pos: 0,
+            equations,
         }
     }
 
@@ -174,6 +173,13 @@ impl<'a> MarkdownReader<'a> {
             Tag::CodeBlock(kind) => vec![self.code_block(kind)],
             Tag::List(start) => self.list(start),
             Tag::Table(aligns) => vec![self.table(&aligns)],
+            // A block equation, masked as an HTML comment
+            Tag::HtmlBlock if self.equations.block_in(&range).is_some() => {
+                let latex = self.equations.block_in(&range).unwrap_or_default();
+                let node = Node::new(NodeType::MathBlock).attr("latex", latex);
+                self.skip_tag();
+                vec![node]
+            }
             Tag::HtmlBlock => {
                 let mut raw = String::new();
                 while let Some((event, _)) = self.next() {
@@ -458,7 +464,21 @@ impl<'a> MarkdownReader<'a> {
             last_end = range.end;
             match event {
                 Event::Text(text) => {
-                    out.pieces.extend(self.text_pieces(&text, &range, text_end));
+                    for part in self.equations.split(range.clone()) {
+                        match part {
+                            Part::Text(r) if r == range => {
+                                out.pieces.extend(self.text_pieces(&text, &r, text_end));
+                            }
+                            Part::Text(r) => {
+                                let raw = &self.src[r.clone()];
+                                out.pieces.extend(self.text_pieces(raw, &r, text_end));
+                                text_end = r.end;
+                            }
+                            Part::Math(latex) => {
+                                out.atom(Node::new(NodeType::MathInline).attr("latex", latex))
+                            }
+                        }
+                    }
                     text_end = range.end;
                 }
                 Event::Code(code) => out.atom_text(&code, Mark::new(MarkType::Code)),
@@ -474,7 +494,14 @@ impl<'a> MarkdownReader<'a> {
                 // Single-tilde runs are re-read from source with the editor's rule
                 Event::Start(Tag::Subscript | Tag::Superscript) => {
                     self.skip_tag();
-                    out.pieces.extend(raw_pieces(&self.src[range.clone()]));
+                    for part in self.equations.split(range.clone()) {
+                        match part {
+                            Part::Text(r) => out.pieces.extend(raw_pieces(&self.src[r])),
+                            Part::Math(latex) => {
+                                out.atom(Node::new(NodeType::MathInline).attr("latex", latex))
+                            }
+                        }
+                    }
                     text_end = range.end;
                 }
                 Event::Start(Tag::Link {
@@ -721,6 +748,18 @@ impl InlineBuilder {
 }
 
 // ---------- Helpers ---------- //
+
+/// The events and source ranges of `src`, parsed with the extensions the editor's dialect
+/// needs.
+fn parse(src: &str) -> Vec<(Event<'_>, Range<usize>)> {
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_WIKILINKS
+        // Read so a single `~` is never strikethrough; the runs are re-read as text below
+        | Options::ENABLE_SUBSCRIPT;
+    Parser::new_ext(src, options).into_offset_iter().collect()
+}
 
 /// True for tags that start a block.
 fn is_block(tag: &Tag) -> bool {

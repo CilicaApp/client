@@ -88,25 +88,27 @@ describe("Cilica's own services in the preview", () => {
     services.chooseCilicaAssistant(null);
     expect(state.settings.transcription.engine).toBe("cilica_cloud");
     expect(state.settings.transcription.cloud.relay?.provider).toBe("Soniox");
-    expect(state.settings.ai).toMatchObject({
+    const chosen = (id: string) => state.settings.ai.models.find((m) => m.id === id);
+    expect(chosen(state.settings.ai.model_id)).toMatchObject({
       provider: "cilica",
       model: "sonnet",
-      fast_model: "haiku",
+    });
+    expect(chosen(state.settings.ai.small_model_id)).toMatchObject({
+      provider: "cilica",
+      model: "haiku",
     });
 
     signOut();
     expect(state.settings.transcription.engine).toBe("deepgram");
-    expect(state.settings.ai.provider).toBe("anthropic");
+    expect(chosen(state.settings.ai.model_id)?.provider).toBe("anthropic");
+    expect(state.settings.ai.models.some((m) => m.provider === "cilica")).toBe(false);
     const titles = events.flatMap((e) => (e.type === "toast" ? [e.toast.title] : []));
-    expect(titles).toEqual([
-      "Transcription is back on Deepgram",
-      "Cilica is back on your earlier provider",
-    ]);
+    expect(titles).toEqual(["Transcription is back on Deepgram", "Cilica is back on Anthropic"]);
   });
 
   it("refuses models that aren't on the plan, saying where to add them", () => {
     const { services } = setup(signedIn(false));
-    expect(services.cilicaProblem()).toContain("cilica.si/pricing");
+    expect(services.cilica.problem()).toContain("cilica.si/pricing");
     expect(() => services.chooseCilicaAssistant(null)).toThrow(/aren't included in your plan/);
   });
 });

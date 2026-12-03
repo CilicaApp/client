@@ -1,12 +1,20 @@
 import { ArrowLeft, PanelLeft, PanelRight } from "lucide-react";
-import type { ReactNode } from "react";
-import { useShortcut } from "@/app/keybinds";
+import { createContext, type ReactNode, useContext } from "react";
+import { runAction, useShortcut } from "@/app/keybinds";
 import { can, isMac } from "@/app/platform";
-import { useRouter } from "@/app/router";
 import { isTauri } from "@/ipc/client";
 import { CanvasBandLayout, IconButton, TrafficLightsSpace, WindowControls } from "@/ui";
 import { usePanels } from "./panels";
 import { useWindowControls } from "./useWindowControls";
+
+/**
+ * Which window edges this view's band touches. Two notes side by side each get half the canvas:
+ * the left one keeps the sidebar's controls, the right one Cilica's and the window's.
+ */
+export const CanvasPane = createContext<{ left: boolean; right: boolean }>({
+  left: true,
+  right: true,
+});
 
 /**
  * The band at the top of every canvas view. It brings back the sidebar toggle (and leaves room
@@ -14,7 +22,7 @@ import { useWindowControls } from "./useWindowControls";
  * shows it (the panel carries its own hide button).
  *
  * Any view with a breadcrumb gets a back button before it that returns to the view you came from
- * (home when there is none). A view that has its own way back (a task report) passes `back={false}`.
+ * (home when there is none), or, in a tab, along that tab's own trail (`nav.back`). A view that has its own way back (a task report) passes `back={false}`.
  */
 export function CanvasBand({
   start,
@@ -38,12 +46,13 @@ export function CanvasBand({
   const sidebarKeys = useShortcut("sidebar.toggle");
   const assistantKeys = useShortcut("assistant.toggle");
   const controls = useWindowControls();
-  const goBack = useRouter((s) => s.back);
+  const backKeys = useShortcut("nav.back");
+  const edges = useContext(CanvasPane);
   return (
     <CanvasBandLayout
       start={
         <>
-          {!sidebarOpen && (
+          {edges.left && !sidebarOpen && (
             <>
               {isMac && can.windowChrome && <TrafficLightsSpace preview={!isTauri} />}
               <IconButton
@@ -55,7 +64,15 @@ export function CanvasBand({
               />
             </>
           )}
-          {back && <IconButton icon={ArrowLeft} iconMotion="arrow" label="Back" onClick={goBack} />}
+          {back && (
+            <IconButton
+              icon={ArrowLeft}
+              iconMotion="arrow"
+              label="Back"
+              shortcut={backKeys}
+              onClick={() => runAction("nav.back")}
+            />
+          )}
           {start}
         </>
       }
@@ -64,7 +81,7 @@ export function CanvasBand({
       end={
         <>
           {end}
-          {can.assistant && !assistantOpen && (
+          {can.assistant && edges.right && !assistantOpen && (
             <IconButton
               icon={PanelRight}
               label="Ask Cilica"
@@ -72,7 +89,9 @@ export function CanvasBand({
               onClick={toggleAssistant}
             />
           )}
-          {!isMac && can.windowChrome && !assistantOpen && <WindowControls {...controls} />}
+          {edges.right && !isMac && can.windowChrome && !assistantOpen && (
+            <WindowControls {...controls} />
+          )}
         </>
       }
     />

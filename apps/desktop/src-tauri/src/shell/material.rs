@@ -57,7 +57,7 @@ fn sync_on_main_thread(app: &AppHandle) {
     let appearance = shell.settings().appearance;
     let enabled = WINDOW_MATERIAL && appearance.transparency && !os_reduces_transparency();
     // Only Mica takes the theme as a parameter; the macOS materials follow the window appearance.
-    let dark = cfg!(target_os = "windows") && is_dark(&window, appearance.theme);
+    let dark = cfg!(target_os = "windows") && is_dark(&window, &appearance);
     let Ok(mut state) = shell.material.lock() else { return };
     if state.wanted == Some((enabled, dark)) {
         return;
@@ -68,8 +68,8 @@ fn sync_on_main_thread(app: &AppHandle) {
     tracing::info!(material = ?state.applied, enabled, "window material");
 }
 
-fn is_dark(window: &WebviewWindow, mode: cilica_domain::ThemeMode) -> bool {
-    mode.is_dark().unwrap_or_else(|| matches!(window.theme(), Ok(Theme::Dark)))
+fn is_dark(window: &WebviewWindow, appearance: &cilica_domain::AppearanceSettings) -> bool {
+    appearance.is_dark().unwrap_or_else(|| matches!(window.theme(), Ok(Theme::Dark)))
 }
 
 #[cfg(target_os = "macos")]

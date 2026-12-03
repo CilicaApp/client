@@ -21,6 +21,17 @@ const WEB_EDITOR = import.meta.env.MODE === "web";
  */
 export const isWeb: boolean = WEB_EDITOR;
 
+/** Privacy copy names the device people are holding. */
+export const THIS_DEVICE = isWeb ? "this browser" : isMac ? "this Mac" : "this computer";
+
+/** Where people change the system's permissions on this OS. */
+export const SYSTEM_SETTINGS =
+  os === "macos"
+    ? "System Settings"
+    : os === "windows"
+      ? "Windows Settings"
+      : "your system settings";
+
 /**
  * What the server opens the web editor for (`GET /api/v1/web-editor`): everything, or only the
  * notes shared with this person, when their plan doesn't include the web editor (guests don't
@@ -49,10 +60,14 @@ export const can = {
   imports: !isWeb,
   /** A note's version history (kept on each computer). */
   history: !isWeb,
+  /** About this note, counted from the versions and transcripts each computer keeps. */
+  about: !isWeb,
   /** Add images to notes, save files, export. */
   files: !isWeb,
   /** The swear jar, which counts on each computer. */
   swearJar: !isWeb,
+  /** Achievements, which each computer earns from its own copy of the notes and meetings. */
+  achievements: !isWeb,
   /** Remove other devices, which changes the personal space's key for the whole account. */
   manageKeys: !isWeb,
 } as const;

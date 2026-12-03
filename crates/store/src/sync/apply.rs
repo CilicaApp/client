@@ -11,6 +11,7 @@ use sqlx::{Sqlite, Transaction};
 
 use super::collections::{Collection, Fields, PROPERTIES, Source, TableSpec, write_row, write_settings};
 use crate::docs::{DocWrite, fetch_state, store_doc, with_properties};
+use crate::gists::sync_gist;
 use crate::notes::{aliases_column, changed_a_lot, fetch_note, fts_set_text, insert_version, reindex_in, snippet_from_markdown};
 use super::safe;
 use crate::{Db, StoreError, StoreResult, codec};
@@ -264,6 +265,10 @@ async fn write_note_properties(tx: &mut Transaction<'static, Sqlite>, local_id: 
     }
     let body_md = with_properties(wanted, text);
     sqlx::query("UPDATE notes SET body_md = ?, aliases = ? WHERE id = ?").bind(&body_md).bind(aliases_column(&body_md)).bind(local_id).execute(&mut **tx).await?;
+    // A `description` property is the note's gist
+    if let Ok(id) = Id::parse_str(local_id) {
+        sync_gist(tx, id, &body, &body_md).await?;
+    }
     Ok(())
 }
 
@@ -332,6 +337,7 @@ impl Db {
                 .execute(&mut *tx)
                 .await?;
             fts_set_text(&mut tx, note_id, &note.title, &body_md).await?;
+            sync_gist(&mut tx, note_id, &note.body_md, &body_md).await?;
         }
         store_doc(&mut tx, note_id, &doc, DocWrite::Synced).await?;
         sqlx::query("DELETE FROM sync_applying").execute(&mut *tx).await?;

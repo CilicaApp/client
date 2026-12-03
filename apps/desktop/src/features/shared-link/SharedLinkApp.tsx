@@ -16,11 +16,7 @@ import { MotionConfig } from "motion/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { os, styleNonce } from "@/app/platform";
 import { createQueryClient } from "@/app/queryClient";
-import {
-  type Collaborator,
-  editingLine,
-  presenceLabel,
-} from "@/features/collab";
+import { type Collaborator, editingLine, presenceLabel } from "@/features/collab";
 import {
   appLink,
   type LinkAddress,
@@ -33,10 +29,10 @@ import {
   CanvasBandLayout,
   CanvasSheet,
   Chip,
-  DecryptLoader,
-  faultDetails,
   Crumb,
+  DecryptLoader,
   Field,
+  faultDetails,
   PageColumn,
   PresenceBar,
   SceneDetails,
@@ -99,26 +95,18 @@ function SharedLinkPage() {
     case "incomplete":
       return (
         <ScenePage kind="stop" title="Link incomplete">
-          <SceneMessage
-            art="linkOff"
-            title="Part of this link is missing"
-            actions={<GoHome />}
-          >
-            So the note can't be opened. Copy the whole link again, or ask
-            whoever shared it to send it again.
+          <SceneMessage art="linkOff" title="Part of this link is missing" actions={<GoHome />}>
+            So the note can't be opened. Copy the whole link again, or ask whoever shared it to send
+            it again.
           </SceneMessage>
         </ScenePage>
       );
     case "off":
       return (
         <ScenePage kind="stop" title="Link turned off">
-          <SceneMessage
-            art="linkOff"
-            title="This link was turned off"
-            actions={<GoHome />}
-          >
-            Whoever shared this note turned the link off, so it doesn't open any
-            more. Ask them for a new link if you still need it.
+          <SceneMessage art="linkOff" title="This link was turned off" actions={<GoHome />}>
+            Whoever shared this note turned the link off, so it doesn't open any more. Ask them for
+            a new link if you still need it.
           </SceneMessage>
         </ScenePage>
       );
@@ -129,11 +117,7 @@ function SharedLinkPage() {
             art="browserOff"
             title="The note couldn't open"
             actions={
-              <Button
-                variant="primary"
-                icon={RotateCw}
-                onClick={() => location.reload()}
-              >
+              <Button variant="primary" icon={RotateCw} onClick={() => location.reload()}>
                 Try again
               </Button>
             }
@@ -146,9 +130,7 @@ function SharedLinkPage() {
     case "needs_name":
       return link ? <NameStep link={link} ownerName={state.ownerName} /> : null;
     case "open":
-      return link && address ? (
-        <OpenNote link={link} note={state.note} address={address} />
-      ) : null;
+      return link && address ? <OpenNote link={link} note={state.note} address={address} /> : null;
   }
 }
 
@@ -162,13 +144,7 @@ function GoHome() {
 }
 
 /** An editing link: the name others in the note see, before it opens. */
-function NameStep({
-  link,
-  ownerName,
-}: {
-  link: SharedLink;
-  ownerName: string;
-}) {
+function NameStep({ link, ownerName }: { link: SharedLink; ownerName: string }) {
   const [name, setName] = useState("");
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -179,19 +155,12 @@ function NameStep({
       <SetupStep
         id="name"
         status="active"
-        title={
-          ownerName
-            ? `${ownerName} shared a note with you`
-            : "A note was shared with you"
-        }
+        title={ownerName ? `${ownerName} shared a note with you` : "A note was shared with you"}
         summary=""
         description="You can edit it with anyone else who has the link. Say who you are first."
       >
         <form onSubmit={submit}>
-          <SetupField
-            label="Your name, shown to others in this note"
-            htmlFor="guest-name"
-          >
+          <SetupField label="Your name, shown to others in this note" htmlFor="guest-name">
             <SetupFieldRow>
               <Field
                 id="guest-name"
@@ -208,8 +177,7 @@ function NameStep({
           </SetupField>
         </form>
         <SetupNote>
-          Nothing about you is kept in this browser. Close the page and you're
-          gone.
+          Nothing about you is kept in this browser. Close the page and you're gone.
         </SetupNote>
       </SetupStep>
     </ScenePage>

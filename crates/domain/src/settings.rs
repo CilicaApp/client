@@ -5,43 +5,99 @@ use specta::Type;
 
 use crate::{ProviderKind, TranscriptionService};
 
+/// The theme: which palette and pixel scene the window wears. Each one has a light and a dark
+/// version; [`ColorScheme`] picks between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
+    /// Cilica's own colours, with no scene.
     #[default]
+    Plain,
+    /// The pixel ridgeline: dawn in light, night with stars in dark.
+    Ridgeline,
+    /// Plum and lilac over a violet ridgeline.
+    Dusk,
+    /// Sage and green over a pine forest.
+    Pines,
+    /// Sand and rust over desert buttes.
+    Mesa,
+    /// Sea-glass and cobalt over a headland and a lighthouse.
+    Ocean,
+    /// Steel and indigo over a skyline: glass by day, lit windows by night.
+    City,
+    /// Living: the ridgeline through the day, by the clock.
+    AllDay,
+    /// Living: the pine forest through the year, by the month.
+    FourSeasons,
+    /// Living: the ridgeline with a star for every note.
+    NightSky,
+    /// Living: deep water far from land, where rare things pass through.
+    OpenWater,
+}
+
+/// Light or dark, for whichever theme is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorScheme {
+    /// Follows the computer. All day and Open water follow the clock instead, and Night sky stays
+    /// dark.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+/// A theme as any build has stored it. Before light and dark became a setting of their own, each
+/// theme was one or the other, so the old names carry a scheme with them.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredTheme {
+    Plain,
+    Ridgeline,
+    Tide,
+    Dusk,
+    Pines,
+    Mesa,
+    Ocean,
+    City,
+    AllDay,
+    FourSeasons,
+    NightSky,
+    OpenWater,
     System,
     Light,
     Dark,
-    /// Light, with the pixel ridgeline at dawn behind the window.
     RidgelineDawn,
-    /// Dark, with the ridgeline at night.
     RidgelineNight,
-    /// A cool light palette over a misty blue ridgeline.
-    Tide,
-    /// A plum dark palette over a violet ridgeline.
-    Dusk,
-    /// A sage light palette over a pine forest.
-    Pines,
-    /// A sand light palette over desert buttes.
-    Mesa,
-    /// A sea-glass light palette over open sea, a headland and a lighthouse.
-    Ocean,
-    /// A navy dark palette over the same sea by moonlight.
     OceanNight,
 }
 
-impl ThemeMode {
-    /// Whether the theme is dark. `None` follows the system.
-    pub fn is_dark(self) -> Option<bool> {
+impl StoredTheme {
+    /// The theme, the scheme it has when none is stored beside it, and whether this is a name only
+    /// an older build writes. Such a name arrives from a device that has not updated, and means
+    /// its scheme whatever is stored beside it.
+    fn split(self) -> (ThemeMode, ColorScheme, bool) {
+        use ColorScheme::{Auto, Dark, Light};
         match self {
-            Self::System => None,
-            Self::Light
-            | Self::RidgelineDawn
-            | Self::Tide
-            | Self::Pines
-            | Self::Mesa
-            | Self::Ocean => Some(false),
-            Self::Dark | Self::RidgelineNight | Self::Dusk | Self::OceanNight => Some(true),
+            Self::Plain => (ThemeMode::Plain, Auto, false),
+            Self::System => (ThemeMode::Plain, Auto, true),
+            Self::Light => (ThemeMode::Plain, Light, true),
+            Self::Dark => (ThemeMode::Plain, Dark, true),
+            Self::Ridgeline => (ThemeMode::Ridgeline, Auto, false),
+            Self::RidgelineDawn => (ThemeMode::Ridgeline, Light, true),
+            Self::RidgelineNight => (ThemeMode::Ridgeline, Dark, true),
+            Self::OceanNight => (ThemeMode::Ocean, Dark, true),
+            // Tide went when Ocean covered the same ground; it reads as Ocean by day.
+            Self::Tide => (ThemeMode::Ocean, Light, true),
+            Self::Dusk => (ThemeMode::Dusk, Dark, false),
+            Self::Pines => (ThemeMode::Pines, Light, false),
+            Self::Mesa => (ThemeMode::Mesa, Light, false),
+            Self::Ocean => (ThemeMode::Ocean, Light, false),
+            Self::City => (ThemeMode::City, Auto, false),
+            Self::AllDay => (ThemeMode::AllDay, Auto, false),
+            Self::FourSeasons => (ThemeMode::FourSeasons, Auto, false),
+            Self::NightSky => (ThemeMode::NightSky, Auto, false),
+            Self::OpenWater => (ThemeMode::OpenWater, Auto, false),
         }
     }
 }
@@ -90,10 +146,12 @@ pub enum HomeFace {
     Doodle,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(default)]
 pub struct AppearanceSettings {
     pub theme: ThemeMode,
+    /// Light or dark, for whichever theme is chosen.
+    pub scheme: ColorScheme,
     /// When false every glass layer paints its opaque ground.
     pub transparency: bool,
     pub note_font: NoteFont,
@@ -102,10 +160,52 @@ pub struct AppearanceSettings {
     pub home_face: HomeFace,
 }
 
+impl AppearanceSettings {
+    /// Whether the window is dark. `None` follows the system: the UI sets the base itself for the
+    /// themes that turn with the clock.
+    pub fn is_dark(&self) -> Option<bool> {
+        match self.scheme {
+            ColorScheme::Light => Some(false),
+            ColorScheme::Dark => Some(true),
+            ColorScheme::Auto if self.theme == ThemeMode::NightSky => Some(true),
+            ColorScheme::Auto => None,
+        }
+    }
+}
+
+/// Appearance as stored: every field optional, and the theme under any name it has had.
+#[derive(Deserialize)]
+struct StoredAppearance {
+    theme: Option<StoredTheme>,
+    scheme: Option<ColorScheme>,
+    transparency: Option<bool>,
+    note_font: Option<NoteFont>,
+    scene_headings: Option<bool>,
+    home_face: Option<HomeFace>,
+}
+
+impl<'de> Deserialize<'de> for AppearanceSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = StoredAppearance::deserialize(deserializer)?;
+        let defaults = Self::default();
+        let (theme, kept, old_name) =
+            stored.theme.map_or((defaults.theme, defaults.scheme, false), StoredTheme::split);
+        Ok(Self {
+            theme,
+            scheme: if old_name { kept } else { stored.scheme.unwrap_or(kept) },
+            transparency: stored.transparency.unwrap_or(defaults.transparency),
+            note_font: stored.note_font.unwrap_or(defaults.note_font),
+            scene_headings: stored.scene_headings.unwrap_or(defaults.scene_headings),
+            home_face: stored.home_face.unwrap_or(defaults.home_face),
+        })
+    }
+}
+
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::System,
+            theme: ThemeMode::Plain,
+            scheme: ColorScheme::Auto,
             transparency: true,
             note_font: NoteFont::Sans,
             scene_headings: true,
@@ -291,16 +391,44 @@ impl Default for TranscriptionSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(default)]
-pub struct AiSettings {
+/// A model the user added in Settings › AI: where it runs and what the provider calls it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AiModel {
+    /// Stable id the standard and small choices point at. Never shown.
+    pub id: String,
     pub provider: ProviderKind,
-    /// Model for the assistant and summaries.
+    /// The name as the provider lists it. Empty for Claude Code, which picks its own.
     pub model: String,
-    /// Model for titles, snippets and prompt chips.
-    pub fast_model: String,
-    /// For OpenAI-compatible and Ollama providers.
+    /// The server, for OpenAI-compatible and Ollama providers. `None` is the provider's default.
     pub base_url: Option<String>,
+}
+
+impl AiModel {
+    /// A model with a fresh id.
+    pub fn new(provider: ProviderKind, model: impl Into<String>, base_url: Option<String>) -> Self {
+        Self { id: uuid::Uuid::now_v7().to_string(), provider, model: model.into(), base_url }
+    }
+
+    /// The server address, when one is set.
+    pub fn server(&self) -> Option<&str> {
+        self.base_url.as_deref().map(str::trim).filter(|u| !u.is_empty())
+    }
+
+    /// Whether this is the same model on the same server as `other`, whatever their ids.
+    pub fn same_as(&self, other: &AiModel) -> bool {
+        self.provider == other.provider && self.model == other.model && self.server() == other.server()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct AiSettings {
+    /// Every model the user added. Never empty once loaded.
+    pub models: Vec<AiModel>,
+    /// The standard model: the assistant and meeting notes. An id in [`Self::models`].
+    pub model_id: String,
+    /// The small model: titles, snippets, prompt chips and note summaries. An id in
+    /// [`Self::models`].
+    pub small_model_id: String,
     /// Promote the Edit tier to auto-apply (still versioned). Destructive can never be promoted.
     pub auto_apply_edits: bool,
     /// Conversations with no new message for this many days are deleted. 0 keeps them for ever.
@@ -308,72 +436,188 @@ pub struct AiSettings {
     /// Suggest up to 3 things to do with the open note while Cilica is idle (prompt chips).
     /// Off: Cilica only calls the model when you ask it something.
     pub suggestions: bool,
-    /// The provider and models in use before the person chose Cilica's own, restored when they
-    /// sign out or the server stops offering it.
-    pub before_cilica: Option<Box<AiChoice>>,
+    /// When you leave a note you changed, the small model writes a one-line summary for its
+    /// hover preview. Off: no summaries are written unless you ask for them in Settings › AI.
+    pub note_summaries: bool,
+    /// The standard and small choices in use before the person chose Cilica's own models,
+    /// restored when they sign out or the server stops offering them.
+    pub before_cilica: Option<AiChoice>,
 }
 
-/// A provider with the models and address chosen for it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+/// Which added models the standard and small choices point at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AiChoice {
-    pub provider: ProviderKind,
-    pub model: String,
-    pub fast_model: String,
-    pub base_url: Option<String>,
+    pub model_id: String,
+    pub small_model_id: String,
 }
 
-impl AiSettings {
-    /// The provider and models chosen now.
-    pub fn choice(&self) -> AiChoice {
-        AiChoice { provider: self.provider, model: self.model.clone(), fast_model: self.fast_model.clone(), base_url: self.base_url.clone() }
-    }
-
-    /// Switches to `choice`.
-    pub fn apply(&mut self, choice: AiChoice) {
-        self.provider = choice.provider;
-        self.model = choice.model;
-        self.fast_model = choice.fast_model;
-        self.base_url = choice.base_url;
-    }
-}
+const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+const DEFAULT_SMALL_MODEL: &str = "claude-haiku-5-5";
 
 impl Default for AiSettings {
     fn default() -> Self {
+        let model = |id: &str, name: &str| AiModel { id: id.into(), provider: ProviderKind::Anthropic, model: name.into(), base_url: None };
         Self {
-            provider: ProviderKind::Anthropic,
-            model: "claude-sonnet-5-5".into(),
-            fast_model: "claude-haiku-5-5".into(),
-            base_url: None,
+            models: vec![model("standard", DEFAULT_MODEL), model("small", DEFAULT_SMALL_MODEL)],
+            model_id: "standard".into(),
+            small_model_id: "small".into(),
             auto_apply_edits: false,
             conversation_retention_days: 7,
             suggestions: true,
+            note_summaries: true,
             before_cilica: None,
         }
     }
 }
 
 impl AiSettings {
-    /// Swap in the default Claude models when the provider serves only Claude models but the stored
-    /// ones came from another provider (for example "qwen3:8b" left over after switching from Ollama).
-    /// Returns whether anything changed.
-    pub fn fit_models_to_provider(&mut self) -> bool {
-        if !matches!(
-            self.provider,
-            ProviderKind::Anthropic | ProviderKind::ClaudeCode
-        ) {
-            return false;
+    /// The model for the assistant and meeting notes: the chosen one, or the first added when the
+    /// choice no longer exists. `None` only when no model is added at all.
+    pub fn standard(&self) -> Option<&AiModel> {
+        self.find(&self.model_id).or_else(|| self.models.first())
+    }
+
+    /// The model for small tasks. Follows the standard model when its own choice no longer exists.
+    pub fn small(&self) -> Option<&AiModel> {
+        self.find(&self.small_model_id).or_else(|| self.standard())
+    }
+
+    fn find(&self, id: &str) -> Option<&AiModel> {
+        self.models.iter().find(|m| m.id == id)
+    }
+
+    /// Add `model` unless the same model on the same server is already there. Returns the id to
+    /// point a choice at.
+    pub fn add(&mut self, model: AiModel) -> String {
+        if let Some(existing) = self.models.iter().find(|m| m.same_as(&model)) {
+            return existing.id.clone();
         }
-        let defaults = Self::default();
-        let mut changed = false;
-        if !is_claude_model(&self.model) {
-            self.model = defaults.model;
-            changed = true;
+        let id = model.id.clone();
+        self.models.push(model);
+        id
+    }
+
+    /// Whether the standard model is one of Cilica's own, from the signed-in server.
+    pub fn uses_cilica(&self) -> bool {
+        self.standard().is_some_and(|m| m.provider == ProviderKind::Cilica)
+    }
+
+    /// Switches both choices to Cilica's own `model` and `small` (server model ids), replacing any
+    /// Cilica models added before. The choices in use before are remembered for [`Self::leave_cilica`].
+    pub fn choose_cilica(&mut self, model: &str, small: &str) {
+        if !self.uses_cilica() {
+            self.before_cilica = Some(AiChoice { model_id: self.model_id.clone(), small_model_id: self.small_model_id.clone() });
         }
-        if !is_claude_model(&self.fast_model) {
-            self.fast_model = defaults.fast_model;
-            changed = true;
+        self.models.retain(|m| m.provider != ProviderKind::Cilica);
+        self.model_id = self.add(AiModel::new(ProviderKind::Cilica, model, None));
+        self.small_model_id = self.add(AiModel::new(ProviderKind::Cilica, small, None));
+    }
+
+    /// Removes Cilica's own models. A choice that pointed at one goes back to what it was before
+    /// Cilica's, or to the first model left; the defaults come back when nothing else is left.
+    pub fn leave_cilica(&mut self) {
+        let is_cilica = |id: &str| self.find(id).is_some_and(|m| m.provider == ProviderKind::Cilica);
+        let (standard_was, small_was) = (is_cilica(&self.model_id), is_cilica(&self.small_model_id));
+        self.models.retain(|m| m.provider != ProviderKind::Cilica);
+        if let Some(before) = self.before_cilica.take() {
+            if standard_was {
+                self.model_id = before.model_id;
+            }
+            if small_was {
+                self.small_model_id = before.small_model_id;
+            }
         }
-        changed
+        if self.models.is_empty() {
+            let defaults = AiSettings::default();
+            self.models = defaults.models;
+            self.model_id = defaults.model_id;
+            self.small_model_id = defaults.small_model_id;
+        }
+    }
+
+    /// The Ollama server Cilica manages local models on: the first added Ollama model's, or
+    /// `None` for the default one on this computer.
+    pub fn ollama_server(&self) -> Option<&str> {
+        self.models.iter().filter(|m| m.provider == ProviderKind::Ollama).find_map(AiModel::server)
+    }
+}
+
+/// Settings as stored: the current shape, or the one from before models were a list (one
+/// provider and model for the assistant, `fast_*` for small tasks).
+#[derive(Deserialize)]
+#[serde(default)]
+struct StoredAiSettings {
+    models: Vec<AiModel>,
+    model_id: String,
+    small_model_id: String,
+    auto_apply_edits: bool,
+    conversation_retention_days: u32,
+    suggestions: bool,
+    note_summaries: bool,
+    before_cilica: Option<AiChoice>,
+    provider: ProviderKind,
+    model: String,
+    fast_model: String,
+    base_url: Option<String>,
+    fast_provider: Option<ProviderKind>,
+    fast_base_url: Option<String>,
+}
+
+impl Default for StoredAiSettings {
+    fn default() -> Self {
+        let d = AiSettings::default();
+        Self {
+            models: Vec::new(),
+            model_id: d.model_id,
+            small_model_id: d.small_model_id,
+            auto_apply_edits: d.auto_apply_edits,
+            conversation_retention_days: d.conversation_retention_days,
+            suggestions: d.suggestions,
+            note_summaries: d.note_summaries,
+            before_cilica: None,
+            provider: ProviderKind::Anthropic,
+            model: DEFAULT_MODEL.into(),
+            fast_model: DEFAULT_SMALL_MODEL.into(),
+            base_url: None,
+            fast_provider: None,
+            fast_base_url: None,
+        }
+    }
+}
+
+impl From<StoredAiSettings> for AiSettings {
+    fn from(s: StoredAiSettings) -> Self {
+        let mut ai = AiSettings {
+            models: s.models,
+            model_id: s.model_id,
+            small_model_id: s.small_model_id,
+            auto_apply_edits: s.auto_apply_edits,
+            conversation_retention_days: s.conversation_retention_days,
+            suggestions: s.suggestions,
+            note_summaries: s.note_summaries,
+            before_cilica: s.before_cilica,
+        };
+        if ai.models.is_empty() {
+            // The old shape. A Claude-only provider with a model left over from another provider
+            // (for example "qwen3:8b" after switching from Ollama) gets the default Claude model.
+            let fitted = |provider: ProviderKind, model: String, default: &str| {
+                let claude_only = matches!(provider, ProviderKind::Anthropic | ProviderKind::ClaudeCode);
+                if claude_only && !is_claude_model(&model) { default.to_string() } else { model }
+            };
+            let small_provider = s.fast_provider.unwrap_or(s.provider);
+            let small_url = if s.fast_provider.is_some() { s.fast_base_url } else { s.base_url.clone() };
+            let standard = AiModel { id: "standard".into(), provider: s.provider, model: fitted(s.provider, s.model, DEFAULT_MODEL), base_url: s.base_url };
+            let small = AiModel { id: "small".into(), provider: small_provider, model: fitted(small_provider, s.fast_model, DEFAULT_SMALL_MODEL), base_url: small_url };
+            ai.model_id = ai.add(standard);
+            ai.small_model_id = ai.add(small);
+        }
+        ai
+    }
+}
+
+impl<'de> Deserialize<'de> for AiSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        StoredAiSettings::deserialize(deserializer).map(Into::into)
     }
 }
 
@@ -493,6 +737,43 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Settings › Tabs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct TabSettings {
+    /// Keep notes open as tabs in a bar along the bottom of the window.
+    pub enabled: bool,
+    /// A note you only look at borrows one shared preview tab instead of getting its own.
+    pub preview: bool,
+    /// Tabs you only looked at move to Earlier once you have not opened them for a while.
+    pub earlier: bool,
+    /// How long a tab you only looked at stays in the bar before it moves to Earlier.
+    pub earlier_after_minutes: u32,
+    /// How long a tab stays in Earlier before it is let go. 0 keeps it until you close it.
+    pub forget_after_minutes: u32,
+    /// Show a preview of the note when you rest the pointer on its tab.
+    pub peek: bool,
+    /// Tell Cilica which notes you have open, so "my tabs" means something to it.
+    pub share_with_cilica: bool,
+    /// Experimental: keep separate sets of tabs (desks) and switch between them.
+    pub desks: bool,
+}
+
+impl Default for TabSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            preview: true,
+            earlier: true,
+            earlier_after_minutes: 180,
+            forget_after_minutes: 7 * 24 * 60,
+            peek: true,
+            share_with_cilica: true,
+            desks: false,
+        }
+    }
+}
+
 /// Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, Type)]
 #[serde(default)]
@@ -504,17 +785,18 @@ pub struct Settings {
     pub sounds: SoundSettings,
     pub swear_jar: SwearJarSettings,
     pub writing: WritingSettings,
+    pub tabs: TabSettings,
     /// Overrides of the default keybinds: action id → accelerator ("Mod+Shift+R").
     pub keybinds: BTreeMap<String, String>,
     pub launch_at_login: bool,
     /// Keep Cilica's own words clean: its quips lose the swearing and the swear jar goes away
     /// entirely. Notes, transcripts and anything else you or other people wrote or said stay as they are.
     pub safe_for_work: bool,
-    /// Keep several notes open as tabs in a bar along the bottom of the window. Off by default.
-    pub tabs: bool,
     pub onboarding_done: bool,
     pub updates: UpdateSettings,
     pub sync: SyncSettings,
+    /// Settings › Achievements.
+    pub achievements: crate::AchievementSettings,
 }
 
 impl Settings {
@@ -530,16 +812,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_named_theme_keeps_its_name_and_knows_its_base() {
-        let theme: ThemeMode = serde_json::from_str("\"ridgeline_night\"").unwrap();
-        assert_eq!(theme, ThemeMode::RidgelineNight);
-        assert_eq!(serde_json::to_string(&ThemeMode::Tide).unwrap(), "\"tide\"");
-        assert_eq!(ThemeMode::System.is_dark(), None);
-        assert_eq!(ThemeMode::Mesa.is_dark(), Some(false));
-        assert_eq!(ThemeMode::Ocean.is_dark(), Some(false));
-        assert_eq!(ThemeMode::OceanNight.is_dark(), Some(true));
-        assert_eq!(serde_json::to_string(&ThemeMode::OceanNight).unwrap(), "\"ocean_night\"");
-        assert_eq!(ThemeMode::Dusk.is_dark(), Some(true));
+    fn a_theme_stored_under_an_old_name_keeps_its_light_or_dark() {
+        let read = |json: &str| serde_json::from_str::<AppearanceSettings>(json).unwrap();
+        let old = read(r#"{"theme":"ridgeline_night","transparency":false}"#);
+        assert_eq!((old.theme, old.scheme), (ThemeMode::Ridgeline, ColorScheme::Dark));
+        assert!(!old.transparency);
+        assert_eq!(old.is_dark(), Some(true));
+        let pair = |json: &str| (read(json).theme, read(json).scheme);
+        assert_eq!(pair(r#"{"theme":"system"}"#), (ThemeMode::Plain, ColorScheme::Auto));
+        assert_eq!(pair(r#"{"theme":"light"}"#), (ThemeMode::Plain, ColorScheme::Light));
+        assert_eq!(pair(r#"{"theme":"ocean_night"}"#), (ThemeMode::Ocean, ColorScheme::Dark));
+        assert_eq!(pair(r#"{"theme":"mesa"}"#), (ThemeMode::Mesa, ColorScheme::Light));
+        assert_eq!(pair(r#"{"theme":"dusk"}"#), (ThemeMode::Dusk, ColorScheme::Dark));
+        // Once a scheme is stored it wins over what the name used to mean.
+        assert_eq!(pair(r#"{"theme":"mesa","scheme":"dark"}"#), (ThemeMode::Mesa, ColorScheme::Dark));
+        assert_eq!(pair(r#"{"theme":"pines","scheme":"auto"}"#), (ThemeMode::Pines, ColorScheme::Auto));
+        assert_eq!(pair(r#"{"theme":"tide"}"#), (ThemeMode::Ocean, ColorScheme::Light));
+        // A name only an older build writes came from a device that has not updated.
+        assert_eq!(pair(r#"{"theme":"dark","scheme":"auto"}"#), (ThemeMode::Plain, ColorScheme::Dark));
+        assert_eq!(read("{}"), AppearanceSettings::default());
+    }
+
+    #[test]
+    fn the_window_follows_the_scheme_and_night_sky_is_dark_unless_told() {
+        let with = |theme, scheme| AppearanceSettings { theme, scheme, ..Default::default() };
+        assert_eq!(with(ThemeMode::Plain, ColorScheme::Auto).is_dark(), None);
+        assert_eq!(with(ThemeMode::AllDay, ColorScheme::Auto).is_dark(), None);
+        assert_eq!(with(ThemeMode::NightSky, ColorScheme::Auto).is_dark(), Some(true));
+        assert_eq!(with(ThemeMode::NightSky, ColorScheme::Light).is_dark(), Some(false));
+        assert_eq!(serde_json::to_string(&ThemeMode::OpenWater).unwrap(), "\"open_water\"");
     }
 
     #[test]
@@ -567,16 +868,18 @@ mod tests {
     }
 
     #[test]
-    fn settings_saved_before_writing_existed_check_spelling() {
+    fn tabs_are_off_until_turned_on_and_desks_stay_experimental() {
         let settings: Settings = serde_json::from_str(r#"{"launch_at_login":true}"#).unwrap();
-        assert!(settings.writing.check_spelling);
+        assert!(!settings.tabs.enabled);
+        assert!(!settings.tabs.desks);
+        assert!(settings.tabs.preview);
+        assert_eq!(settings.tabs.earlier_after_minutes, 180);
     }
 
     #[test]
-    fn tabs_are_off_until_turned_on() {
-        assert!(!Settings::default().tabs);
+    fn settings_saved_before_writing_existed_check_spelling() {
         let settings: Settings = serde_json::from_str(r#"{"launch_at_login":true}"#).unwrap();
-        assert!(!settings.tabs);
+        assert!(settings.writing.check_spelling);
     }
 }
 
@@ -584,31 +887,91 @@ mod tests {
 mod ai_model_tests {
     use super::*;
 
-    #[test]
-    fn ollama_models_are_replaced_for_anthropic() {
-        let mut ai = AiSettings {
-            model: "qwen3:8b".into(),
-            fast_model: "qwen3:8b".into(),
-            ..AiSettings::default()
-        };
-        assert!(ai.fit_models_to_provider());
-        assert_eq!(ai.model, AiSettings::default().model);
-        assert_eq!(ai.fast_model, AiSettings::default().fast_model);
+    fn old(json: &str) -> AiSettings {
+        serde_json::from_str(json).unwrap()
     }
 
     #[test]
-    fn claude_models_and_other_providers_are_left_alone() {
-        let mut ai = AiSettings {
-            model: "claude-opus-5-5".into(),
-            ..AiSettings::default()
-        };
-        assert!(!ai.fit_models_to_provider());
-        let mut ai = AiSettings {
-            provider: ProviderKind::Ollama,
-            model: "qwen3:8b".into(),
-            ..AiSettings::default()
-        };
-        assert!(!ai.fit_models_to_provider());
-        assert_eq!(ai.model, "qwen3:8b");
+    fn the_defaults_are_two_claude_models() {
+        let ai = AiSettings::default();
+        assert_eq!(ai.standard().unwrap().model, "claude-sonnet-5-5");
+        assert_eq!(ai.small().unwrap().model, "claude-haiku-5-5");
+        assert_eq!(serde_json::from_str::<AiSettings>("{}").unwrap(), ai);
+    }
+
+    #[test]
+    fn settings_from_before_the_model_list_become_models() {
+        let ai = old(r#"{"provider":"anthropic","model":"claude-opus-5-5","fast_model":"claude-haiku-5-5","auto_apply_edits":true}"#);
+        assert_eq!(ai.models.len(), 2);
+        assert_eq!(ai.standard().unwrap().model, "claude-opus-5-5");
+        assert_eq!(ai.small().unwrap().provider, ProviderKind::Anthropic);
+        assert!(ai.auto_apply_edits);
+        assert!(ai.note_summaries);
+    }
+
+    #[test]
+    fn an_old_small_model_keeps_its_own_provider_and_server() {
+        let ai = old(
+            r#"{"provider":"openai_compat","model":"gpt-5","base_url":"https://openrouter.ai/api/v1","fast_provider":"ollama","fast_model":"qwen3:4b","fast_base_url":null}"#,
+        );
+        let standard = ai.standard().unwrap();
+        assert_eq!((standard.provider, standard.server()), (ProviderKind::OpenaiCompat, Some("https://openrouter.ai/api/v1")));
+        let small = ai.small().unwrap();
+        assert_eq!((small.provider, small.model.as_str(), small.server()), (ProviderKind::Ollama, "qwen3:4b", None));
+
+        // Without a provider of its own, the small model ran on the assistant's server.
+        let ai = old(r#"{"provider":"openai_compat","model":"gpt-5","base_url":"https://openrouter.ai/api/v1","fast_model":"gpt-5-mini"}"#);
+        assert_eq!(ai.small().unwrap().server(), Some("https://openrouter.ai/api/v1"));
+    }
+
+    #[test]
+    fn one_old_model_for_both_jobs_is_added_once() {
+        let ai = old(r#"{"provider":"ollama","model":"qwen3:8b","fast_model":"qwen3:8b"}"#);
+        assert_eq!(ai.models.len(), 1);
+        assert_eq!(ai.model_id, ai.small_model_id);
+    }
+
+    #[test]
+    fn old_models_left_over_from_another_provider_are_replaced_for_anthropic() {
+        let ai = old(r#"{"provider":"anthropic","model":"qwen3:8b","fast_model":"qwen3:8b"}"#);
+        assert_eq!(ai, AiSettings::default());
+        // A local small model beside Anthropic stays.
+        let ai = old(r#"{"provider":"anthropic","model":"claude-sonnet-5-5","fast_provider":"ollama","fast_model":"qwen3:4b"}"#);
+        assert_eq!(ai.small().unwrap().model, "qwen3:4b");
+    }
+
+    #[test]
+    fn the_new_shape_wins_over_leftover_old_fields_and_round_trips() {
+        let mut ai = AiSettings::default();
+        let id = ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", None));
+        ai.model_id = id.clone();
+        let mut json = serde_json::to_value(&ai).unwrap();
+        assert!(json.get("provider").is_none() && json.get("fast_model").is_none());
+        json["provider"] = "claude_code".into();
+        assert_eq!(serde_json::from_value::<AiSettings>(json).unwrap(), ai);
+        assert_eq!(ai.standard().unwrap().id, id);
+    }
+
+    #[test]
+    fn a_choice_that_no_longer_exists_falls_back() {
+        let mut ai = AiSettings::default();
+        ai.small_model_id = "gone".into();
+        assert_eq!(ai.small().unwrap().id, "standard");
+        ai.model_id = "gone".into();
+        assert_eq!(ai.standard().unwrap().id, "standard");
+        ai.models.clear();
+        assert!(ai.standard().is_none() && ai.small().is_none());
+    }
+
+    #[test]
+    fn adding_the_same_model_twice_keeps_one() {
+        let mut ai = AiSettings::default();
+        let first = ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", None));
+        let again = ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", Some("  ".into())));
+        assert_eq!(first, again);
+        assert_eq!(ai.models.len(), 3);
+        assert_eq!(ai.ollama_server(), None);
+        ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", Some("http://box:11434".into())));
+        assert_eq!(ai.ollama_server(), Some("http://box:11434"));
     }
 }

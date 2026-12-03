@@ -10,6 +10,7 @@
   --ink:#1c1a18; --ink-2:#585551; --ink-3:#6b6763; --ink-4:#a7a4a1;
   --fill-press:#1c1a1817; --line:#1c1a1817; --line-strong:#1c1a1829;
   --glass-fill:#ffffff94; --glass-fill-strong:#ffffffc7; --glass-edge:#1c1a181a; --scrim:#13110f33;
+  --glass-btn:#ffffffb8; --glass-btn-edge:#1c1a181f; --glass-btn-shadow:0 1px 2px rgba(28,25,22,.06), 0 6px 18px -4px rgba(28,25,22,.16);
   --accent:#302d2b; --on-accent:#fdfbfa; --accent-text:#383532; --accent-soft:#eae7e5;
   --rec:#e23532; --rec-soft:#ffe7e4; --success:#007760; --success-soft:#e4f9f1;
   --danger:#c22826; --danger-soft:#ffeae8; --info:#1f6cb0;
@@ -25,6 +26,7 @@
   --ink:#ebe9e7; --ink-2:#b7b4b0; --ink-3:#989591; --ink-4:#575552;
   --fill-press:#ffffff1a; --line:#ffffff14; --line-strong:#ffffff24;
   --glass-fill:#24211f94; --glass-fill-strong:#24211fc7; --glass-edge:#ffffff1a; --scrim:#00000073;
+  --glass-btn:#8a85801f; --glass-btn-edge:#ffffff24; --glass-btn-shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 20px -6px rgba(0,0,0,.6);
   --accent:#dad7d5; --on-accent:#1b1917; --accent-text:#d3d0ce; --accent-soft:#353230;
   --rec:#f85452; --rec-soft:#4b1d1b; --success:#52caa5; --success-soft:#12352a;
   --danger:#f97770; --danger-soft:#47211e; --info:#7fb6ee;
@@ -41,6 +43,7 @@
     --ink:#ebe9e7; --ink-2:#b7b4b0; --ink-3:#989591; --ink-4:#575552;
     --fill-press:#ffffff1a; --line:#ffffff14; --line-strong:#ffffff24;
     --glass-fill:#24211f94; --glass-fill-strong:#24211fc7; --glass-edge:#ffffff1a; --scrim:#00000073;
+  --glass-btn:#8a85801f; --glass-btn-edge:#ffffff24; --glass-btn-shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 20px -6px rgba(0,0,0,.6);
     --accent:#dad7d5; --on-accent:#1b1917; --accent-text:#d3d0ce; --accent-soft:#353230;
     --rec:#f85452; --rec-soft:#4b1d1b; --success:#52caa5; --success-soft:#12352a;
     --danger:#f97770; --danger-soft:#47211e; --info:#7fb6ee;
@@ -134,7 +137,12 @@ body { margin: 0; background: var(--bg-window); color: var(--ink); font: 14px/20
 
 /* Icon buttons: glass circles on iOS, plain 48dp on Android */
 .ibtn { width: var(--touch); height: var(--touch); flex: none; display: inline-grid; place-items: center; border-radius: 50%; border: 0; padding: 0; color: var(--ink); background: transparent; cursor: default; transition: transform .2s var(--spring-snappy); }
-.ios .ibtn.glass { box-shadow: 0 2px 10px rgba(28,25,22,.08); }
+/* iOS Liquid Glass controls (.glassEffect / .buttonStyle(.glass)): every button in a top or bottom bar.
+   SwiftUI renders the real lensing and specular edge; the preview shows a translucent fill, 0.5px edge and float shadow. */
+.ios .ibtn.glass, .ios .ibtn-group.glass, .ios .gbtn, .ios .composer.glass, .ios .recorder.glass, .ios .search.glass, .ios .fmt.glass { background: var(--glass-btn); -webkit-backdrop-filter: blur(14px) saturate(180%); backdrop-filter: blur(14px) saturate(180%); border: .5px solid var(--glass-btn-edge); box-shadow: var(--glass-btn-shadow); }
+.ios .gbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; padding: 0 18px; border-radius: 999px; font: var(--t-btn); color: var(--ink); white-space: nowrap; }
+/* .buttonStyle(.glassProminent): the one primary action in a bar, tinted with the accent */
+.ios .glass.prominent, .ios .gbtn.prominent { background: color-mix(in srgb, var(--accent) 92%, transparent); color: var(--on-accent); border-color: transparent; }
 .ibtn:active { transform: scale(.92); }
 .ios .ibtn-group { display: inline-flex; border-radius: 999px; }
 .ios .ibtn-group .ibtn { background: none; border: 0; box-shadow: none; width: 40px; }

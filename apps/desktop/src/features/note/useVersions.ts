@@ -17,7 +17,7 @@ export function useRestoreVersion(noteId: string) {
     onSuccess: (note: Note) => {
       queryClient.setQueryData(qk.note(noteId), note);
       queryClient.setQueryData<NoteSummary[]>(qk.notes, (list) =>
-        list?.map((n) => (n.id === note.id ? toSummary(note) : n)),
+        list?.map((n) => (n.id === note.id ? toSummary(note, n) : n)),
       );
       void queryClient.invalidateQueries({ queryKey: qk.versions(noteId) });
     },

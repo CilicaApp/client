@@ -13,6 +13,7 @@ import type {
   Settings,
   TranscriptionService,
 } from "@/ipc/types";
+import { usesCilica } from "@/lib/aiModels";
 
 /** Where one service stands for this person. */
 export type ServiceState =
@@ -118,7 +119,7 @@ export function offersFor(
     transcription:
       services.transcription.kind === "available" &&
       settings?.transcription.engine !== "cilica_cloud",
-    ai: services.ai.kind === "available" && settings?.ai.provider !== "cilica",
+    ai: services.ai.kind === "available" && !(settings && usesCilica(settings.ai)),
   };
 }
 

@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import {
   type ActionDef,
   AVAILABLE_ACTIONS,
+  defaultKeysOf,
   effectiveKeys,
   eventToAccelerator,
   findConflict,
   formatAccelerator,
   isRebindable,
   isValidBinding,
-  type KeybindGroup,
+  KEYBIND_GROUPS,
   listConflicts,
   rebind,
   resetBinding,
@@ -20,8 +21,6 @@ import { useEscapeLayer } from "@/app/layers";
 import { isMac } from "@/app/platform";
 import { Button, Icon, IconButton, Kbd, SettingsGroup, SettingsPage, SettingsRow } from "@/ui";
 import { useSettings, useUpdateSettings } from "../hooks";
-
-const GROUPS: KeybindGroup[] = ["General", "Notes", "View", "Recording", "Editing"];
 
 const SCOPE_HINT: Partial<Record<ActionDef["scope"], string>> = {
   global: "Works even when Cilica is in the background.",
@@ -110,6 +109,8 @@ export function KeybindsPage() {
   const [pending, setPending] = useState<Pending | null>(null);
   if (!settings) return null;
   const overrides = settings.keybinds;
+  // Desks are experimental: their shortcuts show once desks are on.
+  const desks = settings.tabs.desks;
   const save = (next: Record<string, string>) => update((s) => ({ ...s, keybinds: next }));
   const conflicts = listConflicts(overrides);
 
@@ -132,8 +133,10 @@ export function KeybindsPage() {
           Some shortcuts are used twice. The first in this list wins.
         </div>
       )}
-      {GROUPS.map((group) => {
-        const actions = AVAILABLE_ACTIONS.filter((a) => a.group === group && isRebindable(a));
+      {KEYBIND_GROUPS.map((group) => {
+        const actions = AVAILABLE_ACTIONS.filter(
+          (a) => a.group === group && isRebindable(a) && (desks || !a.id.startsWith("desk.")),
+        );
         if (actions.length === 0) return null;
         return (
           <SettingsGroup key={group} title={group}>
@@ -152,7 +155,7 @@ export function KeybindsPage() {
                           icon={RotateCcw}
                           iconMotion="undo"
                           size="sm"
-                          label={`Reset ${action.label} to ${formatAccelerator(action.defaultKeys, isMac).join("") || "none"}`}
+                          label={`Reset ${action.label} to ${formatAccelerator(defaultKeysOf(action), isMac).join("") || "none"}`}
                           onClick={() => save(resetBinding(overrides, action.id))}
                         />
                       )}

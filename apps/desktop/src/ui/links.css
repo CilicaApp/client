@@ -201,12 +201,6 @@
   color: var(--ink);
   font-size: 14px;
 }
-.nt-graph-options .nt-menu-heading:not(:first-child) {
-  margin-top: var(--space-2);
-}
-.nt-graph-options-seg {
-  width: 100%;
-}
 /* The key: plain text in the corner, kept readable over the graph by a soft canvas-coloured
    wash and a halo around each word. */
 .nt-graph-legend {
@@ -273,6 +267,39 @@
   border-top-style: dotted;
   border-top-width: 1.5px;
 }
+/* A coloured category in the key: a plain-looking button that opens its colour menu. */
+.nt-graph-legend-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: -2px calc(var(--space-1-5) * -1);
+  padding: 2px var(--space-1-5);
+  border: 0;
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-shadow: inherit;
+  pointer-events: auto;
+  cursor: default;
+  outline: none;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.nt-graph-legend-pick:is(:hover, [data-state="open"]) {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+.nt-graph-legend-pick:focus-visible {
+  box-shadow: var(--focus);
+}
+.nt-graph-legend-pick .nt-graph-swatch {
+  transition: transform var(--spring-snappy-dur) var(--spring-snappy);
+}
+.nt-graph-legend-pick:is(:hover, [data-state="open"]) .nt-graph-swatch {
+  transform: scale(1.3);
+}
 /* Zoom: one small floating cluster, glass without the top highlight. */
 .nt-graph-zoom {
   position: absolute;
@@ -321,6 +348,8 @@
 /* ───────── A note's connections ───────── */
 .nt-connections {
   margin-top: var(--space-10);
+  /* In line with the note's text, which .nt-note insets by the same amount. */
+  margin-inline: var(--space-10);
   padding-top: var(--space-5);
   padding-bottom: var(--space-8);
   border-top: 0.5px solid var(--line);
@@ -451,7 +480,12 @@
     --aside-width: 260px;
     /* The text column at full width matches the plain column's (the measure less its padding). */
     max-width: calc(
-      var(--size-measure) - 2 * var(--space-10) + 2 * (var(--aside-width) + var(--space-10)) + 2 *
+      var(--size-measure) -
+      2 *
+      var(--space-10) +
+      2 *
+      (var(--aside-width) + var(--space-10)) +
+      2 *
       var(--space-6)
     );
     padding-inline: var(--space-6);
@@ -474,6 +508,7 @@
     overscroll-behavior: contain;
     scrollbar-width: none;
     margin-top: 0;
+    margin-inline: 0;
     padding-top: var(--space-5);
     padding-bottom: var(--space-6);
     border-top: 0;

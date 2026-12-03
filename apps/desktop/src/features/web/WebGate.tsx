@@ -17,10 +17,7 @@ import {
   EnterRecoveryKey,
   SaveRecoveryKey,
 } from "@/features/account/EncryptionFlow";
-import {
-  encryptionSummary,
-  startedOverLine,
-} from "@/features/account/encryption";
+import { encryptionSummary, startedOverLine } from "@/features/account/encryption";
 import { useAccountStatus, useSignOut } from "@/features/account/hooks";
 import { UnlockChoices } from "@/features/account/UnlockChoices";
 import {
@@ -55,8 +52,7 @@ import { gatePage, gateStage } from "./gateStage";
 export function WebGate({ children }: { children: ReactNode }) {
   const { data: status, error } = useEncryptionStatus();
   if (error) return <Problem error={error} />;
-  if (!status || status.type === "checking" || status.type === "off")
-    return <Opening />;
+  if (!status || status.type === "checking" || status.type === "off") return <Opening />;
   // A recovery key made here is saved before the notes open
   if (status.type === "ready" && status.recovery_key_saved) return children;
   return <Gate status={status} />;
@@ -167,11 +163,7 @@ function Gate({ status }: { status: EncryptionStatus }) {
   const page = gatePage(stage);
 
   return (
-    <ScenePage
-      kind={page.kind}
-      title={page.title}
-      footEnd={page.signOut ? <SignOut /> : undefined}
-    >
+    <ScenePage kind={page.kind} title={page.title} footEnd={page.signOut ? <SignOut /> : undefined}>
       {page.track && <SceneTrack {...page.track} />}
       {stage === "set_up" && <SetUp flow={flow} server={server} />}
       {stage === "started_over" && status.type === "started_over" && (
@@ -203,15 +195,9 @@ function Gate({ status }: { status: EncryptionStatus }) {
         />
       )}
       {stage === "approving" && status.type === "awaiting_approval" && (
-        <Approving
-          code={status.pairing_code}
-          flow={flow}
-          onRecoveryKey={() => setUsingKey(true)}
-        />
+        <Approving code={status.pairing_code} flow={flow} onRecoveryKey={() => setUsingKey(true)} />
       )}
-      {stage === "recovery_key" && (
-        <RecoveryKey flow={flow} onBack={() => setUsingKey(false)} />
-      )}
+      {stage === "recovery_key" && <RecoveryKey flow={flow} onBack={() => setUsingKey(false)} />}
       {stage === "keys_changed" && (
         <SceneMessage
           art="keyCross"
@@ -258,9 +244,8 @@ function Choose({
       title="Unlock your notes"
       description={
         <>
-          You're signed in{email ? ` as ${email}` : ""}, but your notes are
-          still locked. They're encrypted with keys that only your devices hold,
-          so this browser needs a copy of them.
+          You're signed in{email ? ` as ${email}` : ""}, but your notes are still locked. They're
+          encrypted with keys that only your devices hold, so this browser needs a copy of them.
         </>
       }
     >
@@ -286,14 +271,10 @@ function Choose({
         ]}
       />
       <SetupLabel>How do you want to unlock?</SetupLabel>
-      <UnlockChoices
-        status={status}
-        flow={flow}
-        onRecoveryKey={onRecoveryKey}
-      />
+      <UnlockChoices status={status} flow={flow} onRecoveryKey={onRecoveryKey} />
       <SetupNote>
-        Once unlocked, this browser keeps your keys and an encrypted copy of
-        your notes. Signing out deletes both from it.
+        Once unlocked, this browser keeps your keys and an encrypted copy of your notes. Signing out
+        deletes both from it.
       </SetupNote>
     </Screen>
   );
@@ -334,21 +315,12 @@ function Approving({
           title="Open Cilica on another of your devices"
           text="Any computer where your notes already open. A request to allow this browser appears there."
         />
-        <SetupHowToStep
-          title="Check it shows this code"
-          text="If the code is different, deny it."
-        >
-          <output
-            className="nt-signin-code"
-            aria-label={`Code ${code.split("").join(" ")}`}
-          >
+        <SetupHowToStep title="Check it shows this code" text="If the code is different, deny it.">
+          <output className="nt-signin-code" aria-label={`Code ${code.split("").join(" ")}`}>
             {code}
           </output>
         </SetupHowToStep>
-        <SetupHowToStep
-          title="Choose Allow"
-          text="Your notes open here on their own."
-        />
+        <SetupHowToStep title="Choose Allow" text="Your notes open here on their own." />
       </SetupHowTo>
       <p className="nt-signin-wait" aria-live="polite">
         <Spinner />
@@ -359,13 +331,7 @@ function Approving({
 }
 
 /** Unlocking with the recovery key. */
-function RecoveryKey({
-  flow,
-  onBack,
-}: {
-  flow: EncryptionFlow;
-  onBack: () => void;
-}) {
+function RecoveryKey({ flow, onBack }: { flow: EncryptionFlow; onBack: () => void }) {
   return (
     <Screen
       id="recovery-key"
@@ -403,17 +369,11 @@ function SetUp({ flow, server }: { flow: EncryptionFlow; server: string }) {
       art="keyCross"
       title="Cilica couldn't make your keys"
       actions={
-        <Button
-          variant="primary"
-          icon={RotateCw}
-          onClick={() => flow.setUp.mutate()}
-        >
+        <Button variant="primary" icon={RotateCw} onClick={() => flow.setUp.mutate()}>
           Try again
         </Button>
       }
-      details={
-        <SceneDetails rows={faultDetails(toAppError(flow.setUp.error).code)} />
-      }
+      details={<SceneDetails rows={faultDetails(toAppError(flow.setUp.error).code)} />}
     >
       {toAppError(flow.setUp.error).message}
     </SceneMessage>
@@ -444,9 +404,7 @@ function SaveKey({ flow }: { flow: EncryptionFlow }) {
             Make a recovery key
           </Button>
           {flow.newRecoveryKey.isError && (
-            <EncryptionProblem>
-              {toAppError(flow.newRecoveryKey.error).message}
-            </EncryptionProblem>
+            <EncryptionProblem>{toAppError(flow.newRecoveryKey.error).message}</EncryptionProblem>
           )}
         </div>
       )}

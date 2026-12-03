@@ -8,8 +8,10 @@ import {
   Coins,
   FolderInput,
   Keyboard,
+  Medal,
   Mic,
   Palette,
+  PanelBottom,
   Settings2,
   Volume2,
 } from "lucide-react";
@@ -17,6 +19,7 @@ import type { ComponentType } from "react";
 import { isWeb } from "@/app/platform";
 import type { SettingsPageId } from "@/app/router";
 import { AccountPage } from "@/features/account/AccountPage";
+import { AchievementsPage } from "@/features/achievements/AchievementsPage";
 import { ImportPage } from "@/features/import/ImportPage";
 import { AppearancePage } from "./pages/AppearancePage";
 import { CilicaPage } from "./pages/CilicaPage";
@@ -25,6 +28,7 @@ import { KeybindsPage } from "./pages/KeybindsPage";
 import { RecordingPage } from "./pages/RecordingPage";
 import { SoundsPage } from "./pages/SoundsPage";
 import { SwearJarPage } from "./pages/SwearJarPage";
+import { TabsPage } from "./pages/TabsPage";
 import { TranscriptionPage } from "./pages/TranscriptionPage";
 
 export interface SettingsPageDef {
@@ -58,6 +62,13 @@ const ALL_PAGES: readonly SettingsPageDef[] = [
     icon: Palette,
     keywords: ["theme", "dark", "light", "font", "transparency"],
     component: AppearancePage,
+  },
+  {
+    id: "tabs",
+    label: "Tabs",
+    icon: PanelBottom,
+    keywords: ["tab", "tabs", "earlier", "desks", "preview", "split", "beside"],
+    component: TabsPage,
   },
   {
     id: "keybinds",
@@ -132,6 +143,13 @@ const ALL_DATA_PAGES: readonly SettingsPageDef[] = [
     icon: Coins,
     keywords: ["swearing", "swears", "profanity", "coins", "jar"],
     component: SwearJarPage,
+  },
+  {
+    id: "achievements",
+    label: "Achievements",
+    icon: Medal,
+    keywords: ["achievements", "milestones", "badges", "earned", "progress"],
+    component: AchievementsPage,
   },
 ];
 

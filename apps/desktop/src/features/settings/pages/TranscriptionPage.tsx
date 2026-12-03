@@ -9,6 +9,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { tweens } from "@/app/motion";
 import { openInBrowser } from "@/features/account/hooks";
+import { KeptOnThisComputer } from "@/features/achievements/KeptOnThisComputer";
 import { useChooseCilicaTranscription, useServerServices } from "@/features/services/hooks";
 import {
   isOffered,
@@ -139,6 +140,7 @@ export function TranscriptionPage() {
             : `Speech is sent to ${providerName(t.engine)} to be turned into text, with your own key. Recordings and notes stay on this computer.`
       }
     >
+      <KeptOnThisComputer />
       <SettingsGroup
         title="Live transcription"
         footer={

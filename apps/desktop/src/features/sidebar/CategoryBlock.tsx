@@ -1,12 +1,19 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { PenLine, Plus, Trash2 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useCallback, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useState,
+} from "react";
 import { can } from "@/app/platform";
 import {
   useCreateNote,
   useDeleteCategory,
   useRenameCategory,
   useSetCategoryCollapsed,
+  useSetCategoryColor,
 } from "@/features/notes/hooks";
 import type { Category } from "@/ipc/types";
 import {
@@ -17,9 +24,12 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSwatches,
   ContextMenuTrigger,
   cn,
   Row,
+  swatchColor,
+  swatchName,
 } from "@/ui";
 import { InlineName } from "./InlineName";
 import { focusSibling } from "./rows";
@@ -32,6 +42,8 @@ export interface CategoryBlockProps {
   dropTarget: boolean;
   dropLine: "before" | "after" | null;
   dragging: boolean;
+  /** Its place in the list on the first paint since launch, when the colour dots pop in in order. */
+  launchOrder?: number;
   children: ReactNode;
 }
 
@@ -42,6 +54,7 @@ export function CategoryBlock({
   dropTarget,
   dropLine,
   dragging,
+  launchOrder,
   children,
 }: CategoryBlockProps) {
   const renaming = useSidebarUi(
@@ -50,6 +63,7 @@ export function CategoryBlock({
   const setRenaming = useSidebarUi((s) => s.setRenaming);
   const rename = useRenameCategory();
   const setCollapsed = useSetCategoryCollapsed();
+  const setColor = useSetCategoryColor();
   const remove = useDeleteCategory();
   const createNote = useCreateNote();
   const [confirming, setConfirming] = useState(false);
@@ -123,6 +137,21 @@ export function CategoryBlock({
               ) : (
                 <span className="nt-heading-label">
                   <span>{category.name}</span>
+                  {category.color_index && (
+                    <i
+                      // Keyed on the colour so a new pick pops in again.
+                      key={category.color_index}
+                      className="nt-heading-dot"
+                      style={
+                        {
+                          background: swatchColor(category.color_index),
+                          "--i": launchOrder,
+                        } as CSSProperties
+                      }
+                      role="img"
+                      aria-label={swatchName(category.color_index) ?? undefined}
+                    />
+                  )}
                   <Chevron />
                 </span>
               )
@@ -152,6 +181,12 @@ export function CategoryBlock({
           >
             Rename
           </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuSwatches
+            label="Colour"
+            value={category.color_index}
+            onChange={(color) => setColor.mutate({ categoryId: category.id, color })}
+          />
           <ContextMenuSeparator />
           <ContextMenuItem
             icon={Trash2}

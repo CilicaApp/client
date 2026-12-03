@@ -8,13 +8,18 @@
  * nodes on screen. Positions are remembered per `layoutKey`, so reopening a graph does not lay it
  * out again from scratch.
  */
+
+import { AnimatePresence } from "motion/react";
 import {
   type CSSProperties,
+  type ReactNode,
   type Ref,
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
+  useState,
 } from "react";
 import { cn } from "./cn";
 import {
@@ -33,6 +38,8 @@ import {
 import { APPEAR_SETTLE, appearOpacity, appearScale, GraphGrowth } from "./graphGrow";
 import { HoverFade } from "./graphHover";
 import { ForceSim } from "./graphSim";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./Menu";
+import { PEEK_DELAY, type PeekAnchor, PeekCard } from "./Peek";
 
 /** Which colour token a node takes. */
 export type GraphTone = "note" | "person" | "tag" | "missing" | "group";
@@ -79,6 +86,16 @@ export interface GraphProps {
   /** "full" fills a view and pans with the scroll wheel; "inline" leaves scrolling to the page. */
   variant?: "full" | "inline";
   onOpen?: (key: string) => void;
+  /**
+   * The context menu for a right-clicked node: its items (`ContextMenuItem`s), or null for none.
+   * A right-click away from every node opens nothing.
+   */
+  nodeMenu?: (key: string) => ReactNode | null;
+  /**
+   * The preview card for a node the pointer rests on (`PeekText` and friends), or null for none.
+   * Opens after `PEEK_DELAY`; moving on, dragging, zooming or panning puts it away.
+   */
+  peek?: (key: string) => ReactNode | null;
   /** During a replay, the last step on screen; null when the replay ends or is stopped. */
   onGrowStep?: (step: number | null) => void;
   /** Spoken description of the graph. */
@@ -135,6 +152,8 @@ export function Graph({
   highlight = null,
   variant = "full",
   onOpen,
+  nodeMenu,
+  peek,
   onGrowStep,
   label,
   className,
@@ -191,6 +210,8 @@ export function Graph({
   });
   live.current.onOpen = onOpen;
   live.current.onGrowStep = onGrowStep;
+  // The node whose context menu is open (kept while it closes, so its items don't vanish).
+  const [menuKey, setMenuKey] = useState<string | null>(null);
 
   // ── Drawing ──────────────────────────────────────────────────────────────
   const draw = useCallback(() => {
@@ -444,7 +465,14 @@ export function Graph({
   }, [step]);
 
   // ── Data in ───────────────────────────────────────────────────────────────
+  // Only a change in which nodes and links there are lays the graph out again; a new colour or
+  // label on the same ones (a category recoloured) just redraws, so nothing moves.
+  const shape = useMemo(() => graphShape(nodes, edges), [nodes, edges]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on shape on purpose.
+  const layout = useMemo(() => ({ nodes, edges }), [shape]);
+
   useEffect(() => {
+    const { nodes, edges } = layout;
     const s = live.current;
     const remembered = positions.get(layoutKey) ?? new Map<string, { x: number; y: number }>();
     positions.set(layoutKey, remembered);
@@ -526,7 +554,15 @@ export function Graph({
         if (key) remembered.set(key, { x: sim.x[i] as number, y: sim.y[i] as number });
       }
     };
-  }, [nodes, edges, layoutKey, focusKey, variant, kick]);
+  }, [layout, layoutKey, focusKey, variant, kick]);
+
+  // After the layout above, which reads the previous nodes to keep their places.
+  useEffect(() => {
+    const s = live.current;
+    s.nodes = nodes;
+    s.edges = edges;
+    kick();
+  }, [nodes, edges, kick]);
 
   useEffect(() => {
     live.current.highlight = highlight;
@@ -688,11 +724,49 @@ export function Graph({
     s.hover = i;
     if (canvasRef.current)
       canvasRef.current.style.cursor = s.drag ? "grabbing" : i >= 0 ? "grab" : "";
+    if (i >= 0 && !s.drag) startPeek(i);
+    else stopPeek();
     kick();
+  };
+
+  // ── Peek ──────────────────────────────────────────────────────────────────
+  // Resting on a node raises its preview card above the dot (ui/Peek). With one open, moving to
+  // another node swaps it at once, as along the tab bar.
+  const [peeking, setPeeking] = useState<{ key: string; anchor: PeekAnchor } | null>(null);
+  const peekTimer = useRef<number | undefined>(undefined);
+  const peekOpen = useRef(false);
+  peekOpen.current = peeking !== null;
+  const stopPeek = useCallback(() => {
+    window.clearTimeout(peekTimer.current);
+    setPeeking(null);
+  }, []);
+  useEffect(() => () => window.clearTimeout(peekTimer.current), []);
+  const startPeek = (i: number) => {
+    window.clearTimeout(peekTimer.current);
+    const key = live.current.nodes[i]?.key;
+    if (!peek || !key || peek(key) == null) {
+      setPeeking(null);
+      return;
+    }
+    const show = () => {
+      const s = live.current;
+      const sim = s.sim;
+      const canvas = canvasRef.current;
+      if (!sim || !canvas || s.hover !== i || s.drag) return;
+      const rect = canvas.getBoundingClientRect();
+      const { x: cx, y: cy, k } = s.camera;
+      const x = rect.left + (sim.x[i] as number) * k + s.width / 2 - cx * k;
+      const y = rect.top + (sim.y[i] as number) * k + s.height / 2 - cy * k;
+      const r = Math.max(radiusOf(s.nodes[i]?.degree ?? 0) * k, 4);
+      setPeeking({ key, anchor: { left: x - r, top: y - r, width: r * 2, height: r * 2 } });
+    };
+    if (peekOpen.current) show();
+    else peekTimer.current = window.setTimeout(show, PEEK_DELAY);
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
+    stopPeek();
     const s = live.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     s.drag = {
@@ -776,6 +850,7 @@ export function Graph({
       const zoom = e.ctrlKey || e.metaKey || mouseZoom;
       if (!zoom && variant === "inline") return;
       e.preventDefault();
+      stopPeek();
       s.autoFit = false;
       if (zoom) {
         // Spring toward the new scale with the point under the cursor held still. A mouse notch
@@ -797,7 +872,7 @@ export function Graph({
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, [variant, kick]);
+  }, [variant, kick, stopPeek]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
     const s = live.current;
@@ -822,10 +897,11 @@ export function Graph({
       return;
     }
     e.preventDefault();
+    stopPeek();
     kick();
   };
 
-  return (
+  const graph = (
     <div
       ref={wrapRef}
       className={cn("nt-graph", variant === "inline" && "nt-graph-inline", className)}
@@ -843,8 +919,35 @@ export function Graph({
         onPointerCancel={(e) => endDrag(e, true)}
         onPointerLeave={() => !live.current.drag && setHover(-1)}
         onKeyDown={onKeyDown}
+        onContextMenu={
+          nodeMenu
+            ? (e) => {
+                stopPeek();
+                const key = live.current.nodes[nodeAt(e.clientX, e.clientY)]?.key;
+                // No node, or nothing to offer: the trigger around the graph skips a prevented event.
+                if (!key || nodeMenu(key) == null) e.preventDefault();
+                else setMenuKey(key);
+              }
+            : undefined
+        }
       />
+      {peek && (
+        <AnimatePresence>
+          {peeking && (
+            <PeekCard key="peek" anchor={peeking.anchor}>
+              {peek(peeking.key)}
+            </PeekCard>
+          )}
+        </AnimatePresence>
+      )}
     </div>
+  );
+  if (!nodeMenu) return graph;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{graph}</ContextMenuTrigger>
+      <ContextMenuContent>{menuKey ? nodeMenu(menuKey) : null}</ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -953,4 +1056,11 @@ function endGrowth(s: Live) {
     sim.alphaTarget = 0;
   }
   s.onGrowStep?.(null);
+}
+
+/** Which nodes there are and how they link, in order: what the layout depends on. */
+function graphShape(nodes: readonly GraphViewNode[], edges: readonly GraphViewEdge[]): string {
+  const keys = nodes.map((n) => n.key).join("\n");
+  const links = edges.map((e) => `${e.source}>${e.target}${e.dotted ? "." : ""}`).join(" ");
+  return `${keys}\n\n${links}`;
 }

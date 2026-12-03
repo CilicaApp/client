@@ -7,9 +7,9 @@
 pub mod haptics;
 pub mod hotkey;
 pub mod material;
-pub mod onboarding;
 #[cfg(target_os = "macos")]
 pub mod menu;
+pub mod onboarding;
 pub mod spelling;
 pub mod status;
 pub mod taskbar;
@@ -22,7 +22,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use cilica_domain::{AppEvent, Events, RecordingPhase, RecordingState, RecordingTrigger, Settings, ThemeMode, ToastKind, ToastRequest};
+use cilica_domain::{
+    AppEvent, Events, RecordingPhase, RecordingState, RecordingTrigger, Settings, AppearanceSettings,
+    ToastKind, ToastRequest,
+};
 use cilica_store::Db;
 use tauri::{AppHandle, Manager, RunEvent, Theme, Window, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
@@ -81,7 +84,10 @@ impl Shell {
     }
 
     pub fn recording_phase(&self) -> RecordingPhase {
-        self.recording.lock().map(|r| r.phase).unwrap_or(RecordingPhase::Idle)
+        self.recording
+            .lock()
+            .map(|r| r.phase)
+            .unwrap_or(RecordingPhase::Idle)
     }
 
     pub fn main_focused(&self) -> bool {
@@ -101,7 +107,12 @@ impl Shell {
 
     /// The UI is listening: deliver queued toasts.
     pub fn ui_ready(&self) {
-        let queued = self.pending_toasts.lock().ok().and_then(|mut p| p.take()).unwrap_or_default();
+        let queued = self
+            .pending_toasts
+            .lock()
+            .ok()
+            .and_then(|mut p| p.take())
+            .unwrap_or_default();
         for toast in queued {
             self.events.emit(AppEvent::Toast { toast });
         }
@@ -110,7 +121,13 @@ impl Shell {
 
 /// Plain error toast.
 pub fn error_toast(title: impl Into<String>, description: impl Into<String>) -> ToastRequest {
-    ToastRequest { kind: ToastKind::Error, title: title.into(), description: Some(description.into()), action_label: None, action: None }
+    ToastRequest {
+        kind: ToastKind::Error,
+        title: title.into(),
+        description: Some(description.into()),
+        action_label: None,
+        action: None,
+    }
 }
 
 // ── Setup ──────────────────────────────────────────────────────────────────
@@ -120,9 +137,13 @@ pub fn error_toast(title: impl Into<String>, description: impl Into<String>) -> 
 pub fn setup(app: &AppHandle, core: &Core) -> cilica_domain::AppResult<()> {
     let mut settings = tauri::async_runtime::block_on(core.db.get_settings())?;
     adopt_installer_login_item(app, core, &mut settings);
-    app.manage(Shell::new(core.db.clone(), core.events.clone(), settings.clone()));
+    app.manage(Shell::new(
+        core.db.clone(),
+        core.events.clone(),
+        settings.clone(),
+    ));
 
-    apply_theme(app, settings.appearance.theme);
+    apply_theme(app, &settings.appearance);
     material::sync(app);
     // First launch: setup gets its own window and the main window waits until it is done.
     if !settings.onboarding_done
@@ -138,6 +159,10 @@ pub fn setup(app: &AppHandle, core: &Core) -> cilica_domain::AppResult<()> {
         thumbbar::install(&window);
     }
     hotkey::sync(app, &settings);
+    #[cfg(target_os = "macos")]
+    if settings.tabs.enabled {
+        menu::sync(app, true);
+    }
     // Keep the login item pointing at this copy of the app. Skipped in debug builds so a dev
     // run never registers a target/debug binary.
     if cfg!(not(debug_assertions)) {
@@ -157,15 +182,33 @@ pub fn setup(app: &AppHandle, core: &Core) -> cilica_domain::AppResult<()> {
             if id == menu::RELOAD_ID {
                 reload_focused_window(app);
             }
+            #[cfg(target_os = "macos")]
+            if id == menu::CLOSE_ID {
+                close_focused_window(app);
+            }
         }
     });
     Ok(())
 }
 
+/// Window > Close Window: close whichever window has focus, as the standard item does.
+#[cfg(target_os = "macos")]
+fn close_focused_window(app: &AppHandle) {
+    let focused = app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false));
+    if let Some(window) = focused
+        && let Err(error) = window.close()
+    {
+        tracing::warn!(%error, label = window.label(), "could not close the window");
+    }
+}
+
 /// Dev-only View > Reload: reload whichever window has focus.
 #[cfg(target_os = "macos")]
 fn reload_focused_window(app: &AppHandle) {
-    let focused = app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false));
+    let focused = app
+        .webview_windows()
+        .into_values()
+        .find(|window| window.is_focused().unwrap_or(false));
     if let Some(window) = focused
         && let Err(error) = window.reload()
     {
@@ -197,8 +240,8 @@ fn apply_settings(app: &AppHandle, new: &Settings) {
         Ok(mut current) => std::mem::replace(&mut *current, new.clone()),
         Err(_) => return,
     };
-    if old.appearance.theme != new.appearance.theme {
-        apply_theme(app, new.appearance.theme);
+    if old.appearance.is_dark() != new.appearance.is_dark() {
+        apply_theme(app, &new.appearance);
     }
     if old.appearance != new.appearance {
         material::sync(app);
@@ -211,6 +254,10 @@ fn apply_settings(app: &AppHandle, new: &Settings) {
     }
     if old.recording.auto_detect != new.recording.auto_detect {
         tray::set_listening(app, new.recording.auto_detect);
+    }
+    #[cfg(target_os = "macos")]
+    if old.tabs.enabled != new.tabs.enabled {
+        menu::sync(app, new.tabs.enabled);
     }
 }
 
@@ -228,19 +275,24 @@ pub fn save_settings(app: &AppHandle, change: impl FnOnce(&mut Settings) + Send 
         .await;
         match result {
             Ok(settings) => shell.events.emit(AppEvent::SettingsChanged { settings }),
-            Err(error) => shell.toast(error_toast("Settings were not saved", cilica_domain::AppError::from(error).message)),
+            Err(error) => shell.toast(error_toast(
+                "Settings were not saved",
+                cilica_domain::AppError::from(error).message,
+            )),
         }
     });
 }
 
 /// The native window theme for a setting (`None` follows the system).
-pub(crate) fn window_theme(mode: ThemeMode) -> Option<Theme> {
-    mode.is_dark().map(|dark| if dark { Theme::Dark } else { Theme::Light })
+pub(crate) fn window_theme(appearance: &AppearanceSettings) -> Option<Theme> {
+    appearance
+        .is_dark()
+        .map(|dark| if dark { Theme::Dark } else { Theme::Light })
 }
 
 /// The main and setup windows follow the theme setting.
-fn apply_theme(app: &AppHandle, mode: ThemeMode) {
-    let theme = window_theme(mode);
+fn apply_theme(app: &AppHandle, appearance: &AppearanceSettings) {
+    let theme = window_theme(appearance);
     for label in [MAIN, onboarding::LABEL] {
         if let Some(window) = app.get_webview_window(label)
             && let Err(error) = window.set_theme(theme)
@@ -254,7 +306,11 @@ fn apply_theme(app: &AppHandle, mode: ThemeMode) {
 /// has ever run, by writing the same login item the autostart plugin writes. On first launch,
 /// take that as the Open at login setting, so the sync below keeps it instead of removing it.
 fn adopt_installer_login_item(app: &AppHandle, core: &Core, settings: &mut Settings) {
-    if !cfg!(target_os = "windows") || cfg!(debug_assertions) || settings.onboarding_done || settings.launch_at_login {
+    if !cfg!(target_os = "windows")
+        || cfg!(debug_assertions)
+        || settings.onboarding_done
+        || settings.launch_at_login
+    {
         return;
     }
     if !app.autolaunch().is_enabled().unwrap_or(false) {
@@ -269,11 +325,19 @@ fn adopt_installer_login_item(app: &AppHandle, core: &Core, settings: &mut Setti
 
 fn sync_autostart(app: &AppHandle, enabled: bool) {
     let autostart = app.autolaunch();
-    let result = if enabled { autostart.enable() } else { autostart.disable() };
+    let result = if enabled {
+        autostart.enable()
+    } else {
+        autostart.disable()
+    };
     if let Err(error) = result {
         tracing::warn!(%error, enabled, "could not change launch at login");
         app.state::<Shell>().toast(error_toast(
-            if enabled { "Cilica could not turn on Open at login" } else { "Cilica could not turn off Open at login" },
+            if enabled {
+                "Cilica could not turn on Open at login"
+            } else {
+                "Cilica could not turn off Open at login"
+            },
             "Check Login Items in your system settings and try again.",
         ));
     }
@@ -288,9 +352,18 @@ const TICK: Duration = Duration::from_millis(250);
 /// Work out what the tray and taskbar should say now and push whatever changed.
 fn refresh_status(app: &AppHandle) {
     let shell = app.state::<Shell>();
-    let Some(recording) = shell.recording.lock().ok().map(|r| r.clone()) else { return };
+    let Some(recording) = shell.recording.lock().ok().map(|r| r.clone()) else {
+        return;
+    };
     let next = status::status(&recording, cilica_domain::now());
-    let Some(prev) = shell.status.lock().ok().map(|mut current| std::mem::replace(&mut *current, next.clone())) else { return };
+    let Some(prev) = shell
+        .status
+        .lock()
+        .ok()
+        .map(|mut current| std::mem::replace(&mut *current, next.clone()))
+    else {
+        return;
+    };
     if next == prev {
         return;
     }
@@ -301,7 +374,8 @@ fn refresh_status(app: &AppHandle) {
 /// Keep the timer moving while a recording is going; stops by itself once it is idle.
 fn start_ticking(app: &AppHandle) {
     let shell = app.state::<Shell>();
-    if shell.recording_phase() == RecordingPhase::Idle || shell.ticking.swap(true, Ordering::SeqCst) {
+    if shell.recording_phase() == RecordingPhase::Idle || shell.ticking.swap(true, Ordering::SeqCst)
+    {
         return;
     }
     let app = app.clone();
@@ -313,7 +387,9 @@ fn start_ticking(app: &AppHandle) {
             if shell.recording_phase() == RecordingPhase::Idle {
                 shell.ticking.store(false, Ordering::SeqCst);
                 // A recording may have started between the check and the store.
-                if shell.recording_phase() == RecordingPhase::Idle || shell.ticking.swap(true, Ordering::SeqCst) {
+                if shell.recording_phase() == RecordingPhase::Idle
+                    || shell.ticking.swap(true, Ordering::SeqCst)
+                {
                     return;
                 }
             }
@@ -336,24 +412,35 @@ pub fn stop_recording(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = crate::commands::recording::stop(&app).await {
-            app.state::<Shell>().toast(error_toast("Recording did not stop", error.message));
+            app.state::<Shell>()
+                .toast(error_toast("Recording did not stop", error.message));
         }
     });
 }
 
 /// Pause, or resume a paused recording (tray, taskbar).
 pub fn toggle_pause(app: &AppHandle) {
-    let paused = app.state::<Shell>().recording.lock().is_ok_and(|r| r.paused_at.is_some());
+    let paused = app
+        .state::<Shell>()
+        .recording
+        .lock()
+        .is_ok_and(|r| r.paused_at.is_some());
     if let Err(error) = crate::commands::recording::toggle_pause(app) {
-        let title = if paused { "Recording did not resume" } else { "Recording did not pause" };
-        app.state::<Shell>().toast(error_toast(title, error.message));
+        let title = if paused {
+            "Recording did not resume"
+        } else {
+            "Recording did not pause"
+        };
+        app.state::<Shell>()
+            .toast(error_toast(title, error.message));
     }
 }
 
 /// Cancel the auto-stop after a detected meeting ended (tray, taskbar).
 pub fn keep_recording(app: &AppHandle) {
     if let Err(error) = crate::commands::recording::keep(app) {
-        app.state::<Shell>().toast(error_toast("Recording will still stop", error.message));
+        app.state::<Shell>()
+            .toast(error_toast("Recording will still stop", error.message));
     }
 }
 
@@ -376,12 +463,16 @@ pub fn show_main(app: &AppHandle) {
 
 /// True while something must not be cut short: capture, or the transcription and summary after it.
 pub fn is_busy(app: &AppHandle) -> bool {
-    app.state::<Shell>().recording_phase() != RecordingPhase::Idle || crate::commands::recording::is_recording(app)
+    app.state::<Shell>().recording_phase() != RecordingPhase::Idle
+        || crate::commands::recording::is_recording(app)
 }
 
 /// True while audio is being captured.
 pub fn is_capturing(app: &AppHandle) -> bool {
-    matches!(app.state::<Shell>().recording_phase(), RecordingPhase::Starting | RecordingPhase::Recording)
+    matches!(
+        app.state::<Shell>().recording_phase(),
+        RecordingPhase::Starting | RecordingPhase::Recording
+    )
 }
 
 /// `Builder::on_window_event` handler.
@@ -393,7 +484,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             let app = window.app_handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = onboarding::finish(&app).await {
-                    app.state::<Shell>().toast(error_toast("Setup was not saved", error.message));
+                    app.state::<Shell>()
+                        .toast(error_toast("Setup was not saved", error.message));
                 }
             });
         }
@@ -403,7 +495,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         return;
     }
     let app = window.app_handle();
-    let Some(shell) = app.try_state::<Shell>() else { return };
+    let Some(shell) = app.try_state::<Shell>() else {
+        return;
+    };
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             if shell.quitting.load(Ordering::SeqCst) {
@@ -432,7 +526,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 /// `App::run` handler.
 pub fn on_run_event(app: &AppHandle, event: RunEvent) {
     match event {
-        RunEvent::ExitRequested { code: None, api, .. } => {
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
             if let Some(shell) = app.try_state::<Shell>()
                 && !shell.quitting.load(Ordering::SeqCst)
                 && is_busy(app)
@@ -488,7 +584,11 @@ fn quit_now(app: &AppHandle) {
             return;
         }
         let stop = crate::commands::recording::toggle_recording(&app, RecordingTrigger::Manual);
-        if let Err(error) = tokio::time::timeout(Duration::from_secs(5), stop).await.unwrap_or(Ok(RecordingState::idle())).map(|_| ()) {
+        if let Err(error) = tokio::time::timeout(Duration::from_secs(5), stop)
+            .await
+            .unwrap_or(Ok(RecordingState::idle()))
+            .map(|_| ())
+        {
             tracing::warn!(message = %error.message, "could not stop the recording before quitting");
         }
         app.exit(0);
@@ -501,8 +601,13 @@ pub fn toggle_recording(app: &AppHandle, trigger: RecordingTrigger) {
     tauri::async_runtime::spawn(async move {
         let was_capturing = is_capturing(&app);
         if let Err(error) = crate::commands::recording::toggle_recording(&app, trigger).await {
-            let title = if was_capturing { "Recording did not stop" } else { "Recording did not start" };
-            app.state::<Shell>().toast(error_toast(title, error.message));
+            let title = if was_capturing {
+                "Recording did not stop"
+            } else {
+                "Recording did not start"
+            };
+            app.state::<Shell>()
+                .toast(error_toast(title, error.message));
         }
     });
 }

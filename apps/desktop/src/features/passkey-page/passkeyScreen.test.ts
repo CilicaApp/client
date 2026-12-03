@@ -35,11 +35,7 @@ describe("passkeyScreen", () => {
   });
 
   it("names every state in the tab", () => {
-    expect(passkeyScreen({ type: "ready", mode: "add" }).tab).toBe(
-      "Add a passkey",
-    );
-    expect(
-      passkeyScreen({ type: "done", mode: "add", already: true }).tab,
-    ).toBe("Passkey here");
+    expect(passkeyScreen({ type: "ready", mode: "add" }).tab).toBe("Add a passkey");
+    expect(passkeyScreen({ type: "done", mode: "add", already: true }).tab).toBe("Passkey here");
   });
 });

@@ -32,7 +32,7 @@ export function SpeakersPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <ChipButton leading={<AvatarStack people={stack} />} aria-haspopup="dialog">
+        <ChipButton leading={<AvatarStack people={stack} popIn />} aria-haspopup="dialog">
           {plural(speakers.length, "speaker")}
         </ChipButton>
       </PopoverTrigger>
@@ -49,7 +49,7 @@ export function SpeakersPopover({
       >
         <div className="nt-menu-heading">In this meeting</div>
         <div className="nt-popover-list">
-          {speakers.map((s) => (
+          {speakers.map((s, i) => (
             <button
               key={s.key}
               type="button"
@@ -60,7 +60,13 @@ export function SpeakersPopover({
                 setOpen(false);
               }}
             >
-              <Avatar name={s.look.name} color={s.look.color} size="xs" />
+              <Avatar
+                name={s.look.name}
+                color={s.look.color}
+                size="xs"
+                index={i}
+                className="nt-dot-pop"
+              />
               <span className="nt-menu-label">{s.look.name}</span>
               {!live && <span className="nt-menu-meta">{Math.round(s.share * 100)}%</span>}
             </button>

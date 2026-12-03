@@ -28,7 +28,7 @@ import {
   useUndoImport,
 } from "./hooks";
 import { ProviderPanel } from "./ProviderPanel";
-import { GROUP_LABELS, groupedProviders, providerById } from "./providers";
+import { GROUP_LABELS, groupedProviders, IMPORT_APP_COUNT, providerById } from "./providers";
 
 export function ImportPage() {
   const [providerId, setProviderId] = useState<string | null>(null);
@@ -75,7 +75,7 @@ export function ImportPage() {
           <IconPicker
             label="App to import from"
             placeholder="Choose an app…"
-            searchPlaceholder="Search 45 apps"
+            searchPlaceholder={`Search ${IMPORT_APP_COUNT} apps`}
             value={providerId}
             groups={groups}
             onChange={setProviderId}

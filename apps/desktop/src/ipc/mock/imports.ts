@@ -301,6 +301,7 @@ export function importsCommands(ctx: MockContext) {
           name: wanted,
           position: Math.floor(last) + 1,
           collapsed: false,
+          color_index: null,
         });
         return id;
       };

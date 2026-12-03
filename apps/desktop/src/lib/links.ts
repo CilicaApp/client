@@ -4,7 +4,15 @@
  * (crates/store/src/links.rs); this one mirrors it for the in-browser mock and for cheap checks in
  * the UI (did a save change any links?).
  */
-import { bodyOf, listProperty, splitProperties } from "./properties";
+import {
+  bodyOf,
+  linkTarget,
+  listProperty,
+  RELATED,
+  setListProperty,
+  splitProperties,
+  UNRELATED,
+} from "./properties";
 
 export type RefKind = "link" | "embed" | "tag";
 
@@ -307,4 +315,36 @@ export function plainLine(line: string): string {
     .replace(/[*_`~]|==/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * The link keys of the links a note was given without writing them in its text: its hidden
+ * `related` property (approved suggestions). These are the ones Connections can remove.
+ */
+export function addedLinkKeys(markdown: string): Set<string> {
+  const yaml = splitProperties(markdown).yaml ?? "";
+  return new Set(listProperty(yaml, RELATED).map((v) => linkKey(linkTarget(v))));
+}
+
+/**
+ * The property block with the added link to `target` taken off `related` and the title put on
+ * `unrelated`, so it is not suggested again; null when `related` has no such link (it is written
+ * in the text, or already gone). Mirrors `Db::remove_related_link`.
+ */
+export function withoutAddedLink(yaml: string, target: string): string | null {
+  const title = target.trim();
+  const key = linkKey(title);
+  const related = listProperty(yaml, RELATED);
+  if (!key || !related.some((v) => linkKey(linkTarget(v)) === key)) return null;
+  const unrelated = listProperty(yaml, UNRELATED);
+  if (!unrelated.some((v) => linkKey(linkTarget(v)) === key)) unrelated.push(title);
+  return setListProperty(
+    setListProperty(
+      yaml,
+      RELATED,
+      related.filter((v) => linkKey(linkTarget(v)) !== key),
+    ),
+    UNRELATED,
+    unrelated,
+  );
 }
