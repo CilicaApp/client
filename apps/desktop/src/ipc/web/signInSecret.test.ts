@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { toBase64Url } from "./bytes";
-import { takeSignInSecret } from "./passkeys";
+import { claimSignInSecret, takeSignInSecret } from "./signInSecret";
 
 const KEY = "cilica.passkey-unlock";
 const prf = toBase64Url(new Uint8Array(32).fill(3));
@@ -28,6 +28,14 @@ describe("takeSignInSecret", () => {
       KEY,
       JSON.stringify({ credentialId: "cred", prf: "AAAA", at: Date.now() }),
     );
+    expect(takeSignInSecret()).toBeNull();
+  });
+
+  it("leaves storage as the page starts, and is still taken once from memory", () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ credentialId: "cred", prf, at: Date.now() }));
+    claimSignInSecret();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(takeSignInSecret()).toEqual({ credentialId: "cred", prf: new Uint8Array(32).fill(3) });
     expect(takeSignInSecret()).toBeNull();
   });
 });

@@ -5,7 +5,7 @@
  * the browser puts it.
  *
  * The server's sign-in page asks for the same output when someone signs in with a passkey on their
- * way to `/app` or `/unlock`, and hands it over in `sessionStorage` (see `takeSignInSecret`), so
+ * way to `/app` or `/unlock`, and hands it over in `sessionStorage` (see `signInSecret.ts`), so
  * signing in and unlocking take one touch.
  */
 import {
@@ -18,16 +18,10 @@ import {
   startRegistration,
   WebAuthnError,
 } from "@simplewebauthn/browser";
-import { fromBase64Url, toBase64Url } from "./bytes";
+import { toBase64Url } from "./bytes";
 import type { WebCore } from "./core/core";
 import { deviceName } from "./device";
 import type { ServerClient } from "./server/client";
-
-/** Where the sign-in page leaves a passkey's PRF output for the page it signs in to. */
-const SIGN_IN_SECRET = "cilica.passkey-unlock";
-
-/** How long that output stays usable after signing in. */
-const SIGN_IN_SECRET_MS = 2 * 60_000;
 
 /** How long the browser's prompt waits. */
 const PROMPT_MS = 120_000;
@@ -201,32 +195,6 @@ export async function allowPasskey(
     certificate: toBase64Url(certificate),
     wrap: toBase64Url(wrap),
   });
-}
-
-// ---------- One touch from the sign-in page ---------- //
-
-/**
- * The PRF output the server's sign-in page left when someone signed in with a passkey on their way
- * here, removed as it's read so it's used at most once. Null when there's none or it's too old.
- */
-export function takeSignInSecret(): PasskeyTouch | null {
-  let raw: string | null = null;
-  try {
-    raw = sessionStorage.getItem(SIGN_IN_SECRET);
-    sessionStorage.removeItem(SIGN_IN_SECRET);
-  } catch {
-    return null;
-  }
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw) as { credentialId?: unknown; prf?: unknown; at?: unknown };
-    if (typeof value.credentialId !== "string" || typeof value.prf !== "string") return null;
-    if (typeof value.at !== "number" || Date.now() - value.at > SIGN_IN_SECRET_MS) return null;
-    const prf = fromBase64Url(value.prf);
-    return prf.length === 32 ? { credentialId: value.credentialId, prf } : null;
-  } catch {
-    return null;
-  }
 }
 
 // ---------- Errors ---------- //

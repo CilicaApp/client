@@ -31,13 +31,14 @@ import {
   wipe,
 } from "./bytes";
 import { CoreError, type PublicKeys, type WebCore } from "./core/core";
-import { allowPasskey, Passkeys, takeSignInSecret } from "./passkeys";
+import { allowPasskey, Passkeys } from "./passkeys";
 import {
   type ListedDeviceWire,
   type ServerClient,
   ServerError,
   type SpaceWire,
 } from "./server/client";
+import { takeSignInSecret } from "./signInSecret";
 import type { Vault } from "./vault/vault";
 
 /** How often to look for the answer to an approval request. */
