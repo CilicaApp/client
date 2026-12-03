@@ -31,11 +31,12 @@ export class Vault {
     const db = await Database.open(factory);
     let key = await db.get<CryptoKey>("meta", WRAP_KEY);
     if (!key) {
-      key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      const fresh = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
         "encrypt",
         "decrypt",
       ]);
-      await db.write("meta", [[WRAP_KEY, key]]);
+      // Two tabs opening an empty store together both use the first key stored
+      key = await db.putIfAbsent("meta", WRAP_KEY, fresh);
     }
     return new Vault(db, key);
   }

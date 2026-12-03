@@ -39,6 +39,14 @@ describe("Vault", () => {
     again.close();
   });
 
+  it("gives two tabs opening an empty store together the same key", async () => {
+    const [first, second] = await Promise.all([Vault.open(factory), Vault.open(factory)]);
+    await first.write([["identity", { n: 1 }]]);
+    expect(await second.get("identity")).toEqual({ n: 1 });
+    first.close();
+    second.close();
+  });
+
   it("uses a wrapping key that can't be exported", async () => {
     const vault = await Vault.open(factory);
     vault.close();

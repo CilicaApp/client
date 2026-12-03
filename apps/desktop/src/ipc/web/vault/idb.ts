@@ -81,6 +81,20 @@ export class Database {
     await committed(tx);
   }
 
+  /** Stores `value` unless `key` already holds one, in one transaction. Resolves with what's stored. */
+  async putIfAbsent<T>(store: StoreName, key: string, value: T): Promise<T> {
+    const tx = this.db.transaction(store, "readwrite");
+    const objects = tx.objectStore(store);
+    let stored = value;
+    const existing = objects.get(key);
+    existing.onsuccess = () => {
+      if (existing.result === undefined) objects.put(value, key);
+      else stored = existing.result as T;
+    };
+    await committed(tx);
+    return stored;
+  }
+
   /** Closes the connection. */
   close(): void {
     this.db.close();
