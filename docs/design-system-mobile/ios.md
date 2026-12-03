@@ -9,7 +9,7 @@ iOS 26 draws navigation chrome in Liquid Glass. Cilica uses the system glass and
 | Surface | Material | API |
 | --- | --- | --- |
 | Navigation bar buttons (☰, back, share, more) | System glass, grouped automatically | `.toolbar { ToolbarItem … }` |
-| Bottom toolbar on lists (search + compose) | System glass | `.searchable` with `.searchToolbarBehavior(.minimize)` plus a `ToolbarItem(placement: .bottomBar)` |
+| Bottom toolbar on lists (search + compose) | System glass; compose is `.glassProminent` | `.searchable` with `.searchToolbarBehavior(.minimize)` plus a `ToolbarItem(placement: .bottomBar)` |
 | Composer | Glass, regular | `.glassEffect(.regular, in: .rect(cornerRadius: 26))` |
 | Recorder bar | Glass, regular, tinted with `rec` only on the dot | `.glassEffect(.regular, in: .capsule)` |
 | Format bar above the keyboard | Glass, regular | `.glassEffect` inside a `ToolbarItemGroup(placement: .keyboard)` |
@@ -18,6 +18,7 @@ iOS 26 draws navigation chrome in Liquid Glass. Cilica uses the system glass and
 | Menus | System | `Menu`, `.contextMenu` |
 
 Rules:
+- **Every button in a top or bottom bar is a glass button.** Icon buttons are glass circles (`.buttonStyle(.glass)`, or toolbar items, which get it for free); labelled buttons such as New note are glass capsules. The one primary action in a bar (New note, compose, Record) uses `.buttonStyle(.glassProminent)`. No plain or filled buttons in bars.
 - **Glass is for controls; content stays on `bg-canvas`.** Never put note text, transcript lines or replies on glass.
 - **Group neighbours** with `GlassEffectContainer` so the composer's record button and the recorder bar can morph into each other (`.glassEffectID(_:in:)`).
 - **Tint sparingly.** Only the one prominent button per screen carries the graphite `accent` tint. Never tint the whole bar.
