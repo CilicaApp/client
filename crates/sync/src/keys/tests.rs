@@ -88,6 +88,10 @@ struct State {
     passkey_page: bool,
     /// When the account last started over.
     started_over_at: Option<&'static str>,
+    /// Removed devices a dishonest server still lists as current.
+    listed_anyway: Vec<Uuid>,
+    /// How many more account rotations fail as if the server were briefly down.
+    failing_rotations: u32,
 }
 
 /// One of the account's passkeys, with its certificate and wrap when it unlocks.
@@ -298,7 +302,7 @@ impl State {
         let devices: Vec<Value> = self
             .devices
             .iter()
-            .filter(|d| !d.revoked)
+            .filter(|d| !d.revoked || self.listed_anyway.contains(&d.id))
             .map(|d| {
                 json!({
                     "id": d.id, "name": d.name, "platform": "macos",
@@ -311,7 +315,7 @@ impl State {
         let removed: Vec<Value> = self
             .devices
             .iter()
-            .filter(|d| d.revoked)
+            .filter(|d| d.revoked && !self.listed_anyway.contains(&d.id))
             .map(|d| {
                 json!({
                     "id": d.id, "name": d.name,
@@ -424,8 +428,13 @@ impl State {
 
     /// `POST /api/v1/keys/rotate`: the statement signed by the current and new keys, a new
     /// certificate for every current device, keys for every other one, and the personal space's
-    /// next epoch, as the real server checks them.
+    /// next epoch, as the real server checks them. Certificates and keys for removed devices are
+    /// kept too, as a dishonest server would.
     fn rotate_account(&mut self, body: &Value, actor: Uuid) -> Reply {
+        if self.failing_rotations > 0 {
+            self.failing_rotations -= 1;
+            return error(503, "unavailable", "The server is busy. Try again in a moment.");
+        }
         let current = self.account.unwrap();
         let aid = crypto_id(Uuid::parse_str(ACCOUNT).unwrap());
         let Ok(statement) = cilica_crypto::AccountRotation::from_bytes(&unb64(&body["statement"])) else {
@@ -437,12 +446,13 @@ impl State {
         let live: Vec<Uuid> = self.devices.iter().filter(|d| !d.revoked).map(|d| d.id).collect();
         let certificates = body["devices"].as_array().unwrap();
         let handoffs = body["handoffs"].as_array().unwrap();
-        if certificates.len() != live.len() || handoffs.len() != live.len() - 1 {
+        let has = |list: &[Value], key: &str, id: Uuid| list.iter().any(|entry| uuid(&entry[key]) == id);
+        if live.iter().any(|id| !has(certificates, "id", *id) || (*id != actor && !has(handoffs, "deviceId", *id))) {
             return error(400, "bad_rotation", "Every device on the account needs the new keys.");
         }
         for certificate in certificates {
             let id = uuid(&certificate["id"]);
-            let device = self.devices.iter().find(|d| d.id == id && !d.revoked).unwrap();
+            let device = self.devices.iter().find(|d| d.id == id).unwrap();
             if !certificate_verifies(&next, id, &device.keys, certificate["certifiedAtMs"].as_u64().unwrap(), &unb64(&certificate["certificate"])) {
                 return error(400, "bad_certificate", "A certificate isn't signed by the new key.");
             }
@@ -544,7 +554,9 @@ fn uuid(value: &Value) -> Uuid {
 struct Device {
     account: Arc<Account>,
     keys: Arc<Keys>,
+    db: Db,
     vault: Arc<MemoryKeyVault>,
+    sessions: Arc<MemoryVault>,
     events: Arc<RecordingSink>,
 }
 
@@ -552,16 +564,27 @@ impl Device {
     /// A computer named `name`, signed in to `server`.
     async fn signed_in(server: &FakeServer, name: &str) -> Self {
         let db = Db::open_in_memory().await.unwrap();
-        let vault = Arc::new(MemoryKeyVault::default());
-        let events = Arc::new(RecordingSink::default());
-        let sink: Arc<dyn EventSink> = events.clone();
-        let account = Account::new(db.clone(), Arc::new(MemoryVault::default()), Arc::clone(&sink));
-        let this_device = ThisDevice { name: name.into(), platform: "macos".into() };
-        let timing = Timing { approvals: Duration::from_millis(30), result: Duration::from_millis(20) };
-        let keys = Keys::with_timing(Arc::clone(&account), db, vault.clone(), sink, this_device, timing);
-        let device = Self { account, keys, vault, events };
+        let device = Self::open(db, Arc::new(MemoryKeyVault::default()), Arc::new(MemoryVault::default()), name);
         device.sign_in(server).await;
         device
+    }
+
+    /// The app on a computer with this database and keychain.
+    fn open(db: Db, vault: Arc<MemoryKeyVault>, sessions: Arc<MemoryVault>, name: &str) -> Self {
+        let events = Arc::new(RecordingSink::default());
+        let sink: Arc<dyn EventSink> = events.clone();
+        let account = Account::new(db.clone(), sessions.clone(), Arc::clone(&sink));
+        let this_device = ThisDevice { name: name.into(), platform: "macos".into() };
+        let timing = Timing { approvals: Duration::from_millis(30), result: Duration::from_millis(20) };
+        let keys = Keys::with_timing(Arc::clone(&account), db.clone(), vault.clone(), sink, this_device, timing);
+        Self { account, keys, db, vault, sessions, events }
+    }
+
+    /// The same computer after the app quit and started again: this run stops, and the next one
+    /// starts from the same database, keychain and session.
+    fn restarted(&self) -> Self {
+        self.keys.lock_down(Phase::Off);
+        Self::open(self.db.clone(), self.vault.clone(), self.sessions.clone(), &self.keys.this_device.name)
     }
 
     /// Signs in, playing the browser, and waits for it.
@@ -612,6 +635,18 @@ async fn first_device(server: &FakeServer) -> (Device, String) {
     assert_eq!(device.keys.refresh().await.unwrap(), EncryptionStatus::NeedsSetUp);
     let recovery = device.keys.set_up().await.unwrap();
     (device, recovery.code)
+}
+
+/// A removed device grants itself the personal space's next key, sealed to `to`, and the server
+/// passes it on as the newest grant.
+fn plant_grant(server: &FakeServer, removed: &Identity, to: &AccountPublicKeys) {
+    let mut state = server.state();
+    let space = state.space.as_mut().unwrap();
+    let epoch = space.epoch + 1;
+    let at = SpaceEpoch::new(crypto_id(space.id), epoch);
+    let grant = removed.device.grant_space_key(removed.device(), &cilica_crypto::SpaceKey::generate(), at, removed.account(), to, cilica_crypto::Role::Owner);
+    space.epoch = epoch;
+    space.grants.push(FakeGrant { epoch, wrapped: grant.wrapped().to_vec(), granted_by: removed.device_id, signature: grant.signature().to_vec() });
 }
 
 /// The account's private keys as the first device keeps them.
@@ -984,16 +1019,7 @@ async fn a_removed_device_still_verifies_but_is_not_listed_or_trusted_to_grant()
     server.state().devices.iter_mut().find(|d| d.id == spare_identity.device_id).unwrap().signature[0] ^= 1;
 
     // The removed device grants itself a key at a new epoch, and the server passes it on
-    {
-        let mut state = server.state();
-        let space = state.space.as_mut().unwrap();
-        let epoch = space.epoch + 1;
-        let at = SpaceEpoch::new(crypto_id(space.id), epoch);
-        let account = &spare_identity.bundle.keys;
-        let grant = spare_identity.device.grant_space_key(spare_identity.device(), &cilica_crypto::SpaceKey::generate(), at, spare_identity.account(), &account.public_keys(), cilica_crypto::Role::Owner);
-        space.epoch = epoch;
-        space.grants.push(FakeGrant { epoch, wrapped: grant.wrapped().to_vec(), granted_by: spare_identity.device_id, signature: grant.signature().to_vec() });
-    }
+    plant_grant(&server, &spare_identity, &spare_identity.bundle.keys.public_keys());
 
     // A device unlocking now refuses that key
     let third = Device::signed_in(&server, "Laptop").await;
@@ -1002,6 +1028,118 @@ async fn a_removed_device_still_verifies_but_is_not_listed_or_trusted_to_grant()
     assert!(third.kept(&server).unwrap().1.is_empty(), "no key from a removed device");
     let session = third.account.session().await.unwrap();
     assert!(matches!(KeySource::personal(&*third.keys, &session).await, Err(SyncError::Unverified { .. })));
+}
+
+#[tokio::test]
+async fn a_rotation_leaves_out_a_removed_device_the_server_still_lists() {
+    let server = FakeServer::start().await;
+    let (first, code) = first_device(&server).await;
+    let spare = Device::signed_in(&server, "Spare").await;
+    spare.keys.refresh().await.unwrap();
+    spare.keys.recover(&code).await.unwrap();
+    let spare_identity = spare.kept(&server).unwrap().0;
+
+    // The server removes the spare but goes on listing it as one of the account's devices
+    server.state().listed_anyway.push(spare_identity.device_id);
+    first.keys.remove_device(&spare_identity.device_id.to_string()).await.unwrap();
+
+    // The account moved to new keys without certifying the spare again or sealing them to it
+    {
+        let state = server.state();
+        assert_eq!(state.generation, 1);
+        assert_eq!(state.devices.iter().find(|d| d.id == spare_identity.device_id).unwrap().generation, 0);
+        assert!(!state.handoffs.iter().any(|(device, _, _)| *device == spare_identity.device_id));
+    }
+
+    // Listed, but not trusted: what it wrote before still opens, nothing else
+    let listed = first.keys.devices().await.unwrap();
+    assert!(listed.iter().any(|d| d.name == "Spare" && !d.verified));
+    let session = first.account.session().await.unwrap();
+    let known = KeySource::devices(&*first.keys, &session).await.unwrap();
+    assert!(!known.current.contains_key(&spare_identity.device_id));
+    assert_eq!(known.author(&spare_identity.device_id), Some(&spare_identity.device.public_keys()));
+
+    // It grants the personal space's next key to the account's new public keys
+    let published = server.state().account.unwrap();
+    plant_grant(&server, &spare_identity, &published);
+
+    // A device that never saw the removal refuses it: the spare's certificate is of an older
+    // generation, so it can't grant anything now
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    laptop.keys.refresh().await.unwrap();
+    assert_eq!(laptop.keys.recover(&code).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true });
+    assert!(laptop.kept(&server).unwrap().1.is_empty(), "no key from a removed device");
+    let session = laptop.account.session().await.unwrap();
+    assert!(matches!(KeySource::personal(&*laptop.keys, &session).await, Err(SyncError::Unverified { .. })));
+}
+
+#[tokio::test]
+async fn a_removed_device_is_never_trusted_again_even_before_the_keys_change() {
+    let server = FakeServer::start().await;
+    let (first, code) = first_device(&server).await;
+    let spare = Device::signed_in(&server, "Spare").await;
+    spare.keys.refresh().await.unwrap();
+    spare.keys.recover(&code).await.unwrap();
+    let spare_identity = spare.kept(&server).unwrap().0;
+
+    // The rotation after the removal fails, and the server goes on listing the spare
+    {
+        let mut state = server.state();
+        state.listed_anyway.push(spare_identity.device_id);
+        state.failing_rotations = u32::MAX;
+    }
+    first.keys.remove_device(&spare_identity.device_id.to_string()).await.unwrap();
+    assert_eq!(server.state().generation, 0);
+
+    // Its certificate is still of the current generation; only this computer's record of the
+    // removal keeps it out
+    let session = first.account.session().await.unwrap();
+    let known = KeySource::devices(&*first.keys, &session).await.unwrap();
+    assert!(!known.current.contains_key(&spare_identity.device_id));
+    assert!(first.keys.devices().await.unwrap().iter().any(|d| d.name == "Spare" && !d.verified));
+
+    // It grants the personal space's next key to the keys it still holds: refused
+    plant_grant(&server, &spare_identity, &spare_identity.bundle.keys.public_keys());
+    assert!(matches!(KeySource::personal(&*first.keys, &session).await, Err(SyncError::Unverified { .. })));
+
+    // It asks to join again under its old id: never approved
+    let keys = spare_identity.device.public_keys();
+    server.state().approvals.push(FakeApproval { id: Uuid::now_v7(), session: "elsewhere".into(), device_id: spare_identity.device_id, name: "Spare".into(), keys, status: "pending", answer: None });
+    let request = loop {
+        if let Some(request) = first.keys.approvals().into_iter().next() {
+            break request;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    assert!(matches!(first.keys.approve(&request.id).await, Err(SyncError::Unverified { .. })));
+    assert!(server.state().approvals.iter().all(|a| a.status == "pending"));
+}
+
+#[tokio::test]
+async fn a_rotation_tried_again_after_a_restart_still_leaves_out_the_removed_device() {
+    let server = FakeServer::start().await;
+    let (first, code) = first_device(&server).await;
+    let spare = Device::signed_in(&server, "Spare").await;
+    spare.keys.refresh().await.unwrap();
+    spare.keys.recover(&code).await.unwrap();
+    let spare_id = spare.kept(&server).unwrap().0.device_id;
+
+    // The rotation after the removal fails, and the server goes on listing the spare
+    {
+        let mut state = server.state();
+        state.listed_anyway.push(spare_id);
+        state.failing_rotations = u32::MAX;
+    }
+    first.keys.remove_device(&spare_id.to_string()).await.unwrap();
+
+    // After a restart the server answers again, and the rotation goes through without the spare
+    let first = first.restarted();
+    server.state().failing_rotations = 0;
+    first.keys.refresh().await.unwrap();
+    wait_for_generation(&server, 1).await;
+    let state = server.state();
+    assert_eq!(state.devices.iter().find(|d| d.id == spare_id).unwrap().generation, 0);
+    assert!(!state.handoffs.iter().any(|(device, _, _)| *device == spare_id));
 }
 
 #[tokio::test]

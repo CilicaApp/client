@@ -43,7 +43,7 @@ export function SignOutDialog({
   return (
     <DialogRoot open={open} onOpenChange={onOpenChange}>
       {open && (
-        <DialogSurface className="nt-signout-dialog">
+        <DialogSurface className="nt-art-dialog">
           <SignOutBody
             onSignOut={() => {
               onSignOut();
@@ -135,7 +135,7 @@ function OnlyCopy({
 
   return (
     <>
-      <div className="nt-signout-head">
+      <div className="nt-art-dialog-head">
         <PixelArt name="browserKey" size="md" />
         <DialogTitle>This browser has the only copy of your keys</DialogTitle>
       </div>

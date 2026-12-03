@@ -8,6 +8,10 @@
  * removing this browser. The account's keys move to a new generation when a device is removed
  * (crypto.md §15): this browser follows the signed statements from the keys it pinned, collects
  * the new bundle sealed to it, and checks every device certificate under the generation it names.
+ * Only a device certified under the current generation, and never one this browser saw removed,
+ * counts as current: approved, and trusted to grant the personal space's keys. An open page
+ * follows a rotation as soon as it meets one (`directory`): the sync engine and the shared notes
+ * read the identity through `requireUnlocked`, so they carry on with the new keys.
  *
  * Signing in is not unlocking: the browser only ever gets the account's keys from a device that
  * already holds them, or from the recovery wrap. Secret keys live in the `Vault`, and in memory
@@ -33,6 +37,7 @@ import {
 import { CoreError, type PublicKeys, type WebCore } from "./core/core";
 import { allowPasskey, Passkeys } from "./passkeys";
 import {
+  type KeyStatusWire,
   type ListedDeviceWire,
   type ServerClient,
   ServerError,
@@ -70,6 +75,12 @@ interface StoredPin {
   encPk: string;
   /** The generation those keys are; 0 when kept before generations existed. */
   generation?: number;
+}
+
+/** The devices this browser saw removed from the account. */
+interface StoredRemoved {
+  accountId: string;
+  ids: string[];
 }
 
 /** The personal space's keys by epoch. */
@@ -145,10 +156,14 @@ export class Keys {
   private pinnedGeneration = 0;
   /** The account's keys at every generation, verified through its rotations. */
   private history: PublicKeys[] = [];
+  /** Devices this browser saw removed from the account: never current again (crypto.md §15). */
+  private removed = new Set<string>();
   private joining: Joining | null = null;
   /** A recovery key made here hasn't been confirmed as saved yet. */
   private recoveryUnsaved = false;
   private poll: ReturnType<typeof setTimeout> | null = null;
+  /** The key check in flight; everyone who asks meanwhile waits for the same one. */
+  private checking: Promise<EncryptionStatus> | null = null;
   private readonly listeners = new Set<(status: EncryptionStatus) => void>();
 
   /** The ways in besides another device's approval, from the key directory. */
@@ -185,18 +200,45 @@ export class Keys {
     return this.status.type === "ready" ? this.identity : null;
   }
 
+  /**
+   * The unlocked identity, or a `KeysError` saying the browser is locked. Read it each time it's
+   * used rather than keeping it: it changes when the account moves to new keys (crypto.md §15).
+   */
+  requireUnlocked(): Identity {
+    const identity = this.unlocked();
+    if (!identity) throw new KeysError("unavailable", "Unlock this browser first, then try again.");
+    return identity;
+  }
+
+  /** The server id of the record for a row (crypto.md §14), from the unlocked identity. */
+  recordId(collection: string, localId: string): string {
+    return this.core.recordIdKey(this.requireUnlocked().recordKey, collection, localId);
+  }
+
   // ---------- Checking ---------- //
 
-  /** Loads what this browser holds and checks it against the server's key directory. */
-  async check(): Promise<EncryptionStatus> {
+  /**
+   * Loads what this browser holds and checks it against the server's key directory: follows the
+   * account to new keys, or says why it can't. One at a time.
+   */
+  check(): Promise<EncryptionStatus> {
+    this.checking ??= this.checkNow().finally(() => {
+      this.checking = null;
+    });
+    return this.checking;
+  }
+
+  /** The work of `check`. */
+  private async checkNow(): Promise<EncryptionStatus> {
     if (this.joining) return this.status;
     await this.loadStored();
 
     // Ask the server; when it can't be reached, keys already here keep working
-    let directory: Awaited<ReturnType<ServerClient["keyStatus"]>>;
+    let directory: KeyStatusWire;
     try {
       directory = await this.client.keyStatus();
     } catch (error) {
+      if (sessionEnded(error)) throw error;
       if (error instanceof ServerError && error.transient && this.identity && this.space) {
         this.client.deviceId = this.identity.deviceId;
         return this.set(this.ready());
@@ -271,8 +313,9 @@ export class Keys {
           return this.set(this.locked(problem));
         }
       }
-      await this.personalKeys();
+      await this.openPersonal(async () => directory);
     } catch (error) {
+      if (sessionEnded(error)) throw error;
       if (error instanceof ServerError && error.transient && this.space) {
         return this.set(this.ready());
       }
@@ -292,7 +335,11 @@ export class Keys {
     this.pinned = null;
     this.pinnedGeneration = 0;
     this.history = [];
-    await this.vault.write([["keys:pin", null]]);
+    this.removed = new Set();
+    await this.vault.write([
+      ["keys:pin", null],
+      ["keys:removed", null],
+    ]);
     return this.check();
   }
 
@@ -682,9 +729,10 @@ export class Keys {
 
   // ---------- Devices ---------- //
 
-  /** The account's devices, this browser first, each marked by whether its certificate verifies. */
+  /** The account's devices, this browser first, each marked by whether it's current. */
   async devices(): Promise<AccountDevice[]> {
-    const directory = await this.client.keyStatus();
+    const directory = await this.directory();
+    const { current } = await this.trustedIn(directory);
     const own = this.identity?.deviceId;
     const devices = directory.devices.map((device) => ({
       id: device.id,
@@ -693,7 +741,7 @@ export class Keys {
       added_at: device.createdAt ?? new Date(device.certifiedAtMs).toISOString(),
       last_seen_at: device.lastSeenAt ?? device.createdAt ?? new Date().toISOString(),
       this_device: device.id === own,
-      verified: this.verifies(device),
+      verified: current.has(device.id),
     }));
     return devices.sort((a, b) => Number(b.this_device) - Number(a.this_device));
   }
@@ -705,16 +753,55 @@ export class Keys {
 
   /** The account's devices whose certificates verify, for checking who wrote what. */
   async trustedDevices(): Promise<TrustedDevices> {
+    return this.trustedIn(await this.directory());
+  }
+
+  /**
+   * The key directory, once this browser has caught up with it. When it lists the account at a
+   * generation newer than this browser followed (another device removed one, crypto.md §15), the
+   * key check runs again: it follows the signed statements, opens the bundle sealed to this
+   * browser and swaps in the new identity. When that needs the person (to unlock again, or the
+   * change didn't verify), the status says so and this throws.
+   */
+  private async directory(): Promise<KeyStatusWire> {
     const directory = await this.client.keyStatus();
-    const trusted = (devices: ListedDeviceWire[]) =>
-      new Map(
-        devices
-          .filter((device) => this.verifies(device))
-          .map((device) => [device.id, { ...listedKeys(device), name: device.name }]),
-      );
-    const removed = trusted(directory.removedDevices);
-    const current = trusted(directory.devices.filter((device) => !removed.has(device.id)));
+    if ((directory.account?.generation ?? 0) < this.history.length) return directory;
+    const status = await this.check();
+    if (status.type !== "ready") throw new KeysError("unavailable", problemOf(status));
+    return this.client.keyStatus();
+  }
+
+  /**
+   * A directory's devices whose certificates verify under the generation they name. A device is
+   * current only with a certificate of the account's current generation, when the directory
+   * doesn't also list it as removed and this browser never saw it removed (crypto.md §15). Every
+   * other one counts as removed, whatever the server says: what it wrote before still opens.
+   */
+  private async trustedIn(directory: KeyStatusWire): Promise<TrustedDevices> {
+    await this.rememberRemoved(directory.removedDevices.map((device) => device.id));
+    const generation = directory.account?.generation ?? 0;
+    const trusted = (device: ListedDeviceWire) => ({ ...listedKeys(device), name: device.name });
+    const removed = new Map(
+      directory.removedDevices
+        .filter((device) => this.verifies(device))
+        .map((device) => [device.id, trusted(device)]),
+    );
+    const current = new Map<string, PublicKeys & { name: string }>();
+    for (const device of directory.devices) {
+      if (!this.verifies(device) || removed.has(device.id)) continue;
+      const isCurrent = (device.generation ?? 0) === generation && !this.removed.has(device.id);
+      (isCurrent ? current : removed).set(device.id, trusted(device));
+    }
     return { current, removed };
+  }
+
+  /** Remembers devices the account removed, keeping them in the vault when any is new. */
+  private async rememberRemoved(ids: string[]): Promise<void> {
+    const fresh = ids.filter((id) => !this.removed.has(id));
+    if (!fresh.length) return;
+    for (const id of fresh) this.removed.add(id);
+    const stored: StoredRemoved = { accountId: this.accountId, ids: [...this.removed] };
+    await this.vault.write([["keys:removed", stored]]);
   }
 
   /** New devices waiting for this browser to approve them, with their pairing codes. */
@@ -733,11 +820,16 @@ export class Keys {
 
   /** Approves a new device the person checked the pairing code of: the account keys sealed to it. */
   async approve(id: string): Promise<DeviceApprovalRequest[]> {
-    const identity = this.requireUnlocked();
+    this.requireUnlocked();
     const { approvals } = await this.client.pendingApprovals();
     const request = approvals.find((candidate) => candidate.id === id);
     if (!request)
       throw new KeysError("invalid", "That request has ended. Ask the new device to try again.");
+    // With the account's current keys, and never to a device it removed, even asking again under
+    // its old id
+    await this.trustedIn(await this.directory());
+    if (this.removed.has(request.deviceId)) throw new KeysError("unavailable", UNVERIFIED);
+    const identity = this.requireUnlocked();
     const certifiedAtMs = Date.now();
     const { sealed, certificate } = this.core.sealAccountKeys(
       identity.bundle,
@@ -773,21 +865,37 @@ export class Keys {
 
   // ---------- Space keys ---------- //
 
-  /** The personal space and its key at the current epoch, opened from its grant when it moved on. */
-  async personalKeys(): Promise<SpaceKeys> {
-    const identity = this.identity;
-    if (!identity) throw new KeysError("unavailable", "This browser isn't unlocked yet.");
+  /**
+   * The personal space and its key at the current epoch, opened from its grant when it moved on.
+   * A new epoch often comes with new account keys, which this browser follows first.
+   */
+  personalKeys(): Promise<SpaceKeys> {
+    return this.openPersonal(() => this.directory());
+  }
+
+  /** `personalKeys`, asking `directory` for the key directory only when the epoch moved on. */
+  private async openPersonal(directory: () => Promise<KeyStatusWire>): Promise<SpaceKeys> {
+    if (!this.identity) throw new KeysError("unavailable", "This browser isn't unlocked yet.");
     const { spaces } = await this.client.spaces();
     const personal = spaces.find(
       (space) => space.kind === PERSONAL && space.ownerId === this.accountId,
     );
     if (!personal || personal.epoch !== personal.currentEpoch)
       throw new KeysError("unavailable", UNVERIFIED);
-    if (this.space?.spaceId === personal.spaceId && this.space.epoch === personal.currentEpoch)
-      return this.space;
+    const kept = () =>
+      this.space?.spaceId === personal.spaceId && this.space.epoch === personal.currentEpoch
+        ? this.space
+        : null;
+    const known = kept();
+    if (known) return known;
 
-    // The grant must come from a current device the account certified, as owner
-    const trusted = await this.trustedDevices();
+    // The grant must come from a current device the account certified, as owner. Following new
+    // account keys may have opened it already
+    const trusted = await this.trustedIn(await directory());
+    const followed = kept();
+    if (followed) return followed;
+    const identity = this.identity;
+    if (!identity) throw new KeysError("unavailable", "This browser isn't unlocked yet.");
     const granter = trusted.current.get(personal.grantedBy);
     if (!granter) throw new KeysError("unavailable", UNVERIFIED);
     let opened: { key: Uint8Array; role: number };
@@ -852,13 +960,6 @@ export class Keys {
   }
 
   // ---------- Helpers ---------- //
-
-  /** The unlocked identity, or a `KeysError` saying the browser is locked. */
-  private requireUnlocked(): Identity {
-    const identity = this.unlocked();
-    if (!identity) throw new KeysError("unavailable", "Unlock this browser first, then try again.");
-    return identity;
-  }
 
   /** Keeps a freshly unlocked identity and becomes ready. */
   private async unlock(identity: Identity): Promise<void> {
@@ -975,15 +1076,20 @@ export class Keys {
     return null;
   }
 
-  /** Reads the pin, identity and space keys kept for this account. Another account's are wiped. */
+  /**
+   * Reads the pin, identity, space keys and removed devices kept for this account. Another
+   * account's are wiped.
+   */
   private async loadStored(): Promise<void> {
-    const [pin, stored, space, unsaved] = await Promise.all([
+    const [pin, stored, space, unsaved, removed] = await Promise.all([
       this.vault.get<StoredPin>("keys:pin"),
       this.vault.get<StoredIdentity>("keys:identity"),
       this.vault.get<StoredSpace>("keys:space"),
       this.vault.get<boolean>("keys:recovery-unsaved"),
+      this.vault.get<StoredRemoved>("keys:removed"),
     ]);
     this.recoveryUnsaved = unsaved === true;
+    this.removed = new Set(removed?.accountId === this.accountId ? removed.ids : []);
     this.pinned =
       pin?.accountId === this.accountId
         ? { signPk: fromBase64Url(pin.signPk), encPk: fromBase64Url(pin.encPk) }
@@ -1176,6 +1282,28 @@ function grantBytes(space: SpaceWire, member: string): Uint8Array {
 function samePair(a: PublicKeys, b: PublicKeys): boolean {
   return sameBytes(a.signPk, b.signPk) && sameBytes(a.encPk, b.encPk);
 }
+
+/** Whether a request failed because the server ended this browser's session. */
+function sessionEnded(error: unknown): boolean {
+  return error instanceof ServerError && error.sessionEnded;
+}
+
+/** What to tell the person when a status that isn't `ready` stops a step. */
+function problemOf(status: EncryptionStatus): string {
+  switch (status.type) {
+    case "needs_unlock":
+      return status.problem ?? KEYS_MOVED_ON;
+    case "unavailable":
+      return status.problem;
+    case "keys_changed":
+      return keysChangedMessage(status.server_name);
+    default:
+      return KEYS_MOVED_ON;
+  }
+}
+
+const KEYS_MOVED_ON =
+  "Your account moved to new keys, and this browser needs you to unlock it again before it can sync.";
 
 /** A message for people from anything a step threw. */
 export function messageOf(error: unknown): string {

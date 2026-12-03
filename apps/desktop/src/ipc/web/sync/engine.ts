@@ -17,7 +17,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import type { DataScope, SyncStatus } from "@/ipc/types";
 import { fromUtf8, utf8 } from "../bytes";
 import { type Kind, Kind as Kinds, type WebCore } from "../core/core";
-import type { Identity, Keys, SpaceKeys, TrustedDevices } from "../keys";
+import { type Identity, type Keys, KeysError, type SpaceKeys, type TrustedDevices } from "../keys";
 import { type ServerClient, ServerError } from "../server/client";
 import {
   type BlobTicket,
@@ -122,9 +122,13 @@ export class SyncEngine {
     private readonly client: ServerClient,
     private readonly keys: Keys,
     private readonly store: SyncStore,
-    private readonly identity: Identity,
     private readonly hooks: SyncHooks,
   ) {}
+
+  /** This browser's identity as it is now: it changes when the account moves to new keys. */
+  private get identity(): Identity {
+    return this.keys.requireUnlocked();
+  }
 
   // ---------- Lifecycle ---------- //
 
@@ -204,11 +208,6 @@ export class SyncEngine {
     return true;
   }
 
-  /** The server id of the record for a row (crypto.md §14). */
-  recordId(collection: string, localId: string): string {
-    return this.core.recordIdKey(this.identity.recordKey, collection, localId);
-  }
-
   /** A file's bytes: its blob fetched from the server and decrypted. */
   async fileBytes(blobId: string, key: Uint8Array): Promise<Uint8Array> {
     const ticket: BlobTicket = await this.client.blobTicket(blobId);
@@ -257,7 +256,11 @@ export class SyncEngine {
     }
   }
 
-  /** Settles a failed round: offline, a problem to show, or signed out. */
+  /**
+   * Settles a failed round: offline, a problem to show, or signed out. A round that met new
+   * account keys has followed them already (`Keys.personalKeys`); a `KeysError` means following
+   * them needs the person, and the encryption status says how.
+   */
   private failed(error: unknown): void {
     if (error instanceof ServerError && error.sessionEnded) {
       this.hooks.sessionEnded();
@@ -273,6 +276,8 @@ export class SyncEngine {
         message:
           "Your plan doesn't include sync, so changes made here stay in this browser. Everything else still comes down.",
       });
+    } else if (error instanceof KeysError) {
+      this.setStatus({ type: "problem", problem: "failed", message: error.message });
     } else if (error instanceof ServerError && error.transient) {
       this.setStatus({ type: "offline" });
     } else {
@@ -348,7 +353,7 @@ export class SyncEngine {
     const plaintext = await this.open(space, envelope, Kinds.Record, recordId);
     if (!plaintext) return null;
     const payload = parsePayload(fromUtf8(plaintext));
-    if (!payload || this.recordId(payload.collection, payload.id) !== recordId) {
+    if (!payload || this.keys.recordId(payload.collection, payload.id) !== recordId) {
       console.warn("A record didn't match its id; left out.");
       return null;
     }

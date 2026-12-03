@@ -9,7 +9,9 @@
  * `&keys=checking` stays on the check (the web editor's loader), `&keys=changed` and `&keys=away`
  * show its two faults, `&keys=alone` is unlocked with this device as the only key holder (no other
  * device, no passkey: the sign-out warning and the backup notice), and `&approval` has a new
- * device ask to join a few seconds after unlocking.
+ * device ask to join a few seconds after unlocking. `&keysLater=` starts unlocked and moves to one
+ * of those a few seconds in (`locked` as after a rotation that left this device out, or `off` as
+ * after the session ended), for the web editor's dialog over open notes.
  * Add `&window=web` to see the web editor's unlock screens instead of Settings.
  */
 import type {
@@ -98,11 +100,17 @@ function seedDevices(): AccountDevice[] {
   ];
 }
 
+/** How long `&keysLater` waits before the keys need the person. */
+const LATER_MS = 4000;
+
 /** The status the preview opens with, from the URL flags. */
 function initialStatus(account: AccountStatus): EncryptionStatus {
   if (account.type === "local") return { type: "off" };
-  const keys =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("keys") : null;
+  return namedStatus(flag("keys")) ?? { type: "ready", recovery_key_saved: true };
+}
+
+/** The status a `keys` flag names, or `null` for unlocked. */
+function namedStatus(keys: string | null): EncryptionStatus | null {
   if (keys === "new") return { type: "needs_set_up" };
   if (keys === "locked") return LOCKED;
   if (keys === "checking") return { type: "checking" };
@@ -118,7 +126,21 @@ function initialStatus(account: AccountStatus): EncryptionStatus {
       type: "unavailable",
       problem: "Cilica Cloud didn't answer. Check your connection and try again.",
     };
-  return { type: "ready", recovery_key_saved: true };
+  return null;
+}
+
+/** What `&keysLater` moves an unlocked preview to. */
+function laterStatus(keys: string): EncryptionStatus | null {
+  if (keys === "off") return { type: "off" };
+  if (keys === "locked")
+    return {
+      type: "needs_unlock",
+      has_recovery_key: true,
+      has_passkey: true,
+      problem:
+        "Your account moved to new keys and none were left for this browser. Approve it again from another device, or use your recovery key.",
+    };
+  return namedStatus(keys);
 }
 
 export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account: AccountStatus) {
@@ -170,6 +192,8 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
       );
   };
   if (status.type === "ready" && asksToJoin) timers.later(REQUEST_MS, ask);
+  const later = laterStatus(flag("keysLater") ?? "");
+  if (status.type === "ready" && later) timers.later(LATER_MS, () => change(later));
 
   return {
     /** Follows signing in and out, like the backend's `account_changed` listener. */

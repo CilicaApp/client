@@ -133,13 +133,17 @@ export class WebSharing implements RealtimeExtension {
     private readonly client: ServerClient,
     private readonly keys: Keys,
     private readonly vault: Vault,
-    private readonly identity: Identity,
     private readonly me: { id: string; name: string },
     private readonly personal: SyncStore,
     private readonly personalRecordId: (collection: string, localId: string) => string,
     private readonly features: () => SharingFeatures,
     private readonly hooks: SharingHooks,
   ) {}
+
+  /** This browser's identity as it is now: it changes when the account moves to new keys. */
+  private get identity(): Identity {
+    return this.keys.requireUnlocked();
+  }
 
   // ---------- Lifecycle ---------- //
 

@@ -14,7 +14,9 @@ import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dir, "..");
 const OUT = join(ROOT, "apps/desktop/src/ipc/web/core/wasm");
-const WASM = join(ROOT, "target/wasm32-unknown-unknown/release/cilica_web.wasm");
+/** Where cargo builds: `CARGO_TARGET_DIR` when it's set, as cargo reads it. */
+const TARGET = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? "target");
+const WASM = join(TARGET, "wasm32-unknown-unknown/release/cilica_web.wasm");
 
 /** Runs a command in the repository, failing the build with `hint` when it can't. */
 function run(command: string, args: string[], hint: string, env: Record<string, string> = {}): string {

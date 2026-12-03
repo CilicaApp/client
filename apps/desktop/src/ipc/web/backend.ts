@@ -41,14 +41,13 @@ import { PasskeyError } from "./passkeys";
 import { type CapabilitiesWire, type MeWire, ServerClient, ServerError } from "./server/client";
 import { WebSettings } from "./settings";
 import { removedNotice, SharingError, WebSharing } from "./sharing/sharing";
+import { goSignIn } from "./signIn";
 import { SyncEngine } from "./sync/engine";
 import { recordValues } from "./sync/record";
 import { SyncStore } from "./sync/store";
 import { UNAVAILABLE_HERE, unavailableCommands } from "./unavailable";
 import { Vault } from "./vault/vault";
 
-/** Where the browser goes to sign in, coming back to the editor after. */
-export const SIGN_IN_PATH = "/signin?next=%2Fapp";
 /** How often to look for new devices waiting for approval while the page is visible. */
 const APPROVALS_MS = 30_000;
 /** How long signing out waits for local changes to reach the server. */
@@ -62,6 +61,8 @@ export interface WebBackend {
 
 /** What only exists once this browser is unlocked. */
 interface Unlocked {
+  /** The device the notes were opened as. */
+  deviceId: string;
   store: SyncStore;
   notes: WebNotes;
   settings: WebSettings;
@@ -92,6 +93,8 @@ class WebBackendService {
   private approvals: DeviceApprovalRequest[] = [];
   private approvalsTimer: ReturnType<typeof setInterval> | null = null;
   private lastSettings = "";
+  /** The encryption status last followed. */
+  private encryption: AccountEncryption["type"] | null = null;
 
   private constructor(
     private readonly core: WebCore,
@@ -140,7 +143,7 @@ class WebBackendService {
       webScope.onlyShared,
     );
     keys.onChange((status) => service.encryptionChanged(status));
-    await keys.check();
+    await service.checkKeys();
     return service;
   }
 
@@ -157,14 +160,66 @@ class WebBackendService {
 
   // ---------- Unlocking ---------- //
 
-  /** Follows the encryption status: tells the UI, and opens the notes once unlocked. */
+  /**
+   * Follows the encryption status: tells the UI, and opens the notes once unlocked. When the
+   * status comes back to ready with the notes open (the person unlocked again from the page's
+   * dialog), sync carries on at once: with the same notes on the same device, or opened again as
+   * the device this browser now is.
+   */
   private encryptionChanged(status: AccountEncryption): void {
     this.emit({ type: "encryption_changed", status });
-    if (status.type === "ready" && !this.unlocked) {
-      this.opening ??= this.open().finally(() => {
+    const was = this.encryption;
+    this.encryption = status.type;
+    if (status.type !== "ready") return;
+    const unlocked = this.unlocked;
+    if (unlocked && this.keys.unlocked()?.deviceId === unlocked.deviceId) {
+      if (was !== "ready") {
+        unlocked.engine.now();
+        unlocked.sharing.poke();
+      }
+      return;
+    }
+    this.opening ??= (unlocked ? this.close(unlocked) : Promise.resolve())
+      .then(() => this.open())
+      .finally(() => {
         this.opening = null;
       });
+  }
+
+  /** Checks this browser's keys; a session the server ended goes to signing in again. */
+  private async checkKeys(): Promise<AccountEncryption> {
+    try {
+      return await this.keys.check();
+    } catch (error) {
+      if (!(error instanceof ServerError && error.sessionEnded)) throw error;
+      this.sessionEnded();
+      return this.keys.current();
     }
+  }
+
+  /**
+   * The server ended this browser's session (it was removed, or signed out elsewhere). Before
+   * the notes open that's straight to signing in. With them open, sync stops and the keys are put
+   * away, and the page asks the person to sign in again, rather than leaving under them.
+   */
+  private sessionEnded(): void {
+    const unlocked = this.unlocked;
+    if (!unlocked) {
+      goSignIn();
+      return;
+    }
+    void this.close(unlocked);
+    this.keys.lockDown();
+  }
+
+  /** Stops syncing the open notes and puts them away, once what's waiting is saved in the vault. */
+  private async close(unlocked: Unlocked): Promise<void> {
+    unlocked.engine.stop();
+    unlocked.sharing.close();
+    if (this.approvalsTimer) clearInterval(this.approvalsTimer);
+    this.approvalsTimer = null;
+    if (this.unlocked === unlocked) this.unlocked = null;
+    await unlocked.store.flush();
   }
 
   /** Opens the synced copy and starts syncing it. */
@@ -179,7 +234,7 @@ class WebBackendService {
     let engine: SyncEngine | null = null;
     let sharing: WebSharing | null = null;
     const recordId = (collection: string, localId: string) =>
-      this.core.recordIdKey(identity.recordKey, collection, localId);
+      this.keys.recordId(collection, localId);
     const notes = new WebNotes(
       store,
       this.core,
@@ -194,18 +249,17 @@ class WebBackendService {
       this.onlyShared,
     );
     const settings = new WebSettings(store, () => recordId("setting", "settings"), prefs.settings);
-    engine = new SyncEngine(this.core, this.client, this.keys, store, identity, {
+    engine = new SyncEngine(this.core, this.client, this.keys, store, {
       changed: (scopes, noteIds) => this.dataArrived(scopes, noteIds),
       status: (status) => this.emit({ type: "sync_changed", status }),
       entitlementsChanged: () => void this.refreshAccount(),
-      sessionEnded: goSignIn,
+      sessionEnded: () => this.sessionEnded(),
     });
     sharing = new WebSharing(
       this.core,
       this.client,
       this.keys,
       this.vault,
-      identity,
       { id: identity.accountId, name: this.me.account.name ?? "" },
       store,
       recordId,
@@ -225,7 +279,7 @@ class WebBackendService {
           this.emit({ type: "toast", toast: removedNotice(ownerName, title) }),
       },
     );
-    this.unlocked = { store, notes, settings, engine, sharing };
+    this.unlocked = { deviceId: identity.deviceId, store, notes, settings, engine, sharing };
     this.lastSettings = JSON.stringify(settings.current());
     engine.extend(sharing);
     engine.start();
@@ -286,6 +340,7 @@ class WebBackendService {
       );
     };
     look();
+    if (this.approvalsTimer) clearInterval(this.approvalsTimer);
     this.approvalsTimer = setInterval(look, APPROVALS_MS);
   }
 
@@ -345,7 +400,7 @@ class WebBackendService {
       this.me = await this.client.me();
       this.checkedAt = new Date().toISOString();
     } catch (error) {
-      if (error instanceof ServerError && error.sessionEnded) goSignIn();
+      if (error instanceof ServerError && error.sessionEnded) this.sessionEnded();
       throw error;
     }
     const status = this.accountStatus();
@@ -364,10 +419,8 @@ class WebBackendService {
         Promise.all([unlocked.engine.drain(), unlocked.sharing.pushAll()]),
         sleep(DRAIN_MS),
       ]);
-      unlocked.engine.stop();
-      unlocked.sharing.close();
+      await this.close(unlocked);
     }
-    if (this.approvalsTimer) clearInterval(this.approvalsTimer);
     try {
       await this.keys.removeThisBrowser();
     } catch {
@@ -375,7 +428,6 @@ class WebBackendService {
     }
     await this.client.signOut().catch(() => {});
     this.keys.lockDown();
-    this.unlocked = null;
     this.vault.close();
     await Vault.wipe();
     location.replace("/signin");
@@ -534,7 +586,7 @@ class WebBackendService {
 
       // Encryption and devices
       encryptionStatus: () => this.keys.current(),
-      encryptionRefresh: () => this.keys.check(),
+      encryptionRefresh: () => this.checkKeys(),
       encryptionStartFresh: () => this.keys.startFresh(),
       encryptionSetUp: () => this.keys.setUp(),
       encryptionNewRecoveryKey: () => this.keys.newRecoveryKey(),
@@ -784,11 +836,6 @@ export function webAppError(error: unknown): AppError {
     "internal",
     "Something went wrong in the browser. Reload the page and try again.",
   );
-}
-
-/** Sends the browser to the server's sign-in page, coming back here after. */
-export function goSignIn(): void {
-  location.replace(SIGN_IN_PATH);
 }
 
 /** An image file's type from its extension. */
