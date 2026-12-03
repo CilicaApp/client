@@ -879,6 +879,57 @@ export class WebCore {
     );
   }
 
+  /** This owner's device signing that it added `email` with `role` (1 viewer, 2 editor) (crypto.md §19). */
+  memberSign(input: {
+    deviceSecret: Uint8Array;
+    deviceId: string;
+    spaceId: string;
+    email: string;
+    role: number;
+    signedAtMs: number;
+  }): Uint8Array {
+    return this.one(
+      "member_sign",
+      input.deviceSecret,
+      uuidBytes(input.deviceId),
+      uuidBytes(input.spaceId),
+      utf8(input.email),
+      Uint8Array.of(input.role),
+      be64(input.signedAtMs),
+    );
+  }
+
+  /**
+   * Whether `signPk`, the certified key of a device the caller checked is an owner's, signed that
+   * it added `email` to the space with `role` (crypto.md §19).
+   */
+  memberVerify(input: {
+    spaceId: string;
+    email: string;
+    role: number;
+    deviceId: string;
+    signedAtMs: number;
+    signature: Uint8Array;
+    signPk: Uint8Array;
+  }): boolean {
+    try {
+      this.run(
+        "member_verify",
+        uuidBytes(input.spaceId),
+        utf8(input.email),
+        Uint8Array.of(input.role),
+        uuidBytes(input.deviceId),
+        be64(input.signedAtMs),
+        input.signature,
+        input.signPk,
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof CoreError) return false;
+      throw error;
+    }
+  }
+
   /** The twelve groups of five digits two people compare in person (crypto.md §10). */
   safetyCode(aId: string, a: PublicKeys, bId: string, b: PublicKeys): string {
     return fromUtf8(

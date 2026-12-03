@@ -316,6 +316,28 @@ describe("the web core against the sharing and rotation vectors", () => {
     );
   });
 
+  it("signs and checks who an owner's device added, like the native build", () => {
+    const v = vector("member_statement");
+    const signer = core.publicKeys(hex(v.signer_device_keys));
+    const statement = {
+      spaceId: uuid(v.space_id),
+      email: String(v.email),
+      role: Number(v.role),
+      deviceId: uuid(v.signer_device_id),
+      signedAtMs: Number(v.signed_at_ms),
+    };
+    expect(core.memberSign({ ...statement, deviceSecret: hex(v.signer_device_keys) })).toEqual(
+      hex(v.signature),
+    );
+    const listed = { ...statement, signature: hex(v.signature), signPk: signer.signPk };
+    expect(core.memberVerify(listed)).toBe(true);
+    expect(core.memberVerify({ ...listed, email: "SAM.LEE@example.com" })).toBe(true);
+    expect(core.memberVerify({ ...listed, email: "eve@example.com" })).toBe(false);
+    expect(core.memberVerify({ ...listed, role: 1 })).toBe(false);
+    expect(core.memberVerify({ ...listed, role: 3 })).toBe(false);
+    expect(core.memberVerify({ ...listed, signPk: core.deviceNew().signPk })).toBe(false);
+  });
+
   it("checks envelopes against a roster it verified itself", () => {
     const space = "019a0000-0000-7000-8000-0000000000a1";
     const note = "019a0000-0000-7000-8000-0000000000a2";

@@ -274,6 +274,23 @@ The key relay hands an account bundle between the desktop app and a browser on t
 
 The opener checks the bundle holds the account's keys and generation as it knows them, as for §2. A relay lives on the server for ten minutes; whoever reads the bundle ends it right after (`DELETE`), and the server sweeps any left behind.
 
+### 19. Member statements
+
+A space's owner adds people by email, and the server says which account an email belongs to and lists who is waiting for the key. So that a server can't add accounts of its own and have the owner's devices hand them the key, the device that adds someone signs who it added:
+
+```
+email_hash = SHA-256(email, trimmed and lowercased, as UTF-8)
+message    = "cilica/share-member/v1" || space_id(16) || email_hash(32) || role(u8: 1 viewer, 2 editor) || signer_device_id(16) || signed_at_ms(u64)
+signature  = Ed25519(device signing key, message)
+```
+
+The server keeps `{ deviceId, atMs, signature }` beside the person (or the invite, until it becomes a membership) and lists it with each member waiting for a key (`GET /api/v1/shares/pending`, `added`), with their email. Nobody is added as owner: role 3 is refused. Changing the role of someone still waiting signs a new statement for the new role.
+
+An owner's device hands the key to someone waiting (§4) only when one of these holds; otherwise it leaves them waiting and logs a warning:
+
+- the verified roster (§17) shows them with a grant at an earlier epoch: a re-grant after their account keys rotated, at the role that grant says; or
+- the statement verifies under the certified signing key (§1) of a device of an account that has owned the space, for this space, the email the entry lists and the role it asks for.
+
 ## Plaintexts
 
 What the envelopes of §7 carry, as the desktop app writes them:

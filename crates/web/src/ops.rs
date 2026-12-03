@@ -60,7 +60,7 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "open_grant" => open_grant(args),
         "open_chain" => open_chain(args),
 
-        // Shared spaces, links and guests (§4–§6, §10, §14 v2, §16, §17)
+        // Shared spaces, links, guests and members (§4–§6, §10, §14 v2, §16, §17, §19)
         "space_key_new" => shared::space_key_new(),
         "grant" => shared::grant(args),
         "chain_previous" => shared::chain_previous(args),
@@ -77,6 +77,8 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "roster" => shared::roster(args),
         "open_signed" => shared::open_signed(args),
         "safety_code" => shared::safety_code(args),
+        "member_sign" => shared::member_sign(args),
+        "member_verify" => shared::member_verify(args),
 
         // Content
         "record_id" => record_id(args),

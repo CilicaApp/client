@@ -56,6 +56,9 @@ pub enum Error {
     /// A link or guest certificate didn't verify.
     #[error("The shared link couldn't be verified.")]
     LinkCertificate,
+    /// A statement that an owner's device added someone to a shared space didn't verify.
+    #[error("Who was added to the shared note couldn't be verified.")]
+    MemberStatement,
     /// A task key couldn't be opened or its contents are invalid.
     #[error("The task key couldn't be opened.")]
     TaskKey,
