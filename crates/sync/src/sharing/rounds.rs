@@ -566,11 +566,10 @@ mod tests {
         let (space, note) = (Uuid::now_v7(), Uuid::now_v7());
         let (zero, one) = (SpaceKey::generate(), SpaceKey::generate());
         let (ada, mia, kim) = (Person::new("ada@example.com"), Person::new("mia@example.com"), Person::new("kim@example.com"));
-        // Mia edited at epoch 0, was lowered to viewer there, and the note moved to epoch 1
+        // Mia edited at epoch 0, then the note moved to epoch 1 with her a viewer
         let grants = vec![
             ada.grant(space, 0, &zero, &ada, Role::Owner),
             ada.grant(space, 0, &zero, &mia, Role::Editor),
-            ada.grant(space, 0, &zero, &mia, Role::Viewer),
             ada.grant(space, 1, &one, &ada, Role::Owner),
             ada.grant(space, 1, &one, &mia, Role::Viewer),
         ];

@@ -76,8 +76,7 @@ impl VerifiedRoster {
     }
 
     /// Everyone the server still lists as a member whose grant at `epoch` verified, by account,
-    /// with the role that grant says, or the lower role the server lists once the owner lowered
-    /// it (never a higher one).
+    /// with the role that grant says, or the lower role the server lists (never a higher one).
     pub fn members_at(&self, epoch: u32) -> BTreeMap<String, Role> {
         self.wire
             .people

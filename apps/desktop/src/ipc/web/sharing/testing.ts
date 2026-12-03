@@ -51,6 +51,10 @@ export class TestSpace {
   readonly noteId = newId();
   readonly keys = new Map<number, Uint8Array>();
   epoch = 0;
+  /**
+   * Grants as the server lists them. Its routes keep one per person and epoch (`saveGrant`);
+   * `grantTo` adds rows as a test sets them up, forged ones included.
+   */
   readonly grants: GrantWire[] = [];
   /**
    * Everyone the roster lists: their role, the role the server claims when it lies
@@ -153,6 +157,13 @@ export class TestSpace {
       signedAtMs: atMs,
     });
     return { deviceId: by.deviceId, atMs, signature: toBase64Url(signature) };
+  }
+
+  /** Keeps a grant as the server does: one per person and epoch, a later one replacing it. */
+  saveGrant(grant: GrantWire): void {
+    const at = this.grants.findIndex((g) => g.userId === grant.userId && g.epoch === grant.epoch);
+    if (at >= 0) this.grants[at] = grant;
+    else this.grants.push(grant);
   }
 
   /** The owner's device moves the space to a new key, granted to every member at their role. */
@@ -496,9 +507,10 @@ export class TestSpace {
         return json({ member: { userId: found.id, role: body.role, epoch: this.epoch } });
       }
       const people = path.match(/^\/api\/v1\/shares\/[^/]+\/people\/([^/]+)(\/grant)?$/);
+      const refused = (code: string) => json({ error: { code, message: code } }, 400);
       if (people?.[1] && people[2] && method === "POST") {
         const body = JSON.parse(String(init?.body)) as GrantWire & { epoch: number };
-        this.grants.push({ ...body, grantedBy: this.viewer.deviceId });
+        this.saveGrant({ ...body, grantedBy: this.viewer.deviceId });
         return json({ ok: true });
       }
       if (people?.[1] && method === "PUT") {
@@ -506,12 +518,21 @@ export class TestSpace {
           epoch?: number;
           added: StatementWire;
         };
-        this.roleChanges.push(body);
         const member = this.members.find((m) => m.person.id === people[1]);
-        if (member) Object.assign(member, { role: body.role, added: body.added });
+        if (!member) return json({ error: { code: "not_found", message: "Not here." } }, 404);
+        const holds = this.grants.some(
+          (g) => g.userId === member.person.id && g.epoch === this.epoch,
+        );
         const { userId, role, wrapped, signature } = body;
+        // Someone with the key: a grant at the new role, and only ever up
+        if (holds && !wrapped) return refused("grant_required");
+        if (holds && role < (member.listedRole ?? member.role))
+          return refused("lower_with_new_key");
+        if (!holds && wrapped) return refused("waiting_for_key");
+        this.roleChanges.push(body);
+        Object.assign(member, { role, listedRole: undefined, added: body.added });
         if (wrapped)
-          this.grants.push({
+          this.saveGrant({
             userId,
             role,
             wrapped,
@@ -542,9 +563,24 @@ export class TestSpace {
             { error: { code: "epoch_conflict", message: "Someone else moved it on." } },
             409,
           );
+        // Grants only for members, never above their role (bar a transfer's new owner); one
+        // below it lowers their role with the rotation
+        const transferTo = path.endsWith("/owner")
+          ? (JSON.parse(String(init?.body)) as { userId: string }).userId
+          : null;
+        const lowered: [(typeof this.members)[number], number][] = [];
+        for (const grant of body.grants) {
+          const member = this.members.find((m) => m.person.id === grant.userId && !m.left);
+          if (!member) return refused("not_a_member");
+          const listed = member.listedRole ?? member.role;
+          if (grant.role > listed && grant.userId !== transferTo) return refused("role_raised");
+          if (grant.role < listed) lowered.push([member, grant.role]);
+        }
+        for (const [member, role] of lowered)
+          Object.assign(member, { role, listedRole: undefined });
         this.epoch = body.epoch;
         for (const grant of body.grants)
-          this.grants.push({ ...grant, epoch: body.epoch, grantedBy: this.viewer.deviceId });
+          this.saveGrant({ ...grant, epoch: body.epoch, grantedBy: this.viewer.deviceId });
         // The new key, from the rotating person's own grant, so tests can write under it
         const own = this.grants.find((g) => g.epoch === body.epoch && g.userId === this.viewer.id);
         if (own) {

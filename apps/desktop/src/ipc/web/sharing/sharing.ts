@@ -626,10 +626,11 @@ export class WebSharing implements RealtimeExtension {
   }
 
   /**
-   * Changes someone's role, with this device's statement that the owner did (crypto.md §19) and,
-   * for someone who holds the key, a grant signed for it at the current epoch. A role lowered then
-   * moves the note to a new key, so what they wrote before stays theirs to have written and
-   * nothing new from them counts at the old role.
+   * Changes someone's role. Raising it, or changing it for someone still waiting, sends this
+   * device's statement that the owner did (crypto.md §19) and, for someone who holds the key, a
+   * grant at the current epoch. Lowering it for someone who holds the key moves the note to a new
+   * key with their grant at the lower role, so what they wrote before stays theirs to have written
+   * and nothing new from them counts at the old role.
    */
   async setRole(noteId: string, userId: string, role: ShareRole): Promise<NoteSharing> {
     const space = this.ownedSpace(noteId);
@@ -638,20 +639,23 @@ export class WebSharing implements RealtimeExtension {
     const wire = space.rosterWire as RosterWire;
     const person = wire.people.find((p) => p.userId === userId && p.member);
     if (!person) throw new SharingError("not_found", "That person no longer has this note.");
-    if (!person.email) throw new SharingError("invalid", UNLISTED);
-    const added = this.statementFor(space, person.email, roleByte(role));
-    if (!person.hasKey) {
-      // Someone still waiting gets the key at the new role once it reaches them
-      await this.client.setPersonRole(space.spaceId, { userId, role: roleByte(role), added });
+    const held = roster.role(userId, space.epoch);
+    if (person.hasKey && held !== null && roleByte(role) < held) {
+      await this.rotate(space, { kind: "lower", userId, role: roleByte(role) });
     } else {
-      const key = space.currentKey();
-      if (!person.keys || !key) throw new SharingError("unavailable", MISSING_KEY);
-      const contact = this.contact(userId, person.keys, true);
-      if (contact.changed) throw new SharingError("invalid", keyChanged(person.name));
-      const grant = this.grantFor(space, key, userId, contact.keys, roleByte(role));
-      await this.client.setPersonRole(space.spaceId, { ...grant, epoch: space.epoch, added });
-      const held = roster.role(userId, space.epoch);
-      if (held !== null && roleByte(role) < held) await this.rotate(space);
+      if (!person.email) throw new SharingError("invalid", UNLISTED);
+      const added = this.statementFor(space, person.email, roleByte(role));
+      if (!person.hasKey) {
+        // Someone still waiting gets the key at the new role once it reaches them
+        await this.client.setPersonRole(space.spaceId, { userId, role: roleByte(role), added });
+      } else {
+        const key = space.currentKey();
+        if (!person.keys || !key) throw new SharingError("unavailable", MISSING_KEY);
+        const contact = this.contact(userId, person.keys, true);
+        if (contact.changed) throw new SharingError("invalid", keyChanged(person.name));
+        const grant = this.grantFor(space, key, userId, contact.keys, roleByte(role));
+        await this.client.setPersonRole(space.spaceId, { ...grant, epoch: space.epoch, added });
+      }
     }
     this.hooks.sharingChanged(noteId);
     return this.get(noteId);
@@ -855,8 +859,9 @@ export class WebSharing implements RealtimeExtension {
       const contact = !you && person?.keys ? this.contact(userId, person.keys, true) : null;
       const memberKeys = you ? myKeys : contact && !contact.changed ? contact.keys : null;
       if (!memberKeys) {
-        // Their keys changed without verifying: they wait until the person confirms
-        if (rotation.kind === "transfer" && rotation.userId === userId)
+        // Their keys changed without verifying: they wait until the person confirms, unless this
+        // rotation is for them
+        if (rotation.kind !== "renew" && rotation.kind !== "without" && rotation.userId === userId)
           throw new SharingError("invalid", keyChanged(person?.name ?? ""));
         continue;
       }
@@ -1094,13 +1099,15 @@ type Rotation =
   /** Someone was removed: they never get the new key. */
   | { kind: "without"; userId: string }
   /** Someone becomes the owner from the new epoch, and this person an editor. */
-  | { kind: "transfer"; userId: string };
+  | { kind: "transfer"; userId: string }
+  /** Someone's role goes down to `role` from the new epoch. */
+  | { kind: "lower"; userId: string; role: number };
 
 /**
  * Who gets a space's next key, and at what role: everyone the server still lists as a member whose
  * grant at the current epoch verified, at the role that grant says or the lower one the server
- * lists (a role the owner lowered), apart from anyone the rotation leaves out. People still waiting for a key stay waiting,
- * and nobody but the owner, or a transfer's new owner, is granted ownership.
+ * lists, apart from anyone the rotation leaves out or lowers. People still waiting for a key stay
+ * waiting, and nobody but the owner, or a transfer's new owner, is granted ownership.
  */
 export function nextRoles(
   roster: VerifiedRoster,
@@ -1114,6 +1121,14 @@ export function nextRoles(
     if (role !== null) roles.set(person.userId, Math.min(role, person.role ?? role));
   }
   if (rotation.kind === "without") roles.delete(rotation.userId);
+  if (rotation.kind === "lower") {
+    const role = roles.get(rotation.userId);
+    if (role === undefined) {
+      const name = wire.people.find((p) => p.userId === rotation.userId)?.name;
+      throw new SharingError("invalid", waitingForKey(name ?? ""));
+    }
+    roles.set(rotation.userId, Math.min(role, rotation.role));
+  }
   if (rotation.kind === "transfer") {
     if (!roles.has(rotation.userId)) {
       const name = wire.people.find((p) => p.userId === rotation.userId)?.name;
