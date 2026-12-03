@@ -2,17 +2,16 @@
 //! space key and its rotation after a removal (crypto.md §4, §5, §11, §15), and making a new
 //! recovery key.
 
-use cilica_crypto::{AccountBundle, AccountHistory, DeviceKeys, Id, PasskeyCertificate, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
+use cilica_crypto::{AccountBundle, DeviceKeys, Id, PasskeyCertificate, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
 use cilica_domain::{AccountDevice, AccountStatus, EncryptionStatus, RecoveryKey, now};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::history::{account_history, certified_keys, on_path};
 use super::material::AccountDevices;
 use super::store::{CachedSpace, Identity, crypto_id};
 use super::{Keys, now_ms, unverified};
 use crate::account::Session;
-use crate::connection::{Caller, HandoffOutWire, KeyStatusWire, NextEpochWire, PasskeyRewrapWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
+use crate::connection::{Caller, HandoffOutWire, NextEpochWire, PasskeyRewrapWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The kind the server gives each account's own space.
@@ -67,9 +66,20 @@ impl Keys {
 
             // Learn the current key first, while every grant still verifies
             let (space_id, current) = self.personal_key(&session, &identity).await?;
+
+            // Remembered as removed before asking, so it's never trusted again even while the
+            // server still lists it, and a rotation tried again later leaves it out too
+            self.trust.remember_removed(&session.connection, [target]).await?;
             let removed = self.settle(session.client.remove_device(Caller::device(&session.token, identity.device_id), target).await).await;
             if let Err(error) = removed {
-                return Err(if error.has_status(404) { SyncError::UnknownDevice } else { error });
+                if error.has_status(404) {
+                    return Err(SyncError::UnknownDevice);
+                }
+                // Refused: it stays on the account
+                if matches!(&error, SyncError::Server { status, .. } if (400..500).contains(status)) {
+                    self.trust.forget_removed(&session.connection, target).await?;
+                }
+                return Err(error);
             }
             tracing::info!("removed a device from the account");
 
@@ -88,19 +98,19 @@ impl Keys {
     pub(super) async fn rotate_account(&self, session: &Session, identity: &Identity, space_id: Uuid, current: &CachedSpace) -> SyncResult<()> {
         let aid = identity.account();
         let directory = self.settle(session.client.key_status(Caller::session(&session.token)).await).await?;
-        let history = self.verified_history(session, &directory, aid).await?;
+        let current_devices = self.account_devices(session, &directory).await?.current;
 
-        // New keys, and every current device certified under them; the others get the keys sealed
+        // New keys, and every current device certified under them; the others get the keys sealed.
+        // Never a removed one, even one the server still lists
         let (next, statement) = identity.bundle.rotate(aid);
         let certified_at_ms = now_ms();
         let mut devices = Vec::new();
         let mut handoffs = Vec::new();
-        for device in &directory.devices {
-            let keys = certified_keys(aid, device.listed(), &history).ok_or_else(|| unverified(session))?;
-            let certificate = next.keys.certify_device(aid, crypto_id(device.id), &keys, certified_at_ms);
-            devices.push(RecertifiedWire { id: device.id, certificate: certificate.signature().as_slice().into(), certified_at_ms });
-            if device.id != identity.device_id {
-                handoffs.push(HandoffOutWire { device_id: device.id, sealed: next.seal_to_device(&certificate).map_err(|_| unverified(session))?.into() });
+        for (id, device) in &current_devices {
+            let certificate = next.keys.certify_device(aid, crypto_id(*id), &device.keys, certified_at_ms);
+            devices.push(RecertifiedWire { id: *id, certificate: certificate.signature().as_slice().into(), certified_at_ms });
+            if *id != identity.device_id {
+                handoffs.push(HandoffOutWire { device_id: *id, sealed: next.seal_to_device(&certificate).map_err(|_| unverified(session))?.into() });
             }
         }
 
@@ -155,12 +165,6 @@ impl Keys {
             self.recovery_saved(false);
         }
         Ok(())
-    }
-
-    /// The account's history from the key directory, which must pass through the pinned keys.
-    pub(super) async fn verified_history(&self, session: &Session, directory: &KeyStatusWire, account: Id) -> SyncResult<AccountHistory> {
-        let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
-        directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, &pinned)).ok_or_else(|| unverified(session))
     }
 
     // ---------- Space keys ---------- //

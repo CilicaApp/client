@@ -2,7 +2,7 @@
 //! personal space's current key, and the account's devices whose certificates verify under the
 //! account's pinned key (the only authors whose content is accepted), current and removed.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cilica_crypto::{AccountPublicKeys, DevicePublicKeys, SpaceEpoch, SpaceKey};
@@ -52,10 +52,10 @@ pub(crate) struct KnownDevice {
 
 /// The account's devices whose certificates verify under the pinned account key, by id.
 ///
-/// Removed devices are here so what they wrote while they belonged to the account still opens:
-/// the server ends a removed device's session and refuses anything new from it, so nothing it
-/// signed afterwards can arrive. They are never offered as a choice anywhere and never accepted
-/// as the granter of a space key (see `Keys::personal_key`).
+/// Only current devices get keys, new certificates and approvals, and only their grants are
+/// accepted. Removed devices are here so what they wrote while they belonged to the account still
+/// opens: the server ends a removed device's session and refuses anything new from it, so nothing
+/// it signed afterwards can arrive. They are never offered as a choice anywhere.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AccountDevices {
     pub current: HashMap<Uuid, KnownDevice>,
@@ -81,10 +81,12 @@ pub(crate) trait KeySource: Send + Sync + 'static {
 
 impl Keys {
     /// The account's devices as this computer trusts them, from a key directory that must lead
-    /// from the pinned keys (see [`AccountDevices::from_directory`]).
+    /// from the pinned keys (see [`AccountDevices::from_directory`]). Devices the directory lists
+    /// as removed are remembered as such, so the server can't list them as current later.
     pub(super) async fn account_devices(&self, session: &Session, directory: &KeyStatusWire) -> SyncResult<AccountDevices> {
         let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
-        AccountDevices::from_directory(crypto_id(account_id(session)?), directory, &pinned).ok_or_else(|| unverified(session))
+        let removed = self.trust.remember_removed(&session.connection, directory.removed_devices.iter().map(|device| device.id)).await?;
+        AccountDevices::from_directory(crypto_id(account_id(session)?), directory, &pinned, &removed).ok_or_else(|| unverified(session))
     }
 }
 
@@ -114,12 +116,29 @@ impl KeySource for Keys {
 impl AccountDevices {
     /// The devices in a key directory whose certificates verify under the generation they name, on
     /// the account's verified path through its rotations, which must pass through `pinned`; `None`
-    /// when it doesn't. A device listed both ways counts as removed.
-    pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys) -> Option<Self> {
+    /// when it doesn't.
+    ///
+    /// A device is current only when its certificate is of the account's current generation, the
+    /// directory doesn't also list it as removed, and it isn't one of `removed_here`, the devices
+    /// this computer saw removed (crypto.md §15). Every other device whose certificate verifies
+    /// counts as removed, whatever the server says.
+    pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys, removed_here: &BTreeSet<Uuid>) -> Option<Self> {
         let history = directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, pinned))?;
-        let known = |id: Uuid, name: &str, listed| certified_keys(account, listed, &history).map(|keys| (id, KnownDevice { name: name.to_string(), keys }));
-        let removed: HashMap<Uuid, KnownDevice> = directory.removed_devices.iter().filter_map(|device| known(device.id, &device.name, device.listed())).collect();
-        let current = directory.devices.iter().filter(|device| !removed.contains_key(&device.id)).filter_map(|device| known(device.id, &device.name, device.listed())).collect();
-        Some(Self { current, removed })
+        let (_, generation) = history.current();
+        let known = |name: &str, listed| certified_keys(account, listed, &history).map(|keys| KnownDevice { name: name.to_string(), keys });
+
+        // Removed as listed, then each listed device by whether it's still current
+        let removed = directory.removed_devices.iter().filter_map(|device| Some((device.id, known(&device.name, device.listed())?))).collect();
+        let mut devices = Self { current: HashMap::new(), removed };
+        for device in &directory.devices {
+            let Some(keys) = known(&device.name, device.listed()) else { continue };
+            let current = device.generation == generation && !removed_here.contains(&device.id) && !devices.removed.contains_key(&device.id);
+            if current {
+                devices.current.insert(device.id, keys);
+            } else {
+                devices.removed.entry(device.id).or_insert(keys);
+            }
+        }
+        Some(devices)
     }
 }

@@ -184,7 +184,7 @@ impl RunnerJob {
 
         // Authors are the account's certified devices
         let account = self.directory.account.as_ref().and_then(|wire| public_keys(wire).ok()).ok_or(Refusal::KeyRefused)?;
-        let devices = AccountDevices::from_directory(crypto_id(self.account_id), &self.directory, &account).unwrap_or_default();
+        let devices = AccountDevices::from_directory(crypto_id(self.account_id), &self.directory, &account, &BTreeSet::new()).unwrap_or_default();
         let opener = Opener::new(self.space_id, keys, devices);
         Ok(OpenedJob { job: self, identity, task_key, opener, account })
     }

@@ -1,13 +1,15 @@
 //! What this computer remembers about each account's encryption, in the database (nothing here
 //! is secret): the account's public keys as first seen, pinned so a server can't swap them later,
-//! and whether a recovery key shown here still has to be confirmed as saved.
+//! the devices it saw removed from the account, so a server can't bring one back, and whether a
+//! recovery key shown here still has to be confirmed as saved.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cilica_crypto::{AccountPublicKeys, EncryptionPublicKey, SigningPublicKey};
 use cilica_domain::ServerConnection;
 use cilica_store::Db;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::connection::{AccountKeysWire, Bytes};
 use crate::error::{SyncError, SyncResult};
@@ -24,6 +26,10 @@ struct KnownAccount {
     pinned: Bytes,
     #[serde(default)]
     recovery_key_unsaved: bool,
+    /// Devices removed from the account, by this computer or as the server listed them. None is
+    /// trusted as current again (crypto.md §15).
+    #[serde(default)]
+    removed_devices: BTreeSet<Uuid>,
 }
 
 /// Reads and writes the records, keyed by server address and account id. Records outlive
@@ -58,9 +64,34 @@ impl TrustRecord {
         self.update(connection, |record| record.pinned = Bytes([keys.sign.to_bytes(), keys.enc.to_bytes()].concat())).await
     }
 
-    /// Forgets the account's pinned keys and unsaved recovery key, after it started over.
+    /// Forgets the account's pinned keys, removed devices and unsaved recovery key, after it
+    /// started over.
     pub async fn forget(&self, connection: &ServerConnection) -> SyncResult<()> {
         self.update(connection, |record| *record = KnownAccount::default()).await
+    }
+
+    /// The devices this computer saw removed from the account.
+    pub async fn removed_devices(&self, connection: &ServerConnection) -> SyncResult<BTreeSet<Uuid>> {
+        Ok(self.load(connection).await?.removed_devices)
+    }
+
+    /// Remembers `devices` as removed from the account, and returns every device removed so far.
+    /// Saves only when one is new.
+    pub async fn remember_removed(&self, connection: &ServerConnection, devices: impl IntoIterator<Item = Uuid>) -> SyncResult<BTreeSet<Uuid>> {
+        let mut removed = self.removed_devices(connection).await?;
+        let new: Vec<Uuid> = devices.into_iter().filter(|id| removed.insert(*id)).collect();
+        if !new.is_empty() {
+            self.update(connection, |record| record.removed_devices.extend(new)).await?;
+        }
+        Ok(removed)
+    }
+
+    /// Forgets a device remembered as removed, when the server refused to remove it.
+    pub async fn forget_removed(&self, connection: &ServerConnection, device: Uuid) -> SyncResult<()> {
+        self.update(connection, |record| {
+            record.removed_devices.remove(&device);
+        })
+        .await
     }
 
     /// Whether a recovery key shown here hasn't been confirmed as saved yet.

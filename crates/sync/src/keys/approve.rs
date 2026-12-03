@@ -134,6 +134,11 @@ impl Keys {
         let incoming = self.incoming(id)?;
         let session = self.session().await?;
 
+        // Never a device the account removed, even asking again under its old id
+        if self.trust.removed_devices(&session.connection).await?.contains(&incoming.device_id) {
+            return Err(unverified(&session));
+        }
+
         // Certify exactly the keys the pairing code was shown for, then seal to them
         let certified_at_ms = now_ms();
         let certificate = identity.bundle.keys.certify_device(identity.account(), crypto_id(incoming.device_id), &incoming.keys, certified_at_ms);
