@@ -185,6 +185,21 @@ export class Keys {
     return this.status.type === "ready" ? this.identity : null;
   }
 
+  /**
+   * The unlocked identity, or a `KeysError` saying the browser is locked. Read it each time it's
+   * used rather than keeping it: it changes when the account moves to new keys (crypto.md §15).
+   */
+  requireUnlocked(): Identity {
+    const identity = this.unlocked();
+    if (!identity) throw new KeysError("unavailable", "Unlock this browser first, then try again.");
+    return identity;
+  }
+
+  /** The server id of the record for a row (crypto.md §14), from the unlocked identity. */
+  recordId(collection: string, localId: string): string {
+    return this.core.recordIdKey(this.requireUnlocked().recordKey, collection, localId);
+  }
+
   // ---------- Checking ---------- //
 
   /** Loads what this browser holds and checks it against the server's key directory. */
@@ -852,13 +867,6 @@ export class Keys {
   }
 
   // ---------- Helpers ---------- //
-
-  /** The unlocked identity, or a `KeysError` saying the browser is locked. */
-  private requireUnlocked(): Identity {
-    const identity = this.unlocked();
-    if (!identity) throw new KeysError("unavailable", "Unlock this browser first, then try again.");
-    return identity;
-  }
 
   /** Keeps a freshly unlocked identity and becomes ready. */
   private async unlock(identity: Identity): Promise<void> {

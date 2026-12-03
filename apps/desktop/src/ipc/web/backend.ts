@@ -179,7 +179,7 @@ class WebBackendService {
     let engine: SyncEngine | null = null;
     let sharing: WebSharing | null = null;
     const recordId = (collection: string, localId: string) =>
-      this.core.recordIdKey(identity.recordKey, collection, localId);
+      this.keys.recordId(collection, localId);
     const notes = new WebNotes(
       store,
       this.core,
@@ -194,7 +194,7 @@ class WebBackendService {
       this.onlyShared,
     );
     const settings = new WebSettings(store, () => recordId("setting", "settings"), prefs.settings);
-    engine = new SyncEngine(this.core, this.client, this.keys, store, identity, {
+    engine = new SyncEngine(this.core, this.client, this.keys, store, {
       changed: (scopes, noteIds) => this.dataArrived(scopes, noteIds),
       status: (status) => this.emit({ type: "sync_changed", status }),
       entitlementsChanged: () => void this.refreshAccount(),
@@ -205,7 +205,6 @@ class WebBackendService {
       this.client,
       this.keys,
       this.vault,
-      identity,
       { id: identity.accountId, name: this.me.account.name ?? "" },
       store,
       recordId,

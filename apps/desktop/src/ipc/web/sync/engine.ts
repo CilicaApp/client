@@ -122,9 +122,13 @@ export class SyncEngine {
     private readonly client: ServerClient,
     private readonly keys: Keys,
     private readonly store: SyncStore,
-    private readonly identity: Identity,
     private readonly hooks: SyncHooks,
   ) {}
+
+  /** This browser's identity as it is now: it changes when the account moves to new keys. */
+  private get identity(): Identity {
+    return this.keys.requireUnlocked();
+  }
 
   // ---------- Lifecycle ---------- //
 
@@ -202,11 +206,6 @@ export class SyncEngine {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
     this.send({ case: "presence", value: create(PresenceSchema, { docId, envelope }) });
     return true;
-  }
-
-  /** The server id of the record for a row (crypto.md §14). */
-  recordId(collection: string, localId: string): string {
-    return this.core.recordIdKey(this.identity.recordKey, collection, localId);
   }
 
   /** A file's bytes: its blob fetched from the server and decrypted. */
@@ -348,7 +347,7 @@ export class SyncEngine {
     const plaintext = await this.open(space, envelope, Kinds.Record, recordId);
     if (!plaintext) return null;
     const payload = parsePayload(fromUtf8(plaintext));
-    if (!payload || this.recordId(payload.collection, payload.id) !== recordId) {
+    if (!payload || this.keys.recordId(payload.collection, payload.id) !== recordId) {
       console.warn("A record didn't match its id; left out.");
       return null;
     }
