@@ -20,7 +20,7 @@ pub enum ErrorCode {
 
 /// The one error type returned by every IPC command.
 /// `message` follows the voice rules: say what went wrong and what to do next.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, thiserror::Error)]
 #[error("{message}")]
 pub struct AppError {
     pub code: ErrorCode,

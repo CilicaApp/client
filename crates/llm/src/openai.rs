@@ -10,7 +10,8 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::http::{self, RetryPolicy, SseEvent};
+use crate::cilica::Gateway;
+use crate::http::{self, Auth, RetryPolicy, SseEvent, Target};
 use crate::{
     CancellationToken, ChatRequest, ChatRole, ChatStream, Completion, ContentBlock, KeyLoader, LlmError, Provider,
     StopReason, StreamEvent, ToolCall, Usage,
@@ -24,8 +25,8 @@ pub struct OpenAiCompatProvider {
     http: reqwest::Client,
     name: String,
     base_url: String,
-    /// `None` for servers without auth (Ollama, LM Studio).
-    key: Option<KeyLoader>,
+    /// A key, nothing for servers without auth (Ollama, LM Studio), or the Cilica gateway.
+    auth: Auth,
     retry: RetryPolicy,
     /// Ollama's server root when this is Ollama, which can be asked what a model accepts.
     ollama_root: Option<String>,
@@ -34,17 +35,7 @@ pub struct OpenAiCompatProvider {
 impl OpenAiCompatProvider {
     /// An OpenAI-compatible server. `key` is required unless the server is local.
     pub fn new(name: impl Into<String>, base_url: impl Into<String>, key: Option<KeyLoader>) -> Self {
-        Self {
-            http: reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(15))
-                .build()
-                .unwrap_or_default(),
-            name: name.into(),
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            key,
-            retry: RetryPolicy::default(),
-            ollama_root: None,
-        }
+        Self::with_auth(name.into(), base_url.into(), key.map_or(Auth::None, Auth::Key), true)
     }
 
     /// Local Ollama (no key).
@@ -53,6 +44,24 @@ impl OpenAiCompatProvider {
         let mut this = Self::new("Ollama", base.clone(), None);
         this.ollama_root = Some(crate::ollama::root_url(Some(&base)));
         this
+    }
+
+    /// Through the Cilica server's gateway, signed with the session instead of a key. The address
+    /// comes from the gateway on each request.
+    pub(crate) fn via_gateway(gateway: Gateway) -> Self {
+        Self::with_auth(crate::cilica::NAME.into(), String::new(), Auth::Gateway(gateway), false)
+    }
+
+    /// A client named `name` at `base_url`, signing its requests with `auth`.
+    fn with_auth(name: String, base_url: String, auth: Auth, follow_redirects: bool) -> Self {
+        Self {
+            http: http::client(follow_redirects),
+            name,
+            base_url: base_url.trim_end_matches('/').to_string(),
+            auth,
+            retry: RetryPolicy::default(),
+            ollama_root: None,
+        }
     }
 
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
@@ -65,7 +74,7 @@ impl OpenAiCompatProvider {
             http: self.http.clone(),
             name: self.name.clone(),
             base_url: self.base_url.clone(),
-            key: self.key.clone(),
+            auth: self.auth.clone(),
             retry: self.retry,
             ollama_root: self.ollama_root.clone(),
         }
@@ -96,13 +105,23 @@ impl OpenAiCompatProvider {
         body
     }
 
-    fn api_key(&self) -> Result<Option<String>, LlmError> {
-        match &self.key {
-            None => Ok(None),
-            Some(load) => match load().filter(|k| !k.trim().is_empty()) {
-                Some(k) => Ok(Some(k)),
+    /// Where requests go and how they are signed: a bearer key, nothing, or the gateway's session.
+    async fn target(&self) -> Result<Target, LlmError> {
+        match &self.auth {
+            Auth::Gateway(gateway) => gateway.target().await,
+            Auth::None => Ok(Target { base_url: self.base_url.clone(), headers: Vec::new() }),
+            Auth::Key(load) => match load().filter(|k| !k.trim().is_empty()) {
+                Some(key) => Ok(Target { base_url: self.base_url.clone(), headers: vec![("authorization", format!("Bearer {key}"))] }),
                 None => Err(LlmError::MissingKey { provider: self.name.clone() }),
             },
+        }
+    }
+
+    /// The error for a failed reply, reading the gateway's own refusals when through it.
+    fn status_error(&self, model: &str, status: u16, body: &str) -> LlmError {
+        match &self.auth {
+            Auth::Gateway(gateway) => gateway.status_error(status, body, model),
+            _ => http::status_error(&self.name, model, status, body),
         }
     }
 
@@ -112,16 +131,13 @@ impl OpenAiCompatProvider {
         cancel: &CancellationToken,
         tx: &mpsc::Sender<Result<StreamEvent, LlmError>>,
     ) -> Result<(), LlmError> {
-        let key = self.api_key()?;
         let mut with_tools = true;
         let mut notice = None;
         let mut attempt = 0u32;
         loop {
+            let target = self.target().await?;
             let body = self.build_body(req, with_tools);
-            let mut builder = self.http.post(format!("{}/chat/completions", self.base_url)).json(&body);
-            if let Some(k) = &key {
-                builder = builder.bearer_auth(k);
-            }
+            let builder = target.sign(self.http.post(format!("{}/chat/completions", target.base_url))).json(&body);
             let sent = tokio::select! {
                 r = builder.send() => r,
                 _ = cancel.cancelled() => return Err(LlmError::Cancelled),
@@ -129,6 +145,9 @@ impl OpenAiCompatProvider {
             let (error, hint) = match sent {
                 Err(e) => (http::transport_error(&self.name, &e), None),
                 Ok(resp) if resp.status().is_success() => {
+                    if let Auth::Gateway(gateway) = &self.auth {
+                        gateway.read_headers(resp.headers());
+                    }
                     return parse_stream(&self.name, http::sse_events(resp.bytes_stream()), notice, cancel, tx).await;
                 }
                 Ok(resp) => {
@@ -141,7 +160,7 @@ impl OpenAiCompatProvider {
                         notice = Some(NO_TOOLS_NOTICE.to_string());
                         continue;
                     }
-                    (http::status_error(&self.name, &req.model, status, &text), hint)
+                    (self.status_error(&req.model, status, &text), hint)
                 }
             };
             if !error.is_retryable() || attempt >= self.retry.max_retries {
@@ -186,18 +205,14 @@ impl Provider for OpenAiCompatProvider {
     }
 
     async fn verify(&self) -> Result<(), LlmError> {
-        let key = self.api_key()?;
-        let mut builder = self.http.get(format!("{}/models", self.base_url));
-        if let Some(k) = key {
-            builder = builder.bearer_auth(k);
-        }
-        let resp = builder.send().await.map_err(|e| http::transport_error(&self.name, &e))?;
+        let target = self.target().await?;
+        let resp = target.sign(self.http.get(format!("{}/models", target.base_url))).send().await.map_err(|e| http::transport_error(&self.name, &e))?;
         if resp.status().is_success() {
             return Ok(());
         }
         let status = resp.status().as_u16();
         let text = resp.text().await.unwrap_or_default();
-        Err(http::status_error(&self.name, "", status, &text))
+        Err(self.status_error("", status, &text))
     }
 }
 

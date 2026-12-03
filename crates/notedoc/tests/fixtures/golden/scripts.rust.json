@@ -1,0 +1,280 @@
+{
+  "markdown": "E = mc^2^ and H~2~O, then ~~struck~~.\n\nNote<sup>a footnote</sup> and x~i\\~j~ with **bold^2^**\n\nabout \\~5 minutes, maybe \\~10 ^ ok ^\n\nx<sup>a b</sup> and <sub>a b^c</sub>",
+  "markdownFromY": "E = mc^2^ and H~2~O, then ~~struck~~.\n\nNote<sup>a footnote</sup> and x~i\\~j~ with **bold^2^**\n\nabout \\~5 minutes, maybe \\~10 ^ ok ^\n\nx<sup>a b</sup> and <sub>a b^c</sub>",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "E = mc",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "superscript"
+              }
+            ],
+            "text": "2",
+            "type": "text"
+          },
+          {
+            "text": " and H",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "subscript"
+              }
+            ],
+            "text": "2",
+            "type": "text"
+          },
+          {
+            "text": "O, then ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "strike"
+              }
+            ],
+            "text": "struck",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Note",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "superscript"
+              }
+            ],
+            "text": "a footnote",
+            "type": "text"
+          },
+          {
+            "text": " and x",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "subscript"
+              }
+            ],
+            "text": "i~j",
+            "type": "text"
+          },
+          {
+            "text": " with ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "bold",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              },
+              {
+                "type": "superscript"
+              }
+            ],
+            "text": "2",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "about ~5 minutes, maybe ~10 ^ ok ^",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "x",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "superscript"
+              }
+            ],
+            "text": "a b",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "subscript"
+              }
+            ],
+            "text": "a b^c",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "E = mc"
+            },
+            {
+              "attributes": {
+                "superscript--bvwcCTfA": {}
+              },
+              "insert": "2"
+            },
+            {
+              "insert": " and H"
+            },
+            {
+              "attributes": {
+                "subscript--u+herLyy": {}
+              },
+              "insert": "2"
+            },
+            {
+              "insert": "O, then "
+            },
+            {
+              "attributes": {
+                "strike": {}
+              },
+              "insert": "struck"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Note"
+            },
+            {
+              "attributes": {
+                "superscript--bvwcCTfA": {}
+              },
+              "insert": "a footnote"
+            },
+            {
+              "insert": " and x"
+            },
+            {
+              "attributes": {
+                "subscript--u+herLyy": {}
+              },
+              "insert": "i~j"
+            },
+            {
+              "insert": " with "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "bold"
+            },
+            {
+              "attributes": {
+                "bold": {},
+                "superscript--bvwcCTfA": {}
+              },
+              "insert": "2"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "about ~5 minutes, maybe ~10 ^ ok ^"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "x"
+            },
+            {
+              "attributes": {
+                "superscript--bvwcCTfA": {}
+              },
+              "insert": "a b"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "subscript--u+herLyy": {}
+              },
+              "insert": "a b^c"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

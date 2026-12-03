@@ -1,5 +1,5 @@
 /**
- * Step 2: where speech is turned into text. On this Mac, any of the Whisper models (the one that
+ * Step 3: where speech is turned into text. On this Mac, any of the Whisper models (the one that
  * suits this computer is marked; Download fetches it and switches to it, and the download keeps
  * going in a pill after setup moves on). Or a cloud service with the person's own key: the
  * engine only changes once the key is saved, so nothing is sent before then.
@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, Download, Globe, KeyRound, Type, X } from "lucide-react";
 import { useId, useState } from "react";
 import { qk } from "@/app/queryKeys";
+import { relayProvider } from "@/features/services/offers";
 import { useSettings, useUpdateSettings } from "@/features/settings/hooks";
 import { CLOUD_PROVIDERS, type CloudEngine, providerName } from "@/features/settings/speech";
 import {
@@ -62,16 +63,20 @@ export function SpeechStep({ status, skipped, onNext, onReopen }: StepProps) {
   const active = !cloudEngine ? models.find((m) => m.id === t?.model_id) : undefined;
   const busy = models.find((m) => downloads[m.id] && !downloads[m.id]?.error);
   const localReady = Boolean(active?.downloaded);
-  const cloudReady = Boolean(cloudEngine && cloudStatus?.has_key);
+  // Cilica Cloud needs no key: the person chose it when signing in
+  const cilica = cloudEngine === "cilica_cloud";
+  const cloudReady = cilica || Boolean(cloudEngine && cloudStatus?.has_key);
   const configured = localReady || cloudReady || Boolean(busy);
 
-  const summary = cloudReady
-    ? `${providerName(cloudEngine as CloudEngine)} · key in your keychain`
-    : busy
-      ? `${busy.name} downloading · ${Math.round((fraction(downloads[busy.id]) ?? 0) * 100)}%`
-      : localReady && active
-        ? `${active.name} on ${THIS_DEVICE}`
-        : "Skipped. Choose a model in Settings › Transcription";
+  const summary = cilica
+    ? `Cilica Cloud · ${relayProvider(t?.cloud.relay ?? null)} through your account`
+    : cloudReady
+      ? `${providerName(cloudEngine as CloudEngine)} · key in your keychain`
+      : busy
+        ? `${busy.name} downloading · ${Math.round((fraction(downloads[busy.id]) ?? 0) * 100)}%`
+        : localReady && active
+          ? `${active.name} on ${THIS_DEVICE}`
+          : "Skipped. Choose a model in Settings › Transcription";
 
   return (
     <SetupStep
@@ -127,6 +132,16 @@ export function SpeechStep({ status, skipped, onNext, onReopen }: StepProps) {
             </SetupNote>
           )}
         </>
+      ) : cilica ? (
+        <SetupCard
+          title="Cilica Cloud"
+          badge={
+            <Chip tone="success" icon={Check}>
+              In use
+            </Chip>
+          }
+          description={`${relayProvider(t?.cloud.relay ?? null)} transcribes your meetings through your Cilica account, as you chose. Whisper on ${THIS_DEVICE} stays available in Settings › Transcription.`}
+        />
       ) : (
         settings && <CloudSetup settings={settings} active={cloudEngine} />
       )}

@@ -2,12 +2,16 @@
  * Settings › AI: your models (each with its provider and its own key, or one it shares, kept in
  * the keychain and never shown again), which of them is the standard model and which the small
  * one, whether edits apply without asking, and what Cilica does while you're not asking
- * (spec › AI providers and auth).
+ * (spec › AI providers and auth). When the signed-in server offers its own models, they are one
+ * click away (no key), can be added like any other, and this month's usage shows.
  */
 import { CircleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { THIS_DEVICE } from "@/app/platform";
+import { useRefreshAccount } from "@/features/account/hooks";
 import { useGistActions, useGistStatus } from "@/features/notes/gists";
+import { useServerServices } from "@/features/services/hooks";
+import { isOffered } from "@/features/services/offers";
 import { plural } from "@/lib/format";
 import {
   Button,
@@ -21,6 +25,7 @@ import {
 } from "@/ui";
 import { useSettings, useUpdateSettings } from "../hooks";
 import { AddModelDialog } from "./ai/AddModelDialog";
+import { CilicaModelsGroup } from "./ai/CilicaModels";
 import { DefaultModelsGroup } from "./ai/DefaultModels";
 import { ModelsGroup } from "./ai/ModelList";
 import { LocalModelsGroup } from "./LocalModels";
@@ -41,15 +46,20 @@ export function CilicaPage() {
   // The local model list shows once you have a local model, or ask for one from Add a model.
   const [localAsked, setLocalAsked] = useState(false);
   const [adding, setAdding] = useState(false);
+  const services = useServerServices();
+  // This month's usage stays current while the page is open
+  useRefreshAccount(services.server !== null);
   if (!settings) return null;
   const ai = settings.ai;
   const showLocal = localAsked || ai.models.some((m) => m.provider === "ollama");
+  const showCilica = isOffered(services.ai) || ai.models.some((m) => m.provider === "cilica");
 
   return (
     <SettingsPage
       title="AI"
       description="The models Cilica uses to answer you, write meeting notes and keep your notes tidy."
     >
+      {showCilica && <CilicaModelsGroup ai={ai} services={services} />}
       <ModelsGroup ai={ai} onAdd={() => setAdding(true)} />
       <DefaultModelsGroup ai={ai} />
       {showLocal && (
@@ -61,6 +71,7 @@ export function CilicaPage() {
         open={adding}
         onOpenChange={setAdding}
         ai={ai}
+        services={services}
         onShowLocal={() => {
           setAdding(false);
           setLocalAsked(true);
@@ -140,6 +151,7 @@ export function CilicaPage() {
 /** Settings › AI › Summarise existing notes: send every note without a summary, on request. */
 function SummariseExistingRow() {
   const { data: settings } = useSettings();
+  const services = useServerServices();
   const { data: status } = useGistStatus();
   const { start, stop } = useGistActions();
   if (!settings || !status) return null;
@@ -148,10 +160,16 @@ function SummariseExistingRow() {
   const small =
     ai.models.find((m) => m.id === ai.small_model_id) ??
     ai.models.find((m) => m.id === ai.model_id);
+  const sentTo =
+    small?.provider === "anthropic"
+      ? "Anthropic"
+      : small?.provider === "cilica"
+        ? (services.server ?? "your Cilica server")
+        : "your provider";
   const where =
     small?.provider === "ollama"
       ? `They stay on ${THIS_DEVICE}.`
-      : `Each is sent to ${small?.provider === "anthropic" ? "Anthropic" : "your provider"} once.`;
+      : `Each is sent to ${sentTo} once.`;
   const fraction = status.total ? status.done / status.total : null;
 
   let description: ReactNode;

@@ -5,14 +5,17 @@ import { cn } from "./cn";
 export function SettingsPage({
   title,
   description,
+  wide = false,
   children,
 }: {
   title: string;
   description?: ReactNode;
+  /** A wider column, for pages laid out in cards side by side (plans) rather than rows. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="nt-settings-page">
+    <div className={cn("nt-settings-page", wide && "nt-settings-page-wide")}>
       <header className="nt-settings-head">
         <h1 className="t-title">{title}</h1>
         {description && <p className="t-callout">{description}</p>}
@@ -103,4 +106,30 @@ export function SettingsRow({
       {children}
     </div>
   );
+}
+
+/**
+ * What something includes, as label and value pairs in two columns under a settings row's text
+ * (a plan's features and their limits). One column in a narrow window.
+ */
+export function SettingsFacts({
+  items,
+}: {
+  items: readonly { label: string; value: ReactNode }[];
+}) {
+  return (
+    <dl className="nt-settings-facts">
+      {items.map((item) => (
+        <div key={item.label}>
+          <dt>{item.label}</dt>
+          <dd>{item.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** A row of buttons under a settings row's text, for more than fit beside it (a server's links). */
+export function SettingsActions({ children }: { children: ReactNode }) {
+  return <div className="nt-settings-actions">{children}</div>;
 }

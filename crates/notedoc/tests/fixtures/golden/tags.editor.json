@@ -1,0 +1,105 @@
+{
+  "markdown": "#tag at the start and #nested/tag in the middle\n\n#123 is not a tag, #a/b-c\\_d is\n\n# Heading, not a tag\n\nA line with #tag-at-end",
+  "markdownFromY": "#tag at the start and #nested/tag in the middle\n\n#123 is not a tag, #a/b-c\\_d is\n\n# Heading, not a tag\n\nA line with #tag-at-end",
+  "markdownTwice": "#tag at the start and #nested/tag in the middle\n\n#123 is not a tag, #a/b-c\\_d is\n\n# Heading, not a tag\n\nA line with #tag-at-end",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "#tag at the start and #nested/tag in the middle",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "#123 is not a tag, #a/b-c_d is",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Heading, not a tag",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "A line with #tag-at-end",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "#tag at the start and #nested/tag in the middle"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "#123 is not a tag, #a/b-c_d is"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Heading, not a tag"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "A line with #tag-at-end"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

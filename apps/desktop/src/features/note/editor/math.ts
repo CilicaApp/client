@@ -137,6 +137,8 @@ function openEditor(
   pos: number,
   isNew: boolean,
 ) {
+  // A frame later the editor may be gone (the note closed)
+  if (editor.isDestroyed) return false;
   const node = editor.state.doc.nodeAt(pos);
   const dom = editor.view.nodeDOM(pos);
   const target = handlers();

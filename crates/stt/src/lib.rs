@@ -64,7 +64,10 @@ pub trait Transcriber: Send + Sync {
     fn open_stream(&self, options: StreamOptions) -> SttResult<Box<dyn TranscriptStream>>;
     /// Transcribe a whole clip at once (16 kHz mono). Blocking.
     fn transcribe(&self, samples: &[f32], language: Option<&str>) -> SttResult<Vec<Utterance>> {
-        let mut stream = self.open_stream(StreamOptions { channel: None, language: language.map(str::to_owned) })?;
+        let mut stream = self.open_stream(StreamOptions {
+            channel: None,
+            language: language.map(str::to_owned),
+        })?;
         let mut events = stream.push(0, samples)?;
         events.extend(stream.finish()?);
         Ok(events
@@ -77,7 +80,11 @@ pub trait Transcriber: Send + Sync {
     }
     /// Transcribe a whole recording channel as carefully as the engine can, after the meeting
     /// (16 kHz mono). Blocking. Engines without a careful mode use [`Transcriber::transcribe`].
-    fn transcribe_recording(&self, samples: &[f32], language: Option<&str>) -> SttResult<Vec<Utterance>> {
+    fn transcribe_recording(
+        &self,
+        samples: &[f32],
+        language: Option<&str>,
+    ) -> SttResult<Vec<Utterance>> {
         self.transcribe(samples, language)
     }
 }

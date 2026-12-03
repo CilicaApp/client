@@ -1,0 +1,1004 @@
+{
+  "markdown": "\n| Name  | Role |\n| ----- | ---- |\n| Priya | PM   |\n| Marco | Eng  |\n\n\n\n| Left   | Centre | Right              |\n| :------ | :------: | ------------------: |\n| **x**  | `y`    | [z](https://z.dev) |\n| a \\| b |        | 😀 emoji           |\n\n\n\n| [[Link]] | Image |\n| -------- | ----- |\n| H~2~O    | x^2^  |\n",
+  "markdownFromY": "\n| Name  | Role |\n| ----- | ---- |\n| Priya | PM   |\n| Marco | Eng  |\n\n\n\n| Left   | Centre | Right              |\n| :------ | :------: | ------------------: |\n| **x**  | `y`    | [z](https://z.dev) |\n| a \\| b |        | 😀 emoji           |\n\n\n\n| [[Link]] | Image |\n| -------- | ----- |\n| H~2~O    | x^2^  |\n",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Name",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Role",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Priya",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "PM",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Marco",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Eng",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": "left",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Left",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": "center",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Centre",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": "right",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Right",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": "left",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "marks": [
+                          {
+                            "type": "bold"
+                          }
+                        ],
+                        "text": "x",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": "center",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "marks": [
+                          {
+                            "type": "code"
+                          }
+                        ],
+                        "text": "y",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": "right",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "marks": [
+                          {
+                            "attrs": {
+                              "class": null,
+                              "href": "https://z.dev",
+                              "rel": "noopener noreferrer nofollow",
+                              "target": "_blank",
+                              "title": null
+                            },
+                            "type": "link"
+                          }
+                        ],
+                        "text": "z",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": "left",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "a | b",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": "center",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": "right",
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "😀 emoji",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "attrs": {
+                          "alias": null,
+                          "embed": false,
+                          "target": "Link"
+                        },
+                        "type": "wikiLink"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Image",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "H",
+                        "type": "text"
+                      },
+                      {
+                        "marks": [
+                          {
+                            "type": "subscript"
+                          }
+                        ],
+                        "text": "2",
+                        "type": "text"
+                      },
+                      {
+                        "text": "O",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "x",
+                        "type": "text"
+                      },
+                      {
+                        "marks": [
+                          {
+                            "type": "superscript"
+                          }
+                        ],
+                        "text": "2",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Name"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Role"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Priya"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "PM"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Marco"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Eng"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        }
+      ],
+      "element": "table"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "align": "left",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Left"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "align": "center",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Centre"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "align": "right",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Right"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "align": "left",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "attributes": {
+                            "bold": {}
+                          },
+                          "insert": "x"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "align": "center",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "attributes": {
+                            "code": {}
+                          },
+                          "insert": "y"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "align": "right",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "attributes": {
+                            "link": {
+                              "class": null,
+                              "href": "https://z.dev",
+                              "rel": "noopener noreferrer nofollow",
+                              "target": "_blank",
+                              "title": null
+                            }
+                          },
+                          "insert": "z"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "align": "left",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "a | b"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "align": "center",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "align": "right",
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "😀 emoji"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        }
+      ],
+      "element": "table"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "embed": false,
+                        "target": "Link"
+                      },
+                      "children": [],
+                      "element": "wikiLink"
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Image"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "H"
+                        },
+                        {
+                          "attributes": {
+                            "subscript--u+herLyy": {}
+                          },
+                          "insert": "2"
+                        },
+                        {
+                          "insert": "O"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "x"
+                        },
+                        {
+                          "attributes": {
+                            "superscript--bvwcCTfA": {}
+                          },
+                          "insert": "2"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        }
+      ],
+      "element": "table"
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "markdown": "- \n- after an empty item",
+  "markdownFromY": "- \n- after an empty item",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "after an empty item",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "after an empty item"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    }
+  ]
+}

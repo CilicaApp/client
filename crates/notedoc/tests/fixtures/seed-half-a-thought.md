@@ -1,0 +1,1 @@
+Something about how onboarding and pricing are really the same problem because

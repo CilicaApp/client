@@ -1,0 +1,261 @@
+{
+  "markdown": "> A quote\n> continues\n\n> # Heading in a quote\n>\n> - a list in a quote\n> - second\n>\n> > nested quote\n\nLine one\n\n---\n\nAfter rule\n\n---\n\n---",
+  "markdownFromY": "> A quote\n> continues\n\n> # Heading in a quote\n>\n> - a list in a quote\n> - second\n>\n> > nested quote\n\nLine one\n\n---\n\nAfter rule\n\n---\n\n---",
+  "markdownTwice": "> A quote\n> continues\n\n> # Heading in a quote\n>\n> - a list in a quote\n> - second\n>\n> > nested quote\n\nLine one\n\n---\n\nAfter rule\n\n---\n\n---",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "A quote\ncontinues",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "level": 1
+            },
+            "content": [
+              {
+                "text": "Heading in a quote",
+                "type": "text"
+              }
+            ],
+            "type": "heading"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "a list in a quote",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "listItem"
+              },
+              {
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "second",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "listItem"
+              }
+            ],
+            "type": "bulletList"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "nested quote",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "blockquote"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "content": [
+          {
+            "text": "Line one",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "type": "horizontalRule"
+      },
+      {
+        "content": [
+          {
+            "text": "After rule",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "type": "horizontalRule"
+      },
+      {
+        "type": "horizontalRule"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "A quote\ncontinues"
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "level": 1
+          },
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "Heading in a quote"
+                }
+              ]
+            }
+          ],
+          "element": "heading"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "a list in a quote"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "listItem"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "second"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "listItem"
+            }
+          ],
+          "element": "bulletList"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "nested quote"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "blockquote"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Line one"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "horizontalRule"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "After rule"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "horizontalRule"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "horizontalRule"
+    }
+  ]
+}

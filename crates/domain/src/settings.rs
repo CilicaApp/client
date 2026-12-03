@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::ProviderKind;
+use crate::{ProviderKind, TranscriptionService};
 
 /// The theme: which palette and pixel scene the window wears. Each one has a light and a dark
 /// version; [`ColorScheme`] picks between them.
@@ -276,6 +276,9 @@ pub enum SttEngine {
     OpenAi,
     /// Any service with an OpenAI-compatible `/audio/transcriptions` endpoint.
     OpenAiCompatible,
+    /// The signed-in Cilica server's cloud transcription, which relays to the provider its admin
+    /// set up (named in [`CloudSttSettings::relay`]).
+    CilicaCloud,
 }
 
 impl SttEngine {
@@ -284,7 +287,8 @@ impl SttEngine {
         self != SttEngine::WhisperLocal
     }
 
-    /// The service can say who is speaking while the meeting is live.
+    /// The service can say who is speaking while the meeting is live. Cilica Cloud depends on
+    /// the server's provider: see [`TranscriptionSettings::service_live_speakers`].
     pub fn has_live_speakers(self) -> bool {
         matches!(
             self,
@@ -318,6 +322,10 @@ pub struct CloudSttSettings {
     pub base_url: Option<String>,
     /// Model name for the OpenAI-compatible service (other providers use their own default).
     pub model: Option<String>,
+    /// Cilica Cloud: the signed-in server's transcription service as it last described it (who
+    /// does the work, how the app reaches it, whether it labels speakers live). Kept current by
+    /// the app while signed in; `None` when no server offers one.
+    pub relay: Option<Box<TranscriptionService>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -338,9 +346,13 @@ pub struct TranscriptionSettings {
     /// `SpeakerModel`).
     pub speaker_model: String,
     /// Name speakers whose voice sounds like a Saved person, live (with live labels) and after
-    /// the meeting. Voiceprints stay on this computer.
+    /// the meeting. Voiceprints stay on the person's devices, synced end-to-end encrypted when
+    /// sync is on.
     pub recognise_voices: bool,
     pub cloud: CloudSttSettings,
+    /// The engine in use before the person chose Cilica Cloud, restored when they sign out or
+    /// the server stops offering it.
+    pub engine_before_cilica: Option<SttEngine>,
 }
 
 impl TranscriptionSettings {
@@ -348,8 +360,17 @@ impl TranscriptionSettings {
     /// computer.
     pub fn speaker_labels(&self) -> SpeakerSource {
         match self.speaker_source {
-            SpeakerSource::Service if !self.engine.has_live_speakers() => SpeakerSource::Local,
+            SpeakerSource::Service if !self.service_live_speakers() => SpeakerSource::Local,
             source => source,
+        }
+    }
+
+    /// The chosen engine can say who is speaking while the meeting is live. For Cilica Cloud
+    /// that follows the provider behind the server.
+    pub fn service_live_speakers(&self) -> bool {
+        match self.engine {
+            SttEngine::CilicaCloud => self.cloud.relay.as_ref().is_some_and(|relay| relay.live_speakers),
+            engine => engine.has_live_speakers(),
         }
     }
 }
@@ -365,6 +386,7 @@ impl Default for TranscriptionSettings {
             speaker_model: DEFAULT_SPEAKER_MODEL.into(),
             recognise_voices: true,
             cloud: CloudSttSettings::default(),
+            engine_before_cilica: None,
         }
     }
 }
@@ -435,6 +457,16 @@ pub struct AiSettings {
     /// When you leave a note you changed, the small model writes a one-line summary for its
     /// hover preview. Off: no summaries are written unless you ask for them in Settings › AI.
     pub note_summaries: bool,
+    /// The standard and small choices in use before the person chose Cilica's own models,
+    /// restored when they sign out or the server stops offering them.
+    pub before_cilica: Option<AiChoice>,
+}
+
+/// Which added models the standard and small choices point at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AiChoice {
+    pub model_id: String,
+    pub small_model_id: String,
 }
 
 const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
@@ -451,6 +483,7 @@ impl Default for AiSettings {
             conversation_retention_days: 7,
             suggestions: true,
             note_summaries: true,
+            before_cilica: None,
         }
     }
 }
@@ -482,6 +515,44 @@ impl AiSettings {
         id
     }
 
+    /// Whether the standard model is one of Cilica's own, from the signed-in server.
+    pub fn uses_cilica(&self) -> bool {
+        self.standard().is_some_and(|m| m.provider == ProviderKind::Cilica)
+    }
+
+    /// Switches both choices to Cilica's own `model` and `small` (server model ids), replacing any
+    /// Cilica models added before. The choices in use before are remembered for [`Self::leave_cilica`].
+    pub fn choose_cilica(&mut self, model: &str, small: &str) {
+        if !self.uses_cilica() {
+            self.before_cilica = Some(AiChoice { model_id: self.model_id.clone(), small_model_id: self.small_model_id.clone() });
+        }
+        self.models.retain(|m| m.provider != ProviderKind::Cilica);
+        self.model_id = self.add(AiModel::new(ProviderKind::Cilica, model, None));
+        self.small_model_id = self.add(AiModel::new(ProviderKind::Cilica, small, None));
+    }
+
+    /// Removes Cilica's own models. A choice that pointed at one goes back to what it was before
+    /// Cilica's, or to the first model left; the defaults come back when nothing else is left.
+    pub fn leave_cilica(&mut self) {
+        let is_cilica = |id: &str| self.find(id).is_some_and(|m| m.provider == ProviderKind::Cilica);
+        let (standard_was, small_was) = (is_cilica(&self.model_id), is_cilica(&self.small_model_id));
+        self.models.retain(|m| m.provider != ProviderKind::Cilica);
+        if let Some(before) = self.before_cilica.take() {
+            if standard_was {
+                self.model_id = before.model_id;
+            }
+            if small_was {
+                self.small_model_id = before.small_model_id;
+            }
+        }
+        if self.models.is_empty() {
+            let defaults = AiSettings::default();
+            self.models = defaults.models;
+            self.model_id = defaults.model_id;
+            self.small_model_id = defaults.small_model_id;
+        }
+    }
+
     /// The Ollama server Cilica manages local models on: the first added Ollama model's, or
     /// `None` for the default one on this computer.
     pub fn ollama_server(&self) -> Option<&str> {
@@ -501,6 +572,7 @@ struct StoredAiSettings {
     conversation_retention_days: u32,
     suggestions: bool,
     note_summaries: bool,
+    before_cilica: Option<AiChoice>,
     provider: ProviderKind,
     model: String,
     fast_model: String,
@@ -520,6 +592,7 @@ impl Default for StoredAiSettings {
             conversation_retention_days: d.conversation_retention_days,
             suggestions: d.suggestions,
             note_summaries: d.note_summaries,
+            before_cilica: None,
             provider: ProviderKind::Anthropic,
             model: DEFAULT_MODEL.into(),
             fast_model: DEFAULT_SMALL_MODEL.into(),
@@ -540,6 +613,7 @@ impl From<StoredAiSettings> for AiSettings {
             conversation_retention_days: s.conversation_retention_days,
             suggestions: s.suggestions,
             note_summaries: s.note_summaries,
+            before_cilica: s.before_cilica,
         };
         if ai.models.is_empty() {
             // The old shape. A Claude-only provider with a model left over from another provider
@@ -658,6 +732,15 @@ impl Default for WritingSettings {
     }
 }
 
+/// Settings › Account and sync, for this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct SyncSettings {
+    /// Send this computer's meeting recordings to the server too. Off by default: they are large
+    /// and count toward the account's storage. Notes and transcripts sync either way.
+    pub back_up_recordings: bool,
+}
+
 /// App updates from GitHub Releases.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default)]
@@ -729,6 +812,7 @@ pub struct Settings {
     pub safe_for_work: bool,
     pub onboarding_done: bool,
     pub updates: UpdateSettings,
+    pub sync: SyncSettings,
     /// Settings › Achievements.
     pub achievements: crate::AchievementSettings,
 }

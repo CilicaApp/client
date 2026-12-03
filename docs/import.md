@@ -240,41 +240,44 @@ Categories in Cilica are flat.
 
 ## Architecture
 
-### New crate: `crates/import`
+### The crate: `crates/import`
 
 ```
 crates/import/
   src/
-    lib.rs            Importer service: detect, scan, run, cancel, undo
-    model.rs          ImportedNote, ImportedTranscript, Attendee, …
-    writer.rs         ImportedNote → store (notes, speakers, segments, versions, links), in one transaction per note
-    detect.rs         looks for known local paths and CLIs; reports counts without reading content
-    sniff.rs          file → best-guess format, with a confidence score
-    formats/          generic parsers, reused by many sources
-      vtt.rs  srt.rs  speaker_txt.rs  markdown.rs (frontmatter, wikilinks)  docx.rs  csv.rs
-      enex.rs  textbundle.rs  notion_zip.rs  html_to_md.rs  prosemirror.rs
-    sources/          one module per product: detection, input, mapping
-      granola.rs  anarlog.rs  meetily.rs  macwhisper.rs  otter.rs  fireflies.rs  fathom.rs
-      tldv.rs  circleback.rs  grain.rs  meetgeek.rs  fellow.rs  jamie.rs  readai.rs
-      notion.rs  obsidian.rs  evernote.rs  bear.rs  apple_notes.rs  teams.rs  zoom.rs  meet.rs  …
-    http.rs           reqwest client: per-source rate limiter, retry with backoff, cursor pagination
-  fixtures/           a real (anonymised) sample export per format, used by golden tests
+    lib.rs            Importer service: detect, check_key, scan (preview), start, cancel, undo; KnownPaths, Secrets, ImportError
+    model.rs          ImportedNote, ImportedTranscript, …: the one shape every provider produces, and how it becomes a note
+    text.rs           dates, clock times, titles and file names
+    http.rs           one HTTP client for account imports: polite pacing per provider, retries, errors written for people
+    formats/          readers shared by every provider
+      files.rs        files, folders and zips (a `Tree`), with the export's layout (Obsidian, Notion, Bear, Logseq, Takeout, plain)
+      markdown.rs     frontmatter, Obsidian syntax (wikilinks, embeds, callouts), inline images
+      transcript.rs   plain-text speaker transcripts, WebVTT and SRT
+      documents.rs    HTML, Word (.docx), Evernote (.enex), ProseMirror JSON
+      xml.rs          a small XML tree for ENEX and DOCX
+    providers/        one `Provider` per app, by id (`providers::all`, `find`)
+      local.rs        data on this computer: Obsidian vaults, Anarlog's and Meetily's databases, Apple Notes
+      api.rs          accounts with a personal API key: Granola, Fireflies, Fathom, Otter, tl;dv, Circleback, MeetGeek, Jamie, Limitless
+  examples/
 ```
 
-- Depends on `domain` and `store`, like `pipeline`. It does not depend on `tauri`. Progress goes out through `EventSink`.
-- Audio transcoding is borrowed from `crates/audio` behind a small trait injected at setup, so `import` doesn't pull in capture code.
-- No `cfg(target_os)` in this crate. Per-OS local paths come from a `KnownPaths` value built in `src-tauri` and passed in.
+- Depends on `domain` and `store` only. It does not depend on `tauri`. Progress goes out through `EventSink`.
+- No `cfg(target_os)` in this crate. Per-OS locations come from a `KnownPaths` value built in `src-tauri` (`commands/import.rs`) and passed in; API keys come through the `Secrets` trait, which the app backs with the keychain.
+- The UI's catalogue (`src/features/import/providers.ts`) must list the same ids as `providers::all()`; a test checks it.
 
 ```rust
 #[async_trait]
-pub trait Source: Send + Sync {
-    fn id(&self) -> ImportSourceId;
-    /// Cheap: does this machine have the app, a CLI, a database? Never reads note content.
-    async fn detect(&self, paths: &KnownPaths) -> Option<Detected>;
-    /// Enumerate items and fidelity without writing anything. Streams progress for big inputs.
-    async fn scan(&self, input: &ImportInput, cx: &ScanCx) -> Result<Scan, ImportError>;
-    /// Produce notes one at a time so memory stays flat for a 5,000-note export.
-    fn read<'a>(&'a self, scan: &'a Scan, cx: &'a ReadCx) -> BoxStream<'a, Result<ImportedNote, ItemError>>;
+pub trait Provider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
+    /// App bundles whose presence means the app is installed ("Granola.app").
+    fn apps(&self) -> &'static [&'static str] { &[] }
+    /// Data on this computer, with counts. Quick, and never triggers permission prompts.
+    async fn detect(&self, paths: &KnownPaths) -> Detect { … }
+    /// Read the input into a `Scan` (notes, or entries a `Loader` fetches one at a time).
+    async fn scan(&self, input: &ImportInput, cx: &Cx<'_>) -> Result<Scan, ImportError> { … }
+    /// Check an API key with one cheap call.
+    async fn check_key(&self, key: &str) -> Result<Option<String>, ImportError> { … }
 }
 ```
 
@@ -291,21 +294,21 @@ There is no import history. `0004` once added `import_runs` and `import_links`; 
 
 ### IPC
 
-The commands live in `src-tauri/src/commands/import.rs`, which is a new area. All counts are `u32`, never `u64`.
+The commands live in `src-tauri/src/commands/import.rs`. All counts are `u32`, never `u64`.
 
 | Command | Purpose |
 | --- | --- |
-| `import_sources() -> Vec<ImportSourceCard>` | The catalogue plus detection: id, name, group, route, input needed (`none \| api_key \| oauth \| file \| folder \| paste`), the fidelity that route gives, a help URL, and `detected: Option<{ label, count }>` |
-| `import_save_key(source, key) -> ()` | Store the key in the keychain (`app.cilica.desktop`, account `import.<source>`) and verify it with one cheap call. Like the provider keys, it never comes back over IPC |
-| `import_connect(source) -> ()` | Run the OAuth flow (system browser, loopback, PKCE). Tokens go to the keychain |
-| `import_scan(source, input: ImportInput) -> ImportPreview` | `ImportInput` is `Local`, `Account`, `Paths { paths }` or `Paste { text }`. Returns `scan_id`, total, date range, fidelity flags, folders, speaker names with counts, how many are already notes (`existing`), likely duplicates, warnings and 5 sample notes |
-| `import_start(scan_id, options: ImportOptions) -> ImportRun` | Options: `category_mode`, `self_names`, `link_people`, `save_frequent_speakers`, `include_audio`, `skip_external_ids` |
-| `import_cancel(run_id)` / `import_undo(run_id)` | Undo goes through the destructive confirm card in the UI before it is called. It works for runs of this app session only |
-| `import_forget_account(source)` | Delete the stored key or token |
+| `import_detect(provider) -> ImportDetection` | What Cilica finds on this computer for one app: its data with counts, whether the app is installed, whether a key is saved |
+| `import_detect_all() -> Vec<ImportDetection>` | Every app with something on this computer, for the picker's "Found" badges |
+| `import_save_key(provider, key) -> ImportKeyStatus` | Check the key with one cheap call and, only if it works, store it in the keychain (account `import.<provider>`). Like the provider keys, it never comes back over IPC |
+| `import_clear_key(provider)` | Delete the stored key |
+| `import_scan(provider, input: ImportInput) -> ImportPreview` | `ImportInput` is `Local { path }`, `Account`, `Paths { paths }` or `Paste { text, title }`. Nothing is written. Returns `scan_id`, total, date range, fidelity flags, folders, speaker names with counts, how many are already notes (`existing`), likely duplicates, warnings and sample notes |
+| `import_start(scan_id, options: ImportOptions) -> ImportRun` | Imports in the background. Options: `category_mode`, `self_names`, `link_people`, `save_frequent_speakers`, `include_audio`, `skip_external_ids` |
+| `import_cancel(run_id)` / `import_undo(run_id) -> u32` | Cancel stops after the note in flight. Undo moves the run's notes to Trash; it goes through the destructive confirm card in the UI first and works for runs of this app session only |
 
-There is one new event, `AppEvent::ImportProgress { run_id, phase: scanning|importing|finishing, done: u32, total: u32, current: Option<String> }`. The run also emits `data_changed { scopes: [Notes, Categories, Transcript, People] }`, at most once a second.
+There is one event, `AppEvent::ImportProgress { progress: { run_id, provider, phase: reading|writing|waiting|done, done: u32, total: u32, current: Option<String>, run } }` (`waiting` is a provider's rate limit; `run` comes with `done`). The run also emits `data_changed { scopes: [Notes, Categories, Transcript, People] }`, at most once a second.
 
-The UI side is `src/features/import/`, with `ImportView`, `SourceCard`, `ImportSheet`, `ImportPreview`, `useImport*` hooks and a drop-target hook mounted in the shell. It uses existing `ui/` components and adds no raw styling.
+The UI side is `src/features/import/`: `ImportPage`, `ProviderPanel`, `ImportPreviewCard`, `LeftOutPills`, the catalogue in `providers.ts` with its logos, and the hooks in `hooks.ts`. It uses existing `ui/` components and adds no raw styling.
 
 ### Concurrency and limits
 
@@ -331,7 +334,7 @@ These are worth building well because most sources reuse them.
 | **TextBundle** | `.textbundle` / `.bear2bk` | `text.md` + `assets/` + `info.json` dates |
 | **ProseMirror JSON** | Anarlog `body_format = prosemirror_json` | Render to Markdown, the same direction as Cilica's TipTap round-trip |
 
-**How a dropped file is identified.** `sniff.rs` asks each source's matcher for a confidence score; matchers check things like ZIP entry names and CSV headers. The highest score wins, and the preview says what it decided ("Looks like an Otter export"). Below a threshold, the generic parser for that extension takes the file.
+**How a dropped file is identified.** `formats/files.rs` reads files, folders and zips (nested zips too) as one `Tree`, works out the export's layout from what's in it (an Obsidian vault, a Notion export, a Bear backup, a Logseq graph, a Google Takeout, or plain files), then reads each file by its extension in that layout: Markdown, text (read as a transcript when it looks like one), VTT/SRT, Word, CSV, JSON, TextBundle and so on. A note an export carries twice (Notion's Markdown and CSV, Takeout's HTML and JSON) is kept once.
 
 ## Source adapters, phase 1 detail
 

@@ -7,6 +7,7 @@
 //! links two backends (another dependency brings `ring`), and with two the default cannot be
 //! chosen and rustls panics on the first connection.
 
+use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -34,6 +35,10 @@ const DRAIN: Duration = Duration::from_secs(8);
 /// One provider's streaming protocol.
 pub(crate) trait Protocol: Send {
     fn name(&self) -> &str;
+    /// Gets ready for a new connection, before each one (Cilica Cloud asks for a fresh ticket).
+    fn prepare(&mut self) -> impl Future<Output = SttResult<()>> + Send {
+        async { Ok(()) }
+    }
     /// URL and headers for a new connection.
     fn request(&self) -> SttResult<(String, Vec<(&'static str, String)>)>;
     /// Text frames to send right after connecting (configuration).
@@ -52,6 +57,11 @@ pub(crate) trait Protocol: Send {
     fn flush(&mut self, out: &Emitter);
     /// A close frame from the provider; returns the error it stands for, if any.
     fn on_close(&self, _code: CloseCode, _reason: &str) -> Option<SttError> {
+        None
+    }
+    /// The connection was refused with an HTTP `status` and `body`; returns the error it stands
+    /// for, or `None` to read it the usual way.
+    fn on_refused(&self, _status: u16, _body: &[u8]) -> Option<SttError> {
         None
     }
 }
@@ -126,6 +136,7 @@ async fn session<P: Protocol>(
     ended: &mut bool,
     offset_ms: u32,
 ) -> SttResult<()> {
+    protocol.prepare().await?;
     let name = protocol.name().to_string();
     let (url, headers) = protocol.request()?;
     let mut request = url.as_str().into_client_request().map_err(|e| SttError::Provider(format!("{name}: {e}")))?;
@@ -136,7 +147,7 @@ async fn session<P: Protocol>(
     let connector = Connector::Rustls(tls.clone());
     let (ws, _) = tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector))
         .await
-        .map_err(|e| handshake_error(&name, e))?;
+        .map_err(|e| refused(protocol, &name, e))?;
     let (mut tx, mut rx) = ws.split();
     for m in protocol.start() {
         tx.send(m).await.map_err(|_| SttError::Network(name.clone()))?;
@@ -240,6 +251,16 @@ where
         tx.send(Message::Binary(pcm_bytes(&frame).into())).await.map_err(|_| SttError::Network(name.to_string()))?;
     }
     Ok(())
+}
+
+/// A refused connection, read by the protocol first.
+fn refused<P: Protocol>(protocol: &P, name: &str, error: WsError) -> SttError {
+    if let WsError::Http(response) = &error
+        && let Some(error) = protocol.on_refused(response.status().as_u16(), response.body().as_deref().unwrap_or_default())
+    {
+        return error;
+    }
+    handshake_error(name, error)
 }
 
 /// A refused connection: 401 is the key, 403 a permission the key lacks, anything else the

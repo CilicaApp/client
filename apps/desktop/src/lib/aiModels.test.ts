@@ -33,6 +33,7 @@ const ai: AiSettings = {
   conversation_retention_days: 7,
   suggestions: true,
   note_summaries: true,
+  before_cilica: null,
 };
 
 const status = (m: AiModel, s: Partial<AiModelStatus> = {}): AiModelStatus => ({

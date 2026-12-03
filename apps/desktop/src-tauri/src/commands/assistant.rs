@@ -89,7 +89,7 @@ impl KeyStore {
                 Some(host) => format!("{SHARED_COMPAT_ACCOUNT}:{host}"),
                 None => SHARED_COMPAT_ACCOUNT.to_string(),
             }),
-            ProviderKind::Ollama | ProviderKind::ClaudeCode => None,
+            ProviderKind::Ollama | ProviderKind::ClaudeCode | ProviderKind::Cilica => None,
         }
     }
 
@@ -201,6 +201,7 @@ fn host_of(base_url: &str) -> Option<String> {
 
 /// Builds providers from settings and keychain keys; supplies the Claude Code bridge config.
 pub struct AppProviders {
+    app: AppHandle,
     db: Db,
     db_path: PathBuf,
     data_dir: PathBuf,
@@ -259,6 +260,10 @@ impl AppProviders {
                 let binary = claude_code::find_binary()
                     .ok_or_else(|| AppError::unavailable("Claude Code is not installed. Install it or pick another model in Settings › AI."))?;
                 Arc::new(ClaudeCodeTextProvider { binary, cwd: self.data_dir.join("claude-bridge") })
+            }
+            ProviderKind::Cilica => {
+                let services = super::server_services::services(&self.app).ok_or_else(|| AppError::unavailable("Cilica is still starting. Try again in a moment."))?;
+                Arc::new(services.assistant_provider()?)
             }
         })
     }
@@ -321,7 +326,7 @@ pub fn agent(app: &AppHandle) -> Option<Agent> {
 /// Called once at startup, after the database is open. Create this area's services here and
 /// register them with `app.manage(...)`.
 pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
-    let providers = Arc::new(AppProviders { db: core.db.clone(), db_path: core.data_dir.join("cilica.db"), data_dir: core.data_dir.clone() });
+    let providers = Arc::new(AppProviders { app: app.clone(), db: core.db.clone(), db_path: core.data_dir.join("cilica.db"), data_dir: core.data_dir.clone() });
     let agent = Agent::new(core.db.clone(), Arc::new(DbNoteStore(core.db.clone())), core.events.clone(), providers.clone());
     // Models that can see images may look at the ones in notes (`view_images`).
     agent.set_image_store(cilica_attachments::ImageStore::new(core.data_dir.join(cilica_attachments::FOLDER)));
@@ -514,13 +519,15 @@ fn provider_name(model: &AiModel) -> &'static str {
         ProviderKind::OpenaiCompat => model.server().map_or("Your provider", compat_name),
         ProviderKind::Ollama => "Ollama",
         ProviderKind::ClaudeCode => "Claude Code",
+        ProviderKind::Cilica => "Cilica",
     }
 }
 
 /// An added model as the UI shows it: its names, and whether it can answer now.
-async fn status_of(model: &AiModel, shares_key_with: Vec<String>, ollama: &mut OllamaTags, claude_code: &mut Option<ClaudeCodeStatus>) -> AiModelStatus {
+async fn status_of(app: &AppHandle, model: &AiModel, shares_key_with: Vec<String>, ollama: &mut OllamaTags, claude_code: &mut Option<ClaudeCodeStatus>) -> AiModelStatus {
     let key = KeyStore::get_for(model);
     let has_key = key.is_some();
+    let services = (model.provider == ProviderKind::Cilica).then(|| super::server_services::services(app)).flatten();
     let problem = match model.provider {
         ProviderKind::Anthropic => (!has_key).then(|| "Add your Anthropic API key to use this model.".to_string()),
         ProviderKind::OpenaiCompat => match model.server() {
@@ -539,6 +546,10 @@ async fn status_of(model: &AiModel, shares_key_with: Vec<String>, ollama: &mut O
                 Some(_) => None,
             }
         }
+        ProviderKind::Cilica => match &services {
+            None => Some("Cilica is still starting. Try again in a moment.".to_string()),
+            Some(services) => services.assistant_problem(),
+        },
         ProviderKind::ClaudeCode => {
             if claude_code.is_none() {
                 *claude_code = Some(claude_code::detect(None).await);
@@ -550,7 +561,8 @@ async fn status_of(model: &AiModel, shares_key_with: Vec<String>, ollama: &mut O
             }
         }
     };
-    let name = Agent::model_name(model);
+    // A server model goes by the name its server gives it
+    let name = services.and_then(|s| s.model_name(&model.model)).unwrap_or_else(|| Agent::model_name(model));
     AiModelStatus {
         id: model.id.clone(),
         provider: model.provider,
@@ -582,7 +594,7 @@ pub async fn get_ai_models(state: State<'_, AssistantState>) -> AppResult<Vec<Ai
             .and_then(|account| groups.get(&account))
             .map(|ids| ids.iter().filter(|id| **id != model.id).cloned().collect())
             .unwrap_or_default();
-        out.push(status_of(model, others, &mut ollama, &mut claude_code).await);
+        out.push(status_of(&state.providers.app, model, others, &mut ollama, &mut claude_code).await);
     }
     Ok(out)
 }

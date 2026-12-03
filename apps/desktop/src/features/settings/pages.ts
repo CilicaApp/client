@@ -4,6 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   AudioLines,
   Bot,
+  CircleUserRound,
   Coins,
   FolderInput,
   Keyboard,
@@ -15,7 +16,9 @@ import {
   Volume2,
 } from "lucide-react";
 import type { ComponentType } from "react";
+import { isWeb } from "@/app/platform";
 import type { SettingsPageId } from "@/app/router";
+import { AccountPage } from "@/features/account/AccountPage";
 import { AchievementsPage } from "@/features/achievements/AchievementsPage";
 import { ImportPage } from "@/features/import/ImportPage";
 import { AppearancePage } from "./pages/AppearancePage";
@@ -37,13 +40,21 @@ export interface SettingsPageDef {
   component: ComponentType;
 }
 
-export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
+/** Every settings page there is; the web editor offers the ones that don't need a computer. */
+const ALL_PAGES: readonly SettingsPageDef[] = [
   {
     id: "general",
     label: "General",
     icon: Settings2,
     keywords: ["launch", "login", "startup", "version"],
     component: GeneralPage,
+  },
+  {
+    id: "account",
+    label: "Account and sync",
+    icon: CircleUserRound,
+    keywords: ["server", "sign in", "sign out", "cloud", "plan", "self-hosted"],
+    component: AccountPage,
   },
   {
     id: "appearance",
@@ -96,8 +107,16 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
   },
 ];
 
-/** Pages about what Cilica has kept, listed under "Your data". */
-export const DATA_PAGES: readonly SettingsPageDef[] = [
+/** The pages the web editor offers: the account and how Cilica looks and reacts to keys. */
+const WEB_PAGES: ReadonlySet<SettingsPageId> = new Set(["account", "appearance", "keybinds"]);
+
+/** The settings pages, in sidebar order. */
+export const SETTINGS_PAGES: readonly SettingsPageDef[] = isWeb
+  ? ALL_PAGES.filter((page) => WEB_PAGES.has(page.id))
+  : ALL_PAGES;
+
+/** Pages about what Cilica has kept, listed under "Your data" (none in the web editor). */
+const ALL_DATA_PAGES: readonly SettingsPageDef[] = [
   {
     id: "import",
     label: "Import",
@@ -133,6 +152,9 @@ export const DATA_PAGES: readonly SettingsPageDef[] = [
     component: AchievementsPage,
   },
 ];
+
+/** Pages about what Cilica has kept, listed under "Your data". */
+export const DATA_PAGES: readonly SettingsPageDef[] = isWeb ? [] : ALL_DATA_PAGES;
 
 /** The pages to list, without the ones Safe for work puts away. */
 export function shownPages(

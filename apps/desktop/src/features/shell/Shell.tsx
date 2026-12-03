@@ -6,6 +6,9 @@
  * At launch the empty page holds the window alone for a moment, then the chrome comes in (intro.ts).
  */
 import { useEffect, useState } from "react";
+import { can } from "@/app/platform";
+import { useRouter } from "@/app/router";
+import { useFollowNotes } from "@/features/account/useSync";
 import { AssistantPanel } from "@/features/assistant/AssistantPanel";
 import { useCilicaFeed } from "@/features/assistant/feed";
 import { CheatSheet } from "@/features/palette/CheatSheet";
@@ -17,6 +20,7 @@ import { useSettings } from "@/features/settings/hooks";
 import { useModelDownloadEvents } from "@/features/settings/system";
 import { Sidebar } from "@/features/sidebar/Sidebar";
 import { OpenTabs } from "@/features/tabs/OpenTabs";
+import { useBesidePair } from "@/features/tabs/panes";
 import { Switcher } from "@/features/tabs/Switcher";
 import { useTabsSync } from "@/features/tabs/store";
 import { useTabActions } from "@/features/tabs/useTabActions";
@@ -43,7 +47,8 @@ export function Shell() {
   const holding = intro === "hold";
   // Panels stay shut while the intro holds; opening them after is what slides them in.
   const sidebarOpen = usePanels((s) => s.sidebarOpen) && !holding;
-  const assistantOpen = usePanels((s) => s.assistantOpen) && !holding;
+  // The web editor has no assistant: its panel never opens
+  const assistantOpen = usePanels((s) => s.assistantOpen) && !holding && can.assistant;
   const sidebarWidth = usePanels((s) => s.sidebarWidth);
   const assistantWidth = usePanels((s) => s.assistantWidth);
   const setSidebarWidth = usePanels((s) => s.setSidebarWidth);
@@ -56,6 +61,12 @@ export function Shell() {
   const { scene, live } = useLiveScene();
   useTabsSync(settings?.tabs);
   useTabActions();
+  // The open notes' changes from other devices arrive live
+  const view = useRouter((s) => s.view);
+  const pair = useBesidePair();
+  useFollowNotes(
+    pair ? [pair.left.noteId, pair.right.noteId] : view.name === "note" ? [view.noteId] : [],
+  );
 
   // Both panels and the canvas must fit: the panel opened earlier closes when they do not.
   useEffect(() => {
@@ -136,19 +147,21 @@ export function Shell() {
       >
         <Canvas />
       </CanvasSheet>
-      <SidePanel
-        side="right"
-        open={assistantOpen}
-        width={assistantWidth}
-        resizing={resizing === "right"}
-        label="Assistant"
-      >
-        <AssistantPanel />
-      </SidePanel>
+      {can.assistant && (
+        <SidePanel
+          side="right"
+          open={assistantOpen}
+          width={assistantWidth}
+          resizing={resizing === "right"}
+          label="Assistant"
+        >
+          <AssistantPanel />
+        </SidePanel>
+      )}
       <CommandPalette />
       <CheatSheet />
       <Switcher />
-      <ConsentNotice />
+      {can.record && <ConsentNotice />}
     </WindowFrame>
   );
 }

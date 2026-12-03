@@ -2,12 +2,18 @@
  * What an image node's `src` means for display:
  * - `attachments/…` → its file, through the asset protocol (or the mock's memory);
  * - `blob:` (just pasted, still saving) and `data:` → shown as they are;
+ *   a file that only another device had so far is fetched from the account by sync first;
  * - `https://…` → not loaded: the app never fetches web images on its own, so sites can't see
  *   when a note is opened. The card offers to save a copy;
  * - anything else (an imported vault's `images/pic.png`) → missing.
  */
 import { useEffect, useState } from "react";
-import { attachmentUrl, attachmentUrlNow, isAttachmentPath } from "@/ipc/attachments";
+import {
+  attachmentUrl,
+  attachmentUrlNow,
+  ensureAttachment,
+  isAttachmentPath,
+} from "@/ipc/attachments";
 
 export type ImageSource =
   | { kind: "ready"; url: string }
@@ -31,12 +37,21 @@ export function useImageSrc(src: string | null): ImageSource {
   useEffect(() => {
     const first = classify(src);
     setSource(first);
-    if (first.kind !== "resolving" || !src) return;
+    if (!src || !isAttachmentPath(src)) return;
     let live = true;
-    attachmentUrl(src).then(
-      (url) => live && setSource(url ? { kind: "ready", url } : { kind: "missing" }),
-      () => live && setSource({ kind: "missing" }),
-    );
+    // An image from another device whose file hasn't arrived yet is fetched, then shown again
+    void ensureAttachment(src).then((fetched) => {
+      if (!fetched) return;
+      void attachmentUrl(src).then(
+        (url) => live && url && setSource({ kind: "ready", url: `${url}?synced=1` }),
+      );
+    });
+    if (first.kind === "resolving") {
+      attachmentUrl(src).then(
+        (url) => live && setSource(url ? { kind: "ready", url } : { kind: "missing" }),
+        () => live && setSource({ kind: "missing" }),
+      );
+    }
     return () => {
       live = false;
     };

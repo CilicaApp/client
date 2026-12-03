@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    AssistantEvent, AudioLevels, GistStatus, Id, ImageTextStatus, ImportProgress, MeetingDetected,
-    ModelDownloadProgress, RecordingState, Segment, Settings, TaskRun,
+    AccountStatus, AppError, AssistantEvent, AudioLevels, DeviceApprovalRequest, EncryptionStatus, GistStatus, Id,
+    ImageTextStatus, ImportProgress, MeetingDetected, ModelDownloadProgress, RecordingState, Segment, Settings, SyncStatus, TaskRun,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -153,6 +153,39 @@ pub enum AppEvent {
     /// Finding text in images moved on: started, read more images, paused for a recording or finished.
     ImageTextProgress {
         status: ImageTextStatus,
+    },
+    /// The app signed in to a server, signed out, or learned more about its account.
+    AccountChanged {
+        status: AccountStatus,
+    },
+    /// A browser sign-in (`BrowserSignIn::id`) ended: `error` is `None` when it worked.
+    SignInFinished {
+        id: Id,
+        error: Option<AppError>,
+    },
+    /// End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped.
+    EncryptionChanged {
+        status: EncryptionStatus,
+    },
+    /// The new devices waiting for this one to approve them changed. Empty when none are.
+    DeviceApprovalsChanged {
+        requests: Vec<DeviceApprovalRequest>,
+    },
+    /// Where sync stands changed (the quiet indicator follows it).
+    SyncChanged {
+        status: SyncStatus,
+    },
+    /// What's shared with the person, or who's in a shared note, changed: refetch the share
+    /// dialog (for `note_id`, or every note) and Shared with me.
+    SharingChanged {
+        note_id: Option<Id>,
+    },
+    /// Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
+    /// `author` is their device or guest id. Never stored.
+    Presence {
+        note_id: Id,
+        author: String,
+        update: String,
     },
     /// Summarising existing notes (Settings › AI) moved on: started, wrote another, or stopped.
     GistProgress {

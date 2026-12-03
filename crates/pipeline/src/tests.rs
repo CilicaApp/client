@@ -441,6 +441,48 @@ async fn mic_only_and_unplugged() {
     assert!(rms(&ch[1]) < 0.1 * rms(&ch[0]), "no system audio recorded: {} vs {}", rms(&ch[1]), rms(&ch[0]));
 }
 
+/// Cilica Cloud runs only through the signed-in server's relay, for the service it described,
+/// and labels speakers live only when that service can.
+#[tokio::test]
+async fn cilica_cloud_needs_the_server_and_follows_its_service() {
+    use cilica_stt::cloud::cilica::{RelayAccessLoader, RelayConfig};
+
+    let dir = tempfile::tempdir().unwrap();
+    let models = cilica_stt::ModelManager::new(dir.path().join("models"), Arc::new(NullSink));
+    let service = TranscriptionService { provider: "Deepgram".into(), protocol: "deepgram".into(), transport: RelayTransport::Stream, live_speakers: true };
+    let mut settings = Settings::default();
+    settings.transcription.engine = SttEngine::CilicaCloud;
+    settings.transcription.speaker_source = SpeakerSource::Service;
+
+    // No service described yet, or signed out: refused before any capture, saying what to do
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let signed_in = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let state = signed_in.clone();
+    let relay: crate::CilicaRelay = Arc::new(move |service: TranscriptionService| {
+        seen.lock().unwrap().push(service.provider.clone());
+        // No stream is opened here, so access is never asked for
+        let access: RelayAccessLoader = Arc::new(|| Box::pin(async { Err(cilica_stt::SttError::Network("the server".into())) }));
+        state.load(std::sync::atomic::Ordering::SeqCst).then(|| RelayConfig { access, service, upgrade_url: None, on_usage_warning: None })
+    });
+    let backend = crate::LocalModels { models, keys: Arc::new(|_| None), relay };
+    let err = backend.check(&settings).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable);
+    assert!(err.message.contains("Settings › Account and sync"), "{}", err.message);
+    assert!(asked.lock().unwrap().is_empty(), "no service, no relay asked for");
+
+    settings.transcription.cloud.relay = Some(Box::new(service.clone()));
+    assert!(backend.check(&settings).is_err(), "signed out");
+    signed_in.store(true, std::sync::atomic::Ordering::SeqCst);
+    backend.check(&settings).unwrap();
+    assert_eq!(*asked.lock().unwrap(), ["Deepgram", "Deepgram"]);
+
+    // Speakers follow the provider behind the server
+    assert_eq!(settings.transcription.speaker_labels(), SpeakerSource::Service);
+    settings.transcription.cloud.relay = Some(Box::new(TranscriptionService { live_speakers: false, transport: RelayTransport::File, ..service }));
+    assert_eq!(settings.transcription.speaker_labels(), SpeakerSource::Local);
+}
+
 /// The speech model is missing: nothing starts, no note is left behind, the error names the fix.
 #[tokio::test]
 async fn missing_model_is_unavailable() {
@@ -451,7 +493,7 @@ async fn missing_model_is_unavailable() {
         db.clone(),
         Arc::new(NullSink),
         Arc::new(FakeAudio::meeting(1.0)),
-        Arc::new(crate::LocalModels { models, keys: Arc::new(|_| None) }),
+        Arc::new(crate::LocalModels { models, keys: Arc::new(|_| None), relay: Arc::new(|_| None) }),
         Arc::new(|| Arc::new(FakeSummarizer::default()) as Arc<dyn MeetingSummarizer>),
         ServiceConfig::new(dir.path()),
         tokio::runtime::Handle::current(),

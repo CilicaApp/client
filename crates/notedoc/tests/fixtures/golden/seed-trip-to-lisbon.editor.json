@@ -1,0 +1,407 @@
+{
+  "markdown": "---\n\n## aliases: \\[Lisbon trip\\]\n\n# Trip to Lisbon\n\nDates: 14 to 19 October.\n\n## To book\n\n- [x] Flights\n- [ ] Apartment in Alfama or Príncipe Real\n- [ ] Day trip to Sintra (go early, before the buses)\n\n## Eat\n\n- Pastéis de nata at Manteigaria\n- Grilled sardines anywhere near the river\n- Coffee at Hello, Kristof\n\n#travel",
+  "markdownFromY": "---\n\n## aliases: \\[Lisbon trip\\]\n\n# Trip to Lisbon\n\nDates: 14 to 19 October.\n\n## To book\n\n- [x] Flights\n- [ ] Apartment in Alfama or Príncipe Real\n- [ ] Day trip to Sintra (go early, before the buses)\n\n## Eat\n\n- Pastéis de nata at Manteigaria\n- Grilled sardines anywhere near the river\n- Coffee at Hello, Kristof\n\n#travel",
+  "markdownTwice": "---\n\n## aliases: \\[Lisbon trip\\]\n\n# Trip to Lisbon\n\nDates: 14 to 19 October.\n\n## To book\n\n- [x] Flights\n- [ ] Apartment in Alfama or Príncipe Real\n- [ ] Day trip to Sintra (go early, before the buses)\n\n## Eat\n\n- Pastéis de nata at Manteigaria\n- Grilled sardines anywhere near the river\n- Coffee at Hello, Kristof\n\n#travel",
+  "pm": {
+    "content": [
+      {
+        "type": "horizontalRule"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "aliases: [Lisbon trip]",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Trip to Lisbon",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Dates: 14 to 19 October.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "To book",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": true
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Flights",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Apartment in Alfama or Príncipe Real",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Day trip to Sintra (go early, before the buses)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Eat",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Pastéis de nata at Manteigaria",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Grilled sardines anywhere near the river",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Coffee at Hello, Kristof",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "text": "#travel",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [],
+      "element": "horizontalRule"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "aliases: [Lisbon trip]"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Trip to Lisbon"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Dates: 14 to 19 October."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "To book"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": true
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Flights"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Apartment in Alfama or Príncipe Real"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Day trip to Sintra (go early, before the buses)"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Eat"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Pastéis de nata at Manteigaria"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Grilled sardines anywhere near the river"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Coffee at Hello, Kristof"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "#travel"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

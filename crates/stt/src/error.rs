@@ -36,6 +36,10 @@ pub enum SttError {
     /// The provider answered with an error. Holds a message fit for people (never the key).
     #[error("{0}")]
     Provider(String),
+    /// The service won't transcribe until the person changes something (their plan, sign-in or
+    /// setup), so retrying is pointless. Holds a message fit for people saying what to change.
+    #[error("{0}")]
+    Refused(String),
 }
 
 pub type SttResult<T> = Result<T, SttError>;
@@ -43,7 +47,7 @@ pub type SttResult<T> = Result<T, SttError>;
 impl From<SttError> for AppError {
     fn from(e: SttError) -> Self {
         let code = match &e {
-            SttError::ModelMissing(_) | SttError::EngineUnavailable(_) | SttError::MissingKey(_) => ErrorCode::Unavailable,
+            SttError::ModelMissing(_) | SttError::EngineUnavailable(_) | SttError::MissingKey(_) | SttError::Refused(_) => ErrorCode::Unavailable,
             SttError::Auth(_) | SttError::NotAllowed(_) => ErrorCode::PermissionDenied,
             SttError::Network(_) | SttError::Provider(_) => ErrorCode::Upstream,
             SttError::UnknownModel(_) => ErrorCode::NotFound,

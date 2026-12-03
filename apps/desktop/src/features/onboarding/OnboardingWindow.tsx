@@ -1,9 +1,10 @@
 /**
  * The first-run setup window (`?window=onboarding`, shell/onboarding.rs). A welcome screen that
  * says what Cilica is (a notes app with an AI assistant and a meeting summariser), then
- * five steps in one column over background art: permissions, the speech model, the assistant's
- * model, imports, and appearance, whose button opens Cilica. Every step can be skipped and
- * closing the window opens Cilica with whatever was set up.
+ * six steps in one column over background art: how Cilica is used (this computer or a server),
+ * permissions, the speech model, the assistant's model, imports, and appearance, whose button
+ * opens Cilica. Every step can be skipped and closing the window opens Cilica with whatever was
+ * set up.
  */
 import { useMutation } from "@tanstack/react-query";
 import {
@@ -38,6 +39,7 @@ import {
   TrafficLightsSpace,
   WindowControls,
 } from "@/ui";
+import { AccountStep } from "./AccountStep";
 import { BackgroundTasks } from "./BackgroundTasks";
 import { flowReducer, initialFlow, STEPS, stepCount, stepStatus } from "./flow";
 import { ImportStep } from "./ImportStep";
@@ -160,7 +162,7 @@ function Setup() {
           onReopen: () => dispatch({ type: "reopen", index }),
         };
   };
-  const [permissions, speech, model, imports, look] = STEPS.map((_, i) => step(i));
+  const [account, permissions, speech, model, imports, look] = STEPS.map((_, i) => step(i));
 
   return (
     <SetupFrame
@@ -207,6 +209,7 @@ function Setup() {
         />
       ) : (
         <SetupSteps ref={stepsRef}>
+          {account && <AccountStep {...account} />}
           {permissions && <PermissionsStep {...permissions} />}
           {speech && <SpeechStep {...speech} />}
           {model && <ModelStep {...model} />}

@@ -76,7 +76,7 @@ Some places do not allow these exclusions or limits. Where that is the case, the
 
 - **Governing law.** These terms are governed by the laws of Queensland, Australia. Both sides submit to the non-exclusive jurisdiction of the courts of Queensland and the courts that can hear appeals from them. The United Nations Convention on Contracts for the International Sale of Goods does not apply.
 - **Assignment.** You may transfer your license only to a company that takes over all or substantially all of your business, and only if you tell the licensor in writing. The licensor may transfer these terms to anyone who takes over the Cilica business.
-- **Notices.** Notices must be in writing. Email counts. The licensor's contact details are at <https://cilica.app>.
+- **Notices.** Notices must be in writing. Email counts. The licensor's contact details are at <https://cilica.si>.
 - **Whole agreement.** These terms and your order are the whole agreement about the licensed software. Any purchase order terms of yours do not apply.
 - **Changes.** The licensor may publish new versions of these terms. They apply to new orders and renewals, not to an order already in its term.
 - **Severability.** If a court finds part of these terms unenforceable, the rest still applies.

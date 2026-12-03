@@ -1,4 +1,7 @@
 /** Demo data: a small product team's notes, two recorded meetings, people, a thread and tasks. */
+
+import { snippetFrom } from "@/ipc/local/notes";
+import { defaultSettings } from "@/ipc/local/settings";
 import type {
   AiAction,
   Category,
@@ -8,23 +11,31 @@ import type {
   NoteVersion,
   Proposal,
   Segment,
+  Settings,
   Speaker,
   Task,
   TaskRun,
   Thread,
   Transcript,
 } from "@/ipc/types";
-import {
-  defaultSettings,
-  defaultSpeakerModels,
-  defaultSttModels,
-  idleRecording,
-  type MockState,
-} from "./state";
+import { defaultSpeakerModels, defaultSttModels, idleRecording, type MockState } from "./state";
 import { weekStart } from "./swears";
-import { ago, iso, snippetFrom, time } from "./util";
+import { ago, iso, time } from "./util";
 
 export type SeedKind = "demo" | "empty";
+
+/** A local model beside the defaults, so the composer's model picker has something to show. */
+function withLocalModel(settings: Settings): Settings {
+  const local = {
+    id: "local",
+    provider: "ollama",
+    model: "qwen3:8b",
+    base_url: null,
+    name: null,
+    key_id: null,
+  } as const;
+  return { ...settings, ai: { ...settings.ai, models: [...settings.ai.models, local] } };
+}
 
 export function createState(seed: SeedKind, now: number = Date.now()): MockState {
   const base: MockState = {
@@ -33,7 +44,7 @@ export function createState(seed: SeedKind, now: number = Date.now()): MockState
     versions: [],
     transcripts: new Map(),
     people: [],
-    settings: defaultSettings(seed === "demo"),
+    settings: withLocalModel(defaultSettings(seed === "demo")),
     threads: [],
     messages: [],
     proposals: [],
@@ -74,6 +85,13 @@ function defaultNotesReview(now: number): Task {
     is_default: true,
     last_run: null,
     pending_count: 0,
+    runner: {
+      device_id: "device_this",
+      device_name: "Neo's MacBook Pro",
+      here: true,
+      on_server: false,
+      moved_from: null,
+    },
   };
 }
 
@@ -633,6 +651,13 @@ function seedDemo(state: MockState, now: number): void {
     is_default: false,
     last_run: null,
     pending_count: 0,
+    runner: {
+      device_id: "device_studio",
+      device_name: "Studio iMac",
+      here: false,
+      on_server: false,
+      moved_from: null,
+    },
   });
   const run: TaskRun = {
     id: "run_seed_review",
@@ -642,6 +667,7 @@ function seedDemo(state: MockState, now: number): void {
     status: "succeeded",
     summary: "Found 2 notes that cover the same topic and 1 note that looks stale.",
     error: null,
+    on_server: false,
   };
   state.taskRuns.push(run);
   state.proposals.push(...seedTaskProposals(run, now, state));

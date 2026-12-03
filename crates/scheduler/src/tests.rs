@@ -173,3 +173,65 @@ async fn failures_are_reported_with_an_error_toast() {
     let events = e.sink.0.lock().unwrap().clone();
     assert!(events.iter().any(|ev| matches!(ev, AppEvent::Toast { toast } if toast.kind == ToastKind::Error)));
 }
+
+// ---------- Where tasks run ---------- //
+
+/// Syncs `db` as the account's device `a`.
+async fn sync_as_a(db: &Db) {
+    db.sync_start("https://a.example acct").await.unwrap();
+    db.sync_set_device("a", "Neo's MacBook").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_task_another_computer_runs_is_skipped_here() {
+    let e = env().await;
+    e.scheduler.init().await.unwrap();
+    sync_as_a(&e.db).await;
+    let task = e.make_due().await;
+    e.db.set_task_runner(task.id, "b", "Neo's iMac").await.unwrap();
+
+    // Not run, and no next run here
+    assert!(e.scheduler.tick().await.unwrap().is_none());
+    let skipped = e.db.get_task(task.id).await.unwrap();
+    assert_eq!(skipped.next_run_at, None);
+    assert!(skipped.last_run.is_none());
+    assert!(!skipped.runner.here);
+    let edited = e.scheduler.update_task(task.id, default_task()).await.unwrap();
+    assert_eq!(edited.next_run_at, None, "editing it elsewhere doesn't schedule it here");
+
+    // Run now still works where the person asked
+    assert_eq!(e.scheduler.run_now(task.id).await.unwrap().status, TaskRunStatus::Running);
+}
+
+#[tokio::test]
+async fn picking_this_computer_schedules_the_task_here() {
+    let e = env().await;
+    e.scheduler.init().await.unwrap();
+    sync_as_a(&e.db).await;
+    let task = e.db.list_tasks().await.unwrap().remove(0);
+    e.db.set_task_runner(task.id, "b", "Neo's iMac").await.unwrap();
+    e.scheduler.tick().await.unwrap();
+
+    let moved = e.scheduler.set_runner(task.id, "a", "Neo's MacBook").await.unwrap();
+    assert!(moved.runner.here);
+    assert!(moved.next_run_at.is_some_and(|at| at > now()));
+    let elsewhere = e.scheduler.set_runner(task.id, "b", "Neo's iMac").await.unwrap();
+    assert_eq!(elsewhere.next_run_at, None);
+}
+
+#[tokio::test]
+async fn a_task_made_while_signed_out_keeps_running_here() {
+    let e = env().await;
+    e.scheduler.init().await.unwrap();
+    let task = e.make_due().await;
+    assert_eq!(task.runner.device_id, None);
+    assert_eq!(e.scheduler.tick().await.unwrap().expect("ran while signed out").status, TaskRunStatus::Succeeded);
+
+    // Signed in but not claimed yet: still this computer's
+    sync_as_a(&e.db).await;
+    e.make_due().await;
+    assert!(e.scheduler.tick().await.unwrap().is_some(), "an unclaimed task runs here");
+    let created = e.scheduler.create_task(TaskDraft { name: "Digest".into(), ..default_task() }).await.unwrap();
+    assert_eq!(created.runner.device_id.as_deref(), Some("a"), "new tasks run where they were made");
+    assert!(created.next_run_at.is_some());
+}

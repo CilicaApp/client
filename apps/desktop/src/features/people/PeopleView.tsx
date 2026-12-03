@@ -66,7 +66,8 @@ function PeopleIndex() {
               <p className="t-callout">
                 Cilica names who's speaking in your meeting transcripts by their voice. Pick who a
                 speaker is once, and it learns their voice and names them on its own from then on.
-                Voiceprints stay on this Mac.
+                Voiceprints stay on your devices: with sync on, they sync end-to-end encrypted, so
+                the server can't read them.
               </p>
             </div>
             <Menu>

@@ -6,6 +6,7 @@
 //! | module        | tables                                         |
 //! | ---           | ---                                            |
 //! | `notes`       | notes, categories, note_versions, notes_fts    |
+//! | `docs`        | note_docs (each body as a Yjs document)        |
 //! | `settings`    | settings                                       |
 //! | `transcripts` | segments, speakers, people                     |
 //! | `assistant`   | threads, messages, proposals, ai_actions       |
@@ -33,6 +34,7 @@ mod about;
 mod achievements;
 mod assistant;
 mod attachments;
+mod docs;
 pub mod gists;
 mod home;
 mod image_text;
@@ -44,12 +46,14 @@ mod search;
 pub mod notes;
 mod settings;
 mod swears;
+pub mod sync;
 mod tasks;
 mod transcripts;
 mod words;
 mod welcome;
 mod written;
 
+pub use docs::{NOTE_DOCS_BACKUP, NoteDocConversion};
 pub use achievements::{AchievementFacts, Standing, TranscribedTotals, evaluate as evaluate_achievements};
 pub use image_text::{ImageTextBacklog, image_names};
 pub use imports::{ImportSegment, ImportSpeaker, ImportWrite};
@@ -117,6 +121,9 @@ pub enum StoreError {
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("stored data could not be read: {0}")]
     Decode(#[from] serde_json::Error),
+    /// A note's Yjs document could not be read or changed.
+    #[error("{0}")]
+    Document(#[from] cilica_notedoc::Error),
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;
@@ -143,6 +150,8 @@ pub struct Db {
     /// keeps speaker ids in memory, so a line it writes for a merged speaker lands on the one
     /// that is left instead of failing on a speaker that is gone.
     merged_speakers: Arc<std::sync::Mutex<std::collections::HashMap<Id, Id>>>,
+    /// This device's Yjs client ID once read (see `docs`).
+    doc_client: Arc<std::sync::Mutex<Option<u64>>>,
 }
 
 impl Db {
@@ -158,12 +167,23 @@ impl Db {
         Self::migrate(pool).await
     }
 
-    /// A private in-memory database, for tests.
+    /// A private in-memory database, for tests and the server's task runner, which keeps a
+    /// task's scope only for as long as the run lasts.
     pub async fn open_in_memory() -> StoreResult<Self> {
         let options = SqliteConnectOptions::new().in_memory(true).foreign_keys(true);
         // One connection: every connection to `:memory:` is its own database.
         let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
         Self::migrate(pool).await
+    }
+
+    /// Closes every connection. An in-memory database is gone once it is closed.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    /// Whether [`Db::close`] was called.
+    pub fn is_closed(&self) -> bool {
+        self.pool.is_closed()
     }
 
     async fn migrate(pool: sqlx::SqlitePool) -> StoreResult<Self> {
@@ -172,7 +192,7 @@ impl Db {
         // They only ever add tables and columns, so skip them here; release builds stay strict.
         migrator.set_ignore_missing(cfg!(debug_assertions));
         migrator.run(&pool).await?;
-        Ok(Self { pool, data_dir: None, merged_speakers: Arc::default() })
+        Ok(Self { pool, data_dir: None, merged_speakers: Arc::default(), doc_client: Arc::default() })
     }
 
     /// Tell the store where the app data directory is, so deleting a note for good also deletes

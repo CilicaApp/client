@@ -155,7 +155,14 @@ function refsPart(view: ViewContext, options: TurnOptions): MessagePart[] {
   return [{ type: "refs", quote, mentions, files, images }];
 }
 
-export function assistantCommands({ state, emit }: MockContext) {
+export function assistantCommands(
+  { state, emit }: MockContext,
+  /** Cilica's own models, from the account (see services.ts). */
+  cilica: { problem(): string | null; modelName(id: string): string | null } = {
+    problem: () => null,
+    modelName: () => null,
+  },
+) {
   const ollama = {
     running: false,
     pulls: new Map<string, ReturnType<typeof setInterval>>(),
@@ -266,6 +273,11 @@ export function assistantCommands({ state, emit }: MockContext) {
       case "claude_code":
         name = "Claude Code";
         providerName = "Claude Code";
+        break;
+      case "cilica":
+        name = cilica.modelName(model.model) ?? claudeName(model.model);
+        providerName = "Cilica";
+        problem = cilica.problem();
         break;
     }
     const custom = model.name?.trim();

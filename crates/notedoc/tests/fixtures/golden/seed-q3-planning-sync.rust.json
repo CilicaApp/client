@@ -1,0 +1,671 @@
+{
+  "markdown": "## Summary\n\nThe team agreed to ship the shorter onboarding before the pricing change. Setup drops from five steps to three, and email verification moves after the first note. Priya owns the rollout plan.\n\n## Decisions\n\n- Ship the three-step onboarding **before** the pricing change. \\[14:02\\]\n- Email verification moves after the first note is created. \\[14:20\\]\n- Keep the `skip_onboarding` flag for the sales demo build. \\[15:01\\]\n\n## Action items\n\n- [x] Send the pricing deck to Marco (You, today)\n- [ ] Share the rollout plan (Priya, Thursday)\n- [ ] Book five usability sessions for step 3 (Marco, before Thursday)\n- [ ] Draft the follow-up email to Marco (You, Friday)\n\n## Open questions\n\n- Do we need a migration path for teams that are halfway through the old flow?\n- Who signs off on the new empty state copy?\n\n> \"If we lose them at email verification, nothing after it matters.\" Marco, 14:22\n\nRelated: [[Onboarding review]], [[Pricing interview, Marco]] and the [[Rollout plan]]. #roadmap",
+  "markdownFromY": "## Summary\n\nThe team agreed to ship the shorter onboarding before the pricing change. Setup drops from five steps to three, and email verification moves after the first note. Priya owns the rollout plan.\n\n## Decisions\n\n- Ship the three-step onboarding **before** the pricing change. \\[14:02\\]\n- Email verification moves after the first note is created. \\[14:20\\]\n- Keep the `skip_onboarding` flag for the sales demo build. \\[15:01\\]\n\n## Action items\n\n- [x] Send the pricing deck to Marco (You, today)\n- [ ] Share the rollout plan (Priya, Thursday)\n- [ ] Book five usability sessions for step 3 (Marco, before Thursday)\n- [ ] Draft the follow-up email to Marco (You, Friday)\n\n## Open questions\n\n- Do we need a migration path for teams that are halfway through the old flow?\n- Who signs off on the new empty state copy?\n\n> \"If we lose them at email verification, nothing after it matters.\" Marco, 14:22\n\nRelated: [[Onboarding review]], [[Pricing interview, Marco]] and the [[Rollout plan]]. #roadmap",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Summary",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "The team agreed to ship the shorter onboarding before the pricing change. Setup drops from five steps to three, and email verification moves after the first note. Priya owns the rollout plan.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Decisions",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Ship the three-step onboarding ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "bold"
+                      }
+                    ],
+                    "text": "before",
+                    "type": "text"
+                  },
+                  {
+                    "text": " the pricing change. [14:02]",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Email verification moves after the first note is created. [14:20]",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Keep the ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "code"
+                      }
+                    ],
+                    "text": "skip_onboarding",
+                    "type": "text"
+                  },
+                  {
+                    "text": " flag for the sales demo build. [15:01]",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Action items",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": true
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Send the pricing deck to Marco (You, today)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Share the rollout plan (Priya, Thursday)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Book five usability sessions for step 3 (Marco, before Thursday)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Draft the follow-up email to Marco (You, Friday)",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Open questions",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Do we need a migration path for teams that are halfway through the old flow?",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Who signs off on the new empty state copy?",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "\"If we lose them at email verification, nothing after it matters.\" Marco, 14:22",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "content": [
+          {
+            "text": "Related: ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Onboarding review"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ", ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Pricing interview, Marco"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and the ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Rollout plan"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ". #roadmap",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Summary"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "The team agreed to ship the shorter onboarding before the pricing change. Setup drops from five steps to three, and email verification moves after the first note. Priya owns the rollout plan."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Decisions"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Ship the three-step onboarding "
+                    },
+                    {
+                      "attributes": {
+                        "bold": {}
+                      },
+                      "insert": "before"
+                    },
+                    {
+                      "insert": " the pricing change. [14:02]"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Email verification moves after the first note is created. [14:20]"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Keep the "
+                    },
+                    {
+                      "attributes": {
+                        "code": {}
+                      },
+                      "insert": "skip_onboarding"
+                    },
+                    {
+                      "insert": " flag for the sales demo build. [15:01]"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Action items"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": true
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Send the pricing deck to Marco (You, today)"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Share the rollout plan (Priya, Thursday)"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Book five usability sessions for step 3 (Marco, before Thursday)"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Draft the follow-up email to Marco (You, Friday)"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Open questions"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Do we need a migration path for teams that are halfway through the old flow?"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Who signs off on the new empty state copy?"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "\"If we lose them at email verification, nothing after it matters.\" Marco, 14:22"
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Related: "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Onboarding review"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": ", "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Pricing interview, Marco"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and the "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Rollout plan"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": ". #roadmap"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

@@ -1,0 +1,268 @@
+{
+  "markdown": "# Book notes: The Mom Test\n\n> Talk about their life instead of your idea.\n\n- Ask about specifics in the past, not opinions about the future.\n- Compliments are not data. Commitments are.\n- Keep conversations casual; skip the meeting format when you can.\n\nThe best question so far: **\"What did you try last time this happened?\"**\n\nUseful before the next [[Pricing interview, Marco]].",
+  "markdownFromY": "# Book notes: The Mom Test\n\n> Talk about their life instead of your idea.\n\n- Ask about specifics in the past, not opinions about the future.\n- Compliments are not data. Commitments are.\n- Keep conversations casual; skip the meeting format when you can.\n\nThe best question so far: **\"What did you try last time this happened?\"**\n\nUseful before the next [[Pricing interview, Marco]].",
+  "markdownTwice": "# Book notes: The Mom Test\n\n> Talk about their life instead of your idea.\n\n- Ask about specifics in the past, not opinions about the future.\n- Compliments are not data. Commitments are.\n- Keep conversations casual; skip the meeting format when you can.\n\nThe best question so far: **\"What did you try last time this happened?\"**\n\nUseful before the next [[Pricing interview, Marco]].",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Book notes: The Mom Test",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Talk about their life instead of your idea.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Ask about specifics in the past, not opinions about the future.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Compliments are not data. Commitments are.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Keep conversations casual; skip the meeting format when you can.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "text": "The best question so far: ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "\"What did you try last time this happened?\"",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Useful before the next ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Pricing interview, Marco"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Book notes: The Mom Test"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "Talk about their life instead of your idea."
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Ask about specifics in the past, not opinions about the future."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Compliments are not data. Commitments are."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Keep conversations casual; skip the meeting format when you can."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "The best question so far: "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "\"What did you try last time this happened?\""
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Useful before the next "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Pricing interview, Marco"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

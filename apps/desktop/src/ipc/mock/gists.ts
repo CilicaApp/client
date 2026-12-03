@@ -6,11 +6,11 @@
  *
  * Gists live beside the notes, keyed by note id, so every `summaryOf` can read them.
  */
+import { description, stripMarkdown } from "@/ipc/local/notes";
 import type { GistStatus } from "@/ipc/types";
-import { listProperty, splitProperties } from "@/lib/properties";
+import { splitProperties } from "@/lib/properties";
 import type { MockContext } from "./state";
 import { Timers } from "./timers";
-import { stripMarkdown } from "./util";
 
 /** Notes shorter than this get no written gist. */
 export const GIST_MIN_WORDS = 40;
@@ -43,12 +43,6 @@ export function gistOf(noteId: string): { gist: string | null; gist_by_cilica: b
   const gist = gists.get(noteId);
   const fresh = gist && !gist.stale ? gist : null;
   return { gist: fresh?.text ?? null, gist_by_cilica: fresh?.byCilica ?? false };
-}
-
-export function description(markdown: string): string | null {
-  const { yaml } = splitProperties(markdown);
-  const text = yaml ? (listProperty(yaml, "description")[0] ?? "").trim() : "";
-  return text ? text.replace(/\s+/g, " ") : null;
 }
 
 function words(text: string): string[] {

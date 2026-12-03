@@ -1,6 +1,6 @@
+import { makeExcerpt } from "@/ipc/local/notes";
 import type { AppError, BackendEvent, BackendEventOf } from "@/ipc/types";
 import { createMockBackend, type MockBackend } from "./index";
-import { makeExcerpt } from "./notes";
 
 let backend: MockBackend;
 let events: BackendEvent[];
@@ -390,6 +390,16 @@ describe("tasks", () => {
     expect(review?.pending_count).toBe(8);
     expect((await rejection(api().deleteTask("task_notes_review"))).code).toBe("invalid");
   });
+
+  it("runs every task here while signed out, and offers no other computer", async () => {
+    const tasks = await api().listTasks();
+    expect(tasks.every((t) => t.runner.here)).toBe(true);
+    const digest = tasks.find((t) => t.id === "task_weekly_digest");
+    expect(digest?.next_run_at).not.toBeNull();
+    expect((await rejection(api().setTaskRunner("task_weekly_digest", "device_studio"))).code).toBe(
+      "not_found",
+    );
+  });
 });
 
 describe("speech engines", () => {
@@ -518,6 +528,7 @@ describe("speech engines", () => {
     expect(next.transcription.cloud).toEqual({
       base_url: "https://api.groq.com/openai/v1",
       model: "whisper-large-v3",
+      relay: null,
     });
     expect(next.transcription.refine_after_meeting).toBe(true);
   });

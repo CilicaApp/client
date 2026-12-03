@@ -27,12 +27,28 @@ export const commands = {
 	createNote: (categoryId: string | null) => __TAURI_INVOKE<Note_Serialize>("create_note", { categoryId }),
 	renameNote: (noteId: string, title: string) => __TAURI_INVOKE<NoteSummary_Serialize>("rename_note", { noteId, title }),
 	/**
-	 *  Save the editor's Markdown. Called debounced while typing; the store decides when to snapshot a version.
+	 *  Write a note's body as Markdown (History's undo of a restore). It lands on the note's document
+	 *  as one edit, so it merges with typing elsewhere; the editor itself saves through
+	 *  `apply_note_doc_update`. The store decides when to snapshot a version.
 	 * 
-	 *  Inline `data:` images (pasted HTML can carry them) are saved as attachments first, so the body
-	 *  that is stored points at files; the note then gets `data_changed` so the editor picks that up.
+	 *  Inline `data:` images are saved as attachments first, so the body that is stored points at
+	 *  files; the note then gets `data_changed` so the editor picks that up.
 	 */
 	updateNoteBody: (noteId: string, bodyMd: string) => __TAURI_INVOKE<NoteSummary_Serialize>("update_note_body", { noteId, bodyMd }),
+	/**
+	 *  What the editor lacks of a note's Yjs document, as a base64 Yjs update (v1). Without
+	 *  `state_vector` it is the whole document (opening the note); with the editor's base64 state
+	 *  vector it is only what was written elsewhere since (the assistant, an import, a restore).
+	 */
+	getNoteDocUpdate: (noteId: string, stateVector: string | null) => __TAURI_INVOKE<string>("get_note_doc_update", { noteId, stateVector }),
+	/**
+	 *  Save the editor's changes: a base64 Yjs update (v1) to the note's document. Called debounced
+	 *  while typing. The store applies it, derives the Markdown and decides when to snapshot a version.
+	 * 
+	 *  Inline `data:` images (pasted HTML can carry them) are saved as attachments, then swapped into
+	 *  the document; the returned body says so, and the editor catches up with that change.
+	 */
+	applyNoteDocUpdate: (noteId: string, update: string) => __TAURI_INVOKE<NoteBodySaved_Serialize>("apply_note_doc_update", { noteId, update }),
 	/**
 	 *  Move a note into a category (or out, with `None`) at a fractional position, or to the top when
 	 *  `position` is `None`.
@@ -322,9 +338,39 @@ export const commands = {
 	selectLocalModel: (modelId: string, useAs: ModelUse) => __TAURI_INVOKE<null>("select_local_model", { modelId, useAs }),
 	listTasks: () => __TAURI_INVOKE<Task_Serialize[]>("list_tasks"),
 	createTask: (draft: TaskDraft) => __TAURI_INVOKE<Task_Serialize>("create_task", { draft }),
+	/**
+	 *  Saves a task. For one the server runs: turning it off or changing its scope destroys the
+	 *  server's key (turning it back on goes through `run_task_on_server`, with the person's
+	 *  agreement), and a new schedule is passed on.
+	 */
 	updateTask: (taskId: string, draft: TaskDraft) => __TAURI_INVOKE<Task_Serialize>("update_task", { taskId, draft }),
+	/**
+	 *  Picks which of the account's computers runs the task on schedule: `device_id` is one of the
+	 *  current devices from `devices_list` (this computer included). A removed or unverified device
+	 *  is refused, so a task never waits on a computer that can't run it.
+	 */
+	setTaskRunner: (taskId: string, deviceId: string) => __TAURI_INVOKE<Task_Serialize>("set_task_runner", { taskId, deviceId }),
+	/**
+	 *  Whether the signed-in server can run tasks, and how each task set to run there stands (with
+	 *  any run in progress), after collecting finished runs. Signed out, locked or offline reads as
+	 *  not available.
+	 */
+	remoteTasksInfo: () => __TAURI_INVOKE<RemoteTasksInfo_Serialize>("remote_tasks_info"),
+	/**
+	 *  Has the Cilica server run the task on schedule, after the person agreed to it reading their
+	 *  notes while it runs: hands the server's task runner a key for it, then names the server as
+	 *  its runner. `allow_new_runner` is the person's go-ahead when the runner's key changed since
+	 *  this computer first saw it. Also turns server runs back on for a task already set to run
+	 *  there.
+	 */
+	runTaskOnServer: (taskId: string, allowNewRunner: boolean) => __TAURI_INVOKE<Task_Serialize>("run_task_on_server", { taskId, allowNewRunner }),
+	/**  Deletes a task, and the server's key for it when the server ran it. */
 	deleteTask: (taskId: string) => __TAURI_INVOKE<null>("delete_task", { taskId }),
-	/**  Starts a run in the background; TaskRunFinished arrives when it is done. */
+	/**
+	 *  Starts a run in the background; TaskRunFinished arrives when it is done. A task the server
+	 *  runs is run there, like a scheduled run: the returned run is the server's, running, and its
+	 *  report arrives when this computer collects it.
+	 */
 	runTaskNow: (taskId: string) => __TAURI_INVOKE<TaskRun_Serialize>("run_task_now", { taskId }),
 	/**  Newest first. */
 	listTaskRuns: (taskId: string) => __TAURI_INVOKE<TaskRun_Serialize[]>("list_task_runs", { taskId }),
@@ -408,6 +454,145 @@ export const commands = {
 	 *  it is reading now or waiting for a recording to end.
 	 */
 	imageTextStatus: () => __TAURI_INVOKE<ImageTextStatus>("image_text_status"),
+	/**
+	 *  How Cilica is used right now: just this computer, or signed in to a server with what it last
+	 *  said about the account. No network.
+	 */
+	accountStatus: () => __TAURI_INVOKE<AccountStatus_Serialize>("account_status"),
+	/**  Ask the server about the account and its plan again. A session the server ended signs out. */
+	accountRefresh: () => __TAURI_INVOKE<AccountStatus_Serialize>("account_refresh"),
+	/**  Look up the server at an address the person typed: its name and what it offers. Nothing is kept. */
+	accountInspectServer: (address: string) => __TAURI_INVOKE<ServerInfo_Serialize>("account_inspect_server", { address }),
+	/**
+	 *  Start signing in to the server at `address` and open its sign-in page in the browser, which
+	 *  comes back to the app when the person is done. The result arrives as `sign_in_finished` (and
+	 *  `account_changed` when it worked), and the calling window comes back to the front.
+	 */
+	accountStartSignIn: (address: string) => __TAURI_INVOKE<BrowserSignIn_Serialize>("account_start_sign_in", { address }),
+	/**  Stop waiting for a browser sign-in. */
+	accountCancelSignIn: () => __TAURI_INVOKE<null>("account_cancel_sign_in"),
+	/**
+	 *  Sign out: end the session on the server, remove the token from the keychain and forget the
+	 *  server. Notes on this computer stay.
+	 */
+	accountSignOut: () => __TAURI_INVOKE<AccountStatus_Serialize>("account_sign_out"),
+	/**  Where end-to-end encryption stands on this computer. No network. */
+	encryptionStatus: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_status"),
+	/**  Check the account's keys with the server again. */
+	encryptionRefresh: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_refresh"),
+	/**  After the account started over: forget the keys this computer saw before, and check again. */
+	encryptionStartFresh: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_start_fresh"),
+	/**  Set up encryption on the account's first device. Returns the recovery key to show once. */
+	encryptionSetUp: () => __TAURI_INVOKE<RecoveryKey>("encryption_set_up"),
+	/**  Ask the account's other devices to approve this one. The answer arrives as `encryption_changed`. */
+	encryptionRequestApproval: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_request_approval"),
+	/**  Stop waiting for another device to approve this one. */
+	encryptionCancelApproval: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_cancel_approval"),
+	/**  Unlock this computer with the account's recovery key. */
+	encryptionRecover: (recoveryKey: string) => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_recover", { recoveryKey }),
+	/**  Make a new recovery key; the old one stops working. Returns the new key to show once. */
+	encryptionNewRecoveryKey: () => __TAURI_INVOKE<RecoveryKey>("encryption_new_recovery_key"),
+	/**  The person confirmed they saved the recovery key shown to them. */
+	encryptionConfirmRecoveryKey: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_confirm_recovery_key"),
+	/**  Save a recovery key to a text file the person chose, readable only by them. */
+	encryptionSaveRecoveryKey: (recoveryKey: string, path: string) => __TAURI_INVOKE<null>("encryption_save_recovery_key", { recoveryKey, path }),
+	/**
+	 *  Unlock this computer with a passkey: opens the server's passkey page in the browser and waits
+	 *  for the keys it relays. The answer arrives as `encryption_changed`.
+	 */
+	encryptionUnlockWithPasskey: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_unlock_with_passkey"),
+	/**  Open the passkey page again, for someone who closed it. */
+	encryptionOpenPasskeyPage: () => __TAURI_INVOKE<null>("encryption_open_passkey_page"),
+	/**  The account's passkeys, newest first. */
+	passkeysList: () => __TAURI_INVOKE<AccountPasskey_Serialize[]>("passkeys_list"),
+	/**
+	 *  Add a passkey: opens the server's passkey page in the browser, which finishes it. The list
+	 *  shows it once done.
+	 */
+	passkeysAdd: () => __TAURI_INVOKE<PasskeyAdding_Serialize>("passkeys_add"),
+	/**  Remove a passkey; one that unlocked changes the account's keys. Returns the passkeys left. */
+	passkeysRemove: (id: string) => __TAURI_INVOKE<AccountPasskey_Serialize[]>("passkeys_remove", { id }),
+	/**  The account's devices, this one first. */
+	devicesList: () => __TAURI_INVOKE<AccountDevice[]>("devices_list"),
+	/**
+	 *  Remove another device from the account, then change the personal space key. Returns the
+	 *  devices left.
+	 */
+	devicesRemove: (id: string) => __TAURI_INVOKE<AccountDevice[]>("devices_remove", { id }),
+	/**  New devices waiting for this one to approve them. */
+	devicesApprovals: () => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_approvals"),
+	/**  Approve a new device after the person confirmed its pairing code matches. */
+	devicesApprove: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_approve", { id }),
+	/**  Turn a new device down. */
+	devicesDeny: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_deny", { id }),
+	/**  Where sync stands, for the quiet indicator. No network. */
+	syncStatus: () => __TAURI_INVOKE<SyncStatus_Serialize>("sync_status"),
+	/**  Sync in full for Settings › Account and sync: status, last synced, storage, recordings. */
+	syncOverview: () => __TAURI_INVOKE<SyncOverview_Serialize>("sync_overview"),
+	/**  Sync now instead of at the next look (Settings, or the indicator's Try again). */
+	syncNow: () => __TAURI_INVOKE<null>("sync_now"),
+	/**
+	 *  The notes open in the editor, so changes to them from other devices (and, for shared notes,
+	 *  other people) arrive live.
+	 */
+	syncFollowNotes: (noteIds: string[]) => __TAURI_INVOKE<null>("sync_follow_notes", { noteIds }),
+	/**
+	 *  Fetch an image this computer doesn't have yet from the account (`name` as in
+	 *  `attachments/<name>`). Returns true when it was downloaded just now.
+	 */
+	syncFetchAttachment: (name: string) => __TAURI_INVOKE<boolean>("sync_fetch_attachment", { name }),
+	/**  Turn "Back up recordings" on or off for this computer. */
+	syncSetBackUpRecordings: (on: boolean) => __TAURI_INVOKE<SyncOverview_Serialize>("sync_set_back_up_recordings", { on }),
+	/**  What the share dialog shows for a note: people, invites, the link, this person's role. */
+	sharingGet: (noteId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_get", { noteId }),
+	/**
+	 *  Adds someone by email with a role. A note that isn't shared yet moves into its own space
+	 *  first. An account still setting up gets an invite email with no key in it. Nobody with that
+	 *  email comes back as `no_account`, with nothing created; `invite` then invites them to sign up,
+	 *  where the server's sign-up policy allows it.
+	 */
+	sharingAddPerson: (noteId: string, email: string, role: ShareRole, invite: boolean) => __TAURI_INVOKE<AddedPerson_Serialize>("sharing_add_person", { noteId, email, role, invite }),
+	/**
+	 *  People in this person's organisations whose name or email has `query` in it (two letters or
+	 *  more), to suggest in the share dialog.
+	 */
+	sharingSearchPeople: (query: string) => __TAURI_INVOKE<PersonSuggestion[]>("sharing_search_people", { query }),
+	/**  Changes someone's role (viewer or editor). */
+	sharingSetRole: (noteId: string, userId: string, role: ShareRole) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_set_role", { noteId, userId, role }),
+	/**  Removes someone: they get nothing new, and their devices remove their copy. */
+	sharingRemovePerson: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_remove_person", { noteId, userId }),
+	/**  Cancels an invite nobody has taken up. */
+	sharingCancelInvite: (noteId: string, inviteId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_cancel_invite", { noteId, inviteId }),
+	/**  General access: only people added, or anyone with the link who can view or edit. */
+	sharingSetLink: (noteId: string, access: LinkAccess) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_set_link", { noteId, access }),
+	/**  Makes another person the owner; this person becomes an editor. */
+	sharingTransfer: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_transfer", { noteId, userId }),
+	/**  After comparing safety codes, accepts someone's new keys so sharing with them can go on. */
+	sharingTrustNewKeys: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_trust_new_keys", { noteId, userId }),
+	/**
+	 *  Stops sharing (the owner): the note moves back to this person's own notes, and everyone
+	 *  else's devices remove their copy.
+	 */
+	sharingStop: (noteId: string) => __TAURI_INVOKE<null>("sharing_stop", { noteId }),
+	/**  Leaves a note someone else shared. The copy here is removed. */
+	sharingLeave: (noteId: string) => __TAURI_INVOKE<null>("sharing_leave", { noteId }),
+	/**  Notes other people shared with this person, including ones still waiting for a key. */
+	sharingSharedWithMe: () => __TAURI_INVOKE<SharedNote_Serialize[]>("sharing_shared_with_me"),
+	/**
+	 *  This person's presence in a shared note (a Yjs awareness update, base64): sealed and sent to
+	 *  the others in the note, never stored. Ignored for notes that aren't shared.
+	 */
+	sharingPresence: (noteId: string, update: string) => __TAURI_INVOKE<null>("sharing_presence", { noteId, update }),
+	/**
+	 *  Use Cilica's own models for the assistant (the person chose it), with `model` if given. The
+	 *  models chosen before are remembered and come back on sign-out.
+	 */
+	chooseCilicaAssistant: (model: string | null) => __TAURI_INVOKE<Settings_Serialize>("choose_cilica_assistant", { model }),
+	/**
+	 *  Use Cilica Cloud for transcription (the person confirmed sending audio to the provider behind
+	 *  it). The engine in use before is remembered and comes back on sign-out.
+	 */
+	chooseCilicaTranscription: () => __TAURI_INVOKE<Settings_Serialize>("choose_cilica_transcription"),
 };
 
 /** Events */
@@ -444,6 +629,115 @@ export type AboutTurn = {
 	ms: number,
 	/**  Where the turn starts. */
 	at_ms: number,
+};
+
+/**  What the server said when the app last asked. */
+export type AccountDetails = AccountDetails_Serialize | AccountDetails_Deserialize;
+
+/**  What the server said when the app last asked. */
+export type AccountDetails_Deserialize = {
+	server: ServerInfo_Deserialize,
+	account: ServerAccount,
+	entitlements: Entitlements_Deserialize,
+	checked_at: string,
+};
+
+/**  What the server said when the app last asked. */
+export type AccountDetails_Serialize = {
+	server: ServerInfo_Serialize,
+	account: ServerAccount,
+	entitlements: Entitlements_Serialize,
+	checked_at: string,
+};
+
+/**  One of the account's devices, as Settings › Account and sync lists it. */
+export type AccountDevice = {
+	id: string,
+	name: string,
+	/**  `macos`, `windows`, `linux`, `web`, `ios` or `android`. */
+	platform: string,
+	added_at: string,
+	last_seen_at: string,
+	this_device: boolean,
+	/**
+	 *  False when the device's certificate isn't signed by the account's keys: the server listed
+	 *  a device the account never approved.
+	 */
+	verified: boolean,
+};
+
+/**
+ *  One of the account's passkeys, as Settings › Account and sync lists it. The same passkey
+ *  signs in; `unlocks` says whether it also unlocks the account's notes on a new device.
+ */
+export type AccountPasskey = AccountPasskey_Serialize | AccountPasskey_Deserialize;
+
+/**
+ *  One of the account's passkeys, as Settings › Account and sync lists it. The same passkey
+ *  signs in; `unlocks` says whether it also unlocks the account's notes on a new device.
+ */
+export type AccountPasskey_Deserialize = {
+	id: string,
+	/**  The name the person or their browser gave it ("iCloud Keychain"), if any. */
+	name?: string | null,
+	added_at: string,
+	last_used_at?: string | null,
+	unlocks: boolean,
+	/**
+	 *  False when the server says it unlocks but its certificate isn't signed by the account's
+	 *  keys. Such a passkey is never trusted with the keys.
+	 */
+	verified: boolean,
+};
+
+/**
+ *  One of the account's passkeys, as Settings › Account and sync lists it. The same passkey
+ *  signs in; `unlocks` says whether it also unlocks the account's notes on a new device.
+ */
+export type AccountPasskey_Serialize = {
+	id: string,
+	/**  The name the person or their browser gave it ("iCloud Keychain"), if any. */
+	name: string | null,
+	added_at: string,
+	last_used_at: string | null,
+	unlocks: boolean,
+	/**
+	 *  False when the server says it unlocks but its certificate isn't signed by the account's
+	 *  keys. Such a passkey is never trusted with the keys.
+	 */
+	verified: boolean,
+};
+
+/**  How this app uses Cilica: on its own, or signed in to a server. */
+export type AccountStatus = AccountStatus_Serialize | AccountStatus_Deserialize;
+
+/**  How this app uses Cilica: on its own, or signed in to a server. */
+export type AccountStatus_Deserialize = 
+/**  Just this computer. Nothing is sent anywhere. */
+{ type: "local" } | { type: "signed_in"; connection: ServerConnection; 
+/**  `None` until the server has answered since the app started. */
+details?: AccountDetails_Deserialize | null; 
+/**  Why the latest check did not reach the server, for people. */
+problem?: string | null };
+
+/**  How this app uses Cilica: on its own, or signed in to a server. */
+export type AccountStatus_Serialize = 
+/**  Just this computer. Nothing is sent anywhere. */
+{ type: "local" } | { type: "signed_in"; connection: ServerConnection; 
+/**  `None` until the server has answered since the app started. */
+details: AccountDetails_Serialize | null; 
+/**  Why the latest check did not reach the server, for people. */
+problem: string | null };
+
+/**  What an account has used in one metering period (a calendar month in UTC on the server). */
+export type AccountUsage = {
+	/**  When the period started. */
+	period_start: string,
+	/**  When it ends, and the monthly allowances renew. */
+	period_end: string,
+	ai_credits: number | null,
+	transcription_seconds: number | null,
+	storage_bytes: number | null,
 };
 
 /**  One achievement as Settings shows it: earned with its date, or how far along it is. */
@@ -632,6 +926,30 @@ export type Achievement_Serialize = {
 	target: number,
 };
 
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson = AddedPerson_Serialize | AddedPerson_Deserialize;
+
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson_Deserialize = {
+	sharing: NoteSharing_Deserialize,
+	no_account?: NoAccount | null,
+};
+
+/**
+ *  What adding someone by email did: the dialog's new state, and `no_account` when nobody has
+ *  that email (nothing was created; the dialog offers the note's link instead).
+ */
+export type AddedPerson_Serialize = {
+	sharing: NoteSharing_Serialize,
+	no_account: NoAccount | null,
+};
+
 /**  One tool call by the assistant: the audit-log row. */
 export type AiAction = AiAction_Serialize | AiAction_Deserialize;
 
@@ -673,6 +991,12 @@ export type AiAction_Serialize = {
 	can_undo: boolean,
 	proposal_id: string | null,
 	created_at: string,
+};
+
+/**  Which added models the standard and small choices point at. */
+export type AiChoice = {
+	model_id: string,
+	small_model_id: string,
 };
 
 /**  A model the user added in Settings › AI: where it runs and what the provider calls it. */
@@ -799,6 +1123,11 @@ export type AiSettings_Deserialize = {
 	 *  hover preview. Off: no summaries are written unless you ask for them in Settings › AI.
 	 */
 	note_summaries: boolean,
+	/**
+	 *  The standard and small choices in use before the person chose Cilica's own models,
+	 *  restored when they sign out or the server stops offering them.
+	 */
+	before_cilica?: AiChoice | null,
 };
 
 export type AiSettings_Serialize = {
@@ -825,6 +1154,11 @@ export type AiSettings_Serialize = {
 	 *  hover preview. Off: no summaries are written unless you ask for them in Settings › AI.
 	 */
 	note_summaries: boolean,
+	/**
+	 *  The standard and small choices in use before the person chose Cilica's own models,
+	 *  restored when they sign out or the server stops offering them.
+	 */
+	before_cilica: AiChoice | null,
 };
 
 /**
@@ -870,6 +1204,26 @@ export type AppEvent_Deserialize =
 { type: "transcription_test_progress"; text: string } | 
 /**  Finding text in images moved on: started, read more images, paused for a recording or finished. */
 { type: "image_text_progress"; status: ImageTextStatus } | 
+/**  The app signed in to a server, signed out, or learned more about its account. */
+{ type: "account_changed"; status: AccountStatus_Deserialize } | 
+/**  A browser sign-in (`BrowserSignIn::id`) ended: `error` is `None` when it worked. */
+{ type: "sign_in_finished"; id: string; error?: AppError | null } | 
+/**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
+{ type: "encryption_changed"; status: EncryptionStatus_Deserialize } | 
+/**  The new devices waiting for this one to approve them changed. Empty when none are. */
+{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
+/**  Where sync stands changed (the quiet indicator follows it). */
+{ type: "sync_changed"; status: SyncStatus_Deserialize } | 
+/**
+ *  What's shared with the person, or who's in a shared note, changed: refetch the share
+ *  dialog (for `note_id`, or every note) and Shared with me.
+ */
+{ type: "sharing_changed"; note_id?: string | null } | 
+/**
+ *  Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
+ *  `author` is their device or guest id. Never stored.
+ */
+{ type: "presence"; note_id: string; author: string; update: string } | 
 /**  Summarising existing notes (Settings › AI) moved on: started, wrote another, or stopped. */
 { type: "gist_progress"; status: GistStatus_Deserialize };
 
@@ -901,6 +1255,26 @@ export type AppEvent_Serialize =
 { type: "transcription_test_progress"; text: string } | 
 /**  Finding text in images moved on: started, read more images, paused for a recording or finished. */
 { type: "image_text_progress"; status: ImageTextStatus } | 
+/**  The app signed in to a server, signed out, or learned more about its account. */
+{ type: "account_changed"; status: AccountStatus_Serialize } | 
+/**  A browser sign-in (`BrowserSignIn::id`) ended: `error` is `None` when it worked. */
+{ type: "sign_in_finished"; id: string; error: AppError | null } | 
+/**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
+{ type: "encryption_changed"; status: EncryptionStatus_Serialize } | 
+/**  The new devices waiting for this one to approve them changed. Empty when none are. */
+{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
+/**  Where sync stands changed (the quiet indicator follows it). */
+{ type: "sync_changed"; status: SyncStatus_Serialize } | 
+/**
+ *  What's shared with the person, or who's in a shared note, changed: refetch the share
+ *  dialog (for `note_id`, or every note) and Shared with me.
+ */
+{ type: "sharing_changed"; note_id: string | null } | 
+/**
+ *  Someone else's presence in a note (a Yjs awareness update, base64), opened and checked.
+ *  `author` is their device or guest id. Never stored.
+ */
+{ type: "presence"; note_id: string; author: string; update: string } | 
 /**  Summarising existing notes (Settings › AI) moved on: started, wrote another, or stopped. */
 { type: "gist_progress"; status: GistStatus_Serialize };
 
@@ -1020,6 +1394,27 @@ export type BiggestDay = {
 	words: number,
 };
 
+/**  A sign-in waiting for the person to finish it in their browser. */
+export type BrowserSignIn = BrowserSignIn_Serialize | BrowserSignIn_Deserialize;
+
+/**  A sign-in waiting for the person to finish it in their browser. */
+export type BrowserSignIn_Deserialize = {
+	/**  Matches the `sign_in_finished` event for this attempt. */
+	id: string,
+	/**  The server's sign-in page for this attempt, to open (again) in the browser. */
+	url: string,
+	server: ServerInfo_Deserialize,
+};
+
+/**  A sign-in waiting for the person to finish it in their browser. */
+export type BrowserSignIn_Serialize = {
+	/**  Matches the `sign_in_finished` event for this attempt. */
+	id: string,
+	/**  The server's sign-in page for this attempt, to open (again) in the browser. */
+	url: string,
+	server: ServerInfo_Serialize,
+};
+
 export type Category = Category_Serialize | Category_Deserialize;
 
 /**  One category inside a `DeleteCategories` card. */
@@ -1100,6 +1495,12 @@ export type CloudSttSettings_Deserialize = {
 	base_url?: string | null,
 	/**  Model name for the OpenAI-compatible service (other providers use their own default). */
 	model?: string | null,
+	/**
+	 *  Cilica Cloud: the signed-in server's transcription service as it last described it (who
+	 *  does the work, how the app reaches it, whether it labels speakers live). Kept current by
+	 *  the app while signed in; `None` when no server offers one.
+	 */
+	relay?: TranscriptionService | null,
 };
 
 /**  Settings for cloud engines that need more than a key. */
@@ -1108,6 +1509,12 @@ export type CloudSttSettings_Serialize = {
 	base_url: string | null,
 	/**  Model name for the OpenAI-compatible service (other providers use their own default). */
 	model: string | null,
+	/**
+	 *  Cilica Cloud: the signed-in server's transcription service as it last described it (who
+	 *  does the work, how the app reaches it, whether it labels speakers live). Kept current by
+	 *  the app while signed in; `None` when no server offers one.
+	 */
+	relay: TranscriptionService | null,
 };
 
 /**  Light or dark, for whichever theme is chosen. */
@@ -1163,12 +1570,183 @@ export type DetectedLocation = {
 	unsupported: UnsupportedItem[],
 };
 
+/**  A new device asking to join the account, waiting for one of its devices to approve it. */
+export type DeviceApprovalRequest = {
+	id: string,
+	name: string,
+	platform: string,
+	/**  The code the new device shows, computed here from its keys. Approve only when they match. */
+	pairing_code: string,
+	requested_at: string,
+	expires_at: string,
+};
+
+/**
+ *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
+ *  Signing in is not unlocking: an account's notes open only on devices that hold its keys.
+ */
+export type EncryptionStatus = EncryptionStatus_Serialize | EncryptionStatus_Deserialize;
+
+/**
+ *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
+ *  Signing in is not unlocking: an account's notes open only on devices that hold its keys.
+ */
+export type EncryptionStatus_Deserialize = 
+/**  Not signed in to a server. */
+{ type: "off" } | 
+/**  Asking the server about the account's keys. */
+{ type: "checking" } | 
+/**  The server could not be reached to check. `problem` says why, for people. */
+{ type: "unavailable"; problem: string } | 
+/**  The account has no keys yet: this is its first device, and setting up creates them. */
+{ type: "needs_set_up" } | 
+/**
+ *  The account has keys but this computer doesn't. A passkey, another device's approval or
+ *  the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
+ *  unlock it here. `problem` says why an earlier attempt did not work.
+ */
+{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; problem?: string | null } | 
+/**
+ *  Waiting for the person to touch their passkey on the page the app opened in their browser
+ *  (desktop only). The page stops working at `expires_at`.
+ */
+{ type: "awaiting_passkey"; expires_at: string } | 
+/**  Waiting for another device to approve this one. Both show `pairing_code`. */
+{ type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
+/**
+ *  This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
+ *  made here hasn't been confirmed as saved.
+ */
+{ type: "ready"; recovery_key_saved: boolean } | 
+/**
+ *  The server's keys for the account differ from the ones this computer saw before. Nothing is
+ *  encrypted or unlocked until that is resolved.
+ */
+{ type: "keys_changed"; server_name: string } | 
+/**
+ *  The account started over at `at` (its notes and keys were deleted, from a browser), so the
+ *  keys this computer saw before are gone. Nothing is unlocked until the person continues,
+ *  which forgets the old keys here (`encryption_start_fresh`).
+ */
+{ type: "started_over"; server_name: string; at: string };
+
+/**
+ *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
+ *  Signing in is not unlocking: an account's notes open only on devices that hold its keys.
+ */
+export type EncryptionStatus_Serialize = 
+/**  Not signed in to a server. */
+{ type: "off" } | 
+/**  Asking the server about the account's keys. */
+{ type: "checking" } | 
+/**  The server could not be reached to check. `problem` says why, for people. */
+{ type: "unavailable"; problem: string } | 
+/**  The account has no keys yet: this is its first device, and setting up creates them. */
+{ type: "needs_set_up" } | 
+/**
+ *  The account has keys but this computer doesn't. A passkey, another device's approval or
+ *  the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
+ *  unlock it here. `problem` says why an earlier attempt did not work.
+ */
+{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; problem: string | null } | 
+/**
+ *  Waiting for the person to touch their passkey on the page the app opened in their browser
+ *  (desktop only). The page stops working at `expires_at`.
+ */
+{ type: "awaiting_passkey"; expires_at: string } | 
+/**  Waiting for another device to approve this one. Both show `pairing_code`. */
+{ type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
+/**
+ *  This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
+ *  made here hasn't been confirmed as saved.
+ */
+{ type: "ready"; recovery_key_saved: boolean } | 
+/**
+ *  The server's keys for the account differ from the ones this computer saw before. Nothing is
+ *  encrypted or unlocked until that is resolved.
+ */
+{ type: "keys_changed"; server_name: string } | 
+/**
+ *  The account started over at `at` (its notes and keys were deleted, from a browser), so the
+ *  keys this computer saw before are gone. Nothing is unlocked until the person continues,
+ *  which forgets the old keys here (`encryption_start_fresh`).
+ */
+{ type: "started_over"; server_name: string; at: string };
+
+/**  Where an account stands with its plan. */
+export type EntitlementState = "active" | 
+/**  The plan has ended but everything still works for a short while. */
+"grace" | 
+/**  The plan has ended; the account is back on the server's default plan. */
+"lapsed";
+
+/**  What the account can use right now. */
+export type Entitlements = Entitlements_Serialize | Entitlements_Deserialize;
+
+/**  What the account can use right now. */
+export type Entitlements_Deserialize = {
+	plan: PlanRef,
+	addons: PlanRef[],
+	/**  Features switched on, in a stable order. */
+	features: ServerFeature[],
+	quotas: PlanQuotas_Deserialize,
+	state: EntitlementState,
+	/**  When the current plan ends, if it does. */
+	valid_until?: string | null,
+	/**  What the account has used this period, when the server says. */
+	usage?: AccountUsage | null,
+};
+
+/**  What the account can use right now. */
+export type Entitlements_Serialize = {
+	plan: PlanRef,
+	addons: PlanRef[],
+	/**  Features switched on, in a stable order. */
+	features: ServerFeature[],
+	quotas: PlanQuotas_Serialize,
+	state: EntitlementState,
+	/**  When the current plan ends, if it does. */
+	valid_until: string | null,
+	/**  What the account has used this period, when the server says. */
+	usage: AccountUsage | null,
+};
+
 /**  Machine-readable error class. The UI switches on this; `message` is for people. */
 export type ErrorCode = "not_found" | "invalid" | "conflict" | "permission_denied" | 
 /**  Something outside the app is missing: no mic, no model downloaded, no API key. */
 "unavailable" | 
 /**  A provider or network call failed. */
 "upstream" | "cancelled" | "not_implemented" | "internal";
+
+/**  A model the server's AI gateway offers. */
+export type GatewayModel = GatewayModel_Serialize | GatewayModel_Deserialize;
+
+/**  A model the server's AI gateway offers. */
+export type GatewayModel_Deserialize = {
+	/**  The server's id for it, sent as the request's model. */
+	id: string,
+	display_name: string,
+	protocol: GatewayProtocol,
+	/**  Tokens the model reads at once, when the server says. */
+	context_window?: number | null,
+};
+
+/**  A model the server's AI gateway offers. */
+export type GatewayModel_Serialize = {
+	/**  The server's id for it, sent as the request's model. */
+	id: string,
+	display_name: string,
+	protocol: GatewayProtocol,
+	/**  Tokens the model reads at once, when the server says. */
+	context_window: number | null,
+};
+
+/**  The API a gateway model is reached through. The app speaks it with its own provider clients. */
+export type GatewayProtocol = 
+/**  The Anthropic Messages API. */
+"anthropic" | 
+/**  OpenAI Chat Completions (also how the server reaches Ollama models). */
+"openai";
 
 export type Ghostwriter = {
 	/**  0..=100. */
@@ -1719,6 +2297,15 @@ export type ImportSample_Serialize = {
 	excerpt: string,
 };
 
+/**  General access: only the people added, or anyone with the link. */
+export type LinkAccess = 
+/**  Only people added. */
+"off" | 
+/**  Anyone with the link can view. */
+"view" | 
+/**  Anyone with the link can edit. */
+"edit";
+
 export type LinkGraph = LinkGraph_Serialize | LinkGraph_Deserialize;
 
 export type LinkGraph_Deserialize = {
@@ -2038,7 +2625,17 @@ export type NearWord_Serialize = {
 	at_ms: number,
 };
 
-/**  A full note. `body_md` is Markdown and is the stored format. */
+/**  Nobody on the server has the email someone tried to add. */
+export type NoAccount = {
+	email: string,
+	/**  The server's sign-up policy would let them make an account, so an invite could help. */
+	can_sign_up: boolean,
+};
+
+/**
+ *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
+ *  see `crates/store/src/docs.rs`), with the note's properties on top.
+ */
 export type Note = Note_Serialize | Note_Deserialize;
 
 /**  Everything the section shows for one note. */
@@ -2070,6 +2667,30 @@ export type NoteAbout_Serialize = {
 	written: WrittenAbout_Serialize | null,
 	/**  What the transcript says about a meeting. None without a transcript. */
 	meeting: MeetingAbout_Serialize | null,
+};
+
+/**
+ *  What saving the editor's changes to a note's document stored: the note's summary and the
+ *  Markdown its document now derives (properties on top).
+ */
+export type NoteBodySaved = NoteBodySaved_Serialize | NoteBodySaved_Deserialize;
+
+/**
+ *  What saving the editor's changes to a note's document stored: the note's summary and the
+ *  Markdown its document now derives (properties on top).
+ */
+export type NoteBodySaved_Deserialize = {
+	summary: NoteSummary_Deserialize,
+	body_md: string,
+};
+
+/**
+ *  What saving the editor's changes to a note's document stored: the note's summary and the
+ *  Markdown its document now derives (properties on top).
+ */
+export type NoteBodySaved_Serialize = {
+	summary: NoteSummary_Serialize,
+	body_md: string,
 };
 
 export type NoteFont = "sans" | "serif" | "mono";
@@ -2210,6 +2831,45 @@ export type NoteRef = {
 	title: string,
 };
 
+/**  Everything the share dialog shows for one note. */
+export type NoteSharing = NoteSharing_Serialize | NoteSharing_Deserialize;
+
+/**  Everything the share dialog shows for one note. */
+export type NoteSharing_Deserialize = {
+	note_id: string,
+	/**  The note is in a shared space of its own. */
+	shared: boolean,
+	/**  This person's role: `Owner` for a note that isn't shared yet. */
+	role: ShareRole,
+	owner_name: string,
+	people: SharePerson_Deserialize[],
+	invites: ShareInvite[],
+	link: LinkAccess,
+	/**  The link to copy, when one is on. */
+	link_url?: string | null,
+	/**  This person was added but doesn't have the key yet. */
+	waiting_for_key: boolean,
+	offer: SharingOffer_Deserialize,
+};
+
+/**  Everything the share dialog shows for one note. */
+export type NoteSharing_Serialize = {
+	note_id: string,
+	/**  The note is in a shared space of its own. */
+	shared: boolean,
+	/**  This person's role: `Owner` for a note that isn't shared yet. */
+	role: ShareRole,
+	owner_name: string,
+	people: SharePerson_Serialize[],
+	invites: ShareInvite[],
+	link: LinkAccess,
+	/**  The link to copy, when one is on. */
+	link_url: string | null,
+	/**  This person was added but doesn't have the key yet. */
+	waiting_for_key: boolean,
+	offer: SharingOffer_Serialize,
+};
+
 /**  A note without its body, for lists. */
 export type NoteSummary = NoteSummary_Serialize | NoteSummary_Deserialize;
 
@@ -2289,7 +2949,10 @@ export type NoteVersion_Serialize = {
 	created_at: string,
 };
 
-/**  A full note. `body_md` is Markdown and is the stored format. */
+/**
+ *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
+ *  see `crates/store/src/docs.rs`), with the note's properties on top.
+ */
 export type Note_Deserialize = {
 	id: string,
 	title: string,
@@ -2309,7 +2972,10 @@ export type Note_Deserialize = {
 	deleted_at?: string | null,
 };
 
-/**  A full note. `body_md` is Markdown and is the stored format. */
+/**
+ *  A full note. `body_md` is Markdown derived from the note's Yjs document (the stored format,
+ *  see `crates/store/src/docs.rs`), with the note's properties on top.
+ */
 export type Note_Serialize = {
 	id: string,
 	title: string,
@@ -2344,6 +3010,25 @@ export type OllamaStatus_Serialize = {
 	installed: boolean,
 	running: boolean,
 	version: string | null,
+};
+
+/**  Links the server's operator set. Each is an `https://` (or local `http://`) address, or absent. */
+export type OperatorLinks = OperatorLinks_Serialize | OperatorLinks_Deserialize;
+
+/**  Links the server's operator set. Each is an `https://` (or local `http://`) address, or absent. */
+export type OperatorLinks_Deserialize = {
+	upgrade?: string | null,
+	billing?: string | null,
+	privacy?: string | null,
+	support?: string | null,
+};
+
+/**  Links the server's operator set. Each is an `https://` (or local `http://`) address, or absent. */
+export type OperatorLinks_Serialize = {
+	upgrade: string | null,
+	billing: string | null,
+	privacy: string | null,
+	support: string | null,
 };
 
 /**  One quote from a meeting, with who said it and where to find it. */
@@ -2409,6 +3094,24 @@ export type Pace_Serialize = {
 	last_week_wpm: number | null,
 };
 
+/**
+ *  How adding a passkey went: done here (the web editor), or handed to the browser the app opened
+ *  (desktop), where the person finishes it and the list then shows it.
+ */
+export type PasskeyAdding = PasskeyAdding_Serialize | PasskeyAdding_Deserialize;
+
+/**
+ *  How adding a passkey went: done here (the web editor), or handed to the browser the app opened
+ *  (desktop), where the person finishes it and the list then shows it.
+ */
+export type PasskeyAdding_Deserialize = { type: "added"; passkeys: AccountPasskey_Deserialize[] } | { type: "in_browser" };
+
+/**
+ *  How adding a passkey went: done here (the web editor), or handed to the browser the app opened
+ *  (desktop), where the person finishes it and the list then shows it.
+ */
+export type PasskeyAdding_Serialize = { type: "added"; passkeys: AccountPasskey_Serialize[] } | { type: "in_browser" };
+
 export type PermissionKind = "microphone" | "system_audio" | 
 /**  Optional: only used to spot Meet/Teams running in a browser. */
 "accessibility";
@@ -2460,6 +3163,13 @@ export type PersonMeeting_Serialize = {
 	/**  How many lines are theirs. */
 	lines: number,
 	named_by: NamedBy,
+};
+
+/**  Someone in one of the person's organisations who can be shared with, suggested as they type. */
+export type PersonSuggestion = {
+	user_id: string,
+	name: string,
+	email: string,
 };
 
 /**  What Cilica knows about a Saved person's voice, for the Saved people page. */
@@ -2543,6 +3253,33 @@ export type Person_Serialize = {
 	is_self: boolean,
 	/**  When they were last in a meeting. */
 	last_met: string | null,
+};
+
+/**  Limits that come with a plan. `None` means unlimited. */
+export type PlanQuotas = PlanQuotas_Serialize | PlanQuotas_Deserialize;
+
+/**  Limits that come with a plan. `None` means unlimited. */
+export type PlanQuotas_Deserialize = {
+	storage_bytes?: number | null,
+	transcription_seconds_per_month?: number | null,
+	ai_credits_per_month?: number | null,
+	seats?: number | null,
+	remote_tasks?: number | null,
+};
+
+/**  Limits that come with a plan. `None` means unlimited. */
+export type PlanQuotas_Serialize = {
+	storage_bytes: number | null,
+	transcription_seconds_per_month: number | null,
+	ai_credits_per_month: number | null,
+	seats: number | null,
+	remote_tasks: number | null,
+};
+
+/**  A plan or add-on, by name. */
+export type PlanRef = {
+	id: string,
+	name: string,
 };
 
 /**  A suggested prompt shown in the assistant's empty state. */
@@ -2629,7 +3366,9 @@ export type Proposal_Serialize = {
 
 export type ProviderKind = "anthropic" | "openai_compat" | "ollama" | 
 /**  Experimental: drives the user's installed `claude` CLI. */
-"claude_code";
+"claude_code" | 
+/**  The signed-in Cilica server's AI gateway: the server's models, no key of the person's own. */
+"cilica";
 
 /**  One line worth keeping from a meeting. The speaker comes from the segment at `at_ms`. */
 export type Quote = {
@@ -2726,6 +3465,110 @@ export type RecordingState_Serialize = {
 };
 
 export type RecordingTrigger = "manual" | "hotkey" | "tray" | "detected";
+
+/**
+ *  A recovery key to show once. It is the only copy: the server keeps the account keys wrapped
+ *  by it but never the key itself.
+ */
+export type RecoveryKey = {
+	/**  14 groups of four characters joined by hyphens. */
+	code: string,
+};
+
+/**  How the app sends audio to a server's transcription provider. */
+export type RelayTransport = 
+/**  A live WebSocket stream in the provider's own protocol (Soniox, Deepgram, AssemblyAI). */
+"stream" | 
+/**  One file per utterance, OpenAI-style. */
+"file";
+
+/**  A server run in progress. */
+export type RemoteRunState = 
+/**  Waiting for the server's task runner. */
+"queued" | "running";
+
+/**  One task set to run on the server. */
+export type RemoteTaskInfo = RemoteTaskInfo_Serialize | RemoteTaskInfo_Deserialize;
+
+/**  One task set to run on the server. */
+export type RemoteTaskInfo_Deserialize = {
+	task_id: string,
+	state: RemoteTaskState,
+	/**  When the server runs it next, if it will. */
+	next_run_at?: string | null,
+	/**  A run on the server that hasn't finished: a scheduled one, or Run now. */
+	run?: RemoteRunState | null,
+};
+
+/**  One task set to run on the server. */
+export type RemoteTaskInfo_Serialize = {
+	task_id: string,
+	state: RemoteTaskState,
+	/**  When the server runs it next, if it will. */
+	next_run_at: string | null,
+	/**  A run on the server that hasn't finished: a scheduled one, or Run now. */
+	run: RemoteRunState | null,
+};
+
+/**  Where a server-run task stands. */
+export type RemoteTaskState = 
+/**  The server holds a key and runs it on schedule. */
+"ready" | 
+/**
+ *  The account's key changed (a device was removed), so the server can't run it until one of
+ *  the account's computers hands over a new key. Any of them does that by itself.
+ */
+"waiting_for_computer" | 
+/**
+ *  The server has no key the person approved: it was turned off, or the server's task runner
+ *  changed. It runs again once the person turns server runs on again.
+ */
+"needs_approval" | 
+/**
+ *  The plan no longer includes server runs. The server keeps the key and runs it again by
+ *  itself once the plan includes them.
+ */
+"paused";
+
+/**
+ *  Whether the signed-in server can run this account's tasks, and how each one it runs stands
+ *  (server-plan §12).
+ */
+export type RemoteTasksInfo = RemoteTasksInfo_Serialize | RemoteTasksInfo_Deserialize;
+
+/**
+ *  Whether the signed-in server can run this account's tasks, and how each one it runs stands
+ *  (server-plan §12).
+ */
+export type RemoteTasksInfo_Deserialize = {
+	/**  The server offers remote tasks and the plan includes them. */
+	available: boolean,
+	/**  The server's name, for copy ("Cilica Cloud"). */
+	server_name?: string | null,
+	/**  The server's task runner shows a different key from the one this computer saw first. */
+	runner_changed: boolean,
+	/**  How many tasks the plan lets the server run, when it has a limit. */
+	limit?: number | null,
+	/**  Every task set to run on the server, by id. */
+	tasks: RemoteTaskInfo_Deserialize[],
+};
+
+/**
+ *  Whether the signed-in server can run this account's tasks, and how each one it runs stands
+ *  (server-plan §12).
+ */
+export type RemoteTasksInfo_Serialize = {
+	/**  The server offers remote tasks and the plan includes them. */
+	available: boolean,
+	/**  The server's name, for copy ("Cilica Cloud"). */
+	server_name: string | null,
+	/**  The server's task runner shows a different key from the one this computer saw first. */
+	runner_changed: boolean,
+	/**  How many tasks the plan lets the server run, when it has a limit. */
+	limit: number | null,
+	/**  Every task set to run on the server, by id. */
+	tasks: RemoteTaskInfo_Serialize[],
+};
 
 /**  A line of the note as it reads now, and how many saved versions hold a different wording of it. */
 export type RewrittenLine = {
@@ -2830,6 +3673,84 @@ export type Segment_Serialize = {
 	is_final: boolean,
 };
 
+/**  The signed-in person, as the server knows them. */
+export type ServerAccount = {
+	id: string,
+	email: string,
+	name: string,
+	email_verified: boolean,
+};
+
+/**
+ *  The server this app is signed in to, as kept in the database. Nothing here is secret: the
+ *  session token lives in the OS keychain.
+ */
+export type ServerConnection = {
+	url: string,
+	server_name: string,
+	account_id: string,
+	account_email: string,
+	signed_in_at: string,
+};
+
+/**  Something a server can offer, or a plan can include. */
+export type ServerFeature = "sync" | "backup" | "web_editor" | "sharing" | "link_sharing" | "collaboration" | "transcription" | "ai" | "remote_tasks" | 
+/**
+ *  The server serves the page a desktop app opens in the browser to unlock or add a passkey
+ *  (crypto.md §11, §18). Server-level only: plans don't include it.
+ */
+"passkey_unlock";
+
+/**
+ *  A server's public description (its capabilities document), as the app shows it before and
+ *  after signing in.
+ */
+export type ServerInfo = ServerInfo_Serialize | ServerInfo_Deserialize;
+
+/**
+ *  A server's public description (its capabilities document), as the app shows it before and
+ *  after signing in.
+ */
+export type ServerInfo_Deserialize = {
+	/**  The normalised address: `https://example.com`, or a local `http://` one. */
+	url: string,
+	name: string,
+	version: string,
+	sign_in: SignInMethods,
+	sign_up: SignUpPolicy,
+	/**  What the server offers, in a stable order. */
+	features: ServerFeature[],
+	links: OperatorLinks_Deserialize,
+	/**  Largest single upload, in bytes. */
+	max_upload_bytes: number | null,
+	/**  The models the server's AI gateway offers, in the server's order (empty without `ai`). */
+	ai_models?: GatewayModel_Deserialize[],
+	/**  The cloud transcription service the server offers, if any. */
+	transcription?: TranscriptionService | null,
+};
+
+/**
+ *  A server's public description (its capabilities document), as the app shows it before and
+ *  after signing in.
+ */
+export type ServerInfo_Serialize = {
+	/**  The normalised address: `https://example.com`, or a local `http://` one. */
+	url: string,
+	name: string,
+	version: string,
+	sign_in: SignInMethods,
+	sign_up: SignUpPolicy,
+	/**  What the server offers, in a stable order. */
+	features: ServerFeature[],
+	links: OperatorLinks_Serialize,
+	/**  Largest single upload, in bytes. */
+	max_upload_bytes: number | null,
+	/**  The models the server's AI gateway offers, in the server's order (empty without `ai`). */
+	ai_models: GatewayModel_Serialize[],
+	/**  The cloud transcription service the server offers, if any. */
+	transcription: TranscriptionService | null,
+};
+
 /**  Everything in Settings. Stored as one JSON document; secrets live in the OS keychain, never here. */
 export type Settings = Settings_Serialize | Settings_Deserialize;
 
@@ -2853,6 +3774,7 @@ export type Settings_Deserialize = {
 	safe_for_work?: boolean,
 	onboarding_done?: boolean,
 	updates?: UpdateSettings_Deserialize,
+	sync?: SyncSettings_Deserialize,
 	/**  Settings › Achievements. */
 	achievements?: AchievementSettings_Deserialize,
 };
@@ -2877,9 +3799,138 @@ export type Settings_Serialize = {
 	safe_for_work: boolean,
 	onboarding_done: boolean,
 	updates: UpdateSettings_Serialize,
+	sync: SyncSettings_Serialize,
 	/**  Settings › Achievements. */
 	achievements: AchievementSettings_Serialize,
 };
+
+/**  Someone invited by email who doesn't have an account with keys yet. */
+export type ShareInvite = {
+	id: string,
+	email: string,
+	role: ShareRole,
+	expires_at: string,
+};
+
+/**  A person in the share dialog. */
+export type SharePerson = SharePerson_Serialize | SharePerson_Deserialize;
+
+/**  A person in the share dialog. */
+export type SharePerson_Deserialize = {
+	user_id: string,
+	name: string,
+	/**  Only the owner sees emails. */
+	email?: string | null,
+	role: ShareRole,
+	is_you: boolean,
+	/**  Added, but the owner's computer hasn't shared the key with them yet. */
+	waiting_for_key: boolean,
+	/**  Twelve groups of five digits to compare in person (crypto.md §10), when their keys are known. */
+	safety_code?: string | null,
+	/**
+	 *  Their keys changed since this computer first saw them and the change couldn't be verified.
+	 *  Nothing more is shared with them until the person checks the safety code and confirms.
+	 */
+	key_changed: boolean,
+};
+
+/**  A person in the share dialog. */
+export type SharePerson_Serialize = {
+	user_id: string,
+	name: string,
+	/**  Only the owner sees emails. */
+	email: string | null,
+	role: ShareRole,
+	is_you: boolean,
+	/**  Added, but the owner's computer hasn't shared the key with them yet. */
+	waiting_for_key: boolean,
+	/**  Twelve groups of five digits to compare in person (crypto.md §10), when their keys are known. */
+	safety_code: string | null,
+	/**
+	 *  Their keys changed since this computer first saw them and the change couldn't be verified.
+	 *  Nothing more is shared with them until the person checks the safety code and confirms.
+	 */
+	key_changed: boolean,
+};
+
+/**  What someone may do in a shared note. */
+export type ShareRole = 
+/**  Reads. */
+"viewer" | 
+/**  Reads and edits. */
+"editor" | 
+/**  Edits and decides who has access. */
+"owner";
+
+/**  A note someone else shared with this person, for the sidebar's Shared with me. */
+export type SharedNote = SharedNote_Serialize | SharedNote_Deserialize;
+
+/**  A note someone else shared with this person, for the sidebar's Shared with me. */
+export type SharedNote_Deserialize = {
+	/**  The note here, once its key and first sync arrived. */
+	note_id?: string | null,
+	space_id: string,
+	/**  Empty until the note has arrived. */
+	title: string,
+	owner_name: string,
+	role: ShareRole,
+	/**  Waiting for the owner's computer to share the key. */
+	waiting_for_key: boolean,
+	shared_at: string,
+};
+
+/**  A note someone else shared with this person, for the sidebar's Shared with me. */
+export type SharedNote_Serialize = {
+	/**  The note here, once its key and first sync arrived. */
+	note_id: string | null,
+	space_id: string,
+	/**  Empty until the note has arrived. */
+	title: string,
+	owner_name: string,
+	role: ShareRole,
+	/**  Waiting for the owner's computer to share the key. */
+	waiting_for_key: boolean,
+	shared_at: string,
+};
+
+/**  Whether this server and the person's plan let them share. */
+export type SharingOffer = SharingOffer_Serialize | SharingOffer_Deserialize;
+
+/**  Whether this server and the person's plan let them share. */
+export type SharingOffer_Deserialize = {
+	/**  Adding people is possible. */
+	people: boolean,
+	/**  Turning on a link is possible. */
+	links: boolean,
+	/**  Why not, in words, when one of them isn't. */
+	reason?: string | null,
+};
+
+/**  Whether this server and the person's plan let them share. */
+export type SharingOffer_Serialize = {
+	/**  Adding people is possible. */
+	people: boolean,
+	/**  Turning on a link is possible. */
+	links: boolean,
+	/**  Why not, in words, when one of them isn't. */
+	reason: string | null,
+};
+
+/**  The ways a server lets people sign in (on its own web page; the app only sees the result). */
+export type SignInMethods = {
+	password: boolean,
+	magic_link: boolean,
+	passkey: boolean,
+	/**  Social providers by name ("google", "apple"). */
+	social: string[],
+};
+
+/**  Who may create an account on a server. */
+export type SignUpPolicy = "open" | 
+/**  Only people the server's admin invites. */
+"invite" | 
+/**  Only email addresses on domains the admin allows. */
+"domains" | "closed";
 
 export type Silence = Silence_Serialize | Silence_Deserialize;
 
@@ -3054,7 +4105,12 @@ export type StartRecordingOptions_Serialize = {
 
 export type SttEngine = "whisper_local" | "deepgram" | "soniox" | "assembly_ai" | "open_ai" | 
 /**  Any service with an OpenAI-compatible `/audio/transcriptions` endpoint. */
-"open_ai_compatible";
+"open_ai_compatible" | 
+/**
+ *  The signed-in Cilica server's cloud transcription, which relays to the provider its admin
+ *  set up (named in [`CloudSttSettings::relay`]).
+ */
+"cilica_cloud";
 
 /**  A local speech model that can be downloaded. */
 export type SttModel = {
@@ -3213,6 +4269,94 @@ export type SwearWord = {
 	mild: boolean,
 };
 
+/**  Sync in full, for Settings › Account and sync. */
+export type SyncOverview = SyncOverview_Serialize | SyncOverview_Deserialize;
+
+/**  Sync in full, for Settings › Account and sync. */
+export type SyncOverview_Deserialize = {
+	status: SyncStatus_Deserialize,
+	/**  When this computer last finished a sync with nothing left to send. */
+	last_synced_at?: string | null,
+	/**  Bytes stored for the account on the server (ciphertext), when known. */
+	storage_used_bytes?: number | null,
+	/**  The plan's storage limit; `None` is unlimited or unknown. */
+	storage_quota_bytes?: number | null,
+	/**  Recordings go to the server too (Settings › Account and sync › Back up recordings). */
+	back_up_recordings: boolean,
+};
+
+/**  Sync in full, for Settings › Account and sync. */
+export type SyncOverview_Serialize = {
+	status: SyncStatus_Serialize,
+	/**  When this computer last finished a sync with nothing left to send. */
+	last_synced_at: string | null,
+	/**  Bytes stored for the account on the server (ciphertext), when known. */
+	storage_used_bytes: number | null,
+	/**  The plan's storage limit; `None` is unlimited or unknown. */
+	storage_quota_bytes: number | null,
+	/**  Recordings go to the server too (Settings › Account and sync › Back up recordings). */
+	back_up_recordings: boolean,
+};
+
+/**  What kind of problem stopped part of sync, so the UI can offer the right next step. */
+export type SyncProblem = 
+/**  The plan doesn't include sync: nothing new goes up, everything can still come down. */
+"plan_without_sync" | 
+/**  The account's storage is full: files wait, text keeps syncing. */
+"storage_full" | 
+/**  Something the server sent didn't verify, or another failure that doesn't pass on its own. */
+"failed";
+
+/**  Settings › Account and sync, for this computer. */
+export type SyncSettings = SyncSettings_Serialize | SyncSettings_Deserialize;
+
+/**  Settings › Account and sync, for this computer. */
+export type SyncSettings_Deserialize = {
+	/**
+	 *  Send this computer's meeting recordings to the server too. Off by default: they are large
+	 *  and count toward the account's storage. Notes and transcripts sync either way.
+	 */
+	back_up_recordings?: boolean,
+};
+
+/**  Settings › Account and sync, for this computer. */
+export type SyncSettings_Serialize = {
+	/**
+	 *  Send this computer's meeting recordings to the server too. Off by default: they are large
+	 *  and count toward the account's storage. Notes and transcripts sync either way.
+	 */
+	back_up_recordings: boolean,
+};
+
+/**  Where sync stands, for the one quiet indicator and Settings › Account and sync. */
+export type SyncStatus = SyncStatus_Serialize | SyncStatus_Deserialize;
+
+/**  Where sync stands, for the one quiet indicator and Settings › Account and sync. */
+export type SyncStatus_Deserialize = 
+/**  Not syncing: signed out, or this computer doesn't hold the account's keys. */
+{ type: "off" } | 
+/**  Everything here is on the server and everything there is here. */
+{ type: "synced" } | 
+/**  Sending or fetching changes. During a first sync `done` counts the items so far. */
+{ type: "syncing"; done?: number | null } | 
+/**  The server can't be reached. Changes are kept here and sent when it can. */
+{ type: "offline" } | 
+/**  Something needs the person: what went wrong and what to do next, for people. */
+{ type: "problem"; problem: SyncProblem; message: string };
+
+/**  Where sync stands, for the one quiet indicator and Settings › Account and sync. */
+export type SyncStatus_Serialize = 
+/**  Not syncing: signed out, or this computer doesn't hold the account's keys. */
+{ type: "off" } | 
+/**  Everything here is on the server and everything there is here. */
+{ type: "synced" } | 
+/**  Sending or fetching changes. During a first sync `done` counts the items so far. */
+{ type: "syncing"; done: number | null } | 
+/**  The server can't be reached. Changes are kept here and sent when it can. */
+{ type: "offline" } | 
+/**  Something needs the person: what went wrong and what to do next, for people. */
+{ type: "problem"; problem: SyncProblem; message: string };
+
 /**  Words that share one meaning of the looked-up word. */
 export type SynonymGroup = {
 	/**  "noun", "verb", "adjective", "adverb", "preposition", "pronoun", "conjunction" or "other". */
@@ -3350,6 +4494,8 @@ export type TaskRun_Deserialize = {
 	/**  A short plain-text summary of what the run found. */
 	summary: string,
 	error?: string | null,
+	/**  The run happened on the Cilica server rather than a computer. */
+	on_server?: boolean,
 };
 
 export type TaskRun_Serialize = {
@@ -3361,6 +4507,72 @@ export type TaskRun_Serialize = {
 	/**  A short plain-text summary of what the run found. */
 	summary: string,
 	error: string | null,
+	/**  The run happened on the Cilica server rather than a computer. */
+	on_server: boolean,
+};
+
+/**
+ *  Which computer runs a task on schedule, so a task synced to every computer of the account runs
+ *  once. Synced with the task; whether it is this computer is worked out here.
+ */
+export type TaskRunner = TaskRunner_Serialize | TaskRunner_Deserialize;
+
+/**
+ *  Which computer runs a task on schedule, so a task synced to every computer of the account runs
+ *  once. Synced with the task; whether it is this computer is worked out here.
+ */
+export type TaskRunner_Deserialize = {
+	/**
+	 *  The runner's device id in the account (`AccountDevice::id`), or the server's marker
+	 *  ([`SERVER_RUNNER`]) when the Cilica server runs it. `None` for a task no computer has
+	 *  claimed yet: one made while signed out, which runs here and is claimed by the first
+	 *  computer that syncs it.
+	 */
+	device_id?: string | null,
+	/**  The runner's name as it was when chosen ("Neo's MacBook"), shown while offline. */
+	device_name?: string | null,
+	/**
+	 *  Whether this computer runs it: true when it is the runner, when nobody claimed the task,
+	 *  and whenever this computer isn't syncing, except for a task the server runs, which never
+	 *  runs on schedule on any computer.
+	 */
+	here: boolean,
+	/**  The Cilica server runs it on schedule, while every computer may be off. */
+	on_server: boolean,
+	/**
+	 *  The name of the computer it ran on before that one was removed from the account, for a
+	 *  plain note in the task's settings. Cleared when someone picks a runner.
+	 */
+	moved_from?: string | null,
+};
+
+/**
+ *  Which computer runs a task on schedule, so a task synced to every computer of the account runs
+ *  once. Synced with the task; whether it is this computer is worked out here.
+ */
+export type TaskRunner_Serialize = {
+	/**
+	 *  The runner's device id in the account (`AccountDevice::id`), or the server's marker
+	 *  ([`SERVER_RUNNER`]) when the Cilica server runs it. `None` for a task no computer has
+	 *  claimed yet: one made while signed out, which runs here and is claimed by the first
+	 *  computer that syncs it.
+	 */
+	device_id: string | null,
+	/**  The runner's name as it was when chosen ("Neo's MacBook"), shown while offline. */
+	device_name: string | null,
+	/**
+	 *  Whether this computer runs it: true when it is the runner, when nobody claimed the task,
+	 *  and whenever this computer isn't syncing, except for a task the server runs, which never
+	 *  runs on schedule on any computer.
+	 */
+	here: boolean,
+	/**  The Cilica server runs it on schedule, while every computer may be off. */
+	on_server: boolean,
+	/**
+	 *  The name of the computer it ran on before that one was removed from the account, for a
+	 *  plain note in the task's settings. Cleared when someone picks a runner.
+	 */
+	moved_from: string | null,
 };
 
 /**  When a scheduled task runs. Times are local wall-clock. */
@@ -3384,6 +4596,8 @@ export type Task_Deserialize = {
 	last_run?: TaskRun_Deserialize | null,
 	/**  Pending proposals from its runs, for the sidebar badge. */
 	pending_count: number,
+	/**  Which of the account's computers runs it on schedule. */
+	runner: TaskRunner_Deserialize,
 };
 
 export type Task_Serialize = {
@@ -3399,6 +4613,8 @@ export type Task_Serialize = {
 	last_run: TaskRun_Serialize | null,
 	/**  Pending proposals from its runs, for the sidebar badge. */
 	pending_count: number,
+	/**  Which of the account's computers runs it on schedule. */
+	runner: TaskRunner_Serialize,
 };
 
 /**
@@ -3573,6 +4789,20 @@ export type Transcript_Serialize = {
 	speaker_detection: SpeakerDetection | null,
 };
 
+/**
+ *  The cloud transcription service a server offers: who does the work behind it and how the
+ *  app reaches it. Named in the confirmation before any audio is sent.
+ */
+export type TranscriptionService = {
+	/**  The provider's name as the server's admin gave it ("Soniox"). */
+	provider: string,
+	/**  The provider's protocol: `soniox`, `deepgram`, `assemblyai`, `openai` or `openai_compat`. */
+	protocol: string,
+	transport: RelayTransport,
+	/**  The provider labels speakers while the meeting is live. */
+	live_speakers: boolean,
+};
+
 export type TranscriptionSettings = TranscriptionSettings_Serialize | TranscriptionSettings_Deserialize;
 
 export type TranscriptionSettings_Deserialize = {
@@ -3596,10 +4826,16 @@ export type TranscriptionSettings_Deserialize = {
 	speaker_model?: string,
 	/**
 	 *  Name speakers whose voice sounds like a Saved person, live (with live labels) and after
-	 *  the meeting. Voiceprints stay on this computer.
+	 *  the meeting. Voiceprints stay on the person's devices, synced end-to-end encrypted when
+	 *  sync is on.
 	 */
 	recognise_voices?: boolean,
 	cloud?: CloudSttSettings_Deserialize,
+	/**
+	 *  The engine in use before the person chose Cilica Cloud, restored when they sign out or
+	 *  the server stops offering it.
+	 */
+	engine_before_cilica?: SttEngine | null,
 };
 
 export type TranscriptionSettings_Serialize = {
@@ -3623,10 +4859,16 @@ export type TranscriptionSettings_Serialize = {
 	speaker_model: string,
 	/**
 	 *  Name speakers whose voice sounds like a Saved person, live (with live labels) and after
-	 *  the meeting. Voiceprints stay on this computer.
+	 *  the meeting. Voiceprints stay on the person's devices, synced end-to-end encrypted when
+	 *  sync is on.
 	 */
 	recognise_voices: boolean,
 	cloud: CloudSttSettings_Serialize,
+	/**
+	 *  The engine in use before the person chose Cilica Cloud, restored when they sign out or
+	 *  the server stops offering it.
+	 */
+	engine_before_cilica: SttEngine | null,
 };
 
 /**

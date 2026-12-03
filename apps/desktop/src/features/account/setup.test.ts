@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import type { EncryptionStatus, Entitlements } from "@/ipc/types";
+import {
+  currentStep,
+  keysPath,
+  lineStates,
+  needsSetup,
+  newWalk,
+  type SetupFacts,
+  setupLines,
+} from "./setup";
+
+const plan = (features: Entitlements["features"]): Entitlements => ({
+  plan: { id: "p", name: "Plan" },
+  addons: [],
+  features,
+  quotas: {
+    storage_bytes: null,
+    transcription_seconds_per_month: null,
+    ai_credits_per_month: null,
+    seats: null,
+    remote_tasks: null,
+  },
+  state: "active",
+  valid_until: null,
+  usage: null,
+});
+
+const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
+  signedIn: true,
+  entitlements: plan(["sync", "backup"]),
+  encryption: { type: "needs_set_up" },
+  recoveryKeyShown: false,
+  ...over,
+});
+
+const locked: EncryptionStatus = {
+  type: "needs_unlock",
+  has_passkey: true,
+  has_recovery_key: true,
+  problem: null,
+};
+
+describe("setting up sync", () => {
+  it("signs in first", () => {
+    expect(
+      currentStep(newWalk("cloud", "https://cloud.cilica.si"), facts({ signedIn: false })),
+    ).toBe("signin");
+  });
+
+  it("asks a new Cilica Cloud account for a plan before its keys", () => {
+    const f = facts({ entitlements: plan([]) });
+    expect(currentStep(newWalk("cloud", "https://cloud.cilica.si"), f)).toBe("plan");
+    expect(
+      currentStep({ ...newWalk("cloud", "https://cloud.cilica.si"), planLater: true }, f),
+    ).toBe("keys");
+    // Someone else's server has no Cilica plans to choose, and an account with keys has a plan
+    expect(currentStep(newWalk("own", "https://notes.example.com"), f)).toBe("keys");
+    expect(
+      currentStep(newWalk("cloud", "https://cloud.cilica.si"), { ...f, encryption: locked }),
+    ).toBe("keys");
+  });
+
+  it("goes from keys to the recovery key to the first sync", () => {
+    const walk = newWalk("own", "https://notes.example.com");
+    expect(currentStep(walk, facts())).toBe("keys");
+    expect(currentStep(walk, facts({ recoveryKeyShown: true }))).toBe("recovery");
+    expect(
+      currentStep(walk, facts({ encryption: { type: "ready", recovery_key_saved: false } })),
+    ).toBe("recovery");
+    expect(
+      currentStep(walk, facts({ encryption: { type: "ready", recovery_key_saved: true } })),
+    ).toBe("sync");
+  });
+
+  it("knows whether the account had keys", () => {
+    expect(keysPath({ type: "needs_set_up" }, false)).toBe("new");
+    expect(keysPath(locked, false)).toBe("existing");
+    expect(keysPath({ type: "checking" }, false)).toBeNull();
+    expect(keysPath({ type: "ready", recovery_key_saved: true }, true)).toBe("new");
+  });
+
+  it("opens the walkthrough by itself only when this device has something to do", () => {
+    expect(needsSetup(locked, false)).toBe(true);
+    expect(needsSetup({ type: "ready", recovery_key_saved: false }, false)).toBe(true);
+    expect(needsSetup({ type: "ready", recovery_key_saved: true }, false)).toBe(false);
+    expect(needsSetup({ type: "unavailable", problem: "Down." }, false)).toBe(false);
+  });
+
+  it("folds away the steps that don't apply", () => {
+    const shown = (walk = newWalk("cloud", "https://cloud.cilica.si"), f = facts()) =>
+      setupLines(walk, f)
+        .filter((l) => !l.skip)
+        .map((l) => l.key);
+    // Before signing in, every step a Cilica Cloud account might need
+    expect(shown(newWalk("cloud", "https://cloud.cilica.si"), facts({ signedIn: false }))).toEqual([
+      "signin",
+      "plan",
+      "keys",
+      "recovery",
+      "sync",
+    ]);
+    // Its plan already syncs
+    expect(shown()).toEqual(["signin", "keys", "recovery", "sync"]);
+    // An account with keys unlocks instead and has no recovery key to save
+    const existing = { ...newWalk("cloud", "https://cloud.cilica.si"), keys: "existing" as const };
+    expect(shown(existing)).toEqual(["signin", "keys", "sync"]);
+    expect(setupLines(existing, facts()).find((l) => l.key === "keys")?.label).toBe("Unlock");
+  });
+
+  it("counts the step among the lines that apply", () => {
+    const lines = setupLines(newWalk("own", "https://notes.example.com"), facts());
+    const { states, index, count } = lineStates(lines, "recovery");
+    expect([index, count]).toEqual([2, 4]);
+    expect(states.signin).toBe("done");
+    expect(states.recovery).toBe("now");
+    expect(states.sync).toBe("later");
+    expect(lineStates(lines, "sync", true).states.sync).toBe("done");
+  });
+});

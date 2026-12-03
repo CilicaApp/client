@@ -12,7 +12,8 @@ const KEYED_ENGINES: [SttEngine; 5] = [SttEngine::Deepgram, SttEngine::Soniox, S
 
 /// Count the meetings recorded before Cilica kept totals, once, before any new recording is
 /// added. They count as transcribed here only when nothing says a cloud service was ever used:
-/// the engine on this computer is chosen and no service has a key.
+/// the engine on this computer is chosen, no service has a key and no Cilica server relays
+/// transcription.
 pub fn setup(_app: &AppHandle, core: &Core) -> AppResult<()> {
     tauri::async_runtime::block_on(async {
         if core.db.transcribed_totals().await?.backfilled {
@@ -20,6 +21,7 @@ pub fn setup(_app: &AppHandle, core: &Core) -> AppResult<()> {
         }
         let transcription = core.db.get_settings().await?.transcription;
         let local = !transcription.engine.is_cloud()
+            && transcription.cloud.relay.is_none()
             && KEYED_ENGINES.into_iter().all(|engine| !super::recording::has_stt_key(engine));
         core.db.backfill_transcribed(local).await?;
         Ok(())

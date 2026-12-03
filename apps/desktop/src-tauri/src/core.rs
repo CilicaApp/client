@@ -31,6 +31,14 @@ impl Core {
         std::fs::create_dir_all(&data_dir)
             .map_err(|e| AppError::internal(format!("Cilica could not create its data folder: {e}")))?;
         let db = Db::open(&data_dir.join("cilica.db")).await?.with_data_dir(&data_dir);
+        // Notes become Yjs documents: copy the database aside first, once, before any note is
+        // converted (`commands::notes::setup` converts them; a write converts a note sooner)
+        let backup = db.back_up_before_note_docs(&data_dir.join("backups")).await.map_err(|e| {
+            AppError::internal(format!("Cilica could not back up your notes before updating them ({e}). Free some disk space, then open Cilica again."))
+        })?;
+        if let Some(path) = backup {
+            tracing::info!(path = %path.display(), "backed up the database before converting notes");
+        }
         let sink = Arc::new(TauriSink::new(app.clone()));
         let events: Events = sink.clone();
         Ok(Self { db, events, data_dir, sink })

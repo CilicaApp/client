@@ -362,6 +362,8 @@ pub enum ProviderKind {
     Ollama,
     /// Experimental: drives the user's installed `claude` CLI.
     ClaudeCode,
+    /// The signed-in Cilica server's AI gateway: the server's models, no key of the person's own.
+    Cilica,
 }
 
 /// What a locally chosen model is used for, beyond being added to the list.

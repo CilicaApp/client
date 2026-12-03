@@ -43,7 +43,7 @@ You promise that:
 
 ## 7. Contributing for a company
 
-If you contribute as part of your job, your employer may own the copyright in your work. In that case your employer should sign this agreement as the contributor. An authorised person should contact the maintainer through <https://cilica.app>, name the company, and confirm in writing that they are authorised to sign for it. The company then makes the grants and promises in this agreement for contributions submitted by its employees, and should tell the maintainer which GitHub accounts contribute on its behalf.
+If you contribute as part of your job, your employer may own the copyright in your work. In that case your employer should sign this agreement as the contributor. An authorised person should contact the maintainer through <https://cilica.si>, name the company, and confirm in writing that they are authorised to sign for it. The company then makes the grants and promises in this agreement for contributions submitted by its employees, and should tell the maintainer which GitHub accounts contribute on its behalf.
 
 ## 8. No obligations, no warranties
 

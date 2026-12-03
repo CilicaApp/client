@@ -76,6 +76,49 @@ export function withStandard(ai: AiSettings, draft: ModelDraft, andSmall = false
   };
 }
 
+/** The standard model: the chosen one, or the first when that choice is gone (`AiSettings::standard`). */
+export function standardModel(ai: AiSettings): AiModel | undefined {
+  return ai.models.find((m) => m.id === ai.model_id) ?? ai.models[0];
+}
+
+/** Whether the standard model is one of Cilica's own, from the signed-in server. */
+export function usesCilica(ai: AiSettings): boolean {
+  return standardModel(ai)?.provider === "cilica";
+}
+
+/**
+ * `ai` with Cilica's own `model` as the standard model and `small` as the small one, the earlier
+ * choices remembered for when the server's models go (`AiSettings::choose_cilica`).
+ */
+export function withCilica(ai: AiSettings, model: string, small: string): AiSettings {
+  const before_cilica = usesCilica(ai)
+    ? ai.before_cilica
+    : { model_id: ai.model_id, small_model_id: ai.small_model_id };
+  const rest = { ...ai, models: ai.models.filter((m) => m.provider !== "cilica"), before_cilica };
+  const standard = withModel(rest, { provider: "cilica", model, base_url: null });
+  const fast = withModel(standard.ai, { provider: "cilica", model: small, base_url: null });
+  return { ...fast.ai, model_id: standard.id, small_model_id: fast.id };
+}
+
+/**
+ * `ai` without Cilica's own models, the choices that pointed at them back on the earlier ones
+ * (`AiSettings::leave_cilica`). Null when no model would be left: the caller starts over.
+ */
+export function withoutCilica(ai: AiSettings): AiSettings | null {
+  const isCilica = (id: string) => ai.models.some((m) => m.id === id && m.provider === "cilica");
+  const models = ai.models.filter((m) => m.provider !== "cilica");
+  if (models.length === 0) return null;
+  const before = ai.before_cilica;
+  return {
+    ...ai,
+    models,
+    model_id: before && isCilica(ai.model_id) ? before.model_id : ai.model_id,
+    small_model_id:
+      before && isCilica(ai.small_model_id) ? before.small_model_id : ai.small_model_id,
+    before_cilica: null,
+  };
+}
+
 /**
  * `ai` with a new model added and given the jobs nobody can do yet: the first model becomes the
  * standard and the small model, and Claude Code always becomes the standard one (as it did when

@@ -25,6 +25,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::notes::create_note,
             commands::notes::rename_note,
             commands::notes::update_note_body,
+            commands::notes::get_note_doc_update,
+            commands::notes::apply_note_doc_update,
             commands::notes::move_note,
             commands::notes::trash_note,
             commands::notes::restore_note,
@@ -150,6 +152,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::tasks::list_tasks,
             commands::tasks::create_task,
             commands::tasks::update_task,
+            commands::tasks::set_task_runner,
+            commands::tasks::remote_tasks_info,
+            commands::tasks::run_task_on_server,
             commands::tasks::delete_task,
             commands::tasks::run_task_now,
             commands::tasks::list_task_runs,
@@ -178,7 +183,54 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::attachments::fetch_image,
             commands::attachments::attachments_dir,
             commands::attachments::save_image_copy,
-            commands::image_text::image_text_status
+            commands::image_text::image_text_status,
+            commands::account::account_status,
+            commands::account::account_refresh,
+            commands::account::account_inspect_server,
+            commands::account::account_start_sign_in,
+            commands::account::account_cancel_sign_in,
+            commands::account::account_sign_out,
+            commands::encryption::encryption_status,
+            commands::encryption::encryption_refresh,
+            commands::encryption::encryption_start_fresh,
+            commands::encryption::encryption_set_up,
+            commands::encryption::encryption_request_approval,
+            commands::encryption::encryption_cancel_approval,
+            commands::encryption::encryption_recover,
+            commands::encryption::encryption_new_recovery_key,
+            commands::encryption::encryption_confirm_recovery_key,
+            commands::encryption::encryption_save_recovery_key,
+            commands::encryption::encryption_unlock_with_passkey,
+            commands::encryption::encryption_open_passkey_page,
+            commands::encryption::passkeys_list,
+            commands::encryption::passkeys_add,
+            commands::encryption::passkeys_remove,
+            commands::encryption::devices_list,
+            commands::encryption::devices_remove,
+            commands::encryption::devices_approvals,
+            commands::encryption::devices_approve,
+            commands::encryption::devices_deny,
+            commands::sync::sync_status,
+            commands::sync::sync_overview,
+            commands::sync::sync_now,
+            commands::sync::sync_follow_notes,
+            commands::sync::sync_fetch_attachment,
+            commands::sync::sync_set_back_up_recordings,
+            commands::sharing::sharing_get,
+            commands::sharing::sharing_add_person,
+            commands::sharing::sharing_search_people,
+            commands::sharing::sharing_set_role,
+            commands::sharing::sharing_remove_person,
+            commands::sharing::sharing_cancel_invite,
+            commands::sharing::sharing_set_link,
+            commands::sharing::sharing_transfer,
+            commands::sharing::sharing_trust_new_keys,
+            commands::sharing::sharing_stop,
+            commands::sharing::sharing_leave,
+            commands::sharing::sharing_shared_with_me,
+            commands::sharing::sharing_presence,
+            commands::server_services::choose_cilica_assistant,
+            commands::server_services::choose_cilica_transcription
         ])
         .events(collect_events![events::BackendEvent])
 }
@@ -261,6 +313,12 @@ pub fn run() {
         commands::ollama::setup(&handle, &core)?;
         commands::tasks::setup(&handle, &core)?;
         commands::import::setup(&handle, &core)?;
+        commands::account::setup(&handle, &core)?;
+        commands::encryption::setup(&handle, &core)?;
+        commands::sync::setup(&handle, &core)?;
+        commands::sharing::setup(&handle, &core)?;
+        commands::tasks::setup_remote(&handle, &core)?;
+        commands::server_services::setup(&handle, &core)?;
         commands::updates::setup(&handle);
         app.manage(core);
         Ok(())

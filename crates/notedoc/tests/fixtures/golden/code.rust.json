@@ -1,0 +1,205 @@
+{
+  "markdown": "```ts\nconst a = 1;\n```\n\n```\nplain block\n```\n\n```python\ndef f(x):\n    return x + 1\n```\n\n```\n[[not a link]] and **not bold** and <b>no html</b>\n```\n\n```md\n```\nnested fence\n```\n```\n\n```\n\n```\n\n```\nindented code\nblock\n```\n\n```js\ntilde fence\n```",
+  "markdownFromY": "```ts\nconst a = 1;\n```\n\n```\nplain block\n```\n\n```python\ndef f(x):\n    return x + 1\n```\n\n```\n[[not a link]] and **not bold** and <b>no html</b>\n```\n\n```md\n```\nnested fence\n```\n```\n\n```\n\n```\n\n```\nindented code\nblock\n```\n\n```js\ntilde fence\n```",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "language": "ts"
+        },
+        "content": [
+          {
+            "text": "const a = 1;",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "language": null
+        },
+        "content": [
+          {
+            "text": "plain block",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "language": "python"
+        },
+        "content": [
+          {
+            "text": "def f(x):\n    return x + 1",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "language": null
+        },
+        "content": [
+          {
+            "text": "[[not a link]] and **not bold** and <b>no html</b>",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "language": "md"
+        },
+        "content": [
+          {
+            "text": "```\nnested fence\n```",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "language": null
+        },
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "language": null
+        },
+        "content": [
+          {
+            "text": "indented code\nblock",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "language": "js"
+        },
+        "content": [
+          {
+            "text": "tilde fence",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "language": "ts"
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "const a = 1;"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "plain block"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {
+        "language": "python"
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "def f(x):\n    return x + 1"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "[[not a link]] and **not bold** and <b>no html</b>"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {
+        "language": "md"
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "```\nnested fence\n```"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "indented code\nblock"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {
+        "language": "js"
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "tilde fence"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    }
+  ]
+}

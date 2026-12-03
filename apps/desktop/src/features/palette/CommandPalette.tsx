@@ -46,8 +46,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ACTIONS,
   type ActionId,
+  AVAILABLE_ACTIONS,
   canRunAction,
   effectiveKeys,
   eventToAccelerator,
@@ -55,7 +55,7 @@ import {
   runAction,
   useKeybindStore,
 } from "@/app/keybinds";
-import { isMac } from "@/app/platform";
+import { can, isMac } from "@/app/platform";
 import { navigate, openNote, openSettings } from "@/app/router";
 import { askCilica, useAssistantStore } from "@/features/assistant/store";
 import { useImageUi } from "@/features/note/images/store";
@@ -212,7 +212,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       : [];
   const actions = details
     ? []
-    : ACTIONS.filter(
+    : AVAILABLE_ACTIONS.filter(
         (a) =>
           "inPalette" in a && a.inPalette && canRunAction(a.id) && (!q || matchesWords(a.label, q)),
       );
@@ -288,7 +288,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         value={selected}
         onValueChange={setSelected}
         onKeyDown={(event) => {
-          if (eventToAccelerator(event.nativeEvent, isMac) === "Mod+Enter" && q) {
+          if (can.assistant && eventToAccelerator(event.nativeEvent, isMac) === "Mod+Enter" && q) {
             event.preventDefault();
             run(() => askCilica(q));
           }
@@ -570,7 +570,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
               ))}
             </PaletteGroup>
           )}
-          {q && (
+          {can.assistant && q && (
             <PaletteGroup heading="Ask">
               <PaletteItem
                 value="ask"
@@ -588,7 +588,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
           hints={[
             { keys: [keys("Up")[0] ?? "↑", keys("Down")[0] ?? "↓"], label: "Move" },
             { keys: keys("Enter"), label: "Open" },
-            { keys: keys("Mod+Enter"), label: "Ask Cilica" },
+            ...(can.assistant ? [{ keys: keys("Mod+Enter"), label: "Ask Cilica" }] : []),
           ]}
         />
       </PaletteRoot>

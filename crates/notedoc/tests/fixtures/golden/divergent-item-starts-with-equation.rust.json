@@ -1,0 +1,76 @@
+{
+  "markdown": "- \n  $$\n  x\n  $$\n\nNext.",
+  "markdownFromY": "- \n  $$\n  x\n  $$\n\nNext.",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "type": "paragraph"
+              },
+              {
+                "attrs": {
+                  "latex": "x"
+                },
+                "type": "mathBlock"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "content": [
+          {
+            "text": "Next.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [],
+              "element": "paragraph"
+            },
+            {
+              "attrs": {
+                "latex": "x"
+              },
+              "children": [],
+              "element": "mathBlock"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Next."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

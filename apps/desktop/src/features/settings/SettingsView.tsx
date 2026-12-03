@@ -3,17 +3,21 @@ import { Activity, Trash2 } from "lucide-react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEscapeLayer } from "@/app/layers";
 import { reducedTransition, springs, tweens } from "@/app/motion";
+import { can } from "@/app/platform";
 import { navigate, openSettings, type SettingsPageId, useRouter } from "@/app/router";
 import { CanvasBand } from "@/features/shell/CanvasBand";
 import { Crumb, Row, SkeletonText, ViewLayer } from "@/ui";
 import { useSettings } from "./hooks";
 import { ALL_SETTINGS_PAGES, DATA_PAGES, SETTINGS_PAGES, settingsPage, shownPages } from "./pages";
 
-/** Pages that used to sit in the sidebar and are reached from here now. */
+/** Pages that used to sit in the sidebar and are reached from here now. Cilica's activity log
+ * runs on a computer, so the web editor leaves it out. */
 const MORE = [
-  { name: "activity", label: "Cilica activity", icon: Activity },
-  { name: "trash", label: "Trash", icon: Trash2 },
-] as const;
+  ...(can.assistant
+    ? [{ name: "activity", label: "Cilica activity", icon: Activity } as const]
+    : []),
+  { name: "trash", label: "Trash", icon: Trash2 } as const,
+];
 
 export function SettingsView({ page }: { page: SettingsPageId }) {
   const reduced = useReducedMotion();
@@ -51,7 +55,7 @@ export function SettingsView({ page }: { page: SettingsPageId }) {
                 }}
               />
             ))}
-            <div className="nt-settings-nav-label">Your data</div>
+            {DATA_PAGES.length > 0 && <div className="nt-settings-nav-label">Your data</div>}
             {shownPages(DATA_PAGES, sfw).map((p) => (
               <Row
                 key={p.id}

@@ -1,0 +1,52 @@
+{
+  "markdown": "Line with   \n&#32;break",
+  "markdownFromY": "Line with   \n&#32;break",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Line with ",
+            "type": "text"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "text": " break",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Line with "
+            }
+          ]
+        },
+        {
+          "attrs": {},
+          "children": [],
+          "element": "hardBreak"
+        },
+        {
+          "text": [
+            {
+              "insert": " break"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

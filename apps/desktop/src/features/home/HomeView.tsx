@@ -7,6 +7,7 @@
 import { Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ShortcutTip } from "@/app/keybinds";
+import { can } from "@/app/platform";
 import { useNotes } from "@/features/notes/hooks";
 import { jarOn, useSettings } from "@/features/settings/hooks";
 import { CanvasBand } from "@/features/shell/CanvasBand";
@@ -64,7 +65,13 @@ export function HomeView() {
           <EmptyState
             art={false}
             title="No notes yet"
-            tip={<ShortcutTip action="recording.toggle">Start recording from anywhere</ShortcutTip>}
+            tip={
+              can.record ? (
+                <ShortcutTip action="recording.toggle">Start recording from anywhere</ShortcutTip>
+              ) : can.ownNotes ? (
+                <ShortcutTip action="note.new">Write your first note</ShortcutTip>
+              ) : undefined
+            }
           />
         )}
         {face && <FaceView face={face} glance={glance.data} />}

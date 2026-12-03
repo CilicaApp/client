@@ -1,5 +1,7 @@
 /**
- * The note editor's schema. Markdown is the stored format, so every node and mark here must
+ * The note editor's schema. A note's body is a Yjs document the editor binds to (the
+ * Collaboration extension, see `../noteDoc.ts`) and Rust derives Markdown from it with the same
+ * rules (crates/notedoc, cross-checked in notedoc.test.ts), so every node and mark here must
  * round-trip through @tiptap/markdown (see markdown.test.ts): headings 1–6, bold, italic,
  * strikethrough, superscript `^x^`, subscript `~x~`, inline code, links, images, quotes, rules, bullet / numbered / task lists,
  * tables (with a view-only row filter, sorting and column sums), fenced code blocks with syntax
@@ -7,6 +9,7 @@
  */
 import type { AnyExtension, NodeViewRenderer } from "@tiptap/core";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
+import Collaboration from "@tiptap/extension-collaboration";
 import Placeholder from "@tiptap/extension-placeholder";
 import { TableKit } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
@@ -15,11 +18,14 @@ import Typography from "@tiptap/extension-typography";
 import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { common, createLowlight } from "lowlight";
+import type * as Y from "yjs";
+import { FRAGMENT } from "../noteDoc";
+import { NoteParagraph, NoteTable } from "./blockImages";
 import { BlockMove } from "./blockMove";
 import { FindInNote } from "./findInNote";
 import { NoteImage } from "./image";
 import { ImageInput, type ImageSaver } from "./imageInput";
-import { Indent, IndentedParagraph } from "./indent";
+import { Indent } from "./indent";
 import {
   type InlineLinkHandlers,
   InlineLinkHintExtension,
@@ -32,7 +38,6 @@ import { StreamHighlight } from "./streamHighlight";
 import { type OnWordEnd, SwearWatch } from "./swearWatch";
 import { TableSelection } from "./tableSelection";
 import { type OnColumnMenu, TableTools } from "./tableTools";
-import { NoteTable } from "./tableView";
 import { Tags } from "./tags";
 import { WikiLink, type WikiLinkOptions } from "./wikiLink";
 import { type SuggestHandlers, WikiSuggest } from "./wikiSuggest";
@@ -55,13 +60,21 @@ export interface NoteExtensionOptions {
   tableMenu?: () => OnColumnMenu;
   /** Saves pasted, dropped and web images as attachments. Without it they stay as they came. */
   images?: { saver: () => ImageSaver | null; view: NodeViewRenderer | null };
+  /**
+   * The note's Yjs document to bind to. Its undo replaces the editor's own, and only undoes
+   * this editor's changes, never ones that came from elsewhere.
+   */
+  document?: Y.Doc;
 }
 
 export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension[] {
+  const bound = options.document
+    ? [Collaboration.configure({ document: options.document, field: FRAGMENT })]
+    : [];
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
-      // Replaced below by the one that saves its indent.
+      // Replaced below by the one that saves its indent and reads an image on its line as a block.
       paragraph: false,
       // Replaced below by the block that colours its code.
       codeBlock: false,
@@ -69,12 +82,14 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
       underline: false,
       link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
       trailingNode: false,
+      // Bound to a Yjs document, undo comes from the Collaboration extension.
+      ...(options.document ? { undoRedo: false as const } : {}),
       // Where a dragged image or file will land.
       dropcursor: { class: "nt-dropcursor", color: false, width: 2 },
       // Code is not prose: Check spelling leaves it alone.
       code: { HTMLAttributes: { spellcheck: "false" } },
     }),
-    IndentedParagraph,
+    NoteParagraph,
     CodeBlockLowlight.configure({
       lowlight,
       defaultLanguage: null,
@@ -117,7 +132,8 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
     ImageInput.configure({ saver: options.images?.saver ?? (() => null) }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    // The table, drawn with its filter and sums (tableView.ts).
+    // The table, drawn with its filter and sums (tableView.ts), reading an image in a cell as a
+    // block (blockImages.ts).
     TableKit.configure({ table: false }),
     NoteTable.configure({ resizable: false }),
     // Keeps a selection dragged into, out of or across a table.
@@ -138,5 +154,6 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
       match: options.linkHint?.match ?? null,
       handlers: options.linkHint?.handlers ?? (() => null),
     }),
+    ...bound,
   ];
 }

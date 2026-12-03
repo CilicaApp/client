@@ -63,10 +63,14 @@ pub async fn check_for_update(
     })?;
 
     // Remember it for install_update
-    let info = update
-        .as_ref()
-        .map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone() });
-    *pending.found.lock().map_err(|_| AppError::internal("Update state is unavailable."))? = update;
+    let info = update.as_ref().map(|u| UpdateInfo {
+        version: u.version.clone(),
+        notes: u.body.clone(),
+    });
+    *pending
+        .found
+        .lock()
+        .map_err(|_| AppError::internal("Update state is unavailable."))? = update;
     Ok(info)
 }
 
@@ -74,14 +78,19 @@ pub async fn check_for_update(
 /// Windows, the restart installs it).
 #[tauri::command]
 #[specta::specta]
-pub async fn install_update(core: State<'_, Core>, pending: State<'_, PendingUpdate>) -> AppResult<()> {
+pub async fn install_update(
+    core: State<'_, Core>,
+    pending: State<'_, PendingUpdate>,
+) -> AppResult<()> {
     // Take the update found by the last check
     let update = pending
         .found
         .lock()
         .map_err(|_| AppError::internal("Update state is unavailable."))?
         .take()
-        .ok_or_else(|| AppError::invalid("There is no update to install. Check for updates first."))?;
+        .ok_or_else(|| {
+            AppError::invalid("There is no update to install. Check for updates first.")
+        })?;
 
     // Download, reporting progress at most every 100 ms, then verify the signature and install
     let events = core.events.clone();
@@ -109,10 +118,16 @@ pub async fn install_update(core: State<'_, Core>, pending: State<'_, PendingUpd
     {
         let bytes = update.download(on_chunk, || {}).await.map_err(failed)?;
         let staged = windows::stage(update, bytes)?;
-        *pending.staged.lock().map_err(|_| AppError::internal("Update state is unavailable."))? = Some(staged);
+        *pending
+            .staged
+            .lock()
+            .map_err(|_| AppError::internal("Update state is unavailable."))? = Some(staged);
     }
     #[cfg(not(windows))]
-    update.download_and_install(on_chunk, || {}).await.map_err(failed)?;
+    update
+        .download_and_install(on_chunk, || {})
+        .await
+        .map_err(failed)?;
     Ok(())
 }
 
@@ -123,7 +138,11 @@ pub async fn install_update(core: State<'_, Core>, pending: State<'_, PendingUpd
 pub async fn restart_app(app: AppHandle, pending: State<'_, PendingUpdate>) -> AppResult<()> {
     #[cfg(windows)]
     {
-        let staged = pending.staged.lock().map_err(|_| AppError::internal("Update state is unavailable."))?.take();
+        let staged = pending
+            .staged
+            .lock()
+            .map_err(|_| AppError::internal("Update state is unavailable."))?
+            .take();
         if let Some(staged) = staged {
             windows::apply(staged)?;
             app.exit(0);
@@ -141,18 +160,20 @@ pub async fn restart_app(app: AppHandle, pending: State<'_, PendingUpdate>) -> A
 /// `latest.json` is missing, or lists other platforms before this one is uploaded.
 fn check_error(error: &UpdaterError) -> AppError {
     match error {
-        UpdaterError::TargetNotFound(_) | UpdaterError::TargetsNotFound(_) => AppError::unavailable(
-            "A new version is out, but the download for this computer is not ready yet. Try again in a few minutes.",
-        ),
+        UpdaterError::TargetNotFound(_) | UpdaterError::TargetsNotFound(_) => {
+            AppError::unavailable(
+                "A new version is out, but the download for this computer is not ready yet. Try again in a few minutes.",
+            )
+        }
         UpdaterError::ReleaseNotFound => AppError::unavailable(
             "The latest release is still being published. Try again in a few minutes.",
         ),
-        UpdaterError::Reqwest(e) if e.is_timeout() => {
-            AppError::upstream("GitHub took too long to answer. Check your connection and try again.")
-        }
-        UpdaterError::Reqwest(e) if e.is_connect() || e.is_request() => {
-            AppError::upstream("Cilica could not reach GitHub. Check your connection and try again.")
-        }
+        UpdaterError::Reqwest(e) if e.is_timeout() => AppError::upstream(
+            "GitHub took too long to answer. Check your connection and try again.",
+        ),
+        UpdaterError::Reqwest(e) if e.is_connect() || e.is_request() => AppError::upstream(
+            "Cilica could not reach GitHub. Check your connection and try again.",
+        ),
         UpdaterError::Reqwest(e) if e.status().is_some() => AppError::upstream(format!(
             "GitHub answered with an error ({}). Try again later.",
             e.status().map(|s| s.as_u16()).unwrap_or_default()
@@ -160,9 +181,9 @@ fn check_error(error: &UpdaterError) -> AppError {
         UpdaterError::Serialization(_) | UpdaterError::Semver(_) => AppError::upstream(
             "The latest release has update details Cilica cannot read. Try again later, or download it from GitHub.",
         ),
-        UpdaterError::UnsupportedArch | UpdaterError::UnsupportedOs => {
-            AppError::unavailable("Updates are not available for this computer. Download new versions from GitHub.")
-        }
+        UpdaterError::UnsupportedArch | UpdaterError::UnsupportedOs => AppError::unavailable(
+            "Updates are not available for this computer. Download new versions from GitHub.",
+        ),
         other => AppError::upstream(format!("Cilica could not check for updates: {other}.")),
     }
 }
@@ -170,9 +191,9 @@ fn check_error(error: &UpdaterError) -> AppError {
 /// Says why downloading or installing an update failed.
 fn install_error(error: &UpdaterError) -> AppError {
     match error {
-        UpdaterError::Reqwest(_) | UpdaterError::Network(_) => AppError::upstream(
-            "The update did not download. Check your connection and try again.",
-        ),
+        UpdaterError::Reqwest(_) | UpdaterError::Network(_) => {
+            AppError::upstream("The update did not download. Check your connection and try again.")
+        }
         UpdaterError::Minisign(_)
         | UpdaterError::Base64(_)
         | UpdaterError::SignatureUtf8(_)
@@ -212,7 +233,11 @@ mod tests {
     #[test]
     fn missing_release_json_says_it_is_being_published() {
         let err = check_error(&UpdaterError::ReleaseNotFound);
-        assert!(err.message.contains("still being published"), "{}", err.message);
+        assert!(
+            err.message.contains("still being published"),
+            "{}",
+            err.message
+        );
     }
 
     #[test]

@@ -1,0 +1,9 @@
+# The sync protocol's TypeScript types for the web editor (`bun run proto`), from the schema
+# crates/sync vendors from the server. Generated into src/ipc/web/server/proto/ and committed.
+version: v2
+inputs:
+  - directory: ../../crates/sync/proto
+plugins:
+  - local: protoc-gen-es
+    out: src/ipc/web/server/proto
+    opt: target=ts,import_extension=ts

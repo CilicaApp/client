@@ -1,0 +1,137 @@
+{
+  "markdown": "![Whiteboard](https://example.com/board.png)\n\n![Whiteboard|center|400](attachments/3f2a.png \"Caption here\")\n\n![Right side|right](attachments/r.png)\n\n![|300](attachments/only-width.png)\n\n![a](<my file (1).png>)\n\n![Quote \"inside\" title](a.png \"Say \\\"hi\\\"\")",
+  "markdownFromY": "![Whiteboard](https://example.com/board.png)\n\n![Whiteboard|center|400](attachments/3f2a.png \"Caption here\")\n\n![Right side|right](attachments/r.png)\n\n![|300](attachments/only-width.png)\n\n![a](<my file (1).png>)\n\n![Quote \"inside\" title](a.png \"Say \\\"hi\\\"\")",
+  "markdownTwice": "![Whiteboard](https://example.com/board.png)\n\n![Whiteboard|center|400](attachments/3f2a.png \"Caption here\")\n\n![Right side|right](attachments/r.png)\n\n![|300](attachments/only-width.png)\n\n![a](<my file (1).png>)\n\n![Quote \"inside\" title](a.png \"Say \\\"hi\\\"\")",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "align": null,
+          "alt": "Whiteboard",
+          "height": null,
+          "pending": null,
+          "src": "https://example.com/board.png",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
+        "attrs": {
+          "align": "center",
+          "alt": "Whiteboard",
+          "height": null,
+          "pending": null,
+          "src": "attachments/3f2a.png",
+          "title": "Caption here",
+          "width": 400
+        },
+        "type": "image"
+      },
+      {
+        "attrs": {
+          "align": "right",
+          "alt": "Right side",
+          "height": null,
+          "pending": null,
+          "src": "attachments/r.png",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
+        "attrs": {
+          "align": null,
+          "alt": null,
+          "height": null,
+          "pending": null,
+          "src": "attachments/only-width.png",
+          "title": null,
+          "width": 300
+        },
+        "type": "image"
+      },
+      {
+        "attrs": {
+          "align": null,
+          "alt": "a",
+          "height": null,
+          "pending": null,
+          "src": "my file (1).png",
+          "title": null,
+          "width": null
+        },
+        "type": "image"
+      },
+      {
+        "attrs": {
+          "align": null,
+          "alt": "Quote \"inside\" title",
+          "height": null,
+          "pending": null,
+          "src": "a.png",
+          "title": "Say \"hi\"",
+          "width": null
+        },
+        "type": "image"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "alt": "Whiteboard",
+        "src": "https://example.com/board.png"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {
+        "align": "center",
+        "alt": "Whiteboard",
+        "src": "attachments/3f2a.png",
+        "title": "Caption here",
+        "width": 400
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {
+        "align": "right",
+        "alt": "Right side",
+        "src": "attachments/r.png"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {
+        "src": "attachments/only-width.png",
+        "width": 300
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {
+        "alt": "a",
+        "src": "my file (1).png"
+      },
+      "children": [],
+      "element": "image"
+    },
+    {
+      "attrs": {
+        "alt": "Quote \"inside\" title",
+        "src": "a.png",
+        "title": "Say \"hi\""
+      },
+      "children": [],
+      "element": "image"
+    }
+  ]
+}

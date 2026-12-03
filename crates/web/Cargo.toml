@@ -1,0 +1,17 @@
+[package]
+name = "cilica-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cilica-crypto = { path = "../crypto" }
+cilica-notedoc = { path = "../notedoc" }
+zeroize = "1.9.2"
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+wasm-bindgen = "=0.2.130"

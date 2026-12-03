@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use cilica_domain::*;
-use cilica_pipeline::{DeviceAudio, LocalModels, RecordingService, ServiceConfig, SpeechBackend, SttKeys, SummarizerProvider};
+use cilica_pipeline::{CilicaRelay, DeviceAudio, LocalModels, RecordingService, ServiceConfig, SpeechBackend, SttKeys, SummarizerProvider};
 use cilica_stt::ModelManager;
 use tauri::{AppHandle, Manager, State};
 
@@ -20,21 +20,22 @@ use crate::shell::Shell;
 pub struct RecordingArea {
     pub service: RecordingService,
     pub models: Arc<ModelManager>,
+    relay: CilicaRelay,
 }
 
 impl RecordingArea {
-    /// The speech models and cloud keys, as a recording uses them.
+    /// The speech models, cloud keys and Cilica Cloud relay, as a recording uses them.
     pub(super) fn speech(&self) -> LocalModels {
-        LocalModels { models: self.models.clone(), keys: stt_keys() }
+        LocalModels { models: self.models.clone(), keys: stt_keys(), relay: self.relay.clone() }
     }
 }
 
 /// Routes toasts through the shell, which holds them until the UI is listening (an interrupted
-/// recording is finished at launch, before the window has painted). Everything else goes
-/// straight to the UI.
-struct AreaSink {
-    inner: Events,
-    app: AppHandle,
+/// recording is finished at launch, before the window has painted; an ended server session is
+/// noticed then too). Everything else goes straight to the UI.
+pub(crate) struct AreaSink {
+    pub(crate) inner: Events,
+    pub(crate) app: AppHandle,
 }
 
 impl EventSink for AreaSink {
@@ -91,16 +92,17 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
     models.set_hardware(hardware_profile());
     let summarizer_app = app.clone();
     let summarizer: SummarizerProvider = Arc::new(move || super::assistant::summarizer(&summarizer_app));
+    let relay = cilica_relay(app);
     let service = RecordingService::new(
         core.db.clone(),
         events,
         Arc::new(DeviceAudio),
-        Arc::new(LocalModels { models: models.clone(), keys: stt_keys() }),
+        Arc::new(LocalModels { models: models.clone(), keys: stt_keys(), relay: relay.clone() }),
         summarizer,
         ServiceConfig::new(&core.data_dir),
         tauri::async_runtime::handle().inner().clone(),
     );
-    app.manage(RecordingArea { service: service.clone(), models });
+    app.manage(RecordingArea { service: service.clone(), models, relay });
     app.manage(super::dictation::Dictation::default());
 
     let settings = tauri::async_runtime::block_on(core.db.get_settings())?;
@@ -296,6 +298,13 @@ pub(crate) fn has_stt_key(engine: SttEngine) -> bool {
 /// How the pipeline reads keys: from the keychain, each time a stream opens.
 fn stt_keys() -> SttKeys {
     Arc::new(read_stt_key)
+}
+
+/// How the pipeline reaches Cilica Cloud: through the signed-in server's services, looked up
+/// when a stream opens (they are set up after this area).
+fn cilica_relay(app: &AppHandle) -> CilicaRelay {
+    let app = app.clone();
+    Arc::new(move |service| super::server_services::services(&app)?.relay(service))
 }
 
 fn stt_status(engine: SttEngine, problem: Option<String>) -> SttProviderStatus {

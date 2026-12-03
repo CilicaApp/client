@@ -1,6 +1,7 @@
 import { peekLine } from "@/features/notes/NotePeek";
+import { description } from "@/ipc/local/notes";
 import type { BackendEvent } from "@/ipc/types";
-import { description, gistChanged, wantsWrittenGist } from "./gists";
+import { gistChanged, wantsWrittenGist } from "./gists";
 import { createMockBackend, type MockBackend } from "./index";
 
 const prose = (words: number, seed: string) =>

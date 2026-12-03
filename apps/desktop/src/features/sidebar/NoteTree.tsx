@@ -23,6 +23,7 @@ import {
   visibleOrder,
 } from "@/features/notes/selection";
 import { isLive, useRecordingState } from "@/features/recorder/hooks";
+import { useSharedNoteIds } from "@/features/sharing/hooks";
 import type { NoteSummary } from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
 import { cn, Row, Skeleton } from "@/ui";
@@ -116,10 +117,16 @@ function DragPreview({
   );
 }
 
-/** Uncategorised notes first with no heading, then each category as a heading with its notes. Drag to file or reorder. */
+/** Uncategorised notes first with no heading, then each category as a heading with its notes. Drag to file or reorder. Notes others shared stay under Shared with me until filed. */
 export function NoteTree() {
-  const { data: notes = [], isLoading: notesLoading } = useNotes();
+  const { data: allNotes = [], isLoading: notesLoading } = useNotes();
   const { data: categories = [], isLoading: categoriesLoading } = useCategories();
+  // Notes shared with this person live under Shared with me until they file them in a category
+  const sharedIds = useSharedNoteIds();
+  const notes = useMemo(
+    () => allNotes.filter((n) => !(sharedIds.has(n.id) && !n.category_id)),
+    [allNotes, sharedIds],
+  );
   const grouped = useMemo(() => groupNotes(notes, categories), [notes, categories]);
   const launchPop = useLaunchPop(categories.length > 0);
   // Only coloured categories have a dot, so they count among themselves.

@@ -9,6 +9,7 @@ import { ArrowRight, Check, ChevronRight, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "./cn";
 import { Icon } from "./Icon";
+import { PixelArt, type PixelArtName } from "./PixelArt";
 
 // ───────── Frame ─────────
 
@@ -21,12 +22,14 @@ export interface SetupFrameProps {
   band: ReactNode;
   /** Pills for work that keeps going in the background. */
   tray?: ReactNode;
+  /** A browser page's kind (ScenePage), which quiets the art for stops and faults. */
+  kind?: string;
   children: ReactNode;
 }
 
-export function SetupFrame({ phase, ready, art, band, tray, children }: SetupFrameProps) {
+export function SetupFrame({ phase, ready, art, band, tray, kind, children }: SetupFrameProps) {
   return (
-    <div className="nt-setup" data-phase={phase} data-ready={ready || undefined}>
+    <div className="nt-setup" data-phase={phase} data-kind={kind} data-ready={ready || undefined}>
       <div className="nt-setup-art" aria-hidden>
         {art}
         <div className="nt-setup-veil-blur" />
@@ -118,13 +121,16 @@ export function SetupWelcome({
 
 export function SetupSteps({
   children,
+  centred,
   ref,
 }: {
   children: ReactNode;
+  /** Centres the column top to bottom while it fits (the browser pages); a taller one scrolls. */
+  centred?: boolean;
   ref?: React.Ref<HTMLDivElement>;
 }) {
   return (
-    <div className="nt-setup-steps" ref={ref}>
+    <div className="nt-setup-steps" data-centred={centred || undefined} ref={ref}>
       {children}
     </div>
   );
@@ -466,6 +472,131 @@ export function SetupWarning({ icon, children }: { icon: LucideIcon; children: R
       <Icon icon={icon} size="sm" />
       <span>{children}</span>
     </p>
+  );
+}
+
+/**
+ * A way forward the person picks from (Approve from another device, Use your recovery key): the
+ * permission button's shape without its granted state. `primary` takes the accent. `art`, on the
+ * browser pages, draws a pixel illustration in place of the icon.
+ */
+export function SetupOption({
+  icon,
+  art,
+  title,
+  description,
+  tag,
+  primary,
+  busy,
+  onClick,
+}: {
+  icon: LucideIcon;
+  art?: PixelArtName;
+  title: string;
+  description: string;
+  /** A word beside the title ("Quickest"). */
+  tag?: string;
+  primary?: boolean;
+  busy?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={cn("nt-setup-perm", !primary && "nt-setup-glass")}
+      data-primary={primary || undefined}
+      aria-busy={busy || undefined}
+      onClick={busy ? undefined : onClick}
+    >
+      {art ? (
+        <PixelArt name={art} size="md" />
+      ) : (
+        <span className="nt-setup-perm-icon">
+          <Icon icon={icon} size="sm" />
+        </span>
+      )}
+      <span className="nt-setup-perm-text">
+        <span className="nt-setup-perm-title">
+          {title}
+          {tag && <span className="nt-setup-tag">{tag}</span>}
+        </span>
+        <span className="nt-setup-perm-sub">{description}</span>
+      </span>
+      <Icon icon={ArrowRight} size="sm" className="nt-setup-perm-go" />
+    </button>
+  );
+}
+
+/** A small heading over a group inside a step ("How do you want to unlock?"). */
+export function SetupLabel({ children }: { children: ReactNode }) {
+  return <h3 className="nt-setup-sublabel">{children}</h3>;
+}
+
+/** Numbered things to do, in order, each with a line under it and room for more (a code). */
+export function SetupHowTo({ children }: { children: ReactNode }) {
+  return <ol className="nt-setup-howto">{children}</ol>;
+}
+
+export function SetupHowToStep({
+  title,
+  text,
+  children,
+}: {
+  title: string;
+  text?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <li className="nt-setup-howto-step">
+      <span className="nt-setup-howto-num" aria-hidden />
+      <span className="nt-setup-howto-body">
+        <span className="nt-setup-perm-title">{title}</span>
+        {text && <span className="nt-setup-perm-sub">{text}</span>}
+        {children}
+      </span>
+    </li>
+  );
+}
+
+/** A place in `SetupKeyPath`: its illustration, what it is, and what it holds (a chip). */
+export interface SetupKeyStop {
+  art: PixelArtName;
+  title: string;
+  state: ReactNode;
+}
+
+/**
+ * Where the keys and the notes are, left to right: the devices that hold the keys, the server that
+ * stores notes it can't read, and here. Locks between the stops say notes only travel encrypted.
+ * Stacks on narrow screens.
+ */
+export function SetupKeyPath({
+  label,
+  stops,
+  link,
+}: {
+  label: string;
+  stops: readonly SetupKeyStop[];
+  /** The icon on each link between stops (a padlock). */
+  link: LucideIcon;
+}) {
+  return (
+    <figure className="nt-setup-keypath" aria-label={label}>
+      {stops.map((stop, index) => (
+        <div key={stop.title} className="nt-setup-keypath-part">
+          {index > 0 && (
+            <span className="nt-setup-keypath-link" aria-hidden>
+              <Icon icon={link} size="sm" />
+            </span>
+          )}
+          <div className="nt-setup-keypath-stop">
+            <PixelArt name={stop.art} size="md" />
+            <span className="nt-setup-keypath-title">{stop.title}</span>
+            {stop.state}
+          </div>
+        </div>
+      ))}
+    </figure>
   );
 }
 

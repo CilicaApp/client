@@ -77,7 +77,9 @@ export function formFromTask(task: Task | null): TaskForm {
   return form;
 }
 
-export type FormErrors = Partial<Record<"name" | "prompt" | "time" | "category" | "days", string>>;
+export type FormErrors = Partial<
+  Record<"name" | "prompt" | "time" | "category" | "days" | "enabled", string>
+>;
 
 export function validateForm(form: TaskForm): FormErrors {
   const errors: FormErrors = {};

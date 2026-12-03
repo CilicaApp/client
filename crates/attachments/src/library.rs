@@ -118,7 +118,8 @@ mod tests {
         let report = images.externalize_all().await.unwrap();
         assert_eq!((report.notes.clone(), report.versions, report.images, report.failed), (vec![note.id], 1, 2, 0));
         let after = db.get_note(note.id).await.unwrap();
-        assert!(after.body_md.starts_with("Before ![pic](attachments/") && after.body_md.ends_with(" after\n\nMore"));
+        // The note's document reads an image on a line of text as a block of its own
+        assert!(after.body_md.starts_with("Before\n\n![pic](attachments/") && after.body_md.ends_with(")\n\nafter\n\nMore"), "{}", after.body_md);
         assert_eq!(after.updated_at, before.updated_at);
         assert_eq!(db.list_note_versions(note.id).await.unwrap().len(), 1);
 

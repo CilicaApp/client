@@ -1,0 +1,39 @@
+[package]
+name = "cilica-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Fixture accounts for the task runner's tests (`cilica_sync::tasks::fixtures`).
+fixtures = []
+
+[dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
+cilica-crypto = { path = "../crypto" }
+cilica-domain = { path = "../domain" }
+cilica-notedoc = { path = "../notedoc" }
+cilica-store = { path = "../store" }
+futures-util = "0.3.34"
+getrandom = { version = "0.4.3", default-features = false, features = ["sys_rng"] }
+iana-time-zone = "0.1.65"
+prost = "0.14"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "stream"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = { version = "0.11.1", default-features = false }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+tokio-util = "0.7.20"
+tracing = "0.1.44"
+url = "2.5.9"
+uuid = "1.29.3"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+prost-build = "0.14.6"
+protox = "0.10.0"
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["full"] }

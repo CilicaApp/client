@@ -67,6 +67,7 @@ export function modelIcon(model: Pick<AiModel, "provider" | "base_url">): Lucide
 /** Which key a model reads, in a few words, for its line in the list. */
 export function keyLine(status: AiModelStatus, names: (id: string) => string): string {
   if (status.provider === "claude_code") return "Your claude sign-in";
+  if (status.provider === "cilica") return "In your plan";
   if (status.provider === "ollama" || status.on_device) return "No key needed";
   if (!status.has_key) return "No key yet";
   const ending = status.key_hint ? `Key ending ${status.key_hint}` : "Key saved";

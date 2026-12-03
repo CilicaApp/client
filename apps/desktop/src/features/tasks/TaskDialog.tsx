@@ -1,5 +1,10 @@
-/** Create or edit a scheduled task: name, prompt, scope and schedule, on or off. */
+/**
+ * Create or edit a scheduled task: name, prompt, scope and schedule, which computer (or the
+ * Cilica server) runs it, on or off. Handing the server a task asks first, naming what it will
+ * be able to read.
+ */
 import { useEffect, useId, useState } from "react";
+import { useDevices, useEncryptionStatus } from "@/features/account/useEncryption";
 import { useCategories } from "@/features/notes/hooks";
 import { toAppError } from "@/ipc/client";
 import type { Task } from "@/ipc/types";
@@ -16,7 +21,16 @@ import {
   Switch,
   TextArea,
 } from "@/ui";
-import { useSaveTask } from "./hooks";
+import { useRemoteTasks, useSaveTask } from "./hooks";
+import {
+  initialRunner,
+  needsApproval,
+  remoteState,
+  runnerHint,
+  runnerOptions,
+  SERVER_RUNNER,
+} from "./runner";
+import { ServerConsent } from "./ServerConsent";
 import {
   draftFromForm,
   type FormErrors,
@@ -40,6 +54,15 @@ const SCHEDULES = [
   { value: "every_n_days", label: "Every few days" },
 ] as const satisfies readonly { value: ScheduleKind; label: string }[];
 
+/** A new task runs on this computer until someone picks another. */
+const NEW_TASK_RUNNER = {
+  device_id: null,
+  device_name: null,
+  here: true,
+  on_server: false,
+  moved_from: null,
+};
+
 export function TaskDialog({
   open,
   task,
@@ -61,6 +84,14 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
   const id = useId();
   const { data: categories = [] } = useCategories();
   const save = useSaveTask();
+  const { data: encryption } = useEncryptionStatus();
+  const ready = encryption?.type === "ready";
+  const { data: devices = [] } = useDevices(ready);
+  const { data: remote } = useRemoteTasks(ready);
+  const runners = runnerOptions(devices, task?.runner ?? NEW_TASK_RUNNER, remote?.available);
+  const [consenting, setConsenting] = useState(false);
+  const [runsOn, setRunsOn] = useState<string | null>(null);
+  const chosenRunner = runsOn ?? initialRunner(devices, task?.runner ?? null);
   const [form, setForm] = useState<TaskForm>(() => formFromTask(task));
   const [errors, setErrors] = useState<FormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -75,15 +106,39 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
     }
   }, [form.scope, form.categoryId, categories]);
 
-  const submit = () => {
-    const found = validateForm(form);
-    setErrors(found);
-    if (Object.keys(found).length) return;
+  const onServer = runners.length > 0 && chosenRunner === SERVER_RUNNER;
+
+  /** Whether saving hands the server a new key, which takes the person's agreement first. */
+  const handsOverKey = () => {
+    if (!onServer || !form.enabled) return false;
+    if (!task?.runner.on_server || !task.enabled) return true;
+    const draft = draftFromForm(form);
+    if (JSON.stringify(draft.scope) !== JSON.stringify(task.scope)) return true;
+    return needsApproval(remoteState(remote, task.id), task.runner);
+  };
+
+  const send = (agreed: boolean) => {
     setServerError(null);
     save.mutate(
-      { taskId: task?.id ?? null, draft: draftFromForm(form) },
+      {
+        taskId: task?.id ?? null,
+        draft: draftFromForm(form),
+        runsOn: runners.length ? chosenRunner : null,
+        server: agreed ? { allowNewRunner: remote?.runner_changed ?? false } : null,
+      },
       { onSuccess: onDone, onError: (error) => setServerError(toAppError(error).message) },
     );
+  };
+
+  const submit = () => {
+    const found = validateForm(form);
+    if (onServer && !form.enabled && !task?.runner.on_server) {
+      found.enabled = "Turn on Run on schedule to run it on the server.";
+    }
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    if (handsOverKey()) setConsenting(true);
+    else send(false);
   };
 
   return (
@@ -206,6 +261,18 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
             <p className="nt-field-msg nt-field-msg-error">{errors.time ?? errors.days}</p>
           )}
         </FormField>
+        {runners.length > 0 && (
+          <FormField label="Runs on" hint={runnerHint(task?.runner ?? null, chosenRunner)}>
+            <div className="nt-form-row">
+              <SelectMenu
+                label="Runs on"
+                value={chosenRunner ?? ""}
+                options={runners}
+                onChange={setRunsOn}
+              />
+            </div>
+          </FormField>
+        )}
         <div className="nt-form-switch">
           <span id={`${id}-on`} className="nt-form-label">
             Run on schedule
@@ -216,6 +283,7 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
             onCheckedChange={(v) => set("enabled", v)}
           />
         </div>
+        {errors.enabled && <p className="nt-field-msg nt-field-msg-error">{errors.enabled}</p>}
         {serverError && (
           <p className="nt-field-msg nt-field-msg-error" role="alert">
             {serverError}
@@ -230,6 +298,15 @@ function TaskFormBody({ task, onDone }: { task: Task | null; onDone: () => void 
           </Button>
         </DialogActions>
       </form>
+      <ServerConsent
+        open={consenting}
+        onOpenChange={setConsenting}
+        taskName={form.name.trim()}
+        scope={draftFromForm(form).scope}
+        categories={categories}
+        info={remote}
+        onConfirm={() => send(true)}
+      />
     </DialogSurface>
   );
 }

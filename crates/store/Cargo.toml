@@ -6,8 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
 chrono = "0.4.45"
 cilica-domain = { path = "../domain" }
+cilica-notedoc = { path = "../notedoc" }
 serde = "1.0.229"
 serde_json = "1.0.154"
 similar = "3.2.1"

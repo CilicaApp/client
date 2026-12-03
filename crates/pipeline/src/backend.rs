@@ -7,7 +7,8 @@ use std::sync::Arc;
 use cilica_audio::{CaptureSource, MicSource, SystemSource, permissions};
 use cilica_diarize::embedding::Embedder;
 use cilica_diarize::online::{OnlineConfig, OnlineDiarizer};
-use cilica_domain::{AppError, AppResult, PermissionKind, PermissionStatus, Settings, SpeakerSource, SttEngine};
+use cilica_domain::{AppError, AppResult, PermissionKind, PermissionStatus, Settings, SpeakerSource, SttEngine, TranscriptionService};
+use cilica_stt::cloud::cilica::RelayConfig;
 use cilica_stt::cloud::{self, CloudConfig, CloudTranscriber};
 use cilica_stt::{ModelManager, Transcriber, WhisperLocal, WhisperOptions};
 
@@ -85,10 +86,16 @@ pub const REFINE_MODEL_ID: &str = "large-v3-turbo-q5_0";
 /// touches the keychain).
 pub type SttKeys = Arc<dyn Fn(SttEngine) -> Option<String> + Send + Sync>;
 
-/// Local models from the model manager, and cloud engines with keys from the keychain.
+/// Connects Cilica Cloud to the signed-in server for the service it described (the shell
+/// provides it; this crate never touches the account or the keychain). `None` when signed out.
+pub type CilicaRelay = Arc<dyn Fn(TranscriptionService) -> Option<RelayConfig> + Send + Sync>;
+
+/// Local models from the model manager, cloud engines with keys from the keychain, and Cilica
+/// Cloud through the signed-in server.
 pub struct LocalModels {
     pub models: Arc<ModelManager>,
     pub keys: SttKeys,
+    pub relay: CilicaRelay,
 }
 
 impl LocalModels {
@@ -102,6 +109,7 @@ impl LocalModels {
             base_url: settings.transcription.cloud.base_url.clone().filter(|_| compatible),
             model: settings.transcription.cloud.model.clone().filter(|_| compatible),
             speaker_labels: settings.transcription.speaker_labels() == SpeakerSource::Service,
+            relay: settings.transcription.cloud.relay.clone().filter(|_| engine == SttEngine::CilicaCloud).and_then(|service| (self.relay)(*service)),
         }
     }
 }

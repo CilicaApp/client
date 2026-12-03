@@ -1,0 +1,344 @@
+{
+  "markdown": "# Reading list\n\n1. [Shape Up](https://basecamp.com/shapeup) by Ryan Singer\n2. *The Mom Test* by Rob Fitzpatrick\n3. [Local-first software](https://www.inkandswitch.com/local-first/) by Ink &amp; Switch\n4. *Designing Data-Intensive Applications* by Martin Kleppmann\n\nNext up: something that is not about work.\n\nNotes so far: [[Book notes: The Mom Test]].",
+  "markdownFromY": "# Reading list\n\n1. [Shape Up](https://basecamp.com/shapeup) by Ryan Singer\n2. *The Mom Test* by Rob Fitzpatrick\n3. [Local-first software](https://www.inkandswitch.com/local-first/) by Ink &amp; Switch\n4. *Designing Data-Intensive Applications* by Martin Kleppmann\n\nNext up: something that is not about work.\n\nNotes so far: [[Book notes: The Mom Test]].",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Reading list",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "attrs": {
+          "start": 1,
+          "type": null
+        },
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "attrs": {
+                          "class": null,
+                          "href": "https://basecamp.com/shapeup",
+                          "rel": "noopener noreferrer nofollow",
+                          "target": "_blank",
+                          "title": null
+                        },
+                        "type": "link"
+                      }
+                    ],
+                    "text": "Shape Up",
+                    "type": "text"
+                  },
+                  {
+                    "text": " by Ryan Singer",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "type": "italic"
+                      }
+                    ],
+                    "text": "The Mom Test",
+                    "type": "text"
+                  },
+                  {
+                    "text": " by Rob Fitzpatrick",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "attrs": {
+                          "class": null,
+                          "href": "https://www.inkandswitch.com/local-first/",
+                          "rel": "noopener noreferrer nofollow",
+                          "target": "_blank",
+                          "title": null
+                        },
+                        "type": "link"
+                      }
+                    ],
+                    "text": "Local-first software",
+                    "type": "text"
+                  },
+                  {
+                    "text": " by Ink & Switch",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "marks": [
+                      {
+                        "type": "italic"
+                      }
+                    ],
+                    "text": "Designing Data-Intensive Applications",
+                    "type": "text"
+                  },
+                  {
+                    "text": " by Martin Kleppmann",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "orderedList"
+      },
+      {
+        "content": [
+          {
+            "text": "Next up: something that is not about work.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Notes so far: ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Book notes: The Mom Test"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Reading list"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {
+        "start": 1
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "link": {
+                          "class": null,
+                          "href": "https://basecamp.com/shapeup",
+                          "rel": "noopener noreferrer nofollow",
+                          "target": "_blank",
+                          "title": null
+                        }
+                      },
+                      "insert": "Shape Up"
+                    },
+                    {
+                      "insert": " by Ryan Singer"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "italic": {}
+                      },
+                      "insert": "The Mom Test"
+                    },
+                    {
+                      "insert": " by Rob Fitzpatrick"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "link": {
+                          "class": null,
+                          "href": "https://www.inkandswitch.com/local-first/",
+                          "rel": "noopener noreferrer nofollow",
+                          "target": "_blank",
+                          "title": null
+                        }
+                      },
+                      "insert": "Local-first software"
+                    },
+                    {
+                      "insert": " by Ink & Switch"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "attributes": {
+                        "italic": {}
+                      },
+                      "insert": "Designing Data-Intensive Applications"
+                    },
+                    {
+                      "insert": " by Martin Kleppmann"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "orderedList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Next up: something that is not about work."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Notes so far: "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Book notes: The Mom Test"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

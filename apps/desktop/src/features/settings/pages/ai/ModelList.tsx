@@ -461,6 +461,11 @@ function ModelEditor({
             Runs on {THIS_DEVICE}. Nothing you send it leaves the machine.
           </p>
         )}
+        {model.provider === "cilica" && (
+          <p className="nt-field-msg nt-ai-span">
+            From your Cilica server, in your plan. No key needed.
+          </p>
+        )}
         {model.provider === "claude_code" && (
           <p className="nt-field-msg nt-ai-span">
             Answers through your installed claude command, limited to Cilica's own tools. Using a

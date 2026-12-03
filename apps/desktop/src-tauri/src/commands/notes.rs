@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use cilica_attachments::{FOLDER, NoteImages, externalize_inline_images, referenced_names};
 use cilica_domain::*;
 use cilica_store::NewNote;
@@ -27,6 +29,24 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
     let db = core.db.clone();
     let events = core.events.clone();
     tauri::async_runtime::spawn(async move {
+        // Notes written before documents existed get theirs, once (`Core::init` backed up first)
+        match db.convert_note_docs().await {
+            Ok(report) if report.converted == 0 => {}
+            Ok(report) => {
+                tracing::info!(
+                    notes = report.converted,
+                    changed = report.changed.len(),
+                    content_changed = report.content_changed.len(),
+                    "converted notes into documents"
+                );
+                // Ids only, never content: each one's original Markdown is its newest version and in the backup
+                for id in &report.content_changed {
+                    tracing::warn!(note = %id, "this note reads differently as a document; its original is in its history");
+                }
+                events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Notes, DataScope::Versions], note_id: None });
+            }
+            Err(error) => tracing::warn!(%error, "could not convert every note into a document; the rest convert when next opened or written"),
+        }
         match db.repair_search_index().await {
             Ok(0) => {}
             Ok(n) => tracing::info!(notes = n, "rebuilt missing search rows"),
@@ -172,10 +192,12 @@ pub async fn remove_related_link(core: State<'_, Core>, note_id: Id, target: Str
     Ok(core.db.remove_related_link(note_id, &target).await?)
 }
 
-/// Save the editor's Markdown. Called debounced while typing; the store decides when to snapshot a version.
+/// Write a note's body as Markdown (History's undo of a restore). It lands on the note's document
+/// as one edit, so it merges with typing elsewhere; the editor itself saves through
+/// `apply_note_doc_update`. The store decides when to snapshot a version.
 ///
-/// Inline `data:` images (pasted HTML can carry them) are saved as attachments first, so the body
-/// that is stored points at files; the note then gets `data_changed` so the editor picks that up.
+/// Inline `data:` images are saved as attachments first, so the body that is stored points at
+/// files; the note then gets `data_changed` so the editor picks that up.
 #[tauri::command]
 #[specta::specta]
 pub async fn update_note_body(app: AppHandle, core: State<'_, Core>, images: State<'_, NoteImages>, note_id: Id, body_md: String) -> AppResult<NoteSummary> {
@@ -197,6 +219,50 @@ pub async fn update_note_body(app: AppHandle, core: State<'_, Core>, images: Sta
         core.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Notes], note_id: Some(note_id) });
     }
     Ok(summary)
+}
+
+// ── The note's document (the editor's side) ─────────────────────────────
+
+/// What the editor lacks of a note's Yjs document, as a base64 Yjs update (v1). Without
+/// `state_vector` it is the whole document (opening the note); with the editor's base64 state
+/// vector it is only what was written elsewhere since (the assistant, an import, a restore).
+#[tauri::command]
+#[specta::specta]
+pub async fn get_note_doc_update(core: State<'_, Core>, note_id: Id, state_vector: Option<String>) -> AppResult<String> {
+    let vector = state_vector.as_deref().map(from_base64).transpose()?;
+    let update = core.db.note_doc_diff(note_id, vector.as_deref()).await?;
+    Ok(BASE64.encode(update))
+}
+
+/// Save the editor's changes: a base64 Yjs update (v1) to the note's document. Called debounced
+/// while typing. The store applies it, derives the Markdown and decides when to snapshot a version.
+///
+/// Inline `data:` images (pasted HTML can carry them) are saved as attachments, then swapped into
+/// the document; the returned body says so, and the editor catches up with that change.
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_note_doc_update(app: AppHandle, core: State<'_, Core>, images: State<'_, NoteImages>, note_id: Id, update: String) -> AppResult<NoteBodySaved> {
+    let mut saved = core.db.apply_note_doc_update(note_id, &from_base64(&update)?).await?;
+
+    // Inline images become files, without a version: the note reads the same
+    if saved.body_md.contains("data:image/") {
+        let done = externalize_inline_images(&saved.body_md, images.store()).await;
+        if done.converted > 0 && core.db.replace_note_body_in_place(note_id, &saved.body_md, &done.markdown).await? {
+            let note = core.db.get_note(note_id).await?;
+            saved = NoteBodySaved { summary: core.db.get_note_summary(note_id).await?, body_md: note.body_md };
+        }
+    }
+
+    // Images in the note may need their text read
+    if saved.body_md.contains(FOLDER) {
+        crate::commands::image_text::wake(&app);
+    }
+    Ok(saved)
+}
+
+/// Bytes the editor sent as base64.
+fn from_base64(text: &str) -> AppResult<Vec<u8>> {
+    BASE64.decode(text).map_err(|_| AppError::invalid("The editor sent a change Cilica could not read. Reopen the note and try again."))
 }
 
 /// Move a note into a category (or out, with `None`) at a fractional position, or to the top when

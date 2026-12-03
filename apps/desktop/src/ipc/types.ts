@@ -10,7 +10,12 @@ import type {
   AboutSilence,
   AboutSpeaker,
   AboutTurn,
+  AccountDetails_Serialize,
+  AccountPasskey_Serialize,
+  AccountStatus_Serialize,
+  AccountUsage,
   Achievement_Serialize,
+  AddedPerson_Serialize,
   AiAction_Serialize,
   AiModel_Serialize,
   AiModelStatus_Serialize,
@@ -20,11 +25,15 @@ import type {
   AssistantEvent_Serialize,
   Backlinks,
   BiggestDay,
+  BrowserSignIn_Serialize,
   Category_Serialize,
   ChatMention_Serialize,
   ClaudeCodeStatus_Serialize,
   CloudSttSettings_Serialize,
   commands,
+  EncryptionStatus_Serialize,
+  Entitlements_Serialize,
+  GatewayModel_Serialize,
   GistStatus_Serialize,
   GraphNode_Serialize,
   GrowthChange,
@@ -46,27 +55,41 @@ import type {
   ModelDownloadProgress_Serialize,
   MovedLine_Serialize,
   NearWord_Serialize,
+  NoAccount,
   Note_Serialize,
   NoteAbout_Serialize,
+  NoteBodySaved_Serialize,
   NoteQuery_Deserialize,
+  NoteSharing_Serialize,
   NoteSummary_Serialize,
   NoteVersion_Serialize,
   OllamaStatus_Serialize,
+  OperatorLinks_Serialize,
   Overheard_Serialize,
   Pace_Serialize,
+  PasskeyAdding_Serialize,
   Person_Serialize,
   PersonMeeting_Serialize,
+  PersonSuggestion,
   PersonVoice_Serialize,
+  PlanQuotas_Serialize,
   Proposal_Serialize,
   ProposalKind_Serialize,
   RecordingSettings_Serialize,
   RecordingState_Serialize,
+  RemoteTaskInfo_Serialize,
+  RemoteTasksInfo_Serialize,
   RewrittenLine,
   SavedImage,
   SearchHit_Serialize,
   Segment_Serialize,
+  ServerInfo_Serialize,
   Settings_Deserialize,
   Settings_Serialize,
+  SharedNote_Serialize,
+  ShareInvite,
+  SharePerson_Serialize,
+  SharingOffer_Serialize,
   Silence_Serialize,
   SoundSettings_Serialize,
   Speaker_Serialize,
@@ -75,12 +98,16 @@ import type {
   SwearJar_Serialize,
   SwearJarSettings_Serialize,
   SwearPerson_Serialize,
+  SyncOverview_Serialize,
+  SyncProblem,
+  SyncStatus_Serialize,
   TabSettings_Serialize,
   TalkShare_Serialize,
   TalkSlice_Serialize,
   Task_Serialize,
   TaskRun_Serialize,
   TaskRunDetail_Serialize,
+  TaskRunner_Serialize,
   ToastAction_Serialize,
   ToastRequest_Serialize,
   Transcript_Serialize,
@@ -97,10 +124,12 @@ import type {
 } from "./bindings";
 
 export type {
+  AccountDevice,
   AchievementGroup,
   AchievementId,
   AchievementLadder,
   AiActionStatus,
+  AiChoice,
   AppError,
   AppInfo,
   AssistantImageSupport,
@@ -114,7 +143,10 @@ export type {
   DateField,
   DetectedLocation,
   DetectMode,
+  DeviceApprovalRequest,
+  EntitlementState,
   ErrorCode,
+  GatewayProtocol,
   GraphEdge,
   GraphEdgeKind,
   GraphNodeKind,
@@ -127,6 +159,7 @@ export type {
   ImportPhase,
   ImportRunStatus,
   ImportSample,
+  LinkAccess,
   LinkReason,
   LinkSuggestion,
   LocalLlmModel,
@@ -140,6 +173,7 @@ export type {
   PermissionKind,
   PermissionStatus,
   Permissions,
+  PlanRef,
   PromptChip,
   ProposalSource,
   ProposalStatus,
@@ -148,9 +182,17 @@ export type {
   ReadySound,
   RecordingPhase,
   RecordingTrigger,
+  RecoveryKey,
+  RelayTransport,
   Role,
   SearchFacets,
   SearchSource,
+  ServerAccount,
+  ServerConnection,
+  ServerFeature,
+  ShareRole,
+  SignInMethods,
+  SignUpPolicy,
   SpeakerCount,
   SpeakerDetection,
   SpeakerModel,
@@ -173,6 +215,7 @@ export type {
   TimeOfDay,
   ToastKind,
   ToolTier,
+  TranscriptionService,
   TranscriptionTotals,
   TrashScope,
   TurnEnd,
@@ -186,6 +229,7 @@ export type {
 export type Commands = typeof commands;
 
 export type Note = Note_Serialize;
+export type NoteBodySaved = NoteBodySaved_Serialize;
 export type LinkGraph = LinkGraph_Serialize;
 export type GraphNode = GraphNode_Serialize;
 export type Category = Category_Serialize;
@@ -271,7 +315,10 @@ export type ChatMention = ChatMention_Serialize;
 
 export type Task = Task_Serialize;
 export type TaskRun = TaskRun_Serialize;
+export type TaskRunner = TaskRunner_Serialize;
 export type TaskRunDetail = TaskRunDetail_Serialize;
+export type RemoteTasksInfo = RemoteTasksInfo_Serialize;
+export type RemoteTaskInfo = RemoteTaskInfo_Serialize;
 
 export type ImportDetection = ImportDetection_Serialize;
 export type ImportInput = ImportInput_Deserialize;
@@ -279,6 +326,29 @@ export type ImportKeyStatus = ImportKeyStatus_Serialize;
 export type ImportPreview = ImportPreview_Serialize;
 export type ImportProgress = ImportProgress_Serialize;
 export type ImportRun = ImportRun_Serialize;
+
+export type AccountStatus = AccountStatus_Serialize;
+export type AccountDetails = AccountDetails_Serialize;
+export type ServerInfo = ServerInfo_Serialize;
+export type OperatorLinks = OperatorLinks_Serialize;
+export type Entitlements = Entitlements_Serialize;
+export type PlanQuotas = PlanQuotas_Serialize;
+export type BrowserSignIn = BrowserSignIn_Serialize;
+export type EncryptionStatus = EncryptionStatus_Serialize;
+export type AccountPasskey = AccountPasskey_Serialize;
+export type PasskeyAdding = PasskeyAdding_Serialize;
+export type SyncStatus = SyncStatus_Serialize;
+export type SyncOverview = SyncOverview_Serialize;
+export type { SyncProblem };
+export type GatewayModel = GatewayModel_Serialize;
+export type { AccountUsage };
+
+export type NoteSharing = NoteSharing_Serialize;
+export type SharePerson = SharePerson_Serialize;
+export type SharingOffer = SharingOffer_Serialize;
+export type SharedNote = SharedNote_Serialize;
+export type { NoAccount, PersonSuggestion, ShareInvite };
+export type AddedPerson = AddedPerson_Serialize;
 
 export type ToastRequest = ToastRequest_Serialize;
 export type ToastAction = ToastAction_Serialize;

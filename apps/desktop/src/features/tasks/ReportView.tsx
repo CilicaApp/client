@@ -188,9 +188,13 @@ export function ReportView({ runId }: { runId: string }) {
                   )}
                 </div>
               </header>
+              {data.run.on_server && (
+                <p className="t-callout nt-faint">Ran on the Cilica server.</p>
+              )}
               {data.run.status === "failed" && (
                 <ThreadNotice icon={CircleAlert} tone="danger">
-                  {data.run.error ?? "The run failed."} Run the task again from Scheduled tasks.
+                  {data.run.error ?? "The run failed."}
+                  {data.run.on_server ? "" : " Run the task again from Scheduled tasks."}
                 </ThreadNotice>
               )}
               {data.run.status !== "running" &&

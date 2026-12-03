@@ -6,7 +6,7 @@
  * is the physical key (from `KeyboardEvent.code`), so shortcuts work on every keyboard layout.
  * Overrides live in `settings.keybinds` (action id → accelerator; "" unbinds an action).
  */
-import { isMac } from "../platform";
+import { isMac, isWeb } from "@/app/platform";
 
 export type KeybindScope =
   /** Registered by the backend as a global hotkey; works while Cilica is in the background. */
@@ -44,6 +44,8 @@ export interface ActionDef {
   rebindable?: boolean;
   /** Offered as a command in the palette. */
   inPalette?: boolean;
+  /** Needs the computer (recording, the assistant, files): left out of the web editor. */
+  desktopOnly?: boolean;
 }
 
 export const ACTIONS = [
@@ -84,6 +86,7 @@ export const ACTIONS = [
   },
   {
     id: "note.insertImage",
+    desktopOnly: true,
     label: "Insert image",
     group: "Notes",
     defaultKeys: "Mod+Shift+I",
@@ -102,6 +105,7 @@ export const ACTIONS = [
   },
   {
     id: "note.togglePanel",
+    desktopOnly: true,
     label: "Swap Notes and Transcript",
     group: "Notes",
     defaultKeys: "Mod+E",
@@ -111,6 +115,7 @@ export const ACTIONS = [
   },
   {
     id: "note.history",
+    desktopOnly: true,
     label: "Show note history",
     group: "Notes",
     defaultKeys: null,
@@ -128,6 +133,7 @@ export const ACTIONS = [
   },
   {
     id: "recording.toggle",
+    desktopOnly: true,
     label: "Start or stop recording",
     group: "Recording",
     defaultKeys: "Mod+Shift+R",
@@ -137,6 +143,7 @@ export const ACTIONS = [
   },
   {
     id: "assistant.toggle",
+    desktopOnly: true,
     label: "Toggle assistant",
     group: "View",
     defaultKeys: "Mod+J",
@@ -182,6 +189,7 @@ export const ACTIONS = [
   },
   {
     id: "assistant.newThread",
+    desktopOnly: true,
     label: "New conversation with Cilica",
     group: "View",
     defaultKeys: null,
@@ -200,6 +208,7 @@ export const ACTIONS = [
   },
   {
     id: "people.open",
+    desktopOnly: true,
     label: "Open Saved people",
     group: "General",
     defaultKeys: null,
@@ -209,6 +218,7 @@ export const ACTIONS = [
   },
   {
     id: "tasks.open",
+    desktopOnly: true,
     label: "Open Scheduled tasks",
     group: "General",
     defaultKeys: null,
@@ -218,6 +228,7 @@ export const ACTIONS = [
   },
   {
     id: "activity.open",
+    desktopOnly: true,
     label: "Open Cilica activity",
     group: "General",
     defaultKeys: null,
@@ -505,6 +516,11 @@ export const ACTIONS = [
 
 export type ActionId = (typeof ACTIONS)[number]["id"];
 
+/** The actions this build offers: all of them, or in the web editor those that don't need a computer. */
+export const AVAILABLE_ACTIONS: readonly (typeof ACTIONS)[number][] = isWeb
+  ? ACTIONS.filter((a) => !(a as ActionDef).desktopOnly)
+  : ACTIONS;
+
 const BY_ID = new Map<string, ActionDef>(ACTIONS.map((a) => [a.id, a]));
 
 export function getAction(id: string): ActionDef | undefined {
@@ -674,7 +690,7 @@ export function effectiveKeys(action: ActionDef, overrides: Overrides): string |
 /** Every action with its effective accelerator. */
 export function resolveBindings(
   overrides: Overrides,
-  actions: readonly ActionDef[] = ACTIONS,
+  actions: readonly ActionDef[] = AVAILABLE_ACTIONS,
 ): Map<string, string | null> {
   return new Map(actions.map((a) => [a.id, effectiveKeys(a, overrides)]));
 }
@@ -683,7 +699,7 @@ export function resolveBindings(
 export function matchAction(
   accelerator: string,
   overrides: Overrides,
-  actions: readonly ActionDef[] = ACTIONS,
+  actions: readonly ActionDef[] = AVAILABLE_ACTIONS,
 ): ActionDef | undefined {
   return actions.find((a) => effectiveKeys(a, overrides) === accelerator);
 }
@@ -693,7 +709,7 @@ export function findConflict(
   actionId: string,
   accelerator: string,
   overrides: Overrides,
-  actions: readonly ActionDef[] = ACTIONS,
+  actions: readonly ActionDef[] = AVAILABLE_ACTIONS,
 ): ActionDef | undefined {
   const target = normalizeAccelerator(accelerator);
   if (!target) return undefined;
@@ -703,7 +719,7 @@ export function findConflict(
 /** Groups of action ids that share one accelerator. */
 export function listConflicts(
   overrides: Overrides,
-  actions: readonly ActionDef[] = ACTIONS,
+  actions: readonly ActionDef[] = AVAILABLE_ACTIONS,
 ): string[][] {
   const byKeys = new Map<string, string[]>();
   for (const action of actions) {
@@ -724,7 +740,7 @@ export function rebind(
   accelerator: string | null,
   options: { replace?: boolean; actions?: readonly ActionDef[] } = {},
 ): Record<string, string> {
-  const actions = options.actions ?? ACTIONS;
+  const actions = options.actions ?? AVAILABLE_ACTIONS;
   const next: Record<string, string> = { ...overrides };
   const action = actions.find((a) => a.id === actionId);
   if (!action) return next;

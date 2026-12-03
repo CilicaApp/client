@@ -18,6 +18,7 @@ export type SettingsPageId =
   | "transcription"
   | "cilica"
   | "sounds"
+  | "account"
   | "swear_jar"
   | "achievements"
   | "tabs";

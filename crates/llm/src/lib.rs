@@ -3,8 +3,9 @@
 //! - [`Provider`] streams one model response: text deltas, tool calls and a final [`Completion`]
 //!   (stop reason, usage and the full assistant content to store and replay).
 //! - [`anthropic::AnthropicProvider`] (default), [`openai::OpenAiCompatProvider`] (OpenAI, OpenRouter,
-//!   Groq, LM Studio and Ollama's OpenAI-compatible endpoint), [`claude_code`] (experimental bridge to
-//!   the user's `claude` CLI) and [`mock::MockProvider`] for tests.
+//!   Groq, LM Studio and Ollama's OpenAI-compatible endpoint), [`cilica::CilicaProvider`] (the
+//!   signed-in server's AI gateway), [`claude_code`] (experimental bridge to the user's `claude` CLI)
+//!   and [`mock::MockProvider`] for tests.
 //!
 //! API keys are never stored here: providers take a [`KeyLoader`] closure and call it per request.
 //! Keys never appear in errors, logs or the returned data.
@@ -12,14 +13,15 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-use futures::{Stream, StreamExt};
 use cilica_domain::{AppError, ErrorCode};
+use futures::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use tokio_util::sync::CancellationToken;
 
 pub mod anthropic;
+pub mod cilica;
 pub mod claude_code;
 mod http;
 pub mod mock;
@@ -80,13 +82,25 @@ impl ContentBlock {
     }
 
     /// A tool result without images.
-    pub fn tool_result(tool_use_id: impl Into<String>, content: impl Into<String>, is_error: bool) -> Self {
-        Self::ToolResult { tool_use_id: tool_use_id.into(), content: content.into(), is_error, images: Vec::new() }
+    pub fn tool_result(
+        tool_use_id: impl Into<String>,
+        content: impl Into<String>,
+        is_error: bool,
+    ) -> Self {
+        Self::ToolResult {
+            tool_use_id: tool_use_id.into(),
+            content: content.into(),
+            is_error,
+            images: Vec::new(),
+        }
     }
 
     /// True for blocks that belong to one provider's internals (thinking, opaque).
     pub fn is_provider_internal(&self) -> bool {
-        matches!(self, Self::Thinking { .. } | Self::RedactedThinking { .. } | Self::Opaque { .. })
+        matches!(
+            self,
+            Self::Thinking { .. } | Self::RedactedThinking { .. } | Self::Opaque { .. }
+        )
     }
 }
 
@@ -123,11 +137,17 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn user(text: impl Into<String>) -> Self {
-        Self { role: ChatRole::User, content: vec![ContentBlock::text(text)] }
+        Self {
+            role: ChatRole::User,
+            content: vec![ContentBlock::text(text)],
+        }
     }
 
     pub fn assistant(text: impl Into<String>) -> Self {
-        Self { role: ChatRole::Assistant, content: vec![ContentBlock::text(text)] }
+        Self {
+            role: ChatRole::Assistant,
+            content: vec![ContentBlock::text(text)],
+        }
     }
 
     /// All text blocks joined.
@@ -147,9 +167,11 @@ impl ChatMessage {
         self.content
             .iter()
             .filter_map(|b| match b {
-                ContentBlock::ToolUse { id, name, input } => {
-                    Some(ToolCall { id: id.clone(), name: name.clone(), input: input.clone() })
-                }
+                ContentBlock::ToolUse { id, name, input } => Some(ToolCall {
+                    id: id.clone(),
+                    name: name.clone(),
+                    input: input.clone(),
+                }),
                 _ => None,
             })
             .collect()
@@ -187,8 +209,19 @@ pub struct ChatRequest {
 }
 
 impl ChatRequest {
-    pub fn new(model: impl Into<String>, system: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
-        Self { model: model.into(), system: system.into(), messages, tools: Vec::new(), max_tokens: 4096, effort: None }
+    pub fn new(
+        model: impl Into<String>,
+        system: impl Into<String>,
+        messages: Vec<ChatMessage>,
+    ) -> Self {
+        Self {
+            model: model.into(),
+            system: system.into(),
+            messages,
+            tools: Vec::new(),
+            max_tokens: 4096,
+            effort: None,
+        }
     }
 }
 
@@ -283,7 +316,9 @@ pub async fn complete(
 pub(crate) fn receiver_stream<T: Send + 'static>(
     rx: tokio::sync::mpsc::Receiver<T>,
 ) -> Pin<Box<dyn Stream<Item = T> + Send>> {
-    Box::pin(futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) }))
+    Box::pin(futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    }))
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────
@@ -313,12 +348,24 @@ pub enum LlmError {
     Protocol(String),
     #[error("{0}")]
     Unavailable(String),
+    /// The Cilica server's AI gateway turned the request down.
+    #[error(transparent)]
+    Cilica(#[from] cilica::GatewayRefusal),
 }
 
 impl LlmError {
     /// Worth retrying after a pause.
     pub fn is_retryable(&self) -> bool {
-        matches!(self, Self::RateLimited { .. } | Self::Overloaded { .. } | Self::Server { .. } | Self::Network { .. })
+        match self {
+            Self::Cilica(refusal) => refusal.is_retryable(),
+            _ => matches!(
+                self,
+                Self::RateLimited { .. }
+                    | Self::Overloaded { .. }
+                    | Self::Server { .. }
+                    | Self::Network { .. }
+            ),
+        }
     }
 }
 
@@ -326,6 +373,7 @@ impl From<LlmError> for AppError {
     fn from(e: LlmError) -> Self {
         let code = match &e {
             LlmError::MissingKey { .. } | LlmError::Unavailable(_) => ErrorCode::Unavailable,
+            LlmError::Cilica(refusal) if refusal.needs_action() => ErrorCode::Unavailable,
             LlmError::Cancelled => ErrorCode::Cancelled,
             LlmError::Auth { .. } => ErrorCode::PermissionDenied,
             _ => ErrorCode::Upstream,
@@ -343,9 +391,16 @@ mod tests {
         let msg = ChatMessage {
             role: ChatRole::Assistant,
             content: vec![
-                ContentBlock::Thinking { thinking: String::new(), signature: "sig".into() },
+                ContentBlock::Thinking {
+                    thinking: String::new(),
+                    signature: "sig".into(),
+                },
                 ContentBlock::text("Hi"),
-                ContentBlock::ToolUse { id: "t1".into(), name: "get_note".into(), input: serde_json::json!({"note_id": "x"}) },
+                ContentBlock::ToolUse {
+                    id: "t1".into(),
+                    name: "get_note".into(),
+                    input: serde_json::json!({"note_id": "x"}),
+                },
             ],
         };
         let json = serde_json::to_string(&msg).unwrap();
@@ -362,26 +417,39 @@ mod tests {
             tool_use_id: "t1".into(),
             content: "1 image".into(),
             is_error: false,
-            images: vec![ToolImage { path: "attachments/0123456789abcdef0123456789abcdef.png".into(), media_type: "image/png".into(), data: Some("QUJD".into()) }],
+            images: vec![ToolImage {
+                path: "attachments/0123456789abcdef0123456789abcdef.png".into(),
+                media_type: "image/png".into(),
+                data: Some("QUJD".into()),
+            }],
         };
         let json = serde_json::to_string(&block).unwrap();
         assert!(json.contains("\"path\":\"attachments/0123456789abcdef0123456789abcdef.png\""));
         assert!(!json.contains("QUJD"), "image bytes are never stored");
         let back: ContentBlock = serde_json::from_str(&json).unwrap();
-        let ContentBlock::ToolResult { images, .. } = &back else { panic!() };
+        let ContentBlock::ToolResult { images, .. } = &back else {
+            panic!()
+        };
         assert_eq!(images[0].data, None);
         assert_eq!(images[0].media_type, "image/png");
 
         // A row from before images: no field at all, and none written for a plain result
-        let old: ContentBlock = serde_json::from_str(r#"{"type":"tool_result","tool_use_id":"t0","content":"ok"}"#).unwrap();
+        let old: ContentBlock =
+            serde_json::from_str(r#"{"type":"tool_result","tool_use_id":"t0","content":"ok"}"#)
+                .unwrap();
         assert_eq!(old, ContentBlock::tool_result("t0", "ok", false));
         assert!(!serde_json::to_string(&old).unwrap().contains("images"));
     }
 
     #[test]
     fn error_messages_are_for_people() {
-        let e = LlmError::Auth { provider: "Anthropic".into() };
-        assert_eq!(e.to_string(), "That key was rejected by Anthropic. Check it and paste it again.");
+        let e = LlmError::Auth {
+            provider: "Anthropic".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "That key was rejected by Anthropic. Check it and paste it again."
+        );
         let app: AppError = e.into();
         assert_eq!(app.code, ErrorCode::PermissionDenied);
     }

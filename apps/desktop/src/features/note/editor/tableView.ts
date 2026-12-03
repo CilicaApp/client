@@ -255,7 +255,7 @@ export class NoteTableView extends TableView {
 }
 
 /** The table, drawn with its filter and sums. */
-export const NoteTable = Table.extend({
+export const TableWithTools = Table.extend({
   addNodeView() {
     return ({ node, editor, getPos }) =>
       new NoteTableView(node, this.options.cellMinWidth, editor, getPos);

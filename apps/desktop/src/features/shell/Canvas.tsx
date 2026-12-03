@@ -8,6 +8,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ReactNode } from "react";
 import { reducedTransition, springs, tweens } from "@/app/motion";
+import { can } from "@/app/platform";
 import { useRouter, type View } from "@/app/router";
 import { AchievementsLayer } from "@/features/achievements/AchievementsLayer";
 import { ActivityView } from "@/features/activity/ActivityView";
@@ -43,13 +44,13 @@ function renderView(view: View): ReactNode {
     case "settings":
       return <SettingsView page={view.page} />;
     case "people":
-      return <PeopleView personId={view.personId} />;
+      return can.people ? <PeopleView personId={view.personId} /> : <HomeView />;
     case "graph":
       return <GraphView focus={view.focus} />;
     case "tasks":
-      return <TasksView taskRunId={view.taskRunId} />;
+      return can.assistant ? <TasksView taskRunId={view.taskRunId} /> : <HomeView />;
     case "activity":
-      return <ActivityView />;
+      return can.assistant ? <ActivityView /> : <HomeView />;
     case "newtab":
       return <NewTabView />;
   }
@@ -116,8 +117,8 @@ export function Canvas() {
           )}
         </motion.div>
       </AnimatePresence>
-      <SwearJarLayer />
-      <AchievementsLayer />
+      {can.swearJar && <SwearJarLayer />}
+      {can.achievements && <AchievementsLayer />}
     </>
   );
 }

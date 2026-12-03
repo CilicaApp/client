@@ -1,0 +1,323 @@
+{
+  "markdown": "Autolink [https://example.com/path?q=1](https://example.com/path?q=1) and [www.example.com](http://www.example.com) and [https://x.y](https://x.y).\n\nEmail: [someone@example.com](mailto:someone@example.com) and mailto in angle brackets [mailto:a@b.co](mailto:a@b.co).\n\nTrailing punctuation: see [https://example.com/a](https://example.com/a). Or ([https://example.com/b](https://example.com/b)).",
+  "markdownFromY": "Autolink [https://example.com/path?q=1](https://example.com/path?q=1) and [www.example.com](http://www.example.com) and [https://x.y](https://x.y).\n\nEmail: [someone@example.com](mailto:someone@example.com) and mailto in angle brackets [mailto:a@b.co](mailto:a@b.co).\n\nTrailing punctuation: see [https://example.com/a](https://example.com/a). Or ([https://example.com/b](https://example.com/b)).",
+  "markdownTwice": "Autolink [https://example.com/path?q=1](https://example.com/path?q=1) and [www.example.com](http://www.example.com) and [https://x.y](https://x.y).\n\nEmail: [someone@example.com](mailto:someone@example.com) and mailto in angle brackets [mailto:a@b.co](mailto:a@b.co).\n\nTrailing punctuation: see [https://example.com/a](https://example.com/a). Or ([https://example.com/b](https://example.com/b)).",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "text": "Autolink ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com/path?q=1",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "https://example.com/path?q=1",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "http://www.example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "www.example.com",
+            "type": "text"
+          },
+          {
+            "text": " and ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "https://x.y",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Email: ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "mailto:someone@example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "someone@example.com",
+            "type": "text"
+          },
+          {
+            "text": " and mailto in angle brackets ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "mailto:a@b.co",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "mailto:a@b.co",
+            "type": "text"
+          },
+          {
+            "text": ".",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Trailing punctuation: see ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com/a",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "https://example.com/a",
+            "type": "text"
+          },
+          {
+            "text": ". Or (",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "attrs": {
+                  "class": null,
+                  "href": "https://example.com/b",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                },
+                "type": "link"
+              }
+            ],
+            "text": "https://example.com/b",
+            "type": "text"
+          },
+          {
+            "text": ").",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Autolink "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://example.com/path?q=1",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "https://example.com/path?q=1"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "http://www.example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "www.example.com"
+            },
+            {
+              "insert": " and "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://x.y",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "https://x.y"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Email: "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "mailto:someone@example.com",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "someone@example.com"
+            },
+            {
+              "insert": " and mailto in angle brackets "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "mailto:a@b.co",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "mailto:a@b.co"
+            },
+            {
+              "insert": "."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Trailing punctuation: see "
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://example.com/a",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "https://example.com/a"
+            },
+            {
+              "insert": ". Or ("
+            },
+            {
+              "attributes": {
+                "link": {
+                  "class": null,
+                  "href": "https://example.com/b",
+                  "rel": "noopener noreferrer nofollow",
+                  "target": "_blank",
+                  "title": null
+                }
+              },
+              "insert": "https://example.com/b"
+            },
+            {
+              "insert": ")."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

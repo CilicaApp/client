@@ -807,7 +807,7 @@ async fn task_run(e: &Env) -> (cilica_domain::Task, TaskRun) {
         enabled: true,
     };
     let task = e.agent.db().insert_task(&draft, true, None).await.unwrap();
-    let run = TaskRun { id: new_id(), task_id: task.id, started_at: now(), finished_at: None, status: TaskRunStatus::Running, summary: String::new(), error: None };
+    let run = TaskRun { id: new_id(), task_id: task.id, started_at: now(), finished_at: None, status: TaskRunStatus::Running, summary: String::new(), error: None, on_server: false };
     e.agent.db().insert_task_run(&run).await.unwrap();
     (task, run)
 }
@@ -1011,7 +1011,8 @@ async fn integration_with_the_real_store() {
     let edit = agent.runner().call(&ctx, "edit_note", &json!({"note_id": note.id.to_string(), "edits": [{"find": "40k", "replace": "45k"}]})).await;
     let p = edit.proposal.unwrap();
     agent.apply_proposal(p.id, None).await.unwrap();
-    assert_eq!(db.get_note(note.id).await.unwrap().body_md, "Budget is 45k.\n");
+    // The note's document derives the body: the editor's Markdown, without the trailing newline
+    assert_eq!(db.get_note(note.id).await.unwrap().body_md, "Budget is 45k.");
     let versions = db.list_note_versions(note.id).await.unwrap();
     assert_eq!(versions[0].ai_action_id, Some(edit.action.id));
 
@@ -1022,9 +1023,49 @@ async fn integration_with_the_real_store() {
 
     assert_eq!(agent.undo_turn(ctx.turn_id).await.unwrap(), 4);
     assert!(db.get_note(other.id).await.unwrap().deleted_at.is_none());
-    assert_eq!(db.get_note(note.id).await.unwrap().body_md, "Budget is 40k.\n");
+    assert_eq!(db.get_note(note.id).await.unwrap().body_md, "Budget is 40k.");
     assert_eq!(db.get_note(note.id).await.unwrap().category_id, None);
     assert!(db.list_categories().await.unwrap().is_empty());
+}
+
+/// An accepted edit lands on the note's Yjs document as one small transaction, so typing the
+/// editor has not saved yet merges with it instead of being overwritten (or overwriting it).
+#[tokio::test]
+async fn an_assistant_edit_merges_with_typing_in_the_open_editor() {
+    use cilica_notedoc::NoteDoc;
+
+    let db = cilica_store::Db::open_in_memory().await.unwrap();
+    let notes: Arc<dyn NoteStore> = Arc::new(DbNoteStore(db.clone()));
+    let mock = Arc::new(MockProvider::new(vec![]).with_fallback("Done."));
+    let agent = Agent::new(db.clone(), notes, Arc::new(RecordingSink::default()), Arc::new(StaticProviders::new(mock)));
+    let ctx = CallContext::chat(None, new_id(), false, None);
+    let note = db.create_note(cilica_store::NewNote { title: "Acme".into(), body_md: "Budget is 40k.\n\nOwner is Sam.".into(), ..Default::default() }).await.unwrap();
+
+    // The note is open in the editor, a replica of its own
+    let editor = NoteDoc::with_client_id(0x0e_d170);
+    editor.apply_update(&db.note_doc_diff(note.id, None).await.unwrap()).unwrap();
+    let opened = editor.state_vector();
+
+    // Cilica proposes an edit; the person types in another paragraph; the edit is accepted
+    let edit = agent.runner().call(&ctx, "edit_note", &json!({"note_id": note.id.to_string(), "edits": [{"find": "40k", "replace": "45k"}]})).await;
+    editor.apply_markdown("Budget is 40k.\n\nOwner is Sam, then Priya.").unwrap();
+    let typed = editor.encode_diff(&opened).unwrap();
+    agent.apply_proposal(edit.proposal.unwrap().id, None).await.unwrap();
+
+    // The editor's save arrives after the edit: both are kept
+    let saved = db.apply_note_doc_update(note.id, &typed).await.unwrap();
+    assert_eq!(saved.body_md, "Budget is 45k.\n\nOwner is Sam, then Priya.");
+
+    // The edit was a splice, not a rewrite: the editor catching up gets only the changed text
+    let catch_up = db.note_doc_diff(note.id, Some(&editor.state_vector())).await.unwrap();
+    let whole = db.note_doc_diff(note.id, None).await.unwrap();
+    assert!(catch_up.len() * 2 < whole.len(), "{} vs {}", catch_up.len(), whole.len());
+    editor.apply_update(&catch_up).unwrap();
+    assert_eq!(editor.to_markdown().unwrap(), saved.body_md);
+
+    // Undo would now overwrite the typing, so it refuses and the note is left as it is
+    assert!(agent.undo_turn(ctx.turn_id).await.is_err());
+    assert_eq!(db.get_note(note.id).await.unwrap().body_md, saved.body_md);
 }
 
 #[tokio::test]

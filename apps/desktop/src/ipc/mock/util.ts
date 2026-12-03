@@ -1,7 +1,6 @@
 /** Small helpers shared by the mock backend. */
 
 import type { AppError, ErrorCode } from "@/ipc/types";
-import { bodyOf } from "@/lib/properties";
 
 let counter = 0;
 
@@ -79,43 +78,6 @@ export function clock(ms: number): string {
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-/** Strip Markdown to plain text (for snippets and search). */
-export function stripMarkdown(md: string): string {
-  return md
-    .replace(/```[^\n]*\n([\s\S]*?)```/g, "$1")
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s*>\s?/gm, "")
-    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/gm, "")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/^\s*\d+\.\s+/gm, "")
-    .replace(/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/gm, "")
-    .replace(/\|/g, " ")
-    .replace(/(\*\*|__)(.*?)\1/g, "$2")
-    .replace(/(\*|_)(.*?)\1/g, "$2")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{2,}/g, "\n")
-    .trim();
-}
-
-/** First non-heading line of text, as plain text, for the sidebar snippet. */
-export function snippetFrom(md: string): string {
-  for (const raw of bodyOf(md).split("\n")) {
-    const line = raw.trim();
-    if (!line || /^#{1,6}\s/.test(line) || /^```/.test(line) || /^\|?\s*:?-{3,}/.test(line))
-      continue;
-    const text = stripMarkdown(line);
-    if (text) return text.length > 120 ? `${text.slice(0, 119).trimEnd()}…` : text;
-  }
-  return "";
-}
-
-export function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 /** Split text into word chunks that keep their trailing whitespace, for streaming. */
 export function wordChunks(text: string, wordsPerChunk = 1): string[] {
   const tokens = text.match(/\S+\s*|\s+/g) ?? [];
@@ -124,4 +86,10 @@ export function wordChunks(text: string, wordsPerChunk = 1): string[] {
     out.push(tokens.slice(i, i + wordsPerChunk).join(""));
   }
   return out;
+}
+
+/** A URL flag, when running in a browser. */
+export function flag(name: string): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get(name);
 }

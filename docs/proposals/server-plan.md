@@ -29,19 +29,19 @@ These rules hold throughout:
 
 The server uses what Bun ships with before reaching for a package. Fewer dependencies means a smaller attack surface, fewer supply-chain risks, faster installs and a smaller single binary.
 
-| Need | Bun built-in | Replaces |
-| --- | --- | --- |
-| HTTP server, WebSockets and topic pub/sub | `Bun.serve` (routes, `websocket`, `server.publish`) | ws, socket.io |
-| PostgreSQL client | `Bun.sql` (Drizzle has a Bun SQL driver) | pg, postgres.js |
-| Valkey/Redis client | `Bun.redis` | ioredis, node-redis |
-| S3-compatible storage, local files | `Bun.s3`, `Bun.file` | AWS SDK |
-| Password hashing | `Bun.password` (Argon2id), plugged into Better Auth's hash and verify hooks | bcrypt, argon2 |
-| Hashes, HMAC, random tokens, AES-GCM, Ed25519 verify | Web Crypto (`crypto.subtle`, `crypto.getRandomValues`) and `Bun.CryptoHasher` | libsodium, node-forge |
-| Bundling the admin dashboard | Bun's bundler and HTML imports | Vite, webpack |
-| Single binary with the dashboard embedded | `bun build --compile` | pkg, Docker-only installs |
-| Tests | `bun test` | Jest, Vitest |
-| Scripts, `.env` loading | `Bun.$`, built-in `.env` support | zx, dotenv |
-| Dependency audit | `bun audit` in CI | |
+| Need                                                 | Bun built-in                                                                  | Replaces                  |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------- |
+| HTTP server, WebSockets and topic pub/sub            | `Bun.serve` (routes, `websocket`, `server.publish`)                           | ws, socket.io             |
+| PostgreSQL client                                    | `Bun.sql` (Drizzle has a Bun SQL driver)                                      | pg, postgres.js           |
+| Valkey/Redis client                                  | `Bun.redis`                                                                   | ioredis, node-redis       |
+| S3-compatible storage, local files                   | `Bun.s3`, `Bun.file`                                                          | AWS SDK                   |
+| Password hashing                                     | `Bun.password` (Argon2id), plugged into Better Auth's hash and verify hooks   | bcrypt, argon2            |
+| Hashes, HMAC, random tokens, AES-GCM, Ed25519 verify | Web Crypto (`crypto.subtle`, `crypto.getRandomValues`) and `Bun.CryptoHasher` | libsodium, node-forge     |
+| Bundling the admin dashboard                         | Bun's bundler and HTML imports                                                | Vite, webpack             |
+| Single binary with the dashboard embedded            | `bun build --compile`                                                         | pkg, Docker-only installs |
+| Tests                                                | `bun test`                                                                    | Jest, Vitest              |
+| Scripts, `.env` loading                              | `Bun.$`, built-in `.env` support                                              | zx, dotenv                |
+| Dependency audit                                     | `bun audit` in CI                                                             |                           |
 
 **Why the server needs no crypto library.** End-to-end encryption happens in the clients, in the Rust core (§2, Rust shared core). The server only stores and relays ciphertext. Its own cryptography is ordinary: hashing passwords and API keys, signing webhooks, generating tokens, and encrypting its own secrets at rest with AES-256-GCM under a master key. Web Crypto and `Bun.password` cover all of it. The one place that opens task keys is the Rust task runner (§12), which uses the same Rust crypto core as the app.
 
@@ -49,33 +49,33 @@ The server uses what Bun ships with before reaching for a package. Fewer depende
 
 ### The full stack
 
-| Concern | Choice | Notes |
-| --- | --- | --- |
-| Runtime and package manager | **Bun** | See above |
-| Language | TypeScript (strict) | |
-| HTTP framework | **Hono** on `Bun.serve` | Small and dependency-free. It gives middleware, request validation and **OpenAPI generation** for the management API. Better Auth mounts into it directly. WebSockets use `Bun.serve` directly |
-| Validation | **Zod** | Better Auth already depends on it, so it adds nothing. One schema drives validation and the OpenAPI document |
-| Auth | **Better Auth** | Plugins in §5 |
-| Database | **PostgreSQL** | The only required service, for Cloud and self-host alike |
-| ORM and migrations | **Drizzle** (+ drizzle-kit) on `Bun.sql` | Better Auth's Drizzle adapter keeps auth tables in the same schema and migrations |
-| Background jobs | A small **Postgres-backed queue** built in the server on `Bun.sql` (`FOR UPDATE SKIP LOCKED`) | Replaces pg-boss and its `pg` dependency. Delayed jobs, retries with backoff, cron schedules, per-account fairness |
-| Realtime | `Bun.serve` WebSockets | In-process fan-out on one node. **Valkey** pub/sub through `Bun.redis` when there's more than one node |
-| Cache and rate limits | In memory on one node, **Valkey** when there's more than one | Also used as Better Auth's secondary storage for sessions at scale |
-| Blob storage | **S3-compatible** through `Bun.s3` (Cloudflare R2 or similar for Cloud), or **local disk** for self-host | One storage interface, two drivers |
-| Email | SMTP, or an HTTP provider (Resend, Postmark) through `fetch` | Bun has no SMTP client, so SMTP is the one place a small mail package is allowed |
-| Wire protocol | **Protobuf** (Buf, `@bufbuild/protobuf`) over HTTPS and binary WebSocket frames | One schema generates TypeScript types for the server and web client and Rust types for the desktop app. Ciphertext is binary, so binary framing saves base64 overhead. The management API is plain JSON with an OpenAPI document instead, since other services call it |
-| Client crypto | libsodium primitives, implemented in the Rust core | X25519 for key exchange and sealed boxes, Ed25519 for signatures, XChaCha20-Poly1305 for content, Argon2id for passphrases, BLAKE2b for hashes |
-| CRDT | **Yjs** (Rust: `yrs`) | The editor is TipTap, and TipTap's collaboration support is built on Yjs. `yrs` lets the Rust side (assistant, Markdown, import) read and write the same documents |
-| Admin dashboard | **React**, bundled by Bun and embedded in the server | §13 |
-| Observability | OpenTelemetry traces and metrics, structured logs | Content, keys and tokens are never logged. That rule gets a test |
-| Packaging | One build: a Docker image, a compose file (server and Postgres), and a single binary | Configured by environment variables, the admin dashboard, or both. Includes an admin CLI |
+| Concern                     | Choice                                                                                                   | Notes                                                                                                                                                                                                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtime and package manager | **Bun**                                                                                                  | See above                                                                                                                                                                                                                                                              |
+| Language                    | TypeScript (strict)                                                                                      |                                                                                                                                                                                                                                                                        |
+| HTTP framework              | **Hono** on `Bun.serve`                                                                                  | Small and dependency-free. It gives middleware, request validation and **OpenAPI generation** for the management API. Better Auth mounts into it directly. WebSockets use `Bun.serve` directly                                                                         |
+| Validation                  | **Zod**                                                                                                  | Better Auth already depends on it, so it adds nothing. One schema drives validation and the OpenAPI document                                                                                                                                                           |
+| Auth                        | **Better Auth**                                                                                          | Plugins in §5                                                                                                                                                                                                                                                          |
+| Database                    | **PostgreSQL**                                                                                           | The only required service, for Cloud and self-host alike                                                                                                                                                                                                               |
+| ORM and migrations          | **Drizzle** (+ drizzle-kit) on `Bun.sql`                                                                 | Better Auth's Drizzle adapter keeps auth tables in the same schema and migrations                                                                                                                                                                                      |
+| Background jobs             | A small **Postgres-backed queue** built in the server on `Bun.sql` (`FOR UPDATE SKIP LOCKED`)            | Replaces pg-boss and its `pg` dependency. Delayed jobs, retries with backoff, cron schedules, per-account fairness                                                                                                                                                     |
+| Realtime                    | `Bun.serve` WebSockets                                                                                   | In-process fan-out on one node. **Valkey** pub/sub through `Bun.redis` when there's more than one node                                                                                                                                                                 |
+| Cache and rate limits       | In memory on one node, **Valkey** when there's more than one                                             | Also used as Better Auth's secondary storage for sessions at scale                                                                                                                                                                                                     |
+| Blob storage                | **S3-compatible** through `Bun.s3` (Cloudflare R2 or similar for Cloud), or **local disk** for self-host | One storage interface, two drivers                                                                                                                                                                                                                                     |
+| Email                       | SMTP, or an HTTP provider (Resend, Postmark) through `fetch`                                             | Bun has no SMTP client, so SMTP is the one place a small mail package is allowed                                                                                                                                                                                       |
+| Wire protocol               | **Protobuf** (Buf, `@bufbuild/protobuf`) over HTTPS and binary WebSocket frames                          | One schema generates TypeScript types for the server and web client and Rust types for the desktop app. Ciphertext is binary, so binary framing saves base64 overhead. The management API is plain JSON with an OpenAPI document instead, since other services call it |
+| Client crypto               | libsodium primitives, implemented in the Rust core                                                       | X25519 for key exchange and sealed boxes, Ed25519 for signatures, XChaCha20-Poly1305 for content, BLAKE2b for hashes                                                                                                                                                   |
+| CRDT                        | **Yjs** (Rust: `yrs`)                                                                                    | The editor is TipTap, and TipTap's collaboration support is built on Yjs. `yrs` lets the Rust side (assistant, Markdown, import) read and write the same documents                                                                                                     |
+| Admin dashboard             | **React**, bundled by Bun and embedded in the server                                                     | §13                                                                                                                                                                                                                                                                    |
+| Observability               | OpenTelemetry traces and metrics, structured logs                                                        | Content, keys and tokens are never logged. That rule gets a test                                                                                                                                                                                                       |
+| Packaging                   | One build: a Docker image, a compose file (server and Postgres), and a single binary                     | Configured by environment variables, the admin dashboard, or both. Includes an admin CLI                                                                                                                                                                               |
 
 **Rust shared core.** Crypto, the CRDT note model and Markdown conversion are written once in Rust. The desktop app uses them natively, and the web editor uses them compiled to **WebAssembly**. The TypeScript server never needs to decrypt or parse notes, except in the remote task runner (§12), which is a Rust worker. That means one implementation of the security-critical code and one Markdown conversion, so a note looks the same everywhere.
 
 ## 3. System overview
 
 ```
- Desktop app (Tauri)                      Web editor (cilica.si/app)
+ Desktop app (Tauri)                      Web editor (<server>/app)
  ├─ local SQLite (source of truth)        ├─ IndexedDB (local cache)
  ├─ crypto core (Rust)                    ├─ crypto core (WASM)
  ├─ sync engine (Rust)                    ├─ sync engine (WASM / TS)
@@ -135,7 +135,7 @@ A device is connected to **one server at a time**. Multiple accounts are out of 
 
 - Email and password, **magic link**, **passkeys**, and **two-factor** (TOTP). Passwords are hashed with `Bun.password` (Argon2id).
 - Social sign-in (Google, Apple, GitHub) on Cilica Cloud. Self-hosters set up their own or turn it off.
-- **Device authorization** for the desktop app (below).
+- **Redirect sign-in** for the desktop app (below; see `desktop-redirect-sign-in.md`).
 - **Bearer** tokens for desktop and API calls, and **JWT** for short-lived WebSocket and service tokens that the realtime and transcription paths check without a database lookup.
 - **Organization**, for teams (organisations over 10 people, per the licence).
 - **Admin**, for roles (owner, admin, support, billing), suspending accounts and session control. It backs the admin dashboard (§13).
@@ -146,7 +146,7 @@ A device is connected to **one server at a time**. Multiple accounts are out of 
 
 There is no payment plugin in the server. Payments live outside it (§14).
 
-**Desktop sign-in.** The app starts a device-authorization request, opens the server's sign-in page in the system browser with the code filled in, and waits. The person signs in there, with passkeys and social providers working as usual, and approves "Sign in to Cilica on Neo's MacBook". The app receives a session token and stores it in the OS keychain. It never appears in SQLite, logs or IPC payloads. This flow works the same for self-hosted servers and needs no deep-link registration. A `cilica://` deep link can be added later as a shortcut.
+**Desktop sign-in.** The app listens on a loopback address, opens the server's sign-in page in the system browser and waits (OAuth authorization code with PKCE for native apps). The person signs in there, with passkeys and social providers working as usual, and allows "Sign in to Cilica on Neo's MacBook"; the browser comes back to the app with a one-use code, and the app swaps it with its PKCE verifier for a session token, which it stores in the OS keychain. There is no code to compare: a link someone else made sends its code to the computer it's opened on, and the code is useless without the verifier. The token never appears in SQLite, logs or IPC payloads. This flow works the same for self-hosted servers and needs no deep-link registration.
 
 **Signing in is not unlocking.** The account password goes to the server, so it must never be able to decrypt anything. Encryption keys are separate (§6). Signing in on a new device gets you an account. Unlocking your notes there takes an approval from another device or your recovery key.
 
@@ -167,9 +167,9 @@ Keys are **always created on people's devices**. Nothing on the server side, inc
 
 - **Adding a device:** the new device shows a short code. An existing device shows "Allow Neo's iPad?" with the same code, and when approved it sends the account keys over the server, encrypted to the new device's key. The server only relays.
 - **Recovery key:** created at encryption setup and shown once ("Save this somewhere safe. Without it and without your devices, your notes can't be recovered."). The server stores the account keys wrapped by it. Entering it on a new device unlocks the account.
-- **Optional vault passphrase:** lets the web editor unlock without another device. The account keys are wrapped with an Argon2id-derived key and stored on the server. Settings warns that it should be long, because the server holds something that could be guessed offline.
+- **Passkeys:** a passkey unlocks the account on a new browser or computer without another device. The account keys are sealed to a key the passkey's PRF output derives, which never leaves the browser, so the server holds nothing it can open or guess at (crypto.md §11, §18). The same passkey signs in, so a new browser signs in and unlocks with one touch.
 - **Removing a device** revokes its session, deletes its wrapped keys and rotates the personal space key. Old content stays readable to remaining devices. A device that is gone can no longer get new updates.
-- **Losing everything** (every device, the recovery key and the passphrase) means the encrypted data can't be read. The server can still delete the account. Onboarding says this plainly, and so does the admin dashboard when support looks at an account.
+- **Losing everything** (every device, every passkey and the recovery key) means the encrypted data can't be read. The server can still delete the account. Onboarding says this plainly, and so does the admin dashboard when support looks at an account.
 
 ### Trust
 
@@ -229,19 +229,19 @@ Storage is counted on ciphertext size, per account, with a plan limit. Shared sp
 
 It follows the pattern people know from Claude artifacts and Google Docs:
 
-- **General access:** *Only people added* or *Anyone with the link*, and for the link: *can view* or *can edit* (*can comment* once comments exist).
-- **People:** add by email, each with a role (viewer or editor; the owner can transfer ownership), and remove.
+- **General access:** _Only people added_ or _Anyone with the link_, and for the link: _can view_ or _can edit_ (_can comment_ once comments exist).
+- **People:** add by name or email (people from your organisations are suggested as you type), each with a role (viewer or editor; the owner can transfer ownership), and remove.
 - **Copy link.**
 
 ### How it works
 
 - Sharing a note moves it into a **new space**. The sharer's client creates a space key, re-encrypts the note's snapshot under it, and wraps the key for every person added.
-- **Adding someone with an account:** the client wraps the space key for their published key, and they see the note under *Shared with me* on all their devices.
-- **Adding someone without an account:** the invite email's link carries a one-time **invite secret in the URL fragment** (never sent to the server). That secret unlocks a copy of the space key held by the server. When the person signs up and accepts, their client re-wraps the key for their own account and the invite copy is deleted. The sharer doesn't need to be online.
-- **Anyone with the link:** the link is `cilica.si/s/<id>#<key>`. The fragment holds the space key, so the server never sees it. Anyone with the link opens the note in the web editor or the app. The server still checks the link's role, and it only relays updates from editors.
+- **Adding someone with an account:** the client wraps the space key for their published key, and they see the note under _Shared with me_ on all their devices.
+- **Adding someone without an account:** nothing is created. The dialog says they don't have an account on this server and offers the note's **link** instead, sent from the owner's own mail app (`mailto:`) or copied, so its key never passes through the server; anyone with the link can open the note. Where the server's sign-up policy would let them join, it also offers an invite to sign up, which carries no key: once they have keys, the owner's next device online wraps the key for them. A share never gets round the sign-up policy, so on an invite-only server the link is the way in. Someone whose account exists but has no keys yet gets that invite straight away.
+- **Anyone with the link:** the link is `<server>/shared/<id>#<key>` (on Cilica Cloud, `cilica.si/shared/<id>#<key>`). The fragment holds the space key, so the server never sees it. Anyone with the link opens the note in the web editor or the app. The server still checks the link's role, and it only relays updates from editors.
 - **Roles** are enforced twice: the server's ACL refuses writes from viewers, and clients verify that each update is signed by an editor.
-- **Removing someone, or turning off the link,** rotates the space key to a new epoch. They keep what they already had, which is the honest limit of any system like this, and they get nothing new.
-- **Guests don't pay.** A free account can open, edit and keep what's shared with it, and nothing else. The owner's plan covers the shared space.
+- **Removing someone, stopping sharing, or turning off the link,** rotates the space key to a new epoch, so they get nothing new, and their devices delete their copy of the note the next time they're online, telling them once. That can't undo what they copied while they had access, which is the honest limit of any system like this, and the app says so. The owner never loses their note.
+- **Guests don't pay.** A free account can open and edit what's shared with it while it's shared, and nothing else. The owner's plan covers the shared space.
 
 ### Realtime
 
@@ -284,12 +284,13 @@ The server knows **plans** and **entitlements**, and nothing about money.
 
 ## 12. Remote scheduled tasks
 
-Tasks keep their current behaviour, and each one gains **"Run on: this computer / Cilica server"**.
+Tasks keep their current behaviour, and each one gains **"Run on: this computer / Cilica server"**. Since tasks sync, each already names one of the account's computers as its runner (docs/spec.md › Scheduled tasks); the server becomes one more choice in the same "Runs on" setting.
 
-- **Turning on server runs** shows what it means: "The server will be able to read *Work* notes while this task runs. Nothing it reads is kept." The client then creates a **task key**: the keys for exactly the task's scope (for example one category, or all notes), wrapped for the task runner's public key. Only the task runner holds the matching private key, sealed under the server's master key.
-- **Scope** is enforced by what the key opens, not just by a setting.
-- **Running:** the job queue starts the job on schedule, and a **Rust task-runner worker** (built from the app's agent, store and Markdown crates, running against an in-memory database) does the work. It pulls the scope's encrypted documents, decrypts them in memory, runs the agent through the AI gateway with the task's prompt and the same tools, and writes the **proposals** as encrypted records for the owner. Proposals still wait for a person, as now. Then it throws everything away.
-- **Turning the task off, deleting it, or changing its scope** destroys the task key, and the next run needs a new one.
+- **Turning on server runs** shows what it means: "The server will be able to read your notes while this task runs. It only looks at _Work_, and nothing it reads is kept." The client then creates a **task key**: the personal space's keys (every epoch), wrapped for the task runner's public key (crypto.md §9). Personal notes all share one space key, so a task key opens every personal note; the confirmation says so rather than promising less. Only the task runner holds the matching private key, sealed under the server's master key. The runner's key is published with a runner key id; clients pin it on first sight and ask before sealing to a different one.
+- **Scope** is honoured by the runner, not enforced by the key: it opens what it needs to find the task and the notes in scope, drops everything else at once, and gives the agent only the scope. A scope tag (crypto.md §9) binds the key to the scope it was handed over for, so a run whose task's scope changed is refused.
+- **Running:** the job queue starts the job on schedule, and a **Rust task-runner worker** (built from the app's agent, store, notedoc, crypto and sync crates, running against an in-memory database, one process per job) does the work. It pulls the personal space's encrypted records and the bodies of notes in scope, decrypts them in memory, runs the agent through the AI gateway with the task's prompt and the same tools, and writes the result (the run and its **proposals**) as an envelope sealed under the personal space key and signed by the runner, which clients accept from the runner for task results only. Proposals still wait for a person, as now. Then the process exits and everything it read goes with it.
+- **Key changes:** when the personal space key rotates (a device was removed), any of the owner's computers hands over a fresh key by itself; until one does, the task shows that it is waiting for a computer.
+- **Turning the task off, deleting it, changing its scope, or moving it to a computer** destroys the task key, and the next run needs a new one (and the person's agreement again).
 - If the person's computer is also on, the task runs on the server only, so it never runs twice.
 - AI usage from tasks counts toward the account's AI usage.
 - Schedules are spread with a little jitter, so thousands of "every day at 9:00" tasks don't all start in the same second (§15).
@@ -312,7 +313,7 @@ A professional admin dashboard is part of the server, not an add-on. It's what C
 - **Organisations:** members, roles, seats, plan, usage.
 - **Plans:** define plans, features, quotas and add-ons (§10).
 - **Usage:** metering by feature, account and period, with export.
-- **Sharing and reports:** shared links and spaces by metadata, the abuse report queue, and revoking a reported link.
+- **Sharing:** shared links and spaces by metadata, and revoking a link.
 - **Jobs:** queue depth, failed jobs with retry, scheduled tasks and task-runner status.
 - **Integrations:** service accounts and API keys, webhooks with their delivery log and replay (§14).
 - **Settings:** sign-up policy (open, invite only, allowed email domains, closed), sign-in methods, email, storage, transcription and AI providers with their models and limits, operator links, server name and branding.
@@ -323,7 +324,7 @@ A professional admin dashboard is part of the server, not an add-on. It's what C
 ### Security
 
 - Admin access needs a **passkey or two-factor**. Destructive actions (deleting an account, rotating secrets) ask to confirm identity again.
-- Roles limit what each admin sees and does. *Support* is read-only on accounts and can't change plans. *Billing* can change plans and see usage, and nothing else.
+- Roles limit what each admin sees and does. _Support_ is read-only on accounts and can't change plans. _Billing_ can change plans and see usage, and nothing else.
 - **No impersonation.** It couldn't show content anyway, and it would be a risk. Support works from metadata and the person's own description.
 - Admin sessions are short. Every action goes into an append-only **audit log** with who, what, when, from where, and the before and after values.
 - First run on a fresh self-hosted server opens a **setup page** that creates the owner account, protected by a one-time code printed in the server's log.
@@ -337,7 +338,7 @@ A secure, versioned API that lets other services run the server without changing
 - **Service accounts** each have one or more **API keys** with **scopes**, for example: accounts read or write, organisations read or write, entitlements write, usage read, sharing moderation, webhooks manage. Keys are shown once, stored as hashes, can expire, can be restricted to IP ranges, and can be rotated with an overlap so nothing breaks.
 - **Requests can be signed** (HMAC with a timestamp) on top of the key, which protects against replay and leaked logs. Running it behind mutual TLS at the proxy is documented for operators who want it.
 - **What it can do:** create, find, update, suspend and delete accounts; send sign-up, verification and sign-in emails; create and manage organisations, members and seats; define plans and set entitlements; read usage and metering; moderate shared links; manage webhooks.
-- **What it can't do:** anything with content or keys. There is no endpoint that could return a note or reset someone's encryption, because the server has neither. Creating an account through the API makes the account, and the person's own device creates their keys on first sign-in.
+- **What it can't do:** anything with content or keys. There is no endpoint that could return a note or recover someone's keys, because the server has neither. Only the person can clear their own keys, by starting over (which deletes everything encrypted with them). Creating an account through the API makes the account, and the person's own device creates their keys on first sign-in.
 - **Built for machines:** JSON, an **OpenAPI document** generated from the same schemas that validate requests, cursor pagination, **idempotency keys** on every write so retries are safe, consistent error codes, per-key rate limits, and a stable version prefix with documented deprecations.
 - Every call is written to the audit log with the service account and key that made it.
 
@@ -345,7 +346,7 @@ A secure, versioned API that lets other services run the server without changing
 
 The server tells other services what happened, so they don't have to poll.
 
-- Events such as: account created, verified, suspended or deleted; organisation member added or removed; entitlement changed or expiring; usage threshold reached; usage period closed; link reported.
+- Events such as: account created, verified, suspended or deleted; organisation member added or removed; entitlement changed or expiring; usage threshold reached; usage period closed.
 - Each delivery is **signed** (HMAC with a timestamp, following the Standard Webhooks format), retried with backoff through the job queue, and logged. Failed deliveries can be replayed from the dashboard or the API.
 - Payloads carry IDs and metadata, never content.
 
@@ -363,16 +364,16 @@ The same pattern works for anything else Cilica builds later (a team portal, a r
 
 ### Plans on Cilica Cloud
 
-| | Free account | Cilica plan ($4.65/month) | AI | Team | Self-hosted |
-| --- | --- | --- | --- | --- | --- |
-| Use the app locally | yes | yes | | yes | yes |
-| Open and edit what's shared with you | yes | yes | | yes | yes |
-| Sync, backup, voiceprint sync | | yes | | yes | yes |
-| Web editor | | yes | | yes | yes |
-| Share and collaborate | | yes | | yes | yes |
-| Cloud transcription | | monthly allowance | | yes | with own key |
-| Remote tasks | | yes | | yes | if runner set up |
-| Cilica's AI | | | usage or add-on | add-on | with own key |
+|                                      | Free account | Cilica plan ($4.65/month) | AI              | Team   | Self-hosted      |
+| ------------------------------------ | ------------ | ------------------------- | --------------- | ------ | ---------------- |
+| Use the app locally                  | yes          | yes                       |                 | yes    | yes              |
+| Open and edit what's shared with you | yes          | yes                       |                 | yes    | yes              |
+| Sync, backup, voiceprint sync        |              | yes                       |                 | yes    | yes              |
+| Web editor                           |              | yes                       |                 | yes    | yes              |
+| Share and collaborate                |              | yes                       |                 | yes    | yes              |
+| Cloud transcription                  |              | monthly allowance         |                 | yes    | with own key     |
+| Remote tasks                         |              | yes                       |                 | yes    | if runner set up |
+| Cilica's AI                          |              |                           | usage or add-on | add-on | with own key     |
 
 These are rows of plan data on Cilica Cloud's server, set by Cilica, not rules in the code.
 
@@ -396,12 +397,12 @@ A self-hoster runs **all** roles in one process, plus Postgres, and the task run
 
 ### Adapters
 
-| Concern | Single node (self-host default) | Many nodes (Cilica Cloud) |
-| --- | --- | --- |
-| Realtime fan-out | In-process (`server.publish`) | Valkey pub/sub |
-| Cache, rate limits, session lookups | In memory | Valkey |
-| Blob storage | Local disk | S3-compatible with a CDN in front |
-| Database | One Postgres | Postgres with a connection pooler and read replicas |
+| Concern                             | Single node (self-host default) | Many nodes (Cilica Cloud)                           |
+| ----------------------------------- | ------------------------------- | --------------------------------------------------- |
+| Realtime fan-out                    | In-process (`server.publish`)   | Valkey pub/sub                                      |
+| Cache, rate limits, session lookups | In memory                       | Valkey                                              |
+| Blob storage                        | Local disk                      | S3-compatible with a CDN in front                   |
+| Database                            | One Postgres                    | Postgres with a connection pooler and read replicas |
 
 Each adapter pair passes the same conformance tests, so the self-hosted path is never the untested one. Postgres is the only service a self-hoster needs.
 
@@ -433,7 +434,7 @@ OpenTelemetry traces and metrics from every role, with rate, errors and duration
 ## 16. Running it: security and operations
 
 - **Rate limits** on auth, sharing, invites and the management API, and size limits on updates and uploads (§15).
-- **Abuse:** content is encrypted, so moderation is limited to metadata and reports. A "Report this link" action on shared pages lets someone send the key along with their report, and the report lands in the admin dashboard. Accounts can be suspended.
+- **Abuse:** content is encrypted and shared notes are private, so moderation is limited to metadata. Admins never receive reports or link keys. Accounts can be suspended.
 - **Logs and traces** never contain content, keys, tokens or emails in plain form. A test sends known marker strings through every path and fails if they show up in any log.
 - **Backups** of Postgres and blob storage contain only ciphertext and metadata, and restores are tested on a schedule.
 - **Secrets:** the master key comes from the environment or a KMS, never the database, and can be rotated (§6).
@@ -461,51 +462,62 @@ OpenTelemetry traces and metrics from every role, with rate, errors and duration
 Each phase ends in something usable and tested. **Every phase ships its own admin dashboard pages, management API endpoints and webhook events** alongside the feature, rather than leaving them to the end.
 
 **Phase 0: spikes (do first, in parallel)**
+
 - CRDT round trip: Markdown, ProseMirror, Yjs and back, in Rust and JS, for every node type (§7).
 - The crypto core in Rust, compiled to WASM, with test vectors.
-- Better Auth device authorization from the desktop app against a local Bun server, with Drizzle on `Bun.sql`.
+- Redirect sign-in from the desktop app against a local Bun server, with Drizzle on `Bun.sql`.
 - Exit: written results, and a go or change of plan on Yjs and the key design.
 
 **Phase 1: server foundation, accounts and the admin shell**
+
 - The server repository with Bun, Hono, Drizzle, Postgres, Better Auth, roles and adapters, the job queue, the capabilities document, the audit log, the admin CLI and the compose file.
 - The admin dashboard shell: first-run setup, admin sign-in with passkeys, roles, Accounts, Settings and System.
 - In the client: the onboarding step, Account and sync settings, sign-in through the browser, and the token in the keychain.
 - Exit: someone can set up a fresh server, sign in to it from the app, and see their account in the dashboard.
 
 **Phase 2: keys and devices**
+
 - Account, device and space keys, recovery key, adding and removing devices, and the key directory.
 - Exit: two devices on one account share the account keys, and a fresh device recovers with the recovery key.
 
 **Phase 3: notes as CRDTs (client only; can run alongside phases 1 and 2)**
+
 - The editor on Yjs, derived Markdown, assistant edits as CRDT operations, and the one-time migration.
 - Exit: the app works exactly as before, every existing note round-trips, and nothing touches the network.
 
 **Phase 4: sync and backup**
+
 - The document log and snapshots, encrypted records, blobs, the sync engine, sync status, and storage quotas.
 - Exit: two computers stay in sync, offline edits merge, and a new device restores everything, voiceprints included.
 
 **Phase 5: plans, the management API and Cilica's billing service**
+
 - Plans, entitlements and metering in the server. The management API with service accounts, scopes, signing and idempotency, the OpenAPI document, and webhooks. The OIDC provider.
 - In a separate repository: Cilica's billing service with Stripe, using only the management API.
 - Exit: someone can upgrade from the app, pay, and see sync turn on within seconds, and cancelling behaves as written, all on an unmodified server build.
 
 **Phase 6: cloud transcription and the AI gateway** (small and independent, so this can move earlier to start earning)
+
 - The Cilica Cloud transcriber, the Cilica AI provider and the AI add-on, with providers set up in the dashboard.
 - Exit: a meeting transcribes through Cilica Cloud, the assistant runs on Cilica's AI, and both show usage in the app, the dashboard and the API.
 
 **Phase 7: web editor**
-- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening.
-- Exit: a plan holder signs in at cilica.si, unlocks, and edits notes that show up on their desktop.
+
+- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening. Every server serves it at `/app` (Cilica Cloud routes cilica.si/app to its server); the admin can turn it off. Unlocking is by a passkey, device approval or the recovery key.
+- Exit: a plan holder signs in, unlocks, and edits notes that show up on their desktop.
 
 **Phase 8: sharing and realtime collaboration**
-- Spaces per shared note, the share dialog, invites, link sharing, rooms, presence, key rotation, and the report queue.
+
+- Spaces per shared note, the share dialog, invites, link sharing, rooms, presence and key rotation.
 - Exit: the owner, a free-account invitee and an anonymous link editor all edit one note live, and removing one stops their access to new changes.
 
 **Phase 9: remote scheduled tasks**
+
 - Task keys, the Rust task-runner worker, scheduling with jitter, and proposals written back.
 - Exit: a task runs while the computer is off and its proposals wait when the app next opens.
 
 **Phase 10: scale and launch hardening**
+
 - The many-node setup for Cilica Cloud (Valkey, replicas, partitioning, CDN), load and failure tests at the agreed targets, SLOs and alerts.
 - Security review (an external one if the budget allows), self-hosting docs, the privacy page, and updates to the spec and architecture docs (the spec currently lists cloud sync and sharing as out of v1).
 
@@ -514,8 +526,8 @@ Each phase ends in something usable and tested. **Every phase ships its own admi
 1. **AI pricing:** prepaid credits, a monthly add-on with a cap, or pure usage.
 2. **Transcription allowance** in the base plan (hours per month) and the price beyond it.
 3. **Storage quota** per plan, and whether recordings count fully.
-4. **Vault passphrase:** offer it at launch, or require device approval or the recovery key for the web editor at first.
-5. **Comments** on shared notes: a new feature, and needed before *can comment* exists.
+4. ~~**Vault passphrase**~~ Decided: no passphrase. Passkeys unlock new browsers and computers (crypto.md §11), with device approval and the recovery key as the other ways in.
+5. **Comments** on shared notes: a new feature, and needed before _can comment_ exists.
 6. **Shared categories** (sharing a whole folder as one space) at launch or after.
 7. **Hosting provider and region** for Cilica Cloud.
 8. **Transcription provider** behind Cilica Cloud (Soniox is the current assumption).

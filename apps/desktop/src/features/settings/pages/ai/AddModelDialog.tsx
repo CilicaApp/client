@@ -1,13 +1,14 @@
 /**
  * Add a model: where it runs, the model and an optional name, and its key: a new one, checked
  * against the server before the model is added, or one another model already uses. Ollama
- * models come from those downloaded on this computer, and Claude Code asks you to accept the
- * policy warning first.
+ * models come from those downloaded on this computer, the signed-in server's from its list, and
+ * Claude Code asks you to accept the policy warning first.
  */
-import { CircleAlert, ShieldAlert } from "lucide-react";
+import { CircleAlert, Cloud, ShieldAlert } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { THIS_DEVICE } from "@/app/platform";
 import { useAiModels } from "@/features/assistant/hooks";
+import type { ServerServices } from "@/features/services/offers";
 import { toAppError } from "@/ipc/client";
 import type { AiModel, AiSettings, ProviderKind } from "@/ipc/types";
 import {
@@ -15,6 +16,7 @@ import {
   canBeSmall,
   findSameModel,
   keyChoices,
+  type ModelDraft,
   needsKey,
   newKeyId,
   suggestedName,
@@ -52,11 +54,13 @@ export function AddModelDialog({
   open,
   onOpenChange,
   ai,
+  services,
   onShowLocal,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   ai: AiSettings;
+  services: ServerServices;
   /** Close the dialog and show Local models, to download one. */
   onShowLocal: () => void;
 }) {
@@ -65,7 +69,12 @@ export function AddModelDialog({
       <DialogSurface className="nt-dialog-wide nt-ai-add">
         {/* A new form each time it opens, so nothing typed before carries over. */}
         {open && (
-          <AddModelForm ai={ai} onDone={() => onOpenChange(false)} onShowLocal={onShowLocal} />
+          <AddModelForm
+            ai={ai}
+            services={services}
+            onDone={() => onOpenChange(false)}
+            onShowLocal={onShowLocal}
+          />
         )}
       </DialogSurface>
     </DialogRoot>
@@ -74,10 +83,12 @@ export function AddModelDialog({
 
 function AddModelForm({
   ai,
+  services,
   onDone,
   onShowLocal,
 }: {
   ai: AiSettings;
+  services: ServerServices;
   onDone: () => void;
   onShowLocal: () => void;
 }) {
@@ -110,15 +121,30 @@ function AddModelForm({
       : (SERVERS.find((s) => s.url === server.trim())?.label ?? "your provider");
   const hasClaudeCode = ai.models.some((m) => m.provider === "claude_code");
   const busy = check.isPending || choose.isPending;
+  // The server's own models join the providers when they're in the plan
+  const providers =
+    services.ai.kind === "available"
+      ? [
+          {
+            value: "cilica" as const,
+            label: "Cilica",
+            description: `Models from ${services.server ?? "your Cilica server"}, in your plan. No key needed.`,
+            icon: Cloud,
+          },
+          ...PROVIDERS,
+        ]
+      : PROVIDERS;
 
   const ready =
     provider === "ollama"
       ? Boolean(local)
-      : provider === "claude_code"
-        ? accepted
-        : Boolean(model.trim()) &&
-          (provider === "anthropic" || Boolean(base_url)) &&
-          (!keyed || (shared ? Boolean(share) : Boolean(key.trim())));
+      : provider === "cilica"
+        ? Boolean(model)
+        : provider === "claude_code"
+          ? accepted
+          : Boolean(model.trim()) &&
+            (provider === "anthropic" || Boolean(base_url)) &&
+            (!keyed || (shared ? Boolean(share) : Boolean(key.trim())));
 
   const pickProvider = (next: ProviderKind) => {
     if (busy) return;
@@ -163,6 +189,15 @@ function AddModelForm({
         },
       );
       onDone();
+      return;
+    }
+
+    if (provider === "cilica") {
+      const draft: ModelDraft = { provider, model, base_url: null };
+      const next = withNewModel(ai, draft);
+      update((s) => ({ ...s, ai: withNewModel(s.ai, draft).ai }));
+      const listed = services.models.find((m) => m.id === model)?.display_name ?? model;
+      added(`Added ${listed}`, next.id, next.ai);
       return;
     }
 
@@ -212,7 +247,7 @@ function AddModelForm({
           label="Provider"
           value={provider}
           onChange={pickProvider}
-          options={PROVIDERS.map((p) => ({
+          options={providers.map((p) => ({
             ...p,
             disabled: p.value === "claude_code" && hasClaudeCode,
             description:
@@ -341,6 +376,10 @@ function AddModelForm({
           <p className="nt-field-msg">This server runs on {THIS_DEVICE}, so it needs no key.</p>
         )}
 
+        {provider === "cilica" && (
+          <ServerChoice ai={ai} services={services} value={model} onChange={setModel} />
+        )}
+
         {provider === "ollama" && (
           <LocalChoice ai={ai} value={local} onChange={setLocal} onShowLocal={onShowLocal} />
         )}
@@ -363,6 +402,39 @@ function AddModelForm({
         </DialogActions>
       </form>
     </>
+  );
+}
+
+/** The signed-in server's models, each once. */
+function ServerChoice({
+  ai,
+  services,
+  value,
+  onChange,
+}: {
+  ai: AiSettings;
+  services: ServerServices;
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const added = new Set(ai.models.filter((m) => m.provider === "cilica").map((m) => m.model));
+  return (
+    <div className="nt-form-field">
+      <span className="nt-form-label">Model</span>
+      <ChoiceCards
+        label="Model"
+        layout="list"
+        value={value || null}
+        onChange={onChange}
+        options={services.models.map((m) => ({
+          value: m.id,
+          label: m.display_name,
+          description: m.id,
+          disabled: added.has(m.id),
+          trailing: added.has(m.id) ? <span className="nt-ai-local-size">Added</span> : undefined,
+        }))}
+      />
+    </div>
   );
 }
 

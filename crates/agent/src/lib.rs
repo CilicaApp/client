@@ -211,6 +211,8 @@ impl Agent {
             ProviderKind::Anthropic => cilica_llm::anthropic::model_display_name(&model.model),
             ProviderKind::Ollama => cilica_llm::ollama::display_name(&model.model).map(str::to_string).unwrap_or_else(|| model.model.clone()),
             ProviderKind::OpenaiCompat => model.model.clone(),
+            // The server's ids are often Claude's own names; anything else reads as it is
+            ProviderKind::Cilica => cilica_llm::anthropic::model_display_name(&model.model),
         }
     }
 

@@ -1,0 +1,480 @@
+{
+  "markdown": "# Design lead, round 2\n\n**Candidate:** Lena Brandt · **Panel:** You, Priya, Sam\n\n## Strengths\n\n- Clear thinking about systems: walked through how she built tokens for two products.\n- Strong on motion. Showed prototypes, not just stills.\n- Asked good questions about how we decide what to cut.\n\n## Concerns\n\n- Less experience with desktop apps. Most of her work is web and iOS.\n- Wants to manage soon; we need hands-on work for the next year.\n\n## Recommendation\n\nMove to the final round with a take-home on the sidebar. *Strong yes* from Priya, *yes* from Sam.\n\nLoop: [[Interview loop template]] #hiring",
+  "markdownFromY": "# Design lead, round 2\n\n**Candidate:** Lena Brandt · **Panel:** You, Priya, Sam\n\n## Strengths\n\n- Clear thinking about systems: walked through how she built tokens for two products.\n- Strong on motion. Showed prototypes, not just stills.\n- Asked good questions about how we decide what to cut.\n\n## Concerns\n\n- Less experience with desktop apps. Most of her work is web and iOS.\n- Wants to manage soon; we need hands-on work for the next year.\n\n## Recommendation\n\nMove to the final round with a take-home on the sidebar. *Strong yes* from Priya, *yes* from Sam.\n\nLoop: [[Interview loop template]] #hiring",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Design lead, round 2",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "Candidate:",
+            "type": "text"
+          },
+          {
+            "text": " Lena Brandt · ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ],
+            "text": "Panel:",
+            "type": "text"
+          },
+          {
+            "text": " You, Priya, Sam",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Strengths",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Clear thinking about systems: walked through how she built tokens for two products.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Strong on motion. Showed prototypes, not just stills.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Asked good questions about how we decide what to cut.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Concerns",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Less experience with desktop apps. Most of her work is web and iOS.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Wants to manage soon; we need hands-on work for the next year.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Recommendation",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Move to the final round with a take-home on the sidebar. ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "Strong yes",
+            "type": "text"
+          },
+          {
+            "text": " from Priya, ",
+            "type": "text"
+          },
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "yes",
+            "type": "text"
+          },
+          {
+            "text": " from Sam.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "content": [
+          {
+            "text": "Loop: ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Interview loop template"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " #hiring",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Design lead, round 2"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "Candidate:"
+            },
+            {
+              "insert": " Lena Brandt · "
+            },
+            {
+              "attributes": {
+                "bold": {}
+              },
+              "insert": "Panel:"
+            },
+            {
+              "insert": " You, Priya, Sam"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Strengths"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Clear thinking about systems: walked through how she built tokens for two products."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Strong on motion. Showed prototypes, not just stills."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Asked good questions about how we decide what to cut."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Concerns"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Less experience with desktop apps. Most of her work is web and iOS."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Wants to manage soon; we need hands-on work for the next year."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Recommendation"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Move to the final round with a take-home on the sidebar. "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "Strong yes"
+            },
+            {
+              "insert": " from Priya, "
+            },
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "yes"
+            },
+            {
+              "insert": " from Sam."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Loop: "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Interview loop template"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " #hiring"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

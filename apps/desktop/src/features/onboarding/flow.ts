@@ -1,10 +1,10 @@
 /**
- * The setup window's order of things: a welcome screen, then five steps that open one at a time.
+ * The setup window's order of things: a welcome screen, then six steps that open one at a time.
  * Finished steps collapse to a line and can be reopened; later steps stay hidden until reached.
  * The last step's button opens Cilica, so there is no ending page.
  */
 
-export const STEPS = ["permissions", "speech", "model", "import", "look"] as const;
+export const STEPS = ["account", "permissions", "speech", "model", "import", "look"] as const;
 export type StepId = (typeof STEPS)[number];
 
 export interface FlowState {
@@ -56,7 +56,7 @@ export function isLastStep(state: FlowState): boolean {
   return state.current === STEPS.length - 1;
 }
 
-/** "2 of 5" for the title band. */
+/** "2 of 6" for the title band. */
 export function stepCount(state: FlowState): string {
   return `${state.current + 1} of ${STEPS.length}`;
 }

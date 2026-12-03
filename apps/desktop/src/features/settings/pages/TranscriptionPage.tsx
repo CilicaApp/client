@@ -1,15 +1,33 @@
 /**
  * Settings › Transcription: where speech is turned into text (a Whisper model on this computer,
- * or a cloud service with the person's own key), the careful pass after the meeting, who labels
- * speakers live (and with which voice model), and the spoken language.
+ * a cloud service with the person's own key, or Cilica Cloud through the signed-in server when
+ * the plan includes it), the careful pass after the meeting, who labels speakers live (and with
+ * which voice model), and the spoken language.
  */
 import { Check, CircleAlert, Cloud, Download, Laptop, Trash2, UserX, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { tweens } from "@/app/motion";
+import { openInBrowser } from "@/features/account/hooks";
 import { KeptOnThisComputer } from "@/features/achievements/KeptOnThisComputer";
+import { useChooseCilicaTranscription, useServerServices } from "@/features/services/hooks";
+import {
+  isOffered,
+  relayConsent,
+  relayHint,
+  relayProvider,
+  type ServerServices,
+  serviceProblem,
+  transcriptionUsage,
+} from "@/features/services/offers";
 import { toAppError } from "@/ipc/client";
-import type { SpeakerModel, SpeakerSource, SttEngine, SttModel } from "@/ipc/types";
+import type {
+  SpeakerModel,
+  SpeakerSource,
+  SttEngine,
+  SttModel,
+  TranscriptionService,
+} from "@/ipc/types";
 import {
   Button,
   Chip,
@@ -88,8 +106,13 @@ export function TranscriptionPage() {
   const { data: hardware } = useHardwareProfile();
   const downloads = useDownloads((s) => s.downloads);
   const [confirming, setConfirming] = useState<CloudEngine | null>(null);
+  const services = useServerServices();
+  const chooseCilica = useChooseCilicaTranscription();
   if (!settings) return null;
   const t = settings.transcription;
+  const cilica = t.engine === "cilica_cloud";
+  // Cilica Cloud is the first cloud choice when the plan includes it
+  const cilicaOnPlan = services.transcription.kind === "available";
   const where: Where = t.engine === "whisper_local" ? "local" : "cloud";
   const active = models?.find((m) => m.id === t.model_id);
   const englishOnly = where === "local" && active ? !active.multilingual : false;
@@ -98,11 +121,12 @@ export function TranscriptionPage() {
   const chooseWhere = (next: Where) => {
     if (next === where) return;
     if (next === "local") patch("transcription", { engine: "whisper_local" });
-    else setConfirming("soniox");
+    else setConfirming(cilicaOnPlan ? "cilica_cloud" : "soniox");
   };
   const chooseCloud = (engine: CloudEngine) => {
     setConfirming(null);
-    patch("transcription", { engine });
+    if (engine === "cilica_cloud") chooseCilica.mutate();
+    else patch("transcription", { engine });
   };
 
   return (
@@ -111,7 +135,9 @@ export function TranscriptionPage() {
       description={
         where === "local"
           ? "Speech is turned into text on this computer. Audio never leaves it."
-          : `Speech is sent to ${providerName(t.engine)} to be turned into text, with your own key. Recordings and notes stay on this computer.`
+          : cilica
+            ? `Speech is sent through ${services.server ?? "your Cilica server"} to ${relayProvider(t.cloud.relay)} to be turned into text. Recordings and notes stay on this computer.`
+            : `Speech is sent to ${providerName(t.engine)} to be turned into text, with your own key. Recordings and notes stay on this computer.`
       }
     >
       <KeptOnThisComputer />
@@ -119,10 +145,14 @@ export function TranscriptionPage() {
         title="Live transcription"
         footer={
           where === "local"
-            ? hardware?.suggest_cloud
-              ? "This computer may struggle to keep up with a live transcript. A cloud service gives better results for a few dollars a month."
-              : "Larger models are more accurate and slower. Models download once and work offline."
-            : "You pay the service directly. Prices are approximate; check the service's own pricing."
+            ? cilicaOnPlan
+              ? "Cilica Cloud is included in your plan: choose Cloud service to use it. Models on this computer stay available."
+              : hardware?.suggest_cloud
+                ? "This computer may struggle to keep up with a live transcript. A cloud service gives better results for a few dollars a month."
+                : "Larger models are more accurate and slower. Models download once and work offline."
+            : cilica
+              ? "Included in your plan. Transcribing on this computer stays available whenever you want it."
+              : "You pay the service directly. Prices are approximate; check the service's own pricing."
         }
       >
         <SettingsRow
@@ -165,6 +195,8 @@ export function TranscriptionPage() {
         ) : (
           <CloudSettings
             engine={t.engine as CloudEngine}
+            services={services}
+            relay={t.cloud.relay}
             baseUrl={t.cloud.base_url ?? ""}
             model={t.cloud.model ?? ""}
             onProvider={(engine) => setConfirming(engine)}
@@ -192,7 +224,8 @@ export function TranscriptionPage() {
 
       <SpeakersGroup
         engine={t.engine}
-        source={speakerLabels(t.speaker_source, t.engine)}
+        relay={t.cloud.relay}
+        source={speakerLabels(t.speaker_source, t.engine, t.cloud.relay)}
         modelId={t.speaker_model}
         comfortable={hardware?.local_speakers ?? true}
         recognise={t.recognise_voices}
@@ -223,6 +256,7 @@ export function TranscriptionPage() {
 
       <CloudConsentDialog
         engine={confirming}
+        services={services}
         fromCloud={where === "cloud"}
         onCancel={() => setConfirming(null)}
         onConfirm={chooseCloud}
@@ -238,6 +272,7 @@ export function TranscriptionPage() {
  */
 function SpeakersGroup({
   engine,
+  relay,
   source,
   modelId,
   comfortable,
@@ -247,6 +282,8 @@ function SpeakersGroup({
   onRecognise,
 }: {
   engine: SttEngine;
+  /** Cilica Cloud's service behind the server. */
+  relay: TranscriptionService | null;
   /** What actually labels speakers (the service only where it can). */
   source: SpeakerSource;
   modelId: string;
@@ -260,12 +297,12 @@ function SpeakersGroup({
   const { data: models } = useSpeakerModels();
   const { downloadAndUse, remove } = useSpeakerModelActions();
   const { cancel } = useModelActions();
-  const service = hasLiveSpeakers(engine);
+  const service = hasLiveSpeakers(engine, relay);
   return (
-    <SettingsGroup title="Speakers" footer={speakerAdvice(comfortable, engine)}>
+    <SettingsGroup title="Speakers" footer={speakerAdvice(comfortable, engine, relay)}>
       <SettingsRow
         label="Label speakers"
-        description={speakerSourceHint(source, engine)}
+        description={speakerSourceHint(source, engine, relay)}
         control={
           <SegmentedControl<SpeakerSource>
             label="Who labels speakers"
@@ -274,7 +311,14 @@ function SpeakersGroup({
             options={[
               { value: "local", label: "This computer", icon: Laptop },
               ...(service
-                ? [{ value: "service" as const, label: providerName(engine), icon: Cloud }]
+                ? [
+                    {
+                      value: "service" as const,
+                      label:
+                        engine === "cilica_cloud" ? relayProvider(relay) : providerName(engine),
+                      icon: Cloud,
+                    },
+                  ]
                 : []),
               { value: "off", label: "Off", icon: UserX },
             ]}
@@ -301,7 +345,7 @@ function SpeakersGroup({
           source === "off"
             ? "Needs speakers to be labelled."
             : recognise
-              ? "Names speakers who sound like someone in Saved people, including you, and asks when it's less sure. Pick the right person to teach it. Voiceprints stay on this computer; some places require people's consent before you keep one."
+              ? "Names speakers who sound like someone in Saved people, including you, and asks when it's less sure. Pick the right person to teach it. Voiceprints stay on your devices, synced end-to-end encrypted when sync is on; some places require people's consent before you keep one."
               : "Off: speakers stay Person 1, Person 2 and so on until you name them. Naming someone while recording still teaches Cilica their voice."
         }
         control={
@@ -520,6 +564,8 @@ function DownloadProgress({
 
 function CloudSettings({
   engine,
+  services,
+  relay,
   baseUrl,
   model,
   onProvider,
@@ -527,6 +573,8 @@ function CloudSettings({
   onModel,
 }: {
   engine: CloudEngine;
+  services: ServerServices;
+  relay: TranscriptionService | null;
   baseUrl: string;
   model: string;
   onProvider: (engine: CloudEngine) => void;
@@ -535,23 +583,47 @@ function CloudSettings({
 }) {
   const { data: status, isLoading } = useSttProviderStatus(engine);
   const { save, clear } = useSttProviderKey(engine);
-  const provider = CLOUD_PROVIDERS.find((p) => p.value === engine);
+  // Cilica Cloud leads the list when the server offers it (or it's in use)
+  const cilica = engine === "cilica_cloud";
+  const options: { value: CloudEngine; label: string; hint: string }[] =
+    cilica || isOffered(services.transcription)
+      ? [
+          {
+            value: "cilica_cloud",
+            label: "Cilica Cloud",
+            hint: relayHint(relay ?? services.relay, services.server),
+          },
+          ...CLOUD_PROVIDERS,
+        ]
+      : [...CLOUD_PROVIDERS];
+  const provider = options.find((p) => p.value === engine);
   const compatible = engine === "open_ai_compatible";
   const needsSetup = compatible && (!baseUrl || !model);
+  const serviceRow = (
+    <SettingsRow
+      label="Service"
+      description={provider?.hint}
+      control={
+        <SelectMenu
+          label="Transcription service"
+          value={engine}
+          options={options}
+          onChange={(next) => next !== engine && onProvider(next)}
+        />
+      }
+    />
+  );
+  if (cilica) {
+    return (
+      <>
+        {serviceRow}
+        <CilicaCloudRows services={services} relay={relay} />
+      </>
+    );
+  }
   return (
     <>
-      <SettingsRow
-        label="Service"
-        description={provider?.hint}
-        control={
-          <SelectMenu
-            label="Transcription service"
-            value={engine}
-            options={CLOUD_PROVIDERS}
-            onChange={(next) => next !== engine && onProvider(next)}
-          />
-        }
-      />
+      {serviceRow}
       {compatible && (
         <>
           <TextSetting
@@ -619,7 +691,19 @@ function CloudSettings({
 }
 
 /** Streams the sample clip to the service in real time and shows what comes back. */
-function TestRow({ name, ready }: { name: string; ready: boolean }) {
+function TestRow({
+  name,
+  ready,
+  notReady = "Add your API key first.",
+  cost = "Costs well under a cent.",
+}: {
+  name: string;
+  ready: boolean;
+  /** What to do first, while it can't run. */
+  notReady?: string;
+  /** What a test costs. */
+  cost?: string;
+}) {
   const { run, heard } = useTranscriptionTest();
   const result = run.data;
   const description = run.isPending ? (
@@ -635,9 +719,9 @@ function TestRow({ name, ready }: { name: string; ready: boolean }) {
       {`Heard “${result.text}” ${firstWordsLabel(result.first_words_ms)}`.trim()}
     </span>
   ) : ready ? (
-    `Plays an 11-second public-domain speech clip to ${name}, as a meeting would, and shows what comes back. Costs well under a cent.`
+    `Plays an 11-second public-domain speech clip to ${name}, as a meeting would, and shows what comes back. ${cost}`
   ) : (
-    "Add your API key first."
+    notReady
   );
   return (
     <SettingsRow
@@ -655,6 +739,78 @@ function TestRow({ name, ready }: { name: string; ready: boolean }) {
         </Button>
       }
     />
+  );
+}
+
+/**
+ * Cilica Cloud in use: whether it can transcribe now (and what to do when it can't), this
+ * month's use against the plan, and the test. No key: the server brings its own.
+ */
+function CilicaCloudRows({
+  services,
+  relay,
+}: {
+  services: ServerServices;
+  relay: TranscriptionService | null;
+}) {
+  const state = services.transcription;
+  const problem = serviceProblem(state, "Cilica Cloud transcription");
+  const usage = transcriptionUsage(services);
+  const upgrade = state.kind === "not_included" ? state.upgradeUrl : null;
+  return (
+    <>
+      <SettingsRow
+        label="Status"
+        description={
+          problem ??
+          `Meetings are transcribed by ${relayProvider(relay)} through ${services.server ?? "your Cilica server"}.`
+        }
+        control={
+          state.kind === "checking" ? (
+            <Spinner label="Checking" />
+          ) : problem ? (
+            <span className="nt-key-control">
+              {upgrade && (
+                <Button size="sm" variant="secondary" onClick={() => openInBrowser(upgrade)}>
+                  Upgrade
+                </Button>
+              )}
+              <Chip tone="warning" icon={CircleAlert}>
+                Not ready
+              </Chip>
+            </span>
+          ) : (
+            <Chip tone="success" icon={Check}>
+              Ready
+            </Chip>
+          )
+        }
+      />
+      {usage && (
+        <SettingsRow
+          label="Used this month"
+          description={usage.renews}
+          control={
+            <span className="nt-model-progress">
+              {usage.fraction !== null && (
+                <Progress
+                  value={usage.fraction}
+                  label="Cilica Cloud transcription used this month"
+                />
+              )}
+              <span className="nt-faint nt-tnum">{usage.used}</span>
+            </span>
+          }
+        />
+      )}
+      <TestRow
+        key="test-cilica"
+        name={relayProvider(relay)}
+        ready={problem === null}
+        notReady={problem ?? undefined}
+        cost="It counts 11 seconds toward this month's use."
+      />
+    </>
   );
 }
 
@@ -712,11 +868,13 @@ function RefineRow({
 
 function CloudConsentDialog({
   engine,
+  services,
   fromCloud,
   onCancel,
   onConfirm,
 }: {
   engine: CloudEngine | null;
+  services: ServerServices;
   /** Switching between services rather than leaving this computer. */
   fromCloud: boolean;
   onCancel: () => void;
@@ -724,15 +882,18 @@ function CloudConsentDialog({
 }) {
   const name = engine ? providerName(engine) : "";
   const label = engine === "open_ai_compatible" ? "the service you set up" : name;
+  // Cilica Cloud names the provider doing the work behind the server
+  const relay = engine === "cilica_cloud" ? relayConsent(services.relay, services.server) : null;
   return (
     <DialogRoot open={engine !== null} onOpenChange={(open) => !open && onCancel()}>
       <DialogSurface>
-        <DialogTitle>Send meeting audio to {label}?</DialogTitle>
+        <DialogTitle>{relay ? relay.title : `Send meeting audio to ${label}?`}</DialogTitle>
         <DialogDescription asChild>
           <div className="nt-confirm-body">
             <p>
-              While you use it, the audio of your meetings goes to {label} to be turned into text,
-              with your own API key. Its terms and privacy policy apply.
+              {relay
+                ? relay.body
+                : `While you use it, the audio of your meetings goes to ${label} to be turned into text, with your own API key. Its terms and privacy policy apply.`}
             </p>
             <p className="nt-faint">
               Recordings, notes and transcripts stay on this computer. You can switch back to
@@ -745,7 +906,9 @@ function CloudConsentDialog({
             {fromCloud ? "Cancel" : "Keep it on this computer"}
           </Button>
           <Button variant="primary" onClick={() => engine && onConfirm(engine)}>
-            Use {engine === "open_ai_compatible" ? "this service" : name}
+            {relay
+              ? relay.confirm
+              : `Use ${engine === "open_ai_compatible" ? "this service" : name}`}
           </Button>
         </DialogActions>
       </DialogSurface>

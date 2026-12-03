@@ -1,5 +1,5 @@
 /**
- * Step 4: notes and meetings found in other apps on this computer. Picking some starts their
+ * Step 5: notes and meetings found in other apps on this computer. Picking some starts their
  * imports, which run in the background and report in pills and, when done, a toast with Undo.
  * Everything else (files, accounts, the other apps) stays in Settings › Import.
  */

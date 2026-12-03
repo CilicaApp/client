@@ -1,0 +1,5 @@
+{
+  "base": "Ship the shorter onboarding.\n\nThe pricing paragraph the assistant rewrites.\n\n- one\n- two",
+  "edited": "Ship the shorter onboarding.\n\nThe pricing paragraph, **rewritten** by the assistant.\n\n- one\n- two\n- three",
+  "merged": "Ship the shorter onboarding. typed\n\nThe pricing paragraph, **rewritten** by the assistant.\n\n- one\n- two\n- three"
+}

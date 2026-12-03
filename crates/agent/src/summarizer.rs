@@ -155,7 +155,8 @@ impl Agent {
         // Large-context API models take long transcripts whole; small local models get map-reduce.
         let chunk_chars = match model.provider {
             ProviderKind::Anthropic | ProviderKind::ClaudeCode => 600_000,
-            ProviderKind::OpenaiCompat => 200_000,
+            // The server's models vary: take the middle road
+            ProviderKind::OpenaiCompat | ProviderKind::Cilica => 200_000,
             ProviderKind::Ollama => 24_000,
         };
         let material = if transcript.len() > chunk_chars {
@@ -246,6 +247,8 @@ impl Agent {
         // Jottings typed while the summary streamed are kept.
         let body = if current.body_md != note.body_md { compose(&summary, &extract_jottings(&current.body_md)) } else { body };
         notes.set_note_body(note_id, &body, Author::Ai, Some(action.id)).await?;
+        // What the note now says (its document derives it), for undo and the end of the stream
+        let body = notes.get_note(note_id).await?.body_md;
         let undo = UndoOp::RestoreBody { note_id, before_md: current.body_md.clone(), after_md: body.clone() };
         action.status = AiActionStatus::Applied;
         action.can_undo = true;

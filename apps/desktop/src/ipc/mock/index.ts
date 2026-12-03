@@ -3,24 +3,32 @@
  *
  * It implements every command in bindings.ts against stateful seed data and emits the same
  * backend events the Rust side does. See README-style notes at the top of each module:
- * notes.ts (notes, categories, versions, Trash, search, settings), recording.ts, assistant.ts, tasks.ts.
+ * notes.ts (notes, categories, versions, Trash, search, settings), recording.ts, assistant.ts, tasks.ts,
+ * sharing.ts (the share dialog, Shared with me, a pretend collaborator in shared notes).
  */
+import { setGistSource } from "@/ipc/local/notes";
 import type { BackendEvent, Commands } from "@/ipc/types";
 import { aboutCommands } from "./about";
+import { accountCommands } from "./account";
 import { achievementCommands } from "./achievements";
 import { assistantCommands } from "./assistant";
 import { attachmentsCommands } from "./attachments";
-import { gistCommands, resetGists, seedGists } from "./gists";
+import { encryptionCommands } from "./encryption";
+import { gistCommands, gistOf, resetGists, seedGists } from "./gists";
 import { homeCommands } from "./home";
 import { importsCommands } from "./imports";
 import { linksCommands } from "./links";
 import { nearCommands } from "./near";
+import { noteDocCommands } from "./notedocs";
 import { notesCommands, settingsCommands } from "./notes";
 import { recordingCommands } from "./recording";
 import { searchCommands } from "./search";
 import { createState, type SeedKind } from "./seed";
+import { servicesCommands } from "./services";
+import { sharingCommands } from "./sharing";
 import type { MockContext } from "./state";
 import { swearCommands } from "./swears";
+import { syncCommands } from "./sync";
 import { tasksCommands } from "./tasks";
 import { mockSynonyms } from "./thesaurus";
 import { updatesCommands } from "./updates";
@@ -63,14 +71,57 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const ctx: MockContext = { state: createState(options.seed ?? "demo"), emit };
   resetGists();
   seedGists(ctx);
+  setGistSource((note) => gistOf(note.id));
 
   const { dispose: disposeRecording, simulate, ...recording } = recordingCommands(ctx);
-  const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx);
-  const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx);
+  const {
+    cilica,
+    follow: followServices,
+    ...services
+  } = servicesCommands(
+    ctx,
+    () => account.accountStatus(),
+    () => encryption.encryptionStatus(),
+  );
+  const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx, cilica);
+  const { dispose: disposeTasks, ...tasks } = tasksCommands(
+    ctx,
+    () => encryption.devicesList(),
+    () => {
+      // The signed-in server runs tasks when it offers them, the plan includes them, and this
+      // computer holds the account's keys
+      const status = account.accountStatus();
+      if (status.type !== "signed_in" || encryption.encryptionStatus().type !== "ready")
+        return null;
+      const details = status.details;
+      const offered =
+        details?.server.features.includes("remote_tasks") &&
+        details.entitlements.features.includes("remote_tasks");
+      return offered ? status.connection.server_name : null;
+    },
+  );
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
+  const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status) => {
+    follow(status);
+    followServices(status);
+  });
+  const {
+    dispose: disposeEncryption,
+    follow,
+    ...encryption
+  } = encryptionCommands(ctx, account.accountStatus());
+  const { dispose: disposeSync, ...sync } = syncCommands(ctx, () => encryption.encryptionStatus());
+  const notes = notesCommands(ctx);
+  const { docs: noteDocs, ...noteDocCmds } = noteDocCommands(ctx, notes.updateNoteBody);
+  const { dispose: disposeSharing, ...sharing } = sharingCommands(
+    ctx,
+    options.seed ?? "demo",
+    noteDocs,
+  );
   const { dispose: disposeGists, ...gists } = gistCommands(ctx);
   const impl: Impl = {
-    ...notesCommands(ctx),
+    ...notes,
+    ...noteDocCmds,
     ...attachmentsCommands(ctx),
     ...linksCommands(ctx),
     ...homeCommands(ctx),
@@ -84,6 +135,11 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...assistant,
     ...tasks,
     ...imports,
+    ...account,
+    ...encryption,
+    ...services,
+    ...sync,
+    ...sharing,
     ...gists,
     ...windowCommands(),
     ...updatesCommands(ctx),
@@ -120,6 +176,10 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       disposeAssistant();
       disposeTasks();
       disposeImports();
+      disposeAccount();
+      disposeEncryption();
+      disposeSync();
+      disposeSharing();
       disposeGists();
     },
   };

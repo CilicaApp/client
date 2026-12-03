@@ -1,0 +1,437 @@
+{
+  "markdown": "# Weekly 1:1 with Sam\n\n## Sam's topics\n\n- Feels stretched between the sidebar rebuild and support rotation.\n- Wants more time with the Rust side; curious about the audio pipeline.\n\n## My topics\n\n- Thanks for the drag-and-drop work. The drop animation is lovely.\n- Q3 goals: one owner per surface.\n\n## Follow-ups\n\n- [ ] Take Sam off support rotation for two weeks\n- [ ] Pair Sam with the audio work on Thursdays\n\nContext: [[Q3 planning sync]] with [[Sam Lee]]. #one-on-one",
+  "markdownFromY": "# Weekly 1:1 with Sam\n\n## Sam's topics\n\n- Feels stretched between the sidebar rebuild and support rotation.\n- Wants more time with the Rust side; curious about the audio pipeline.\n\n## My topics\n\n- Thanks for the drag-and-drop work. The drop animation is lovely.\n- Q3 goals: one owner per surface.\n\n## Follow-ups\n\n- [ ] Take Sam off support rotation for two weeks\n- [ ] Pair Sam with the audio work on Thursdays\n\nContext: [[Q3 planning sync]] with [[Sam Lee]]. #one-on-one",
+  "markdownTwice": "# Weekly 1:1 with Sam\n\n## Sam's topics\n\n- Feels stretched between the sidebar rebuild and support rotation.\n- Wants more time with the Rust side; curious about the audio pipeline.\n\n## My topics\n\n- Thanks for the drag-and-drop work. The drop animation is lovely.\n- Q3 goals: one owner per surface.\n\n## Follow-ups\n\n- [ ] Take Sam off support rotation for two weeks\n- [ ] Pair Sam with the audio work on Thursdays\n\nContext: [[Q3 planning sync]] with [[Sam Lee]]. #one-on-one",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Weekly 1:1 with Sam",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Sam's topics",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Feels stretched between the sidebar rebuild and support rotation.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Wants more time with the Rust side; curious about the audio pipeline.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "My topics",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Thanks for the drag-and-drop work. The drop animation is lovely.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Q3 goals: one owner per surface.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "bulletList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Follow-ups",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Take Sam off support rotation for two weeks",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Pair Sam with the audio work on Thursdays",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "content": [
+          {
+            "text": "Context: ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Q3 planning sync"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " with ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Sam Lee"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ". #one-on-one",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Weekly 1:1 with Sam"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Sam's topics"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Feels stretched between the sidebar rebuild and support rotation."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Wants more time with the Rust side; curious about the audio pipeline."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "My topics"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Thanks for the drag-and-drop work. The drop animation is lovely."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Q3 goals: one owner per surface."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "bulletList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Follow-ups"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Take Sam off support rotation for two weeks"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Pair Sam with the audio work on Thursdays"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Context: "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Q3 planning sync"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " with "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Sam Lee"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": ". #one-on-one"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}

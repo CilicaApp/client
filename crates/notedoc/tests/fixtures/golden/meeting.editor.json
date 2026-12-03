@@ -1,0 +1,1039 @@
+{
+  "markdown": "# Weekly sync\n\nAttendees: [[Priya]], [[Marco]] and #team/product.\n\n## Decisions\n\n1. Ship the **shorter** onboarding on *Monday*.\n2. Keep pricing at €12/month.\n   - Revisit in Q3 ([[Q3 planning#Pricing|pricing notes]]).\n\n## Action items\n\n- [ ] Priya: draft the email\n- [x] Marco: fix the `sync` bug\n  - [ ] Write a test\n\n\n| Owner | Task  | Due |\n| ----- | ----- | --- |\n| Priya | Email | Fri |\n| Marco | Bug   | Thu |\n\n\n> Keep it small. Ship it.\n\n---\n\n```sh\ncargo test -p cilica-notedoc\n```\n\n![Whiteboard|center|640](attachments/board.png \"The whiteboard after the call\")",
+  "markdownFromY": "# Weekly sync\n\nAttendees: [[Priya]], [[Marco]] and #team/product.\n\n## Decisions\n\n1. Ship the **shorter** onboarding on *Monday*.\n2. Keep pricing at €12/month.\n   - Revisit in Q3 ([[Q3 planning#Pricing|pricing notes]]).\n\n## Action items\n\n- [ ] Priya: draft the email\n- [x] Marco: fix the `sync` bug\n  - [ ] Write a test\n\n\n| Owner | Task  | Due |\n| ----- | ----- | --- |\n| Priya | Email | Fri |\n| Marco | Bug   | Thu |\n\n\n> Keep it small. Ship it.\n\n---\n\n```sh\ncargo test -p cilica-notedoc\n```\n\n![Whiteboard|center|640](attachments/board.png \"The whiteboard after the call\")",
+  "markdownTwice": "# Weekly sync\n\nAttendees: [[Priya]], [[Marco]] and #team/product.\n\n## Decisions\n\n1. Ship the **shorter** onboarding on *Monday*.\n2. Keep pricing at €12/month.\n   - Revisit in Q3 ([[Q3 planning#Pricing|pricing notes]]).\n\n## Action items\n\n- [ ] Priya: draft the email\n- [x] Marco: fix the `sync` bug\n  - [ ] Write a test\n\n\n| Owner | Task  | Due |\n| ----- | ----- | --- |\n| Priya | Email | Fri |\n| Marco | Bug   | Thu |\n\n\n> Keep it small. Ship it.\n\n---\n\n```sh\ncargo test -p cilica-notedoc\n```\n\n![Whiteboard|center|640](attachments/board.png \"The whiteboard after the call\")",
+  "pm": {
+    "content": [
+      {
+        "attrs": {
+          "level": 1
+        },
+        "content": [
+          {
+            "text": "Weekly sync",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "text": "Attendees: ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Priya"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": ", ",
+            "type": "text"
+          },
+          {
+            "attrs": {
+              "alias": null,
+              "embed": false,
+              "target": "Marco"
+            },
+            "type": "wikiLink"
+          },
+          {
+            "text": " and #team/product.",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Decisions",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "attrs": {
+          "start": 1,
+          "type": null
+        },
+        "content": [
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Ship the ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "bold"
+                      }
+                    ],
+                    "text": "shorter",
+                    "type": "text"
+                  },
+                  {
+                    "text": " onboarding on ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "italic"
+                      }
+                    ],
+                    "text": "Monday",
+                    "type": "text"
+                  },
+                  {
+                    "text": ".",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "listItem"
+          },
+          {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Keep pricing at €12/month.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Revisit in Q3 (",
+                            "type": "text"
+                          },
+                          {
+                            "attrs": {
+                              "alias": "pricing notes",
+                              "embed": false,
+                              "target": "Q3 planning#Pricing"
+                            },
+                            "type": "wikiLink"
+                          },
+                          {
+                            "text": ").",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "listItem"
+                  }
+                ],
+                "type": "bulletList"
+              }
+            ],
+            "type": "listItem"
+          }
+        ],
+        "type": "orderedList"
+      },
+      {
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "text": "Action items",
+            "type": "text"
+          }
+        ],
+        "type": "heading"
+      },
+      {
+        "content": [
+          {
+            "attrs": {
+              "checked": false
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Priya: draft the email",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "taskItem"
+          },
+          {
+            "attrs": {
+              "checked": true
+            },
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Marco: fix the ",
+                    "type": "text"
+                  },
+                  {
+                    "marks": [
+                      {
+                        "type": "code"
+                      }
+                    ],
+                    "text": "sync",
+                    "type": "text"
+                  },
+                  {
+                    "text": " bug",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              },
+              {
+                "content": [
+                  {
+                    "attrs": {
+                      "checked": false
+                    },
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Write a test",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "taskItem"
+                  }
+                ],
+                "type": "taskList"
+              }
+            ],
+            "type": "taskItem"
+          }
+        ],
+        "type": "taskList"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Owner",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Task",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Due",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableHeader"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Priya",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Email",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Fri",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          },
+          {
+            "content": [
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Marco",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Bug",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              },
+              {
+                "attrs": {
+                  "align": null,
+                  "colspan": 1,
+                  "colwidth": null,
+                  "rowspan": 1
+                },
+                "content": [
+                  {
+                    "content": [
+                      {
+                        "text": "Thu",
+                        "type": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  }
+                ],
+                "type": "tableCell"
+              }
+            ],
+            "type": "tableRow"
+          }
+        ],
+        "type": "table"
+      },
+      {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Keep it small. Ship it.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "blockquote"
+      },
+      {
+        "type": "horizontalRule"
+      },
+      {
+        "attrs": {
+          "language": "sh"
+        },
+        "content": [
+          {
+            "text": "cargo test -p cilica-notedoc",
+            "type": "text"
+          }
+        ],
+        "type": "codeBlock"
+      },
+      {
+        "attrs": {
+          "align": "center",
+          "alt": "Whiteboard",
+          "height": null,
+          "pending": null,
+          "src": "attachments/board.png",
+          "title": "The whiteboard after the call",
+          "width": 640
+        },
+        "type": "image"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {
+        "level": 1
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Weekly sync"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Attendees: "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Priya"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": ", "
+            }
+          ]
+        },
+        {
+          "attrs": {
+            "embed": false,
+            "target": "Marco"
+          },
+          "children": [],
+          "element": "wikiLink"
+        },
+        {
+          "text": [
+            {
+              "insert": " and #team/product."
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Decisions"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {
+        "start": 1
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Ship the "
+                    },
+                    {
+                      "attributes": {
+                        "bold": {}
+                      },
+                      "insert": "shorter"
+                    },
+                    {
+                      "insert": " onboarding on "
+                    },
+                    {
+                      "attributes": {
+                        "italic": {}
+                      },
+                      "insert": "Monday"
+                    },
+                    {
+                      "insert": "."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "listItem"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Keep pricing at €12/month."
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "text": [
+                            {
+                              "insert": "Revisit in Q3 ("
+                            }
+                          ]
+                        },
+                        {
+                          "attrs": {
+                            "alias": "pricing notes",
+                            "embed": false,
+                            "target": "Q3 planning#Pricing"
+                          },
+                          "children": [],
+                          "element": "wikiLink"
+                        },
+                        {
+                          "text": [
+                            {
+                              "insert": ")."
+                            }
+                          ]
+                        }
+                      ],
+                      "element": "paragraph"
+                    }
+                  ],
+                  "element": "listItem"
+                }
+              ],
+              "element": "bulletList"
+            }
+          ],
+          "element": "listItem"
+        }
+      ],
+      "element": "orderedList"
+    },
+    {
+      "attrs": {
+        "level": 2
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "Action items"
+            }
+          ]
+        }
+      ],
+      "element": "heading"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "checked": false
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Priya: draft the email"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            }
+          ],
+          "element": "taskItem"
+        },
+        {
+          "attrs": {
+            "checked": true
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "text": [
+                    {
+                      "insert": "Marco: fix the "
+                    },
+                    {
+                      "attributes": {
+                        "code": {}
+                      },
+                      "insert": "sync"
+                    },
+                    {
+                      "insert": " bug"
+                    }
+                  ]
+                }
+              ],
+              "element": "paragraph"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "checked": false
+                  },
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "text": [
+                            {
+                              "insert": "Write a test"
+                            }
+                          ]
+                        }
+                      ],
+                      "element": "paragraph"
+                    }
+                  ],
+                  "element": "taskItem"
+                }
+              ],
+              "element": "taskList"
+            }
+          ],
+          "element": "taskItem"
+        }
+      ],
+      "element": "taskList"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Owner"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Task"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Due"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableHeader"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Priya"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Email"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Fri"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Marco"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Bug"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            },
+            {
+              "attrs": {
+                "colspan": 1,
+                "rowspan": 1
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "text": [
+                        {
+                          "insert": "Thu"
+                        }
+                      ]
+                    }
+                  ],
+                  "element": "paragraph"
+                }
+              ],
+              "element": "tableCell"
+            }
+          ],
+          "element": "tableRow"
+        }
+      ],
+      "element": "table"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "text": [
+                {
+                  "insert": "Keep it small. Ship it."
+                }
+              ]
+            }
+          ],
+          "element": "paragraph"
+        }
+      ],
+      "element": "blockquote"
+    },
+    {
+      "attrs": {},
+      "children": [],
+      "element": "horizontalRule"
+    },
+    {
+      "attrs": {
+        "language": "sh"
+      },
+      "children": [
+        {
+          "text": [
+            {
+              "insert": "cargo test -p cilica-notedoc"
+            }
+          ]
+        }
+      ],
+      "element": "codeBlock"
+    },
+    {
+      "attrs": {
+        "align": "center",
+        "alt": "Whiteboard",
+        "src": "attachments/board.png",
+        "title": "The whiteboard after the call",
+        "width": 640
+      },
+      "children": [],
+      "element": "image"
+    }
+  ]
+}

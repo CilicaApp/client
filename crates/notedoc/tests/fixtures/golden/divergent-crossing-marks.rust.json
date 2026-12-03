@@ -1,0 +1,41 @@
+{
+  "markdown": "*bold both italic*",
+  "markdownFromY": "*bold both italic*",
+  "pm": {
+    "content": [
+      {
+        "content": [
+          {
+            "marks": [
+              {
+                "type": "italic"
+              }
+            ],
+            "text": "bold both italic",
+            "type": "text"
+          }
+        ],
+        "type": "paragraph"
+      }
+    ],
+    "type": "doc"
+  },
+  "ydoc": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "text": [
+            {
+              "attributes": {
+                "italic": {}
+              },
+              "insert": "bold both italic"
+            }
+          ]
+        }
+      ],
+      "element": "paragraph"
+    }
+  ]
+}
