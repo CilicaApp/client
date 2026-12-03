@@ -519,39 +519,46 @@ describe("Keys following the account's rotations", () => {
   const nextPub = core.publicKeys(next.accountSecret);
   const DESKTOP = "019a0000-0000-7000-8000-0000000000d1";
   const BROWSER = "019a0000-0000-7000-8000-0000000000b1";
+  const OLD = "019a0000-0000-7000-8000-0000000000a1";
   const SPACE = "019a0000-0000-7000-8000-0000000000e1";
   const desktop = core.deviceNew();
   const browser = core.deviceNew();
+  const old = core.deviceNew();
   const pair = (keys: { signPk: Uint8Array; encPk: Uint8Array }) => ({
     signPk: toBase64Url(keys.signPk),
     encPk: toBase64Url(keys.encPk),
+  });
+  const NAMES: Record<string, string> = {
+    [DESKTOP]: "Desktop",
+    [BROWSER]: "Chrome on macOS",
+    [OLD]: "Old laptop",
+  };
+
+  /** A device as the key directory lists it, certified under `generation`. */
+  const listed = (id: string, keys: typeof desktop, generation = 1) => ({
+    id,
+    name: NAMES[id] ?? id,
+    platform: id === BROWSER ? "web" : "macos",
+    ...pair(keys),
+    certificate: toBase64Url(
+      core.certify(generation === 1 ? next.accountSecret : first, account, id, keys, 7),
+    ),
+    certifiedAtMs: 7,
+    generation,
   });
 
   /** A server whose account rotated once, after this browser kept its generation-0 keys. */
   function rotatedServer(statement: Uint8Array = hex(v.statement)) {
     const collected: number[] = [];
-    const listed = (id: string, keys: typeof desktop) => ({
-      id,
-      name: id === DESKTOP ? "Desktop" : "Chrome on macOS",
-      platform: id === DESKTOP ? "macos" : "web",
-      ...pair(keys),
-      certificate: toBase64Url(core.certify(next.accountSecret, account, id, keys, 7)),
-      certifiedAtMs: 7,
-      generation: 1,
-    });
-    const grant = core.grant({
-      deviceSecret: desktop.secret,
-      deviceId: DESKTOP,
-      key: core.spaceKeyNew(),
-      spaceId: SPACE,
-      epoch: 1,
-      memberAccountId: account,
-      member: nextPub,
-      role: 3,
-    });
     const server = {
       deviceId: null as string | null,
       collected,
+      devices: [listed(DESKTOP, desktop), listed(BROWSER, browser)],
+      removedDevices: [] as ReturnType<typeof listed>[],
+      /** The device that granted the personal space's current key. */
+      granter: { id: DESKTOP, secret: desktop.secret },
+      pending: [] as Record<string, unknown>[],
+      approved: [] as string[],
       keyStatus: async () => ({
         account: {
           ...pair(nextPub),
@@ -564,24 +571,38 @@ describe("Keys following the account's rotations", () => {
           ],
         },
         hasRecovery: true,
-        devices: [listed(DESKTOP, desktop), listed(BROWSER, browser)],
-        removedDevices: [],
+        devices: server.devices,
+        removedDevices: server.removedDevices,
       }),
-      spaces: async () => ({
-        spaces: [
-          {
-            spaceId: SPACE,
-            epoch: 1,
-            role: 3,
-            grantedBy: DESKTOP,
-            wrapped: toBase64Url(grant.wrapped),
-            signature: toBase64Url(grant.signature),
-            kind: "personal",
-            currentEpoch: 1,
-            ownerId: account,
-          },
-        ],
-      }),
+      spaces: async () => {
+        const grant = core.grant({
+          deviceSecret: server.granter.secret,
+          deviceId: server.granter.id,
+          key: core.spaceKeyNew(),
+          spaceId: SPACE,
+          epoch: 1,
+          memberAccountId: account,
+          member: nextPub,
+          role: 3,
+        });
+        return {
+          spaces: [
+            {
+              spaceId: SPACE,
+              epoch: 1,
+              role: 3,
+              grantedBy: server.granter.id,
+              wrapped: toBase64Url(grant.wrapped),
+              signature: toBase64Url(grant.signature),
+              kind: "personal",
+              currentEpoch: 1,
+              ownerId: account,
+            },
+          ],
+        };
+      },
+      pendingApprovals: async () => ({ approvals: server.pending }),
+      approve: async (id: string) => void server.approved.push(id),
       handoff: async () => ({
         handoff: {
           generation: 1,
@@ -596,8 +617,8 @@ describe("Keys following the account's rotations", () => {
   }
 
   /** A browser that kept generation 0 the way phase 7 stored it (bare account keys, no generation). */
-  async function keptBrowser(server: ReturnType<typeof rotatedServer>) {
-    const vault = await Vault.open(factory);
+  async function keptBrowser(server: ReturnType<typeof rotatedServer>, vault?: Vault) {
+    vault ??= await Vault.open(factory);
     await vault.write([
       [
         "keys:identity",
@@ -636,6 +657,59 @@ describe("Keys following the account's rotations", () => {
     const keys = await keptBrowser(server);
     expect((await keys.check()).type).toBe("keys_changed");
     expect(server.collected).toEqual([]);
+  });
+
+  it("never trusts a device certified under an older generation, nor a key it grants", async () => {
+    // A device the rotation left out, still listed with its generation-0 certificate, granted the
+    // personal space's current key
+    const server = rotatedServer();
+    server.devices.push(listed(OLD, old, 0));
+    server.granter = { id: OLD, secret: old.secret };
+    const keys = await keptBrowser(server);
+    const status = await keys.check();
+    expect(status.type === "unavailable" && status.problem).toContain("couldn't verify");
+
+    // What it wrote before still opens; it's not one of the account's devices now
+    const trusted = await keys.trustedDevices();
+    expect([...trusted.current.keys()].sort()).toEqual([BROWSER, DESKTOP].sort());
+    expect(trusted.removed.has(OLD)).toBe(true);
+  });
+
+  it("never trusts a device it saw removed again, even with a current certificate", async () => {
+    const server = rotatedServer();
+    server.removedDevices.push(listed(OLD, old));
+    const vault = await Vault.open(factory);
+    const keys = await keptBrowser(server, vault);
+    expect((await keys.check()).type).toBe("ready");
+    expect((await keys.trustedDevices()).removed.has(OLD)).toBe(true);
+
+    // Later the server lists it as current again, and relays a request to join under its id
+    server.removedDevices.length = 0;
+    server.devices.push(listed(OLD, old));
+    const request = "019a0000-0000-7000-8000-00000000a0a1";
+    server.pending.push({
+      id: request,
+      deviceId: OLD,
+      name: "Old laptop",
+      platform: "macos",
+      ...pair(old),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+
+    // Remembered across visits: never current, never approved
+    const again = new Keys(
+      core,
+      server as unknown as ServerClient,
+      vault,
+      account,
+      "Chrome",
+      "Cilica",
+    );
+    expect((await again.check()).type).toBe("ready");
+    expect((await again.trustedDevices()).current.has(OLD)).toBe(false);
+    expect((await again.devices()).find((device) => device.id === OLD)?.verified).toBe(false);
+    await expect(again.approve(request)).rejects.toThrow("couldn't verify");
+    expect(server.approved).toEqual([]);
   });
 });
 

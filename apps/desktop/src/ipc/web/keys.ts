@@ -8,6 +8,8 @@
  * removing this browser. The account's keys move to a new generation when a device is removed
  * (crypto.md §15): this browser follows the signed statements from the keys it pinned, collects
  * the new bundle sealed to it, and checks every device certificate under the generation it names.
+ * Only a device certified under the current generation, and never one this browser saw removed,
+ * counts as current: approved, and trusted to grant the personal space's keys.
  *
  * Signing in is not unlocking: the browser only ever gets the account's keys from a device that
  * already holds them, or from the recovery wrap. Secret keys live in the `Vault`, and in memory
@@ -33,6 +35,7 @@ import {
 import { CoreError, type PublicKeys, type WebCore } from "./core/core";
 import { allowPasskey, Passkeys } from "./passkeys";
 import {
+  type KeyStatusWire,
   type ListedDeviceWire,
   type ServerClient,
   ServerError,
@@ -70,6 +73,12 @@ interface StoredPin {
   encPk: string;
   /** The generation those keys are; 0 when kept before generations existed. */
   generation?: number;
+}
+
+/** The devices this browser saw removed from the account. */
+interface StoredRemoved {
+  accountId: string;
+  ids: string[];
 }
 
 /** The personal space's keys by epoch. */
@@ -145,6 +154,8 @@ export class Keys {
   private pinnedGeneration = 0;
   /** The account's keys at every generation, verified through its rotations. */
   private history: PublicKeys[] = [];
+  /** Devices this browser saw removed from the account: never current again (crypto.md §15). */
+  private removed = new Set<string>();
   private joining: Joining | null = null;
   /** A recovery key made here hasn't been confirmed as saved yet. */
   private recoveryUnsaved = false;
@@ -307,7 +318,11 @@ export class Keys {
     this.pinned = null;
     this.pinnedGeneration = 0;
     this.history = [];
-    await this.vault.write([["keys:pin", null]]);
+    this.removed = new Set();
+    await this.vault.write([
+      ["keys:pin", null],
+      ["keys:removed", null],
+    ]);
     return this.check();
   }
 
@@ -697,9 +712,10 @@ export class Keys {
 
   // ---------- Devices ---------- //
 
-  /** The account's devices, this browser first, each marked by whether its certificate verifies. */
+  /** The account's devices, this browser first, each marked by whether it's current. */
   async devices(): Promise<AccountDevice[]> {
     const directory = await this.client.keyStatus();
+    const { current } = await this.trustedIn(directory);
     const own = this.identity?.deviceId;
     const devices = directory.devices.map((device) => ({
       id: device.id,
@@ -708,7 +724,7 @@ export class Keys {
       added_at: device.createdAt ?? new Date(device.certifiedAtMs).toISOString(),
       last_seen_at: device.lastSeenAt ?? device.createdAt ?? new Date().toISOString(),
       this_device: device.id === own,
-      verified: this.verifies(device),
+      verified: current.has(device.id),
     }));
     return devices.sort((a, b) => Number(b.this_device) - Number(a.this_device));
   }
@@ -720,16 +736,40 @@ export class Keys {
 
   /** The account's devices whose certificates verify, for checking who wrote what. */
   async trustedDevices(): Promise<TrustedDevices> {
-    const directory = await this.client.keyStatus();
-    const trusted = (devices: ListedDeviceWire[]) =>
-      new Map(
-        devices
-          .filter((device) => this.verifies(device))
-          .map((device) => [device.id, { ...listedKeys(device), name: device.name }]),
-      );
-    const removed = trusted(directory.removedDevices);
-    const current = trusted(directory.devices.filter((device) => !removed.has(device.id)));
+    return this.trustedIn(await this.client.keyStatus());
+  }
+
+  /**
+   * A directory's devices whose certificates verify under the generation they name. A device is
+   * current only with a certificate of the account's current generation, when the directory
+   * doesn't also list it as removed and this browser never saw it removed (crypto.md §15). Every
+   * other one counts as removed, whatever the server says: what it wrote before still opens.
+   */
+  private async trustedIn(directory: KeyStatusWire): Promise<TrustedDevices> {
+    await this.rememberRemoved(directory.removedDevices.map((device) => device.id));
+    const generation = directory.account?.generation ?? 0;
+    const trusted = (device: ListedDeviceWire) => ({ ...listedKeys(device), name: device.name });
+    const removed = new Map(
+      directory.removedDevices
+        .filter((device) => this.verifies(device))
+        .map((device) => [device.id, trusted(device)]),
+    );
+    const current = new Map<string, PublicKeys & { name: string }>();
+    for (const device of directory.devices) {
+      if (!this.verifies(device) || removed.has(device.id)) continue;
+      const isCurrent = (device.generation ?? 0) === generation && !this.removed.has(device.id);
+      (isCurrent ? current : removed).set(device.id, trusted(device));
+    }
     return { current, removed };
+  }
+
+  /** Remembers devices the account removed, keeping them in the vault when any is new. */
+  private async rememberRemoved(ids: string[]): Promise<void> {
+    const fresh = ids.filter((id) => !this.removed.has(id));
+    if (!fresh.length) return;
+    for (const id of fresh) this.removed.add(id);
+    const stored: StoredRemoved = { accountId: this.accountId, ids: [...this.removed] };
+    await this.vault.write([["keys:removed", stored]]);
   }
 
   /** New devices waiting for this browser to approve them, with their pairing codes. */
@@ -753,6 +793,9 @@ export class Keys {
     const request = approvals.find((candidate) => candidate.id === id);
     if (!request)
       throw new KeysError("invalid", "That request has ended. Ask the new device to try again.");
+    // Never a device the account removed, even asking again under its old id
+    await this.trustedIn(await this.client.keyStatus());
+    if (this.removed.has(request.deviceId)) throw new KeysError("unavailable", UNVERIFIED);
     const certifiedAtMs = Date.now();
     const { sealed, certificate } = this.core.sealAccountKeys(
       identity.bundle,
@@ -983,15 +1026,20 @@ export class Keys {
     return null;
   }
 
-  /** Reads the pin, identity and space keys kept for this account. Another account's are wiped. */
+  /**
+   * Reads the pin, identity, space keys and removed devices kept for this account. Another
+   * account's are wiped.
+   */
   private async loadStored(): Promise<void> {
-    const [pin, stored, space, unsaved] = await Promise.all([
+    const [pin, stored, space, unsaved, removed] = await Promise.all([
       this.vault.get<StoredPin>("keys:pin"),
       this.vault.get<StoredIdentity>("keys:identity"),
       this.vault.get<StoredSpace>("keys:space"),
       this.vault.get<boolean>("keys:recovery-unsaved"),
+      this.vault.get<StoredRemoved>("keys:removed"),
     ]);
     this.recoveryUnsaved = unsaved === true;
+    this.removed = new Set(removed?.accountId === this.accountId ? removed.ids : []);
     this.pinned =
       pin?.accountId === this.accountId
         ? { signPk: fromBase64Url(pin.signPk), encPk: fromBase64Url(pin.encPk) }
