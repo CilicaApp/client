@@ -66,10 +66,9 @@ impl VerifiedRoster {
         Some(Uuid::from_bytes(*owner.as_bytes()).to_string())
     }
 
-    /// A member's grant at an epoch, encoded, when it's listed.
-    pub fn grant(&self, space: Uuid, user: &str, epoch: u32) -> Option<(Vec<u8>, Uuid)> {
-        let row = self.wire.grants.iter().find(|grant| grant.user_id == user && grant.epoch == epoch)?;
-        Some((grant_bytes(space, row)?, row.granted_by))
+    /// Every grant listed for a member at an epoch, encoded, with the device that granted it.
+    pub fn grants<'a>(&'a self, space: Uuid, user: &'a str, epoch: u32) -> impl Iterator<Item = (Vec<u8>, Uuid)> + 'a {
+        self.wire.grants.iter().filter(move |grant| grant.user_id == user && grant.epoch == epoch).filter_map(move |row| Some((grant_bytes(space, row)?, row.granted_by)))
     }
 
     /// A person's current published keys, when they verified.

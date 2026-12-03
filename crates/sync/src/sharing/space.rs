@@ -33,8 +33,15 @@ impl Space {
         let epoch = roster.wire.space.epoch;
         let me = identity.account_id.to_string();
 
+        // A space's epoch never goes back: an older one would seal under a key removed people hold
+        let cached = keys.cached_space(space);
+        if cached.as_ref().is_some_and(|cached| cached.epoch > epoch) {
+            tracing::warn!("the server listed a shared space at an older key than this computer has; left out");
+            return Ok(None);
+        }
+
         // The current key: kept here, or opened from this account's grant
-        let current = match keys.cached_space(space).filter(|cached| cached.epoch == epoch) {
+        let current = match cached.filter(|cached| cached.epoch == epoch) {
             Some(cached) => cached.key,
             None => {
                 let Some(key) = open_grant(&roster, identity, space, &me, epoch) else { return Ok(None) };
@@ -98,11 +105,17 @@ impl Space {
     }
 }
 
-/// Opens this account's grant at `epoch`, when the roster verified it and its granter.
+/// Opens this account's grant at `epoch`, when the roster verified it: one a device of the space's
+/// owner signed (at this epoch, or the one before while ownership moves), never another member's.
 fn open_grant(roster: &VerifiedRoster, identity: &Identity, space: Uuid, me: &str, epoch: u32) -> Option<SpaceKey> {
     roster.roster.role(identity.account(), epoch)?;
-    let (bytes, granter) = roster.grant(space, me, epoch)?;
-    let (_, granter_keys) = roster.devices.get(&granter)?;
-    let grant = SpaceKeyGrant::from_bytes(&bytes).ok()?;
-    grant.open(SpaceEpoch::new(crypto_id(space), epoch), identity.account(), &identity.bundle.keys, granter_keys).ok().map(|(key, _)| key)
+    let owners: Vec<_> = [Some(epoch), epoch.checked_sub(1)].into_iter().flatten().filter_map(|at| roster.roster.owner(at)).collect();
+    roster.grants(space, me, epoch).find_map(|(bytes, granter)| {
+        let (account, granter_keys) = roster.devices.get(&granter)?;
+        if !Uuid::parse_str(account).is_ok_and(|account| owners.contains(&crypto_id(account))) {
+            return None;
+        }
+        let grant = SpaceKeyGrant::from_bytes(&bytes).ok()?;
+        grant.open(SpaceEpoch::new(crypto_id(space), epoch), identity.account(), &identity.bundle.keys, granter_keys).ok().map(|(key, _)| key)
+    })
 }

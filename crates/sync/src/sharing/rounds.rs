@@ -150,6 +150,9 @@ impl Sharing {
             return Ok(());
         }
         let Ok(note) = Id::parse_str(&payload.id) else { return Ok(()) };
+        if holds_another(&self.db, space.id, note).await? {
+            return Ok(());
+        }
 
         // Merge into what's kept here
         let clock = self.clock(identity).await?;
@@ -192,7 +195,7 @@ impl Sharing {
     /// Takes in where a shared body stands and fetches what this computer lacks.
     async fn receive_doc(&self, session: &Session, identity: &Identity, space: &Space, head: &proto::DocHead) -> SyncResult<()> {
         let Ok(note) = Id::parse_str(&head.doc_id) else { return Ok(()) };
-        if head.deleted {
+        if head.deleted || holds_another(&self.db, space.id, note).await? {
             return Ok(());
         }
         let mut doc = self.db.shared_doc(note).await?.unwrap_or(SharedDoc { note_id: note, space_id: space.id.to_string(), applied_seq: 0, head_seq: 0, uploaded: false });
@@ -456,6 +459,13 @@ pub(super) async fn remove_copy(db: &Db, events: &Events, share: &NoteShare, tel
     Ok(())
 }
 
+/// Whether a space already holds a note other than `note`. A space holds one note, so a record or
+/// body naming another is refused rather than written over a note here.
+async fn holds_another(db: &Db, space: Uuid, note: Id) -> SyncResult<bool> {
+    let share = db.shared_spaces().await?.into_iter().find(|share| share.space_id == space.to_string());
+    Ok(share.and_then(|share| share.note_id).is_some_and(|held| held != note))
+}
+
 /// "Sam Lee stopped sharing “Launch plan” with you", and what that did here.
 fn removed_notice(owner: &str, title: &str) -> ToastRequest {
     let owner = if owner.trim().is_empty() { "The owner" } else { owner.trim() };
@@ -523,6 +533,19 @@ mod tests {
         assert!(db.get_note(share.note_id.unwrap()).await.is_err());
         assert!(toasts(&sink).is_empty());
         assert!(sink.0.lock().unwrap().iter().any(|event| matches!(event, AppEvent::DataChanged { .. })));
+    }
+
+    #[tokio::test]
+    async fn a_space_only_ever_writes_the_note_it_holds() {
+        let db = Db::open_in_memory().await.unwrap();
+        let share = shared_note(&db, "Launch plan").await;
+        let space = Uuid::parse_str(&share.space_id).unwrap();
+        let held = share.note_id.unwrap();
+        let private = db.create_note(NewNote { title: "Private".into(), ..NewNote::default() }).await.unwrap();
+        assert!(!holds_another(&db, space, held).await.unwrap());
+        assert!(holds_another(&db, space, private.id).await.unwrap());
+        // A space not linked to a note yet takes the first one that arrives
+        assert!(!holds_another(&db, Uuid::now_v7(), private.id).await.unwrap());
     }
 
     #[test]
