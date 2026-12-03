@@ -705,21 +705,14 @@ impl Sharing {
                     Err(error) => return Err(error),
                 }
             };
-            let member = Uuid::parse_str(&person.user_id).map_err(|_| unverified(session))?;
-            let grant = identity.device.grant_space_key(
-                identity.device(),
+            grants.push(sign_grant(
+                identity,
                 &key,
                 at,
-                crypto_id(member),
+                &person.user_id,
                 &keys,
                 role_of(role),
-            );
-            grants.push(MemberGrantWire {
-                user_id: person.user_id.clone(),
-                role: role.to_byte(),
-                wrapped: grant.wrapped().into(),
-                signature: grant.signature().as_slice().into(),
-            });
+            )?);
         }
 
         // The link gets the new key too, when it's on
@@ -949,19 +942,28 @@ fn grant_wire(
     role: ShareRole,
     epoch: u32,
 ) -> SyncResult<MemberGrantWire> {
-    let member = Uuid::parse_str(user).map_err(|_| SyncError::NotShared)?;
     let key = space.key(epoch).ok_or(SyncError::NotShared)?;
-    let grant = identity.device.grant_space_key(
-        identity.device(),
-        key,
-        SpaceEpoch::new(crypto_id(space.id), epoch),
-        crypto_id(member),
-        keys,
-        role_of(role),
-    );
+    let at = SpaceEpoch::new(crypto_id(space.id), epoch);
+    sign_grant(identity, key, at, user, keys, role_of(role))
+}
+
+/// A grant of `key` at `at` for a member, signed by this device.
+fn sign_grant(
+    identity: &Identity,
+    key: &SpaceKey,
+    at: SpaceEpoch,
+    user: &str,
+    keys: &cilica_crypto::AccountPublicKeys,
+    role: Role,
+) -> SyncResult<MemberGrantWire> {
+    let member = Uuid::parse_str(user).map_err(|_| SyncError::NotShared)?;
+    let grant =
+        identity
+            .device
+            .grant_space_key(identity.device(), key, at, crypto_id(member), keys, role);
     Ok(MemberGrantWire {
         user_id: user.to_string(),
-        role: role.to_byte(),
+        role: role as u8,
         wrapped: grant.wrapped().into(),
         signature: grant.signature().as_slice().into(),
     })
