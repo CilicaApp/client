@@ -836,22 +836,7 @@ export class WebSharing implements RealtimeExtension {
         if (person.userId === newOwner) throw new SharingError("invalid", keyChanged(person.name));
         continue;
       }
-      const grant = this.core.grant({
-        deviceSecret: this.identity.deviceSecret,
-        deviceId: this.identity.deviceId,
-        key: next,
-        spaceId: space.spaceId,
-        epoch: nextEpoch,
-        memberAccountId: person.userId,
-        member: memberKeys,
-        role,
-      });
-      grants.push({
-        userId: person.userId,
-        role,
-        wrapped: toBase64Url(grant.wrapped),
-        signature: toBase64Url(grant.signature),
-      });
+      grants.push(this.grantFor(space, next, person.userId, memberKeys, role, nextEpoch));
     }
 
     // The chain, and the link's key re-wrapped while it's on
@@ -985,20 +970,21 @@ export class WebSharing implements RealtimeExtension {
     return generations[generations.length - 1] ?? null;
   }
 
-  /** A grant of `key` at the space's current epoch, ready to send. */
+  /** A grant of `key` at `epoch` (the space's current one unless given), ready to send. */
   private grantFor(
     space: SharedSpace,
     key: Uint8Array,
     userId: string,
     keys: PublicKeys,
     role: number,
+    epoch = space.epoch,
   ) {
     const grant = this.core.grant({
       deviceSecret: this.identity.deviceSecret,
       deviceId: this.identity.deviceId,
       key,
       spaceId: space.spaceId,
-      epoch: space.epoch,
+      epoch,
       memberAccountId: userId,
       member: keys,
       role,
