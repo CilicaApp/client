@@ -15,7 +15,7 @@
       "runtimeExecutable": "bun",
       "runtimeArgs": [
         "run",
-        "--cwd=/Users/neo/Documents/Projects/cilica-site",
+        "--cwd=/Users/neo/Documents/Projects/Cilica/site",
         "dev",
         "--port",
         "4321"
