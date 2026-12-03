@@ -11,6 +11,7 @@
  * plainly that it isn't available here, and the UI hides it (`app/platform.ts`).
  */
 
+import { webScope } from "@/app/platform";
 import { fromBase64, toBase64 } from "@/features/note/noteDoc";
 import { backlinks, buildGraph, neighbourhood } from "@/ipc/local/links";
 import { summaryOf } from "@/ipc/local/notes";
@@ -116,10 +117,6 @@ class WebBackendService {
       throw error;
     }
     const capabilities = await client.capabilities();
-    const scope = await client.webEditor().then(
-      (editor) => editor.scope ?? "full",
-      () => "full" as const,
-    );
 
     // A vault left by another account is no use to this one
     let vault = await Vault.open();
@@ -140,7 +137,7 @@ class WebBackendService {
       capabilities,
       keys,
       new Date().toISOString(),
-      scope === "shared",
+      webScope.onlyShared,
     );
     keys.onChange((status) => service.encryptionChanged(status));
     await keys.check();

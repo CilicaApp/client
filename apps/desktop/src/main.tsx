@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { api, isTauri } from "@/ipc/client";
+import { claimSignInSecret } from "@/ipc/web/signInSecret";
 import "@/styles/index.css";
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
@@ -15,6 +16,9 @@ function showWhenRendered(show: () => Promise<unknown>, name: string) {
     show().catch((error: unknown) => console.error(`${name} failed`, error));
   }, 0);
 }
+
+// A passkey's secret from signing in leaves sessionStorage on every web page, used or not
+if (import.meta.env.MODE === "web") claimSignInSecret();
 
 if (import.meta.env.MODE === "web" && window.location.pathname.startsWith("/shared/")) {
   // A shared link, opened without an account (features/shared-link): same build, its own root
@@ -65,13 +69,14 @@ if (import.meta.env.MODE === "web" && window.location.pathname.startsWith("/shar
     .then(async ({ installTrustedTypes }) => {
       // Before anything renders: every HTML string from here on goes through the policy
       installTrustedTypes();
-      // Everything, or only what's shared with this person (their plan decides)
+      // Everything, or only what's shared with this person (their plan decides). The backend reads
+      // the same answer; when the server can't say, only shared notes open
       const [{ ServerClient }, { webScope }] = await Promise.all([
         import("@/ipc/web/server/client"),
         import("@/app/platform"),
       ]);
       const editor = await new ServerClient().webEditor().catch(() => null);
-      webScope.onlyShared = editor?.scope === "shared";
+      webScope.onlyShared = editor === null || editor.scope === "shared";
       webScope.upgradeUrl = editor?.upgradeUrl ?? null;
       return import("@/app/WebApp");
     })
