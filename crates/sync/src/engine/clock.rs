@@ -5,13 +5,21 @@
 use std::sync::Mutex;
 
 use cilica_domain::chrono;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 /// One reading: 12 hex digits of Unix milliseconds, 4 of counter, 8 of device id.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub(crate) struct Hlc(String);
+
+/// Readings arrive from other members of a space, so text that isn't one counts as
+/// [`Hlc::zero`] rather than sorting above every real reading.
+impl<'de> Deserialize<'de> for Hlc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self::parse(&String::deserialize(deserializer)?))
+    }
+}
 
 impl Hlc {
     /// Earlier than every real reading: what a row seen for the first time with no date of its
@@ -128,5 +136,11 @@ mod tests {
         assert_eq!(Hlc::parse("not a clock"), Hlc::zero());
         let real = Hlc::from_parts(5, 1, "abcdef01");
         assert_eq!(Hlc::parse(real.as_str()), real);
+
+        // Records from other devices are read the same way
+        let sent: Hlc = serde_json::from_str("\"zzzz\"").unwrap();
+        assert_eq!(sent, Hlc::zero());
+        let sent: Hlc = serde_json::from_str(&format!("\"{}\"", real.as_str())).unwrap();
+        assert_eq!(sent, real);
     }
 }
