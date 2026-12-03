@@ -48,7 +48,8 @@ const ensured = new Map<string, Promise<boolean>>();
 
 /**
  * Makes sure an image's file is on this computer: when it isn't, sync fetches it from the
- * account. Resolves true when it was downloaded just now (show it again). Asked once per image.
+ * account. Resolves true when it was downloaded just now (show it again). A download is asked
+ * once per image; a miss (not synced yet, or offline) is asked again the next time.
  */
 export function ensureAttachment(path: string): Promise<boolean> {
   if (!isTauri || !isAttachmentPath(path)) return Promise.resolve(false);
@@ -56,6 +57,7 @@ export function ensureAttachment(path: string): Promise<boolean> {
   if (known) return known;
   const next = api.syncFetchAttachment(path.slice("attachments/".length)).catch(() => false);
   ensured.set(path, next);
+  void next.then((fetched) => fetched || ensured.delete(path));
   return next;
 }
 
