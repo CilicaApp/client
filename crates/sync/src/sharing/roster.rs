@@ -76,7 +76,8 @@ impl VerifiedRoster {
     }
 
     /// Everyone the server still lists as a member whose grant at `epoch` verified, by account,
-    /// with the role that grant says (never the role the server lists).
+    /// with the role that grant says, or the lower role the server lists once the owner lowered
+    /// it (never a higher one).
     pub fn members_at(&self, epoch: u32) -> BTreeMap<String, Role> {
         self.wire
             .people
@@ -84,7 +85,9 @@ impl VerifiedRoster {
             .filter(|person| person.member)
             .filter_map(|person| {
                 let account = Uuid::parse_str(&person.user_id).ok()?;
-                Some((person.user_id.clone(), self.roster.role(crypto_id(account), epoch)?))
+                let verified = self.roster.role(crypto_id(account), epoch)?;
+                let listed = person.role.and_then(Role::from_byte).unwrap_or(verified);
+                Some((person.user_id.clone(), verified.min(listed)))
             })
             .collect()
     }

@@ -370,6 +370,29 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     sharing.close();
   });
 
+  it("lowers a role at a new key, so what they wrote before still counts and nothing new does", async () => {
+    const { ada, space } = sharedNote();
+    const [mia, bob] = [person(core, "Mia"), person(core, "Bob")];
+    space.members.push({ person: mia, role: 2 }, { person: bob, role: 2 });
+    space.grantTo(mia, 2);
+    space.grantTo(bob, 2);
+    space.writeBody("# Launch\n\nShip it.\n\nMia was here.", mia);
+    const owner = await sharingFor(space, ada);
+    await owner.sharing.setRole(space.noteId, mia.id, "viewer");
+    owner.sharing.close();
+    expect(space.epoch).toBe(1);
+    expect(rolesAt(space, 1)).toEqual({ [ada.id]: 3, [mia.id]: 1, [bob.id]: 2 });
+
+    // Mia writes anyway, through a server that lets her; Bob, offline all along, catches up
+    space.writeBody("# Launch\n\nShip it.\n\nMia was here.\n\nMia again.", mia);
+    const { sharing } = await sharingFor(space, bob);
+    const state = sharing.notes().get(space.noteId)?.store.docs.get(space.noteId)?.state;
+    const body = core.markdown(state ? [state] : []);
+    expect(body).toContain("Mia was here.");
+    expect(body).not.toContain("Mia again.");
+    sharing.close();
+  });
+
   it("stops wrapping for someone whose keys changed without verifying", async () => {
     const { ada, space } = sharedNote();
     const bob = person(core, "Bob");

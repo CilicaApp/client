@@ -545,6 +545,19 @@ export class TestSpace {
         this.epoch = body.epoch;
         for (const grant of body.grants)
           this.grants.push({ ...grant, epoch: body.epoch, grantedBy: this.viewer.deviceId });
+        // The new key, from the rotating person's own grant, so tests can write under it
+        const own = this.grants.find((g) => g.epoch === body.epoch && g.userId === this.viewer.id);
+        if (own) {
+          const { key } = this.core.openGrant({
+            accountSecret: this.viewer.account.secret,
+            memberAccountId: this.viewer.id,
+            grant: encodedGrant(this.spaceId, own),
+            granter: this.viewer.device,
+            spaceId: this.spaceId,
+            epoch: body.epoch,
+          });
+          this.keys.set(body.epoch, key);
+        }
         this.chain.push({ epoch: body.epoch, wrappedPrevious: body.wrappedPrevious });
         this.rotationNeeded = false;
         return json({ ok: true });

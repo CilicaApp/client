@@ -332,8 +332,10 @@ impl Sharing {
     }
 
     /// Changes someone's role, with this device's statement that the owner did (crypto.md §19)
-    /// and, for someone who holds the key, a grant signed for it. Making someone the owner hands
-    /// the note over.
+    /// and, for someone who holds the key, a grant signed for it. A role raised takes effect at
+    /// the current key; one lowered moves the note to a new key, so what they wrote before stays
+    /// theirs to have written and nothing new from them counts at the old role. Making someone
+    /// the owner hands the note over.
     pub async fn set_role(&self, note: Id, user: &str, role: ShareRole) -> SyncResult<NoteSharing> {
         if role == ShareRole::Owner {
             return self.transfer(note, user).await;
@@ -352,6 +354,11 @@ impl Sharing {
             let added = statement(&identity, space.id, email, role_of(role))?;
 
             // Someone who holds the key gets it again at the new role
+            let lowered = space
+                .roster
+                .roster
+                .role(crypto_id(Uuid::parse_str(user).map_err(|_| SyncError::NotShared)?), space.epoch)
+                .is_some_and(|held| role_of(role) < held);
             let key = if person.has_key {
                 let keys = self.trusted_keys(&session, &space, user).await?;
                 let grant = grant_wire(&identity, &space, user, &keys, role_of(role), space.epoch)?;
@@ -376,6 +383,11 @@ impl Sharing {
                     },
                 )
                 .await?;
+            if lowered {
+                let space = self.reload(&session, &identity, space.id).await?;
+                self.rotate(&session, &identity, &space, Rotation::Renew)
+                    .await?;
+            }
         }
         self.changed(Some(note));
         self.get(note).await
@@ -959,8 +971,8 @@ enum Rotation<'a> {
 
 impl Rotation<'_> {
     /// Who gets the next key, and at what role: everyone the server still lists as a member whose
-    /// grant at the current epoch verified, at the role that grant says (never the role the server
-    /// lists), apart from anyone this rotation leaves out. People still waiting for a key stay
+    /// grant at the current epoch verified, at the role that grant says or the lower one the
+    /// server lists (a role the owner lowered), apart from anyone this rotation leaves out. People still waiting for a key stay
     /// waiting, and nobody but the owner, or a transfer's new owner, is granted ownership.
     fn roles(self, roster: &VerifiedRoster, me: &str) -> SyncResult<Vec<(String, Role)>> {
         let mut roles = roster.members_at(roster.wire.space.epoch);
@@ -1132,5 +1144,19 @@ mod tests {
         let transferred = roles(Rotation::Transfer(&mia.user()));
         assert_eq!(transferred, BTreeMap::from([(ada.user(), Role::Editor), (mia.user(), Role::Owner), (vic.user(), Role::Viewer)]));
         assert!(matches!(Rotation::Transfer(&eve.user()).roles(&roster, &me), Err(SyncError::WaitingForKey { .. })));
+    }
+
+    #[test]
+    fn a_role_the_owner_lowered_moves_to_the_next_key_lowered() {
+        let space = Uuid::now_v7();
+        let key = SpaceKey::generate();
+        let (ada, mia) = (Person::new("ada@example.com"), Person::new("mia@example.com"));
+        // Mia's role went down to viewer with a second grant at the same epoch, which leaves her
+        // an editor there (what she wrote stays hers to have written)
+        let grants = vec![ada.grant(space, 0, &key, &ada, Role::Owner), ada.grant(space, 0, &key, &mia, Role::Editor), ada.grant(space, 0, &key, &mia, Role::Viewer)];
+        let roster = roster(space, 0, &[(&ada, true, 3), (&mia, true, 1)], grants);
+        assert_eq!(roster.roster.role(crypto_id(mia.id), 0), Some(Role::Editor));
+        let roles: BTreeMap<_, _> = Rotation::Renew.roles(&roster, &ada.user()).unwrap().into_iter().collect();
+        assert_eq!(roles, BTreeMap::from([(ada.user(), Role::Owner), (mia.user(), Role::Viewer)]));
     }
 }

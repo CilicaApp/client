@@ -627,12 +627,14 @@ export class WebSharing implements RealtimeExtension {
 
   /**
    * Changes someone's role, with this device's statement that the owner did (crypto.md §19) and,
-   * for someone who holds the key, a grant signed for it at the current epoch.
+   * for someone who holds the key, a grant signed for it at the current epoch. A role lowered then
+   * moves the note to a new key, so what they wrote before stays theirs to have written and
+   * nothing new from them counts at the old role.
    */
   async setRole(noteId: string, userId: string, role: ShareRole): Promise<NoteSharing> {
     const space = this.ownedSpace(noteId);
     if (role === "owner") return this.transfer(noteId, userId);
-    await space.loadRoster(true);
+    const roster = await space.loadRoster(true);
     const wire = space.rosterWire as RosterWire;
     const person = wire.people.find((p) => p.userId === userId && p.member);
     if (!person) throw new SharingError("not_found", "That person no longer has this note.");
@@ -648,6 +650,8 @@ export class WebSharing implements RealtimeExtension {
       if (contact.changed) throw new SharingError("invalid", keyChanged(person.name));
       const grant = this.grantFor(space, key, userId, contact.keys, roleByte(role));
       await this.client.setPersonRole(space.spaceId, { ...grant, epoch: space.epoch, added });
+      const held = roster.role(userId, space.epoch);
+      if (held !== null && roleByte(role) < held) await this.rotate(space);
     }
     this.hooks.sharingChanged(noteId);
     return this.get(noteId);
@@ -1094,8 +1098,8 @@ type Rotation =
 
 /**
  * Who gets a space's next key, and at what role: everyone the server still lists as a member whose
- * grant at the current epoch verified, at the role that grant says (never the role the server
- * lists), apart from anyone the rotation leaves out. People still waiting for a key stay waiting,
+ * grant at the current epoch verified, at the role that grant says or the lower one the server
+ * lists (a role the owner lowered), apart from anyone the rotation leaves out. People still waiting for a key stay waiting,
  * and nobody but the owner, or a transfer's new owner, is granted ownership.
  */
 export function nextRoles(
@@ -1107,7 +1111,7 @@ export function nextRoles(
   const roles = new Map<string, number>();
   for (const person of wire.people) {
     const role = person.member ? roster.role(person.userId, wire.space.epoch) : null;
-    if (role !== null) roles.set(person.userId, role);
+    if (role !== null) roles.set(person.userId, Math.min(role, person.role ?? role));
   }
   if (rotation.kind === "without") roles.delete(rotation.userId);
   if (rotation.kind === "transfer") {

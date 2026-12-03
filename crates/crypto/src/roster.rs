@@ -16,6 +16,9 @@
 //!   neither does any epoch after it: a space has one owner at a time.
 //! - A link counts when one of its certificates is signed by a device of any owner the space has
 //!   had; its guests count when their certificate is signed by the link's key.
+//! - An account with more than one grant at an epoch has the highest role among them: a role is
+//!   raised with another grant at the same epoch, and lowered only by moving to a new epoch, so
+//!   what someone wrote before stays theirs to have written.
 //! - Content at epoch `n` may be written by a device of an account whose grant at `n` is editor or
 //!   owner, or by a guest of a link certified to edit. Presence may come from any member or guest.
 
@@ -167,7 +170,8 @@ impl Roster {
                 let valid = signed_by(grant, owner) || previous.is_some_and(|before| signed_by(grant, before));
                 let role = if grant.member_account_id() == owner { Role::Owner } else { grant.role().min(Role::Editor) };
                 if valid {
-                    roster.roles.insert((grant.member_account_id(), *epoch), role);
+                    let held = roster.roles.entry((grant.member_account_id(), *epoch)).or_insert(role);
+                    *held = (*held).max(role);
                 }
             }
             previous = Some(owner);
@@ -318,6 +322,20 @@ mod tests {
         assert!(roster.writer(viewer.device, 2).is_none());
         assert!(roster.present(viewer.device).is_some());
         assert!(roster.present(stranger.device).is_none());
+    }
+
+    #[test]
+    fn two_grants_at_one_epoch_give_the_higher_role_whatever_the_order() {
+        let space = id(9);
+        let (owner, member) = (Someone::new(1, 11), Someone::new(2, 12));
+        let people = [owner.person(), member.person()];
+        let owned = owner.grant(space, 0, &owner, Role::Owner);
+        let (viewer, editor) = (owner.grant(space, 0, &member, Role::Viewer), owner.grant(space, 0, &member, Role::Editor));
+        for grants in [vec![owned.clone(), viewer.clone(), editor.clone()], vec![owned.clone(), editor.clone(), viewer.clone()]] {
+            let roster = Roster::build(space, &people, &grants, &[], &[]);
+            assert_eq!(roster.role(member.account, 0), Some(Role::Editor));
+            assert!(roster.writer(member.device, 0).is_some());
+        }
     }
 
     #[test]
