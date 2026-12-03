@@ -15,9 +15,18 @@ import { toast } from "@/lib/toast";
 import { byPosition } from "./positions";
 import { countNotes } from "./selection";
 
-export function toSummary(note: Note): NoteSummary {
+/** A list row for a note. `gist` is the one the list already had (notes carry none). */
+export function toSummary(
+  note: Note,
+  gist: Pick<NoteSummary, "gist" | "gist_by_cilica"> = { gist: null, gist_by_cilica: false },
+): NoteSummary {
   const { body_md: body, started_at: _s, ended_at: _e, ...summary } = note;
-  return { ...summary, aliases: noteAliases(body) };
+  return {
+    ...summary,
+    aliases: noteAliases(body),
+    gist: gist.gist,
+    gist_by_cilica: gist.gist_by_cilica,
+  };
 }
 
 export function useNotes() {
@@ -539,6 +548,23 @@ export function useSetCategoryCollapsed() {
     },
     onError: (_error, _v, context) => {
       if (context?.previous) set(() => context.previous ?? []);
+    },
+  });
+}
+
+export function useSetCategoryColor() {
+  const { set, get } = useCategoriesCache();
+  return useMutation({
+    mutationFn: ({ categoryId, color }: { categoryId: string; color: number | null }) =>
+      api.setCategoryColor(categoryId, color),
+    onMutate: ({ categoryId, color }) => {
+      const previous = get();
+      set((list) => list.map((c) => (c.id === categoryId ? { ...c, color_index: color } : c)));
+      return { previous };
+    },
+    onError: (error, _v, context) => {
+      if (context?.previous) set(() => context.previous ?? []);
+      toast.error("The colour was not changed", { description: errorMessage(error) });
     },
   });
 }

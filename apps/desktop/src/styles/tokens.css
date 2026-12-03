@@ -41,6 +41,7 @@
   --scene-tint: #fa9524;
   --scene-dim: 0;
   --cilica-glow: #2563ff;
+  --cilica-glow-soft: #2563ff1f;
   --speaker-1: #437eb9;
   --speaker-1-soft: #daecff;
   --speaker-2: #298b81;
@@ -104,6 +105,7 @@
   --scene-tint: #f79c36;
   --scene-dim: 0;
   --cilica-glow: #3b7bff;
+  --cilica-glow-soft: #3b7bff24;
   --speaker-1: #77ace4;
   --speaker-1-soft: #213243;
   --speaker-2: #68b9ae;
@@ -168,6 +170,7 @@
     --scene-tint: #f79c36;
     --scene-dim: 0;
     --cilica-glow: #3b7bff;
+    --cilica-glow-soft: #3b7bff24;
     --speaker-1: #77ace4;
     --speaker-1-soft: #213243;
     --speaker-2: #68b9ae;

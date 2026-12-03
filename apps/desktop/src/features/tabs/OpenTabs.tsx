@@ -32,6 +32,7 @@ import { isMac } from "@/app/platform";
 import { openNote, useRouter } from "@/app/router";
 import { useCilicaActivity } from "@/features/assistant/activity";
 import { useNotes } from "@/features/notes/hooks";
+import { NotePeekBody } from "@/features/notes/NotePeek";
 import { isLive, useRecordingState } from "@/features/recorder/hooks";
 import { useOverlays } from "@/features/shell/overlays";
 import { plural, relativeDate } from "@/lib/format";
@@ -53,6 +54,9 @@ import {
   PaletteItem,
   PaletteList,
   PaletteRoot,
+  PeekMeta,
+  PeekNote,
+  PeekTitle,
   Popover,
   PopoverAnchor,
   PopoverContent,
@@ -199,24 +203,17 @@ function PeekBody({ item }: { item: TabView }) {
   if (!note) {
     return (
       <>
-        <p className="nt-tab-peek-title">New tab</p>
-        <p className="nt-tab-peek-meta">Search for a note, or make one.</p>
+        <PeekTitle>New tab</PeekTitle>
+        <PeekMeta>Search for a note, or make one.</PeekMeta>
       </>
     );
   }
   return (
-    <>
-      <p className="nt-tab-peek-title">{item.title}</p>
-      <p className="nt-tab-peek-meta">
-        {item.category} · {relativeDate(note.updated_at)}
-      </p>
-      {note.snippet && <p className="nt-tab-peek-text">{note.snippet}</p>}
-      {item.recording && <p className="nt-tab-peek-note nt-tab-peek-rec">Recording now</p>}
-      {item.cilica && <p className="nt-tab-peek-note">Cilica is editing this note</p>}
-      {!item.cilica && item.changed && (
-        <p className="nt-tab-peek-note">Changed by Cilica since you looked</p>
-      )}
-    </>
+    <NotePeekBody note={note} category={item.category ?? "Notes"} title={item.title}>
+      {item.recording && <PeekNote tone="rec">Recording now</PeekNote>}
+      {item.cilica && <PeekNote>Cilica is editing this note</PeekNote>}
+      {!item.cilica && item.changed && <PeekNote>Changed by Cilica since you looked</PeekNote>}
+    </NotePeekBody>
   );
 }
 

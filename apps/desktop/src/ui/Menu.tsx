@@ -4,27 +4,54 @@
  * They open from the trigger or pointer (Radix transform origin) with `--spring-snappy`.
  */
 import type { LucideIcon } from "lucide-react";
+import { Check } from "lucide-react";
 import { ContextMenu as CM, DropdownMenu as DM } from "radix-ui";
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { cn } from "./cn";
 import { Icon, type IconMotion } from "./Icon";
 import { Kbd } from "./Kbd";
+import { SWATCH_COLORS, swatchColor, swatchName } from "./Swatch";
 
 interface ItemProps {
   icon?: LucideIcon;
   iconMotion?: IconMotion;
   shortcut?: readonly string[];
+  /** A few quiet words on the right ("Fastest", "Your key"). */
+  hint?: string;
+  /** This is the one in use: a tick takes the hint's place. */
+  checked?: boolean;
+  /** A colour dot instead of an icon (a person's speaker colour). */
+  dot?: string;
   danger?: boolean;
   disabled?: boolean;
   onSelect?: (event: Event) => void;
   children: ReactNode;
 }
 
-function ItemBody({ icon, iconMotion, shortcut, children }: ItemProps) {
+export function MenuItemBody({
+  icon,
+  iconMotion,
+  shortcut,
+  hint,
+  checked,
+  dot,
+  children,
+}: ItemProps) {
   return (
     <>
-      {icon ? <Icon icon={icon} size="sm" motion={iconMotion} /> : <span className="nt-menu-gap" />}
+      {dot ? (
+        <i className="nt-menu-dot" style={{ "--dot": dot } as CSSProperties} />
+      ) : icon ? (
+        <Icon icon={icon} size="sm" motion={iconMotion} />
+      ) : (
+        <span className="nt-menu-gap" />
+      )}
       <span className="nt-menu-label">{children}</span>
+      {checked ? (
+        <Icon icon={Check} size="sm" className="nt-menu-check" />
+      ) : (
+        hint && <span className="nt-menu-hint">{hint}</span>
+      )}
       {shortcut && <Kbd keys={shortcut} />}
     </>
   );
@@ -75,7 +102,7 @@ export function MenuContent({
 export function MenuItem({ danger, disabled, onSelect, ...rest }: ItemProps) {
   return (
     <DM.Item className={itemClass(danger)} disabled={disabled} onSelect={onSelect}>
-      <ItemBody {...rest} />
+      <MenuItemBody {...rest} />
     </DM.Item>
   );
 }
@@ -124,6 +151,11 @@ export function MenuLabel({ children }: { children: ReactNode }) {
   return <DM.Label className="nt-menu-heading">{children}</DM.Label>;
 }
 
+/** A line under a menu's heading that says what its choices are for. */
+export function MenuNote({ children }: { children: ReactNode }) {
+  return <p className="nt-menu-note">{children}</p>;
+}
+
 export function MenuSub({
   label,
   icon,
@@ -138,9 +170,9 @@ export function MenuSub({
   return (
     <DM.Sub>
       <DM.SubTrigger className={cn(itemClass(), "nt-menu-subtrigger")}>
-        <ItemBody icon={icon} iconMotion={iconMotion}>
+        <MenuItemBody icon={icon} iconMotion={iconMotion}>
           {label}
-        </ItemBody>
+        </MenuItemBody>
       </DM.SubTrigger>
       <DM.Portal>
         <DM.SubContent
@@ -183,7 +215,7 @@ export function ContextMenuContent({ children }: { children: ReactNode }) {
 export function ContextMenuItem({ danger, disabled, onSelect, ...rest }: ItemProps) {
   return (
     <CM.Item className={itemClass(danger)} disabled={disabled} onSelect={onSelect}>
-      <ItemBody {...rest} />
+      <MenuItemBody {...rest} />
     </CM.Item>
   );
 }
@@ -206,9 +238,9 @@ export function ContextMenuSub({
   return (
     <CM.Sub>
       <CM.SubTrigger className={cn(itemClass(), "nt-menu-subtrigger")}>
-        <ItemBody icon={icon} iconMotion={iconMotion}>
+        <MenuItemBody icon={icon} iconMotion={iconMotion}>
           {label}
-        </ItemBody>
+        </MenuItemBody>
       </CM.SubTrigger>
       <CM.Portal>
         <CM.SubContent
@@ -224,4 +256,59 @@ export function ContextMenuSub({
       </CM.Portal>
     </CM.Sub>
   );
+}
+
+interface SwatchesProps {
+  label: string;
+  value: number | null;
+  onChange: (value: number | null) => void;
+}
+
+/**
+ * A row of colour circles inside a menu, with "No colour" first. The heading names the colour
+ * under the pointer (or the one picked). Each is a radio item, so ↑/↓ walk through them; picking
+ * one closes the menu. `MenuSwatches` for a dropdown, `ContextMenuSwatches` for a context menu.
+ */
+function Swatches({ kit, label, value, onChange }: SwatchesProps & { kit: typeof CM | typeof DM }) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const options = [{ index: 0, name: "No colour" }, ...SWATCH_COLORS];
+  return (
+    <kit.Group onPointerLeave={() => setHovered(null)} onBlur={() => setHovered(null)}>
+      <kit.Label className="nt-menu-heading nt-menu-swatches-heading">
+        <span>{label}</span>
+        <span className="nt-menu-swatches-name">{hovered ?? swatchName(value) ?? ""}</span>
+      </kit.Label>
+      <kit.RadioGroup
+        className="nt-menu-swatches"
+        aria-label={label}
+        value={String(value ?? 0)}
+        onValueChange={(next) => onChange(Number(next) || null)}
+      >
+        {options.map(({ index, name }, i) => (
+          <kit.RadioItem
+            key={index}
+            value={String(index)}
+            aria-label={name}
+            className="nt-menu-swatch nt-dot-pop"
+            data-none={index === 0 || undefined}
+            style={
+              {
+                "--swatch": index ? swatchColor(index) : undefined,
+                "--i": i,
+              } as CSSProperties
+            }
+            onFocus={() => setHovered(name)}
+          />
+        ))}
+      </kit.RadioGroup>
+    </kit.Group>
+  );
+}
+
+export function MenuSwatches(props: SwatchesProps) {
+  return <Swatches kit={DM} {...props} />;
+}
+
+export function ContextMenuSwatches(props: SwatchesProps) {
+  return <Swatches kit={CM} {...props} />;
 }

@@ -1,6 +1,6 @@
 import { createMockBackend } from "@/ipc/mock";
 import type { LinkGraph } from "@/ipc/types";
-import { growthOrder, searchNodes, toView } from "./graphModel";
+import { growthOrder, SHOW_ALL, searchNodes, toView } from "./graphModel";
 
 describe("links in the mock backend", () => {
   it("builds the graph from the seed notes", async () => {
@@ -63,12 +63,7 @@ describe("graph view model", () => {
     const mock = createMockBackend({ latencyMs: 0 });
     const graph = await mock.commands.getLinkGraph(null, 1);
     const all = toView(graph);
-    const notesOnly = toView(graph, {
-      people: false,
-      tags: false,
-      missing: false,
-      colorBy: "type",
-    });
+    const notesOnly = toView(graph, { people: false, tags: false, missing: false });
     expect(notesOnly.nodes.every((n) => n.tone === "note")).toBe(true);
     expect(notesOnly.nodes.length).toBeLessThan(all.nodes.length);
     for (const e of notesOnly.edges) {
@@ -76,22 +71,32 @@ describe("graph view model", () => {
       expect(notesOnly.nodes[e.target]).toBeDefined();
     }
     // The node a view was opened on stays, whatever the filter.
-    const kept = toView(
-      graph,
-      { people: false, tags: false, missing: false, colorBy: "type" },
-      [],
-      "t:roadmap",
-    );
+    const kept = toView(graph, { people: false, tags: false, missing: false }, [], "t:roadmap");
     expect(kept.nodes.some((n) => n.key === "t:roadmap")).toBe(true);
-    const cats = await mock.commands.listCategories();
-    const byCat = toView(
-      graph,
-      { people: true, tags: true, missing: true, colorBy: "category" },
-      cats,
-    );
-    expect(byCat.nodes.some((n) => n.tone === "group" && n.colorIndex)).toBe(true);
     expect(searchNodes(all.nodes, "pricing interview")?.size).toBe(1);
     expect(searchNodes(all.nodes, "  ")).toBeNull();
+    mock.dispose();
+  });
+
+  it("colours notes by their category only when it has a colour", async () => {
+    const mock = createMockBackend({ latencyMs: 0 });
+    const graph = await mock.commands.getLinkGraph(null, 1);
+    const cats = await mock.commands.listCategories();
+    expect(cats.every((c) => c.color_index === null)).toBe(true);
+    expect(toView(graph, SHOW_ALL, cats).nodes.some((n) => n.tone === "group")).toBe(false);
+
+    const product = cats.find((c) => c.id === "cat_product");
+    if (!product) throw new Error("seed has a Product category");
+    const colored = [{ ...product, color_index: 6 }, ...cats.filter((c) => c !== product)];
+    const view = toView(graph, SHOW_ALL, colored);
+    const inProduct = new Set(
+      graph.nodes.filter((n) => n.category_id === "cat_product").map((n) => n.key),
+    );
+    expect(inProduct.size).toBeGreaterThan(0);
+    for (const n of view.nodes) {
+      if (inProduct.has(n.key)) expect(n).toMatchObject({ tone: "group", colorIndex: 6 });
+      else expect(n.tone).not.toBe("group");
+    }
     mock.dispose();
   });
 });

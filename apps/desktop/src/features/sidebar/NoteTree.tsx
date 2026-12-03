@@ -1,6 +1,6 @@
 import { DndContext, DragOverlay, useDroppable } from "@dnd-kit/core";
 import { motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAction } from "@/app/keybinds";
 import { reducedTransition, springs } from "@/app/motion";
 import { useRouter } from "@/app/router";
@@ -34,6 +34,25 @@ import { useBulkActions } from "./useBulkActions";
 import { type DragData, useSidebarDnd } from "./useSidebarDnd";
 
 /** Shown at the top while a filed note is dragged: drop here to take it out of its category. */
+/** Set once the category dots have popped in after launch: later sidebars show them at once. */
+let launchPopDone = false;
+
+/**
+ * True for the sidebar's first paint since launch, until its categories have shown: their colour
+ * dots then pop in top to bottom. Never again after that, so a rename, a fold or a colour change
+ * keeps its own single pop.
+ */
+function useLaunchPop(ready: boolean): boolean {
+  const [on, setOn] = useState(() => !launchPopDone);
+  useEffect(() => {
+    if (!on || !ready) return;
+    launchPopDone = true;
+    const timer = setTimeout(() => setOn(false), 1000);
+    return () => clearTimeout(timer);
+  }, [on, ready]);
+  return on;
+}
+
 function UncategorisedDrop({ target }: { target: boolean }) {
   const { setNodeRef } = useDroppable({ id: "section:notes", data: { type: "section" } });
   return (
@@ -102,6 +121,9 @@ export function NoteTree() {
   const { data: notes = [], isLoading: notesLoading } = useNotes();
   const { data: categories = [], isLoading: categoriesLoading } = useCategories();
   const grouped = useMemo(() => groupNotes(notes, categories), [notes, categories]);
+  const launchPop = useLaunchPop(categories.length > 0);
+  // Only coloured categories have a dot, so they count among themselves.
+  let dotOrder = 0;
   const currentNoteId = useRouter((s) => (s.view.name === "note" ? s.view.noteId : null));
   const recording = useRecordingState();
   const recordingNoteId = isLive(recording) ? recording.note_id : null;
@@ -240,6 +262,7 @@ export function NoteTree() {
             key={category.id}
             category={category}
             count={list.length}
+            launchOrder={launchPop && category.color_index ? dotOrder++ : undefined}
             dropTarget={drop?.kind === "note-into" && drop.categoryId === category.id}
             dropLine={drop?.kind === "cat-line" && drop.overId === category.id ? drop.edge : null}
             dragging={category.id === draggingCategory}

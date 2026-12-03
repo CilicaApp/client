@@ -1,7 +1,7 @@
 /**
- * Settings › Achievements: what you have done in Cilica, on three shelves (Writing, Meetings,
- * Time). Earned ones come first with their date; the rest show how far along they are.
- * Reached from "Your data".
+ * Settings › Achievements: what you have done in Cilica, on four shelves (Writing, Meetings,
+ * Cilica, Time). A ladder (10 notes, 50, 100…) is one row at the highest step reached. Rows with
+ * something earned come first; the rest show how far along they are. Reached from "Your data".
  */
 import { isMac } from "@/app/platform";
 import { useSettings, useUpdateSettings } from "@/features/settings/hooks";
@@ -25,7 +25,9 @@ import {
   progressFraction,
   progressLabel,
   shelf,
+  shownCopy,
   summarise,
+  type Track,
 } from "./model";
 
 /** The latest one earned and the one closest to done, for the summary. */
@@ -41,7 +43,7 @@ function notes(latest: Achievement | null, next: Achievement | null): Achievemen
     });
   }
   if (next) {
-    const copy = achievementCopy(next.id, isMac);
+    const copy = shownCopy(next, isMac);
     out.push({
       label: "Next",
       art: copy.art,
@@ -51,6 +53,26 @@ function notes(latest: Achievement | null, next: Achievement | null): Achievemen
     });
   }
   return out;
+}
+
+/** One row: a single achievement, or a ladder at its highest step with the next one ahead. */
+function TrackRow({ track }: { track: Track }) {
+  const copy = shownCopy(track.shown, isMac);
+  const { next } = track;
+  return (
+    <AchievementRow
+      art={copy.art}
+      name={copy.name}
+      how={copy.how}
+      locked={track.earned === 0}
+      earned={!next && track.shown.earned_at ? earnedDate(track.shown.earned_at) : undefined}
+      progress={next ? progressLabel(next) : ""}
+      fraction={next ? progressFraction(next) : 1}
+      steps={
+        track.steps.length > 1 ? { earned: track.earned, total: track.steps.length } : undefined
+      }
+    />
+  );
 }
 
 export function AchievementsPage() {
@@ -84,20 +106,9 @@ export function AchievementsPage() {
           return (
             <SettingsGroup key={group.id} title={group.title} bare>
               <AchievementList>
-                {rows.map((a) => {
-                  const copy = achievementCopy(a.id, isMac);
-                  return (
-                    <AchievementRow
-                      key={a.id}
-                      art={copy.art}
-                      name={copy.name}
-                      how={copy.how}
-                      earned={a.earned_at ? earnedDate(a.earned_at) : undefined}
-                      progress={progressLabel(a)}
-                      fraction={progressFraction(a)}
-                    />
-                  );
-                })}
+                {rows.map((t) => (
+                  <TrackRow key={t.key} track={t} />
+                ))}
               </AchievementList>
             </SettingsGroup>
           );

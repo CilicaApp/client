@@ -34,6 +34,7 @@ import { useImageFileDrop } from "./images/useImageFileDrop";
 import { useRevealImage } from "./images/useRevealImage";
 import { LinkSuggest } from "./LinkSuggest";
 import { MathEdit } from "./MathEdit";
+import { useOpenEditor } from "./openEditor";
 import { useActivePane } from "./pane";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { TableColumnMenu } from "./TableColumnMenu";
@@ -204,6 +205,13 @@ export function NoteEditor({
     },
     active,
   );
+
+  // The active pane's editor is the one "Add to note" writes to.
+  useEffect(() => {
+    if (!editor || !active) return;
+    useOpenEditor.getState().open(note.id, editor);
+    return () => useOpenEditor.getState().close(editor);
+  }, [editor, active, note.id]);
 
   useImperativeHandle(
     ref,

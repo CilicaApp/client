@@ -35,8 +35,10 @@ export type ThreadAction =
   /** History arrived. `resume` is the thread's last live state, when it ran in the background. */
   | { type: "load"; threadId: string | null; messages: Message[]; resume?: ThreadState }
   | { type: "event"; event: AssistantEvent }
-  /** Show the user's words at once while the turn starts. */
-  | { type: "send"; threadId: string; text: string; now: string }
+  /** Show the user's message at once while the turn starts: what it points at, then its words. */
+  | { type: "send"; threadId: string; parts: MessagePart[]; now: string }
+  /** You kept an answer, or stopped keeping it. */
+  | { type: "kept"; messageId: string; kept: boolean }
   | { type: "turn_id"; turnId: string }
   | { type: "send_failed"; message: string };
 
@@ -134,13 +136,21 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
             thread_id: action.threadId,
             turn_id: "",
             role: "user",
-            parts: [{ type: "text", text: action.text }],
+            parts: action.parts,
+            kept: false,
             created_at: action.now,
           },
         ],
       };
     case "turn_id":
       return state.activeTurn ? state : { ...state, activeTurn: action.turnId };
+    case "kept":
+      return {
+        ...state,
+        messages: state.messages.map((m) =>
+          m.id === action.messageId ? { ...m, kept: action.kept } : m,
+        ),
+      };
     case "send_failed":
       return {
         ...state,
@@ -154,6 +164,7 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
             turn_id: "",
             role: "assistant",
             parts: [{ type: "error", message: action.message }],
+            kept: false,
             created_at: new Date(0).toISOString(),
           },
         ],
@@ -173,6 +184,7 @@ function applyEvent(state: ThreadState, event: AssistantEvent): ThreadState {
       turn_id: event.turn_id,
       role: "assistant",
       parts: [],
+      kept: false,
       created_at: now,
     }) satisfies Message;
 

@@ -49,6 +49,7 @@ describe("isComposing", () => {
         turn_id: "t",
         role: "assistant",
         parts: parts as never,
+        kept: false,
         created_at: "",
       },
     ],

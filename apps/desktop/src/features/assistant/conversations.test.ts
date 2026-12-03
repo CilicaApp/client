@@ -1,57 +1,74 @@
 import { describe, expect, it } from "vitest";
 import type { Thread } from "@/ipc/types";
-import { conversationMeta, groupConversations, retentionLine } from "./conversations";
+import { clearsLine, conversationSub, retentionLine, sectionConversations } from "./conversations";
 
 const now = new Date(2026, 10, 12, 15, 0);
+const thread = (id: string, updated: Date, patch: Partial<Thread> = {}): Thread => ({
+  id,
+  title: id,
+  created_at: updated.toISOString(),
+  updated_at: updated.toISOString(),
+  message_count: 4,
+  last_reply: "",
+  kept: false,
+  ...patch,
+});
 
-function thread(id: string, updated: Date): Thread {
-  const iso = updated.toISOString();
-  return { id, title: id, created_at: iso, updated_at: iso };
-}
+describe("sectionConversations", () => {
+  const threads = [
+    thread("a", now),
+    thread("b", now, { kept: true }),
+    thread("c", now, { last_reply: "Sam owns staging" }),
+  ];
 
-describe("groupConversations", () => {
-  it("puts threads under Today, Yesterday and Earlier and skips empty groups", () => {
-    const groups = groupConversations(
-      [
-        thread("a", new Date(2026, 10, 12, 9, 0)),
-        thread("b", new Date(2026, 10, 11, 23, 0)),
-        thread("c", new Date(2026, 10, 8, 10, 0)),
-      ],
-      now,
-    );
-    expect(groups.map((g) => [g.label, g.threads.map((t) => t.id)])).toEqual([
-      ["Today", ["a"]],
-      ["Yesterday", ["b"]],
-      ["Earlier", ["c"]],
-    ]);
-    expect(
-      groupConversations([thread("a", new Date(2026, 10, 1))], now).map((g) => g.label),
-    ).toEqual(["Earlier"]);
+  it("puts running conversations first and kept ones in their own section", () => {
+    const s = sectionConversations(threads, new Set(["c"]));
+    expect(s.working.map((t) => t.id)).toEqual(["c"]);
+    expect(s.recent.map((t) => t.id)).toEqual(["a"]);
+    expect(s.kept.map((t) => t.id)).toEqual(["b"]);
+  });
+
+  it("searches titles and last replies", () => {
+    const s = sectionConversations(threads, new Set(), "staging");
+    expect([...s.working, ...s.recent, ...s.kept].map((t) => t.id)).toEqual(["c"]);
   });
 });
 
-describe("conversationMeta", () => {
-  it("says when retention removes a conversation today or tomorrow", () => {
-    expect(conversationMeta(thread("x", new Date(2026, 10, 6, 10, 0)), 7, now)).toBe(
-      "Deleted tomorrow",
+describe("clearsLine", () => {
+  it("counts the days left and warns on the last one", () => {
+    expect(clearsLine(thread("x", new Date(2026, 10, 9, 10, 0)), 7, now)).toEqual({
+      text: "clears in 4 days",
+      soon: false,
+    });
+    expect(clearsLine(thread("x", new Date(2026, 10, 6, 10, 0)), 7, now)?.text).toBe(
+      "clears tomorrow",
     );
-    expect(conversationMeta(thread("x", new Date(2026, 10, 5, 18, 0)), 7, now)).toBe(
-      "Deleted today",
-    );
+    expect(clearsLine(thread("x", new Date(2026, 10, 5, 18, 0)), 7, now)).toEqual({
+      text: "clears today",
+      soon: true,
+    });
   });
 
-  it("otherwise shows when it was last active, and never expires when retention is off", () => {
-    expect(conversationMeta(thread("x", new Date(2026, 10, 11, 10, 0)), 7, now)).toBe("Yesterday");
-    expect(conversationMeta(thread("x", new Date(2026, 10, 5, 18, 0)), 0, now)).not.toMatch(
-      /Deleted/,
+  it("says nothing when conversations stay", () => {
+    expect(clearsLine(thread("x", now), 0, now)).toBeNull();
+    expect(clearsLine(thread("x", now, { kept: true }), 7, now)).toBeNull();
+  });
+});
+
+describe("conversationSub", () => {
+  it("joins the message count and when it clears", () => {
+    expect(conversationSub(thread("x", now), 7, now).text).toBe("4 messages · clears in 7 days");
+    expect(conversationSub(thread("x", now, { message_count: 1 }), 0, now).text).toBe("1 message");
+    expect(conversationSub(thread("x", now, { kept: true }), 7, now).text).toBe(
+      "4 messages · stays until you remove it",
     );
   });
 });
 
 describe("retentionLine", () => {
-  it("names the period, or says nothing is removed", () => {
-    expect(retentionLine(7)).toBe("Conversations are deleted after 7 days.");
-    expect(retentionLine(1)).toBe("Conversations are deleted after 1 day.");
-    expect(retentionLine(0)).toBe("Conversations are kept until you delete them.");
+  it("names the setting in days", () => {
+    expect(retentionLine(7)).toBe("Conversations clear after 7 days. Kept answers stay.");
+    expect(retentionLine(1)).toBe("Conversations clear after 1 day. Kept answers stay.");
+    expect(retentionLine(0)).toBe("Conversations stay until you delete them.");
   });
 });

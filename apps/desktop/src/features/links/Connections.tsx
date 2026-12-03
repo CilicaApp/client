@@ -10,6 +10,7 @@ import { useMemo, useState } from "react";
 import { reducedTransition, springs } from "@/app/motion";
 import { howFromClick, navigate, openGraph, openNote } from "@/app/router";
 import { useCreateNamedNote } from "@/features/notes/hooks";
+import { useNotePeek } from "@/features/notes/NotePeek";
 import type { GraphNode, Mention } from "@/ipc/types";
 import { displayTitle, plural } from "@/lib/format";
 import { addedLinkKeys, linkKey } from "@/lib/links";
@@ -23,7 +24,7 @@ import {
   IconButton,
   SegmentedControl,
 } from "@/ui";
-import { toView } from "./graphModel";
+import { OPEN_ACTION, toView } from "./graphModel";
 import { useBacklinks, useLinkGraph, useLinkMention, useRemoveAddedLink } from "./hooks";
 
 const DEPTHS = [
@@ -32,13 +33,6 @@ const DEPTHS = [
 ] as const;
 
 /** What opening a node does, as its menu says it. */
-const OPEN_LABEL: Record<GraphNode["kind"], string> = {
-  note: "Open note",
-  person: "Open in Saved people",
-  tag: "Show in graph",
-  missing: "Create note",
-};
-
 export function Connections({
   noteId,
   categoryId,
@@ -64,6 +58,14 @@ export function Connections({
     () => new Map((graph?.nodes ?? []).map((n) => [n.key, n] as const)),
     [graph],
   );
+  // Resting on a linked note shows its preview, as in the graph. Not the note you're in.
+  const notePeek = useNotePeek();
+  const peek = (key: string) => {
+    const node = byKey.get(key);
+    return node?.kind === "note" && node.note_id && node.note_id !== noteId
+      ? notePeek(node.note_id)
+      : null;
+  };
 
   const linked = backlinks?.linked ?? [];
   const unlinked = backlinks?.unlinked ?? [];
@@ -91,7 +93,9 @@ export function Connections({
     const removable = node.kind !== "tag" && added.has(linkKey(node.label));
     return (
       <>
-        <ContextMenuItem onSelect={() => open(key)}>{OPEN_LABEL[node.kind]}</ContextMenuItem>
+        <ContextMenuItem icon={OPEN_ACTION[node.kind].icon} onSelect={() => open(key)}>
+          {OPEN_ACTION[node.kind].label}
+        </ContextMenuItem>
         {removable && (
           <>
             <ContextMenuSeparator />
@@ -144,6 +148,7 @@ export function Connections({
           focusKey={focusKey}
           onOpen={open}
           nodeMenu={nodeMenu}
+          peek={peek}
           label={`This note's connections: ${plural(view.nodes.length - 1, "note, person or tag", "notes, people and tags")}.`}
         />
       )}

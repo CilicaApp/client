@@ -1,16 +1,18 @@
 /**
  * Assistant thread pieces (AssistantThread doc): your turns as `fill-press` bubbles, Cilica's as
- * plain text, tool steps as single `ink-3` lines that expand, and the shimmering working label.
+ * plain text, one work line per turn that says what Cilica is doing and folds into a receipt of
+ * its steps, the row under an answer and the turn rail.
  */
 import type { LucideIcon } from "lucide-react";
-import { ChevronRight } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useId, useState } from "react";
-import { reducedTransition, springs } from "@/app/motion";
+import { Check, ChevronRight, Square } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { type ButtonHTMLAttributes, type ReactNode, useId, useState } from "react";
+import { reducedTransition, springs, tweens } from "@/app/motion";
 import { Collapse } from "./Collapse";
 import { cn } from "./cn";
 import { Icon } from "./Icon";
 import { Shimmer } from "./Skeleton";
+import { WorkingIcon, type WorkKind } from "./WorkingIcon";
 
 /** Messages enter with a short rise (`snappy`); they never bounce. */
 export function ThreadItem({ children, className }: { children: ReactNode; className?: string }) {
@@ -26,61 +28,146 @@ export function ThreadItem({ children, className }: { children: ReactNode; class
   );
 }
 
-export function Bubble({ children }: { children: ReactNode }) {
-  return <div className="nt-bubble nt-selectable">{children}</div>;
+/** Your message. `quotes` are what you pointed at: a selection, mentions, attached files. */
+export function Bubble({ children, quotes }: { children: ReactNode; quotes?: ReactNode }) {
+  return (
+    <div className="nt-bubble nt-selectable">
+      {quotes}
+      {children}
+    </div>
+  );
+}
+
+/** One thing a message pointed at, as a quiet line above its words. */
+export function BubbleQuote({ children }: { children: ReactNode }) {
+  return <q className="nt-bubble-quote">{children}</q>;
 }
 
 export function AiText({ children }: { children: ReactNode }) {
   return <div className="nt-ai nt-ai-app nt-selectable">{children}</div>;
 }
 
-/** A one-line tool step ("Searched 14 notes") that opens to show its details. */
-export function ToolStep({
-  icon,
-  label,
-  working = false,
-  failed = false,
-  details,
-}: {
+export interface WorkStep {
+  key: string;
   icon: LucideIcon;
   label: string;
-  working?: boolean;
   failed?: boolean;
-  details?: ReactNode;
+  /** The step's arguments and any error, shown when its row is opened. */
+  details?: string;
+}
+
+/**
+ * What Cilica is doing in a turn. Live, it is one line: a working icon and a shimmering label
+ * that changes with each step. Done, it folds into a receipt ("Read 1 note · 6 s") that opens to
+ * list every step.
+ */
+export function WorkLine({
+  live,
+  kind,
+  label,
+  steps,
+  meta,
+  stopped = false,
+}: {
+  live: boolean;
+  kind: WorkKind;
+  label: string;
+  steps: WorkStep[];
+  /** After the label on the receipt: how long it took. */
+  meta?: string;
+  stopped?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const reduced = useReducedMotion() ?? false;
   const id = useId();
-  if (working) {
+  if (live) {
     return (
-      <div className="nt-step">
-        <Icon icon={icon} size="sm" />
-        <Shimmer>{label}</Shimmer>
+      <div className="nt-work">
+        <div className="nt-work-line" role="status">
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.span
+              key={kind}
+              className="nt-work-icon"
+              initial={{ opacity: 0, scale: reduced ? 1 : 0.6 }}
+              animate={{
+                opacity: 1,
+                scale: 1,
+                transition: reduced ? reducedTransition : springs.bouncy,
+              }}
+              exit={{ opacity: 0, transition: tweens.exit }}
+            >
+              <WorkingIcon kind={kind} live />
+            </motion.span>
+          </AnimatePresence>
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.span
+              key={label}
+              className="nt-work-label"
+              initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                transition: reduced ? reducedTransition : springs.snappy,
+              }}
+              exit={{ opacity: 0, transition: tweens.exit }}
+            >
+              <Shimmer>{label}</Shimmer>
+            </motion.span>
+          </AnimatePresence>
+        </div>
       </div>
     );
   }
+  if (steps.length === 0 && !stopped) return null;
   return (
-    <div className={cn("nt-step-wrap", failed && "nt-step-failed")}>
-      <div className="nt-step">
-        <button
-          type="button"
-          aria-expanded={details ? open : undefined}
-          aria-controls={details ? id : undefined}
-          disabled={!details}
-          onClick={() => setOpen((o) => !o)}
-        >
-          <Icon icon={icon} size="sm" />
-          <span>{label}</span>
-          {details && (
-            <ChevronRight className="nt-ico nt-ico-sm nt-chevron" strokeWidth={1.75} aria-hidden />
-          )}
-        </button>
-      </div>
-      {details && (
+    <div className="nt-work" data-open={open || undefined}>
+      <button
+        type="button"
+        className="nt-work-line"
+        aria-expanded={steps.length > 0 ? open : undefined}
+        aria-controls={steps.length > 0 ? id : undefined}
+        disabled={steps.length === 0}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon icon={stopped ? Square : Check} size="sm" />
+        <span className="nt-work-label">{label}</span>
+        {meta && <span className="nt-work-meta">{meta}</span>}
+        {steps.length > 0 && <Icon icon={ChevronRight} size="sm" className="nt-chevron" />}
+      </button>
+      {steps.length > 0 && (
         <Collapse open={open} id={id}>
-          <div className="nt-step-details">{details}</div>
+          <ul className="nt-work-list">
+            {steps.map((step) => (
+              <WorkStepRow key={step.key} step={step} />
+            ))}
+          </ul>
         </Collapse>
       )}
     </div>
+  );
+}
+
+function WorkStepRow({ step }: { step: WorkStep }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <li className={cn("nt-work-step", step.failed && "nt-work-step-failed")}>
+      <button
+        type="button"
+        aria-expanded={step.details ? open : undefined}
+        aria-controls={step.details ? id : undefined}
+        disabled={!step.details}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon icon={step.icon} size="sm" />
+        <span>{step.label}</span>
+      </button>
+      {step.details && (
+        <Collapse open={open} id={id}>
+          <div className="nt-step-details">{step.details}</div>
+        </Collapse>
+      )}
+    </li>
   );
 }
 
@@ -111,86 +198,83 @@ export function ThreadNotice({
   );
 }
 
-/** Cilica's suggestions at rest: one card, a row each, divided by hairlines. */
-export function SuggestionList({
-  label,
-  busy,
-  children,
-}: {
-  label: string;
-  busy?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <section className="nt-suggest" aria-label={label} aria-busy={busy || undefined}>
-      {children}
-    </section>
-  );
-}
-
-/** One suggestion: the glyph sits on the row itself, never in a tile. */
-export function SuggestionRow({
+/**
+ * An outlined pill that does something when pressed: a suggested prompt, a follow-up, a way to
+ * reshape an answer, a quick action on the selection.
+ */
+export function GhostChip({
   icon,
-  title,
-  detail,
-  onClick,
-}: {
-  icon: LucideIcon;
-  title: string;
-  detail?: string;
-  onClick: () => void;
-}) {
+  children,
+  className,
+  type = "button",
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { icon?: LucideIcon }) {
   return (
-    <button type="button" className="nt-suggest-row nt-anim-host" onClick={onClick}>
-      <Icon icon={icon} size="sm" className="nt-suggest-icon" />
-      <span className="nt-suggest-text">
-        <span className="nt-suggest-title">{title}</span>
-        {detail && <span className="nt-suggest-detail">{detail}</span>}
-      </span>
+    <button type={type} className={cn("nt-ghost-chip nt-anim", className)} {...props}>
+      {icon && <Icon icon={icon} size="sm" />}
+      <span>{children}</span>
     </button>
   );
 }
 
-/** Placeholder rows while suggestions load. */
-export function SuggestionSkeleton({ rows = 3 }: { rows?: number }) {
+/** Under a finished answer: where it came from, then what you can do with it. */
+export function AnswerFooter({
+  sources,
+  actions,
+  followUps,
+}: {
+  sources?: ReactNode;
+  actions: ReactNode;
+  followUps?: ReactNode;
+}) {
   return (
-    <>
-      {Array.from({ length: rows }, (_, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder rows
-        <span key={i} className="nt-suggest-row nt-suggest-skel" aria-hidden>
-          <span className="nt-skel nt-suggest-skel-icon" />
-          <span className="nt-suggest-text">
-            <span className="nt-skel nt-suggest-skel-line" />
-            <span className="nt-skel nt-suggest-skel-line nt-skel-short" />
-          </span>
-        </span>
-      ))}
-    </>
+    <div className="nt-answer-foot">
+      {sources && (
+        <div className="nt-answer-from">
+          <span>From</span>
+          {sources}
+        </div>
+      )}
+      <div className="nt-answer-acts">{actions}</div>
+      {followUps && <div className="nt-answer-follow">{followUps}</div>}
+    </div>
   );
 }
 
-export interface TouchItem {
-  key: string;
-  label: string;
-  verb: string;
-  live: boolean;
+/** The hairline between an answer's icon buttons and its reshape chips. */
+export function AnswerDivider() {
+  return <span className="nt-answer-sep" aria-hidden />;
 }
 
-/** What a running turn is touching: one pill per note, the live one outlined. */
-export function TouchList({ items }: { items: TouchItem[] }) {
-  if (items.length === 0) return null;
+/**
+ * The turn rail: one tick per question down the panel's right edge. The tick for the turn in view
+ * is longer; hovering one shows the question, pressing it goes there.
+ */
+export function TurnRail({
+  turns,
+  current,
+  onJump,
+}: {
+  turns: { key: string; label: string }[];
+  current: number;
+  onJump: (index: number) => void;
+}) {
+  if (turns.length < 2) return null;
   return (
-    <div className="nt-touch">
-      <span className="nt-touch-caption">Touching</span>
-      <ul className="nt-touch-list">
-        {items.map((item) => (
-          <li key={item.key} className="nt-touch-item" data-live={item.live || undefined}>
-            <span className="nt-touch-label">{item.label}</span>
-            <span className="nt-touch-verb">{item.verb}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <nav className="nt-turn-rail" aria-label="Questions in this conversation">
+      {turns.map((turn, i) => (
+        <button
+          key={turn.key}
+          type="button"
+          aria-label={turn.label}
+          aria-current={i === current ? "true" : undefined}
+          onClick={() => onJump(i)}
+        >
+          <span className="nt-turn-rail-tip nt-glass-strong">{turn.label}</span>
+          <i />
+        </button>
+      ))}
+    </nav>
   );
 }
 

@@ -1,15 +1,16 @@
 /**
- * Cilica's conversation list (shown when no conversation is open): uppercase caption groups and
- * rows with a title, a quiet meta line and a trash button that shows on hover or focus.
+ * Rows of the conversations menu (the dropdown behind the panel's title): uppercase caption
+ * sections and rows with a title, when it was last active, its last reply and a quiet line under
+ * that (how many messages, when it clears). Delete shows on hover or focus.
  */
 import { Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "./cn";
-import { IconButton } from "./IconButton";
+import { Icon } from "./Icon";
 
-export function ConversationGroup({ label, children }: { label: string; children: ReactNode }) {
+export function ConversationSection({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section className="nt-conv-group" aria-label={label}>
+    <section className="nt-conv-section" aria-label={label}>
       <h2 className="nt-conv-caption">{label}</h2>
       {children}
     </section>
@@ -17,49 +18,59 @@ export function ConversationGroup({ label, children }: { label: string; children
 }
 
 export interface ConversationRowProps {
+  /** Leading glyph: a Lucide icon, or a working icon while Cilica is in this conversation. */
+  icon: ReactNode;
   title: string;
-  meta: string;
-  onOpen: () => void;
-  onDelete: () => void;
-  /** Title and meta on one line (the recent list when no conversation is open). */
-  inline?: boolean;
-  /** Cilica is working in this conversation: a breathing dot before the title. */
+  /** Right of the title: "Yesterday", "Now", or a shortcut. */
+  when?: ReactNode;
+  /** The last reply, or the step running now. */
+  line?: string;
+  /** Under the line: "6 messages · clears in 4 days". */
+  sub?: string;
+  /** The sub line is a warning (clears tomorrow). */
+  soon?: boolean;
+  /** Cilica is working here: the line shimmers. */
   live?: boolean;
+  onOpen: () => void;
+  onDelete?: () => void;
 }
 
 export function ConversationRow({
+  icon,
   title,
-  meta,
+  when,
+  line,
+  sub,
+  soon,
+  live,
   onOpen,
   onDelete,
-  inline,
-  live,
 }: ConversationRowProps) {
   return (
-    <div
-      className={cn("nt-conv-row nt-anim-host", inline && "nt-conv-row-inline")}
-      data-live={live || undefined}
-    >
+    <div className="nt-conv-row nt-anim-host" data-live={live || undefined}>
       <button type="button" className="nt-conv-open" onClick={onOpen}>
-        <span className="nt-conv-title">
-          {live && <span className="nt-live-dot" role="img" aria-label="Working" />}
-          {title}
-        </span>
-        <span className="nt-conv-meta">{meta}</span>
+        <span className="nt-conv-icon">{icon}</span>
+        <span className="nt-conv-title">{title}</span>
+        {when && <span className="nt-conv-when">{when}</span>}
+        {line && <span className="nt-conv-line">{line}</span>}
+        {sub && <span className={cn("nt-conv-sub", soon && "nt-conv-sub-soon")}>{sub}</span>}
       </button>
-      <IconButton
-        icon={Trash2}
-        iconMotion="trash"
-        size="sm"
-        label={`Delete “${title}”`}
-        className="nt-conv-delete"
-        onClick={onDelete}
-      />
+      {onDelete && (
+        <button
+          type="button"
+          className="nt-conv-delete"
+          aria-label={`Delete “${title}”`}
+          title="Delete"
+          onClick={onDelete}
+        >
+          <Icon icon={Trash2} size="sm" motion="trash" />
+        </button>
+      )}
     </div>
   );
 }
 
-/** The quiet line under the list, with an optional link. */
-export function ConversationFootnote({ children }: { children: ReactNode }) {
-  return <p className="nt-conv-footnote">{children}</p>;
+/** Nothing matched the search. */
+export function ConversationEmpty({ children }: { children: ReactNode }) {
+  return <p className="nt-conv-empty">{children}</p>;
 }

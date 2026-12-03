@@ -39,10 +39,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { reducedTransition, springs, tweens } from "@/app/motion";
 import { cn } from "./cn";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./Menu";
+import { PEEK_DELAY, PeekCard } from "./Peek";
 import { TAB_RADII, tabGround, tabOutline } from "./tabShape";
 
 /** Height of the bar below the page's edge, and how far the selected tab reaches into it. */
@@ -54,7 +54,6 @@ const LEAN = 4;
 const LIFT = 38;
 /** Below this width the bar folds into one pill. */
 const COMPACT_BELOW = 420;
-const PEEK_DELAY = 550;
 /** The trailing edge of a moving selection: `smooth`, a little longer and without bounce. */
 const TRAIL = { ...springs.smooth, visualDuration: springs.smooth.visualDuration * 1.2, bounce: 0 };
 
@@ -639,17 +638,15 @@ export function TabBar({
           <div className="nt-tabbar-tools">{tools}</div>
         </div>
       )}
-      {peek &&
-        createPortal(
-          <AnimatePresence>
-            {peeking && byId.has(peeking.id) && !drag && (
-              <PeekCard key="peek" rect={peeking.rect} reduced={reduced}>
-                {peek(peeking.id)}
-              </PeekCard>
-            )}
-          </AnimatePresence>,
-          document.body,
-        )}
+      {peek && (
+        <AnimatePresence>
+          {peeking && byId.has(peeking.id) && !drag && (
+            <PeekCard key="peek" anchor={peeking.rect}>
+              {peek(peeking.id)}
+            </PeekCard>
+          )}
+        </AnimatePresence>
+      )}
     </motion.div>
   );
 }
@@ -681,34 +678,6 @@ function TabGlyph({ tab }: { tab: TabBarItem }) {
     <span className={cn("nt-tab-glyph", glyph.className)} title={glyph.label}>
       <Glyph size={14} strokeWidth={1.9} aria-hidden="true" />
     </span>
-  );
-}
-
-function PeekCard({
-  rect,
-  reduced,
-  children,
-}: {
-  rect: DOMRect;
-  reduced: boolean;
-  children: ReactNode;
-}) {
-  const width = 300;
-  const left = Math.max(
-    8,
-    Math.min(window.innerWidth - width - 8, rect.left + rect.width / 2 - width / 2),
-  );
-  return (
-    <motion.div
-      className="nt-tab-peek nt-glass-strong"
-      role="tooltip"
-      style={{ left, bottom: window.innerHeight - rect.top + 10, width }}
-      initial={{ opacity: 0, y: reduced ? 0 : 6 }}
-      animate={{ opacity: 1, y: 0, transition: reduced ? reducedTransition : springs.snappy }}
-      exit={{ opacity: 0, transition: tweens.exit }}
-    >
-      {children}
-    </motion.div>
   );
 }
 

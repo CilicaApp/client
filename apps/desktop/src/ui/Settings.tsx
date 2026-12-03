@@ -28,7 +28,10 @@ export function SettingsGroup({
   children,
   className,
   bare = false,
+  id,
 }: {
+  /** An anchor for links that open Settings at this group. */
+  id?: string;
   title?: string;
   footer?: ReactNode;
   children: ReactNode;
@@ -37,7 +40,7 @@ export function SettingsGroup({
   bare?: boolean;
 }) {
   return (
-    <section className={cn("nt-settings-group", className)}>
+    <section id={id} className={cn("nt-settings-group", className)}>
       {title && <h2 className="nt-settings-group-title">{title}</h2>}
       {bare ? children : <div className="nt-card nt-settings-card">{children}</div>}
       {footer && <p className="nt-settings-foot">{footer}</p>}

@@ -37,7 +37,9 @@ import {
   SectionHead,
   SegmentedControl,
   SkeletonText,
+  SWATCH_COLORS,
   Swatch,
+  swatchColor,
   ViewLayer,
   VoicePanel,
   VoiceSection,
@@ -77,9 +79,6 @@ import {
   voiceHeadline,
   voiceState,
 } from "./model";
-
-const COLORS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
-const COLOR_NAMES = ["Blue", "Teal", "Green", "Ochre", "Rust", "Rose", "Violet", "Slate"];
 
 type Confirm =
   | { kind: "delete" }
@@ -347,13 +346,14 @@ function ColourChoice({ person }: { person: Person }) {
   const setColor = useSetPersonColor();
   return (
     <div className="nt-swatches" role="radiogroup" aria-label={`Colour for ${person.name}`}>
-      {COLORS.map((n) => (
+      {SWATCH_COLORS.map(({ index, name }, i) => (
         <Swatch
-          key={n}
-          color={`var(--speaker-${n})`}
-          label={COLOR_NAMES[n - 1] ?? `Colour ${n}`}
-          selected={person.color_index === n}
-          onSelect={() => setColor.mutate({ personId: person.id, color: n })}
+          key={index}
+          color={swatchColor(index)}
+          label={name}
+          index={i}
+          selected={person.color_index === index}
+          onSelect={() => setColor.mutate({ personId: person.id, color: index })}
         />
       ))}
     </div>

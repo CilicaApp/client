@@ -23,8 +23,8 @@ export interface AchievementNote {
 }
 
 /**
- * The top of the page: how many are earned, as a number and a row of marks (one per
- * achievement), with the latest one earned and the one closest to done beside it.
+ * The top of the page: how many are earned, as a number over a bar, with the latest one earned
+ * and the one closest to done beside it.
  */
 export function AchievementSummary({
   earned,
@@ -42,12 +42,7 @@ export function AchievementSummary({
           <RollingNumber value={earned} />
           <small>of {total} earned</small>
         </div>
-        <div className="nt-ach-marks" aria-hidden>
-          {Array.from({ length: total }, (_, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the marks are positions, nothing more
-            <span key={i} data-on={i < earned || undefined} />
-          ))}
-        </div>
+        <Progress value={total > 0 ? earned / total : 0} label={`${earned} of ${total} earned`} />
       </div>
       {notes.map((note) => (
         <div key={note.label} className="nt-ach-note">
@@ -77,34 +72,57 @@ export function AchievementList({ children }: { children: ReactNode }) {
   return <ul className="nt-card nt-ach-list">{children}</ul>;
 }
 
+/** How far up a ladder a row is: its steps, as marks under what earns it. */
+export interface AchievementSteps {
+  earned: number;
+  total: number;
+}
+
 /**
- * One achievement: its picture, name and what earns it, then the date it was earned with a
- * tick, or how far along it is over a thin bar.
+ * One achievement, or one ladder at the highest step reached: its picture, name and what earns
+ * it, then the date it was earned with a tick, or how far along the next step is over a thin
+ * bar. A ladder shows its steps as marks under the words.
  */
 export function AchievementRow({
   art,
   name,
   how,
+  locked,
   earned,
   progress,
   fraction,
+  steps,
 }: {
   art: PixelArtName;
   name: string;
   how: string;
-  /** The date it was earned, in words; absent while it is still ahead. */
+  /** Nothing earned yet: the picture is grey with no sun. */
+  locked: boolean;
+  /** The date it was earned, in words; absent while something is still ahead. */
   earned?: string;
   /** How far along it is, in words. */
   progress: string;
   /** How far along it is, 0 to 1. */
   fraction: number;
+  steps?: AchievementSteps;
 }) {
   return (
-    <li className={cn("nt-ach-row", !earned && "nt-ach-row-ahead")}>
-      <PixelArt name={art} size="md" locked={!earned} className="nt-ach-art" />
+    <li className={cn("nt-ach-row", locked && "nt-ach-row-ahead")}>
+      <PixelArt name={art} size="md" locked={locked} className="nt-ach-art" />
       <div className="nt-ach-text">
         <span className="nt-ach-name">{name}</span>
         <span className="nt-ach-how">{how}</span>
+        {steps && (
+          <span className="nt-ach-steps">
+            <span className="nt-sr-only">
+              Step {steps.earned} of {steps.total}
+            </span>
+            {Array.from({ length: steps.total }, (_, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the marks are positions, nothing more
+              <span key={i} aria-hidden data-on={i < steps.earned || undefined} />
+            ))}
+          </span>
+        )}
       </div>
       {earned ? (
         <div className="nt-ach-state">

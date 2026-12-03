@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, Download, Globe, KeyRound, ShieldAlert, Type } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { qk } from "@/app/queryKeys";
-import { useProviderStatus } from "@/features/assistant/hooks";
+import { useStandardModel } from "@/features/assistant/hooks";
 import { useSettings, useUpdateSettings } from "@/features/settings/hooks";
 import {
   OLLAMA_APP,
@@ -20,7 +20,8 @@ import {
   useProviderKey,
 } from "@/features/settings/system";
 import { api, toAppError } from "@/ipc/client";
-import type { ProviderKind, Settings } from "@/ipc/types";
+import type { AiModel, ProviderKind, Settings } from "@/ipc/types";
+import { CLAUDE_CODE, withStandard } from "@/lib/aiModels";
 import {
   Button,
   Chip,
@@ -39,8 +40,12 @@ import {
 } from "@/ui";
 import { fraction, type StepProps, THIS_DEVICE } from "./shared";
 
-/** Anthropic's defaults, set again when switching to Anthropic from another provider. */
-const ANTHROPIC_MODELS = { model: "claude-sonnet-5-5", fast_model: "claude-haiku-5-5" } as const;
+/** Anthropic's defaults: Sonnet as the standard model, Haiku for small tasks. */
+function withAnthropic(ai: Settings["ai"]): Settings["ai"] {
+  const claude = (model: string) => ({ provider: "anthropic", model, base_url: null }) as const;
+  const small = withStandard(ai, claude("claude-haiku-5-5"), true);
+  return withStandard(small, claude("claude-sonnet-5-5"));
+}
 
 type Result = { ok: boolean; message: string } | null;
 
@@ -66,25 +71,27 @@ export function hostOf(url: string): string | null {
 
 export function ModelStep({ status, skipped, onNext, onReopen }: StepProps) {
   const { data: settings } = useSettings();
-  const ai = settings?.ai;
-  const [choice, setChoice] = useState<ProviderKind>(ai?.provider ?? "anthropic");
-  const { data: provider } = useProviderStatus();
+  // The standard model is the one this step sets up.
+  const current = settings?.ai.models.find((m) => m.id === settings.ai.model_id);
+  const [choice, setChoice] = useState<ProviderKind>(current?.provider ?? "anthropic");
+  const standard = useStandardModel();
   const downloads = useDownloads((s) => s.downloads);
-  const { data: localModels } = useLocalModels(ai?.provider === "ollama");
+  const { data: localModels } = useLocalModels(current?.provider === "ollama");
 
-  const ready = Boolean(provider?.ready && provider.kind === ai?.provider);
-  const pulling = ai?.provider === "ollama" ? downloads[OLLAMA_PREFIX + ai.model] : undefined;
+  const ready = Boolean(standard?.ready);
+  const pulling =
+    current?.provider === "ollama" ? downloads[OLLAMA_PREFIX + current.model] : undefined;
   // Ollama and Claude Code count as set up once chosen: a model may still be downloading.
-  const configured = ready || ai?.provider === "ollama" || ai?.provider === "claude_code";
-  const localName = localModels?.find((m) => m.id === ai?.model)?.name ?? ai?.model;
+  const configured = ready || current?.provider === "ollama" || current?.provider === "claude_code";
+  const localName = localModels?.find((m) => m.id === current?.model)?.name ?? current?.model;
 
   const summary = !configured
     ? "Skipped. Summaries wait until you add a model"
-    : ai?.provider === "anthropic"
+    : current?.provider === "anthropic"
       ? "Anthropic connected · key in your keychain"
-      : ai?.provider === "openai_compat"
-        ? `Connected to ${hostOf(ai.base_url ?? "") ?? "your server"}`
-        : ai?.provider === "ollama"
+      : current?.provider === "openai_compat"
+        ? `Connected to ${hostOf(current.base_url ?? "") ?? "your server"}`
+        : current?.provider === "ollama"
           ? pulling
             ? `Ollama · downloading ${localName} ${Math.round((fraction(pulling) ?? 0) * 100)}%`
             : `Ollama with ${localName}`
@@ -135,20 +142,25 @@ export function ModelStep({ status, skipped, onNext, onReopen }: StepProps) {
         />
       </SetupChoices>
       {settings && choice === "anthropic" && <AnthropicKey settings={settings} />}
-      {settings && choice === "openai_compat" && <OpenAiServer settings={settings} />}
-      {choice === "ollama" && (
-        <OllamaSetup activeModel={ai?.provider === "ollama" ? ai.model : null} />
+      {settings && choice === "openai_compat" && (
+        <OpenAiServer
+          settings={settings}
+          current={current?.provider === "openai_compat" ? current : null}
+        />
       )}
-      {choice === "claude_code" && <ClaudeCodeSetup active={ai?.provider === "claude_code"} />}
+      {choice === "ollama" && (
+        <OllamaSetup activeModel={current?.provider === "ollama" ? current.model : null} />
+      )}
+      {choice === "claude_code" && <ClaudeCodeSetup active={current?.provider === "claude_code"} />}
     </SetupStep>
   );
 }
 
-/** Save the settings document now (not optimistically): the key check reads it. */
+/** Save the AI settings now (not optimistically), once the key they need is known to work. */
 function useSaveAi() {
   const queryClient = useQueryClient();
-  return async (settings: Settings, ai: Partial<Settings["ai"]>) => {
-    const saved = await api.updateSettings({ ...settings, ai: { ...settings.ai, ...ai } });
+  return async (settings: Settings, ai: Settings["ai"]) => {
+    const saved = await api.updateSettings({ ...settings, ai });
     queryClient.setQueryData(qk.settings, saved);
     return saved;
   };
@@ -202,23 +214,12 @@ function AnthropicKey({ settings }: { settings: Settings }) {
     if (!trimmed || save.isPending) return;
     setResult(null);
     save.mutate(
-      { kind: "anthropic", key: trimmed },
+      { kind: "anthropic", base_url: null, key: trimmed },
       {
-        onSuccess: (status) => {
+        onSuccess: (check) => {
           setKey("");
-          setResult(
-            status.ready
-              ? { ok: true, message: "The key works. It is saved in your keychain." }
-              : {
-                  ok: false,
-                  message:
-                    status.problem ??
-                    "The key was saved but did not work. Check it and paste it again.",
-                },
-          );
-          if (settings.ai.provider !== "anthropic") {
-            void saveAi(settings, { provider: "anthropic", base_url: null, ...ANTHROPIC_MODELS });
-          }
+          setResult(check);
+          void saveAi(settings, withAnthropic(settings.ai));
         },
         onError: (error) => setResult({ ok: false, message: toAppError(error).message }),
       },
@@ -251,15 +252,14 @@ function AnthropicKey({ settings }: { settings: Settings }) {
   );
 }
 
-function OpenAiServer({ settings }: { settings: Settings }) {
+function OpenAiServer({ settings, current }: { settings: Settings; current: AiModel | null }) {
   const urlId = useId();
   const modelId = useId();
   const keyId = useId();
   const { save } = useProviderKey();
   const saveAi = useSaveAi();
-  const isCurrent = settings.ai.provider === "openai_compat";
-  const [url, setUrl] = useState(isCurrent ? (settings.ai.base_url ?? "") : "");
-  const [model, setModel] = useState(isCurrent ? settings.ai.model : "");
+  const [url, setUrl] = useState(current?.base_url ?? "");
+  const [model, setModel] = useState(current?.model ?? "");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
@@ -278,21 +278,14 @@ function OpenAiServer({ settings }: { settings: Settings }) {
     setBusy(true);
     setResult(null);
     try {
-      await saveAi(settings, {
-        provider: "openai_compat",
-        base_url: url.trim(),
-        model: model.trim(),
-        fast_model: model.trim(),
-      });
-      const status = await save.mutateAsync({ kind: "openai_compat", key: key.trim() });
+      const server = { provider: "openai_compat", base_url: url.trim() } as const;
+      const check = await save.mutateAsync({ kind: server.provider, ...server, key: key.trim() });
+      await saveAi(settings, withStandard(settings.ai, { ...server, model: model.trim() }, true));
       setKey("");
       setResult(
-        status.ready
+        check.ok
           ? { ok: true, message: `Connected to ${host}. The key is saved in your keychain.` }
-          : {
-              ok: false,
-              message: status.problem ?? `${host} did not answer. Check the address and try again.`,
-            },
+          : check,
       );
     } catch (error) {
       setResult({ ok: false, message: toAppError(error).message });
@@ -409,7 +402,10 @@ function OllamaSetup({ activeModel }: { activeModel: string | null }) {
             In use
           </Chip>
         ) : model.downloaded ? (
-          <Button variant="primary" onClick={() => choose.mutate(model.id)}>
+          <Button
+            variant="primary"
+            onClick={() => choose.mutate({ modelId: model.id, useAs: "both" })}
+          >
             Use it
           </Button>
         ) : (
@@ -419,7 +415,7 @@ function OllamaSetup({ activeModel }: { activeModel: string | null }) {
             iconMotion="up"
             onClick={() => {
               pull.mutate(model.id);
-              choose.mutate(model.id);
+              choose.mutate({ modelId: model.id, useAs: "both" });
             }}
           >
             {progress?.error ? "Try again" : "Download"}
@@ -432,7 +428,7 @@ function OllamaSetup({ activeModel }: { activeModel: string | null }) {
 
 function ClaudeCodeSetup({ active }: { active: boolean }) {
   const { data: cc, isLoading, refetch, isFetching } = useClaudeCode(true);
-  const { patch } = useUpdateSettings();
+  const { update } = useUpdateSettings();
   const found = Boolean(cc?.installed);
   return (
     <>
@@ -453,7 +449,10 @@ function ClaudeCodeSetup({ active }: { active: boolean }) {
               In use
             </Chip>
           ) : found ? (
-            <Button variant="primary" onClick={() => patch("ai", { provider: "claude_code" })}>
+            <Button
+              variant="primary"
+              onClick={() => update((s) => ({ ...s, ai: withStandard(s.ai, CLAUDE_CODE) }))}
+            >
               Use Claude Code
             </Button>
           ) : (

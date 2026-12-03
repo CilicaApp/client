@@ -420,6 +420,65 @@ mark {
   color: var(--ink);
   box-shadow: var(--shadow-xs);
 }
+/* A row of colour circles in a context menu (a category's colour). */
+.nt-menu-swatches-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.nt-menu-swatches-name {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-2);
+}
+.nt-menu-swatches {
+  display: flex;
+  gap: var(--space-1);
+  padding: 2px var(--space-2) var(--space-1-5);
+}
+.nt-menu-swatch {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+  outline: none;
+  cursor: default;
+  transition:
+    transform var(--spring-snappy-dur) var(--spring-snappy),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+.nt-menu-swatch[data-highlighted] {
+  transform: scale(1.15);
+}
+.nt-menu-swatch:active {
+  transform: scale(0.9);
+  transition-duration: var(--dur-instant);
+}
+.nt-menu-swatch[data-state="checked"] {
+  box-shadow:
+    0 0 0 2px var(--bg-raised),
+    0 0 0 3.5px var(--ink-3);
+}
+/* "No colour": an empty ring with a slash through it. */
+.nt-menu-swatch[data-none] {
+  background: linear-gradient(
+    to top right,
+    transparent calc(50% - 0.75px),
+    var(--ink-3) calc(50% - 0.75px) calc(50% + 0.75px),
+    transparent calc(50% + 0.75px)
+  );
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.nt-menu-swatch[data-none][data-state="checked"] {
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    0 0 0 2px var(--bg-raised),
+    0 0 0 3.5px var(--ink-3);
+}
 .nt-menu-subtrigger::after {
   content: "›";
   color: var(--ink-3);
@@ -2282,30 +2341,6 @@ mark {
 }
 
 /* ───────── Assistant placeholder ───────── */
-.nt-assistant {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-}
-.nt-assistant-head {
-  gap: var(--space-1);
-}
-.nt-assistant-head strong {
-  font: 600 15px / 20px var(--font-sans);
-  margin-right: auto;
-  padding-left: var(--space-1);
-}
-.nt-assistant-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-1) var(--space-1) var(--space-3);
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: var(--space-3);
-}
 
 @media (prefers-reduced-motion: reduce) {
   .nt-swatch,
@@ -2590,110 +2625,13 @@ mark {
 /* ───────── Composer ───────── */
 /* One row: [leading] field [send]. Controls sit on the field's last line; a single line centres on
    the 28px Send because the field's 20px line has 4px of margin above and below. */
-.nt-composer-app {
-  flex: none;
-  flex-direction: row;
-  align-items: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  box-shadow: var(--shadow-sm);
-  isolation: isolate;
-}
-.nt-composer-app textarea {
-  display: block;
-  flex: 1;
-  min-width: 0;
-  min-height: 20px;
-  max-height: 160px;
-  margin: var(--space-1) 0;
-  overflow-y: auto;
-  resize: none;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  cursor: text;
-}
-.nt-composer-app textarea:focus-visible {
-  box-shadow: none;
-}
-.nt-composer-app textarea:disabled {
-  opacity: 0.6;
-}
-.nt-composer-lead {
-  flex: none;
-  display: inline-flex;
-  margin-left: calc(var(--space-1) * -1);
-}
-/* A mark about the next message (Images not included): quiet until hovered or focused. */
-.nt-composer-mark {
-  display: inline-grid;
-  place-items: center;
-  width: var(--size-control-sm);
-  height: var(--size-control-sm);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: none;
-  color: var(--ink-3);
-  cursor: default;
-  outline: none;
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.nt-composer-mark:hover {
-  color: var(--ink-2);
-}
-.nt-composer-mark:focus-visible {
-  box-shadow: var(--focus);
-}
-.nt-send-slot {
-  flex: none;
-  display: inline-grid;
-}
-.nt-send-slot .nt-send {
-  margin-left: 0;
-}
 
 .nt-send:focus-visible {
   box-shadow: var(--focus);
 }
-.nt-send-stop,
-.nt-send-stop:hover {
-  background: var(--ink);
-  color: var(--bg-canvas);
-}
-/* Stop is a pill that names its key: [■ Stop esc]. */
-.nt-send-slot .nt-send-stop {
-  width: auto;
-  gap: var(--space-1-5);
-  padding: 0 var(--space-1) 0 var(--space-3);
-  border-radius: var(--radius-pill);
-  display: inline-flex;
-  align-items: center;
-  font: 500 12px / 1 var(--font-sans);
-}
-.nt-send-key {
-  font: 500 11px / 16px var(--font-mono);
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, currentColor 16%, transparent);
-  opacity: 0.8;
-}
-.nt-send-square {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  background: currentColor;
-}
 
 /* ───────── Thread ───────── */
-.nt-ai-app {
-  font: 430 14px / 21px var(--font-sans);
-  overflow-wrap: anywhere;
-}
-.nt-bubble {
-  font: 430 14px / 20px var(--font-sans);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+
 .nt-step button[disabled] {
   cursor: default;
 }
@@ -2712,9 +2650,7 @@ mark {
   overflow-wrap: anywhere;
   user-select: text;
 }
-.nt-step-failed .nt-step {
-  color: var(--danger);
-}
+
 .nt-thread-notice {
   display: flex;
   align-items: flex-start;
@@ -3641,392 +3577,16 @@ mark {
 }
 
 /* ───────── Assistant panel ───────── */
-.nt-assistant-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nt-assistant-scroll {
-  justify-content: flex-start;
-  overscroll-behavior: contain;
-}
-.nt-assistant-scroll > .nt-thread {
-  margin-top: auto;
-}
-.nt-thread > * {
-  min-width: 0;
-}
-.nt-msg-user {
-  display: flex;
-  justify-content: flex-end;
-}
-.nt-msg-pending {
-  opacity: 0.7;
-}
-.nt-thread-menu {
-  width: 300px;
-}
-.nt-thread-item {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.nt-thread-item > span:first-child {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nt-thread-item > span:last-child {
-  flex: none;
-  font-size: 12px;
-}
-.nt-assistant-empty {
-  display: grid;
-  gap: var(--space-2);
-  padding: 0 var(--space-1) var(--space-2);
-}
-.nt-assistant-empty-title {
-  margin: 0;
-  font: 620 17px / 24px var(--font-sans);
-  letter-spacing: -0.012em;
-  color: var(--ink);
-}
-.nt-assistant-empty-text {
-  margin: 0 0 var(--space-2);
-  color: var(--ink-2);
-  font: 450 13px / 19px var(--font-sans);
-}
-.nt-assistant .nt-empty {
-  padding-left: var(--space-2);
-  padding-right: var(--space-2);
-}
-
-/* ───────── Conversation list (no conversation open) ───────── */
-.nt-conv-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-5) 0 var(--space-3);
-}
-.nt-conv-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.nt-conv-caption {
-  margin: 0 0 var(--space-1);
-  padding: 0 var(--space-2);
-  font: 600 11px / 14px var(--font-sans);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.nt-conv-row {
-  position: relative;
-  border-radius: calc(var(--radius-sm) * var(--sq));
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-.nt-conv-row:hover {
-  background: var(--fill-hover);
-}
-.nt-conv-open {
-  all: unset;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  padding: var(--space-2) 40px var(--space-2) var(--space-2);
-  border-radius: inherit;
-  cursor: default;
-}
-.nt-conv-open:focus-visible {
-  box-shadow: var(--focus);
-}
-.nt-conv-title {
-  font: 500 14px / 20px var(--font-sans);
-  color: var(--ink);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nt-conv-meta {
-  font: 450 12px / 16px var(--font-sans);
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.nt-conv-row-inline .nt-conv-open {
-  flex-direction: row;
-  align-items: baseline;
-  gap: var(--space-3);
-  padding-block: var(--space-1-5);
-}
-.nt-conv-row-inline .nt-conv-title {
-  flex: 1;
-}
-.nt-conv-row-inline .nt-conv-meta {
-  flex: none;
-}
-.nt-conv-delete {
-  position: absolute;
-  right: var(--space-1-5);
-  top: 50%;
-  translate: 0 -50%;
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-.nt-conv-row:hover .nt-conv-delete,
-.nt-conv-row:focus-within .nt-conv-delete {
-  opacity: 1;
-}
-.nt-conv-delete:hover {
-  color: var(--danger);
-}
-.nt-conv-footnote {
-  margin: 0;
-  padding: var(--space-1) var(--space-2) 0;
-  font: 450 12px / 16px var(--font-sans);
-  color: var(--ink-3);
-}
-/* The swapping area between the header and the composer (list ⇄ conversation). */
-.nt-assistant-view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.nt-conv-footnote .nt-cite {
-  font: inherit;
-}
 
 /* ───────── Cilica at rest: intro, suggestions, conversations ───────── */
 /* One text column, inset like the composer's text: intro, card glyphs, captions and rows. */
-.nt-assistant-home {
-  justify-content: flex-start;
-  gap: var(--space-6);
-  padding: var(--space-5) 0 var(--space-3);
-  overscroll-behavior: contain;
-}
-.nt-assistant-intro {
-  display: grid;
-  gap: var(--space-1);
-  padding: 0 var(--space-3);
-}
-.nt-assistant-home .nt-conv-caption,
-.nt-assistant-home .nt-conv-more {
-  padding-left: var(--space-3);
-}
-.nt-assistant-home .nt-conv-open {
-  padding-left: var(--space-3);
-}
-.nt-assistant-intro .nt-assistant-empty-text {
-  margin: 0;
-}
-.nt-suggest {
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-1);
-  border-radius: calc(var(--radius-lg) * var(--sq));
-  background: var(--bg-raised);
-  box-shadow:
-    inset 0 0 0 0.5px var(--line-strong),
-    var(--shadow-sm);
-}
-.nt-suggest-row {
-  all: unset;
-  position: relative;
-  box-sizing: border-box;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding: 10px var(--space-3) 10px var(--space-2);
-  border-radius: calc(var(--radius-md) * var(--sq));
-  cursor: default;
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-/* Hairlines between rows, inset to the text; hidden around the hovered row. */
-.nt-suggest-row + .nt-suggest-row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: var(--space-2);
-  right: var(--space-2);
-  border-top: 0.5px solid var(--line);
-}
-.nt-suggest-row:hover::before,
-.nt-suggest-row:hover + .nt-suggest-row::before {
-  border-top-color: transparent;
-}
-button.nt-suggest-row:hover {
-  background: var(--fill-hover);
-}
-button.nt-suggest-row:active {
-  background: var(--fill-press);
-}
-.nt-suggest-row:focus-visible {
-  box-shadow: var(--focus);
-}
-.nt-suggest-icon {
-  flex: none;
-  margin-top: 2px;
-  color: var(--ink-2);
-}
-.nt-suggest-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.nt-suggest-title {
-  font: 500 14px / 20px var(--font-sans);
-  color: var(--ink);
-}
-.nt-suggest-detail {
-  font: 450 12px / 16px var(--font-sans);
-  color: var(--ink-3);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.nt-suggest-skel-icon {
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
-  border-radius: var(--radius-xs);
-}
-.nt-suggest-skel-line {
-  width: 200px;
-  height: 12px;
-  margin-block: 4px;
-  border-radius: var(--radius-xs);
-}
-.nt-suggest-skel-line.nt-skel-short {
-  width: 140px;
-}
-.nt-assistant-home .nt-conv-group {
-  gap: 0;
-}
-.nt-conv-more {
-  all: unset;
-  box-sizing: border-box;
-  padding: var(--space-2);
-  border-radius: calc(var(--radius-sm) * var(--sq));
-  font: 450 13px / 18px var(--font-sans);
-  color: var(--ink-2);
-  cursor: default;
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-.nt-conv-more:hover {
-  background: var(--fill-hover);
-  color: var(--ink);
-}
-.nt-conv-more:focus-visible {
-  box-shadow: var(--focus);
-}
-/* A conversation Cilica is still working in: a dot before the title, its step shimmering. */
-.nt-live-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: var(--space-2);
-  border-radius: 50%;
-  background: var(--accent);
-  vertical-align: 1px;
-}
-.nt-conv-row[data-live] .nt-conv-meta {
-  padding-left: calc(7px + var(--space-2));
-  color: transparent;
-  background: linear-gradient(
-    90deg,
-    var(--ink-3) 0%,
-    var(--ink-3) 40%,
-    var(--ink) 50%,
-    var(--ink-3) 60%,
-    var(--ink-3) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: nt-shimmer 1.8s linear infinite;
-}
 
-/* ───────── Cilica at work: the clock, what it touches, what changed ───────── */
-.nt-assistant-clock {
-  flex: none;
-  padding: 0 var(--space-1);
-  font: 450 12px / 16px var(--font-sans);
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.nt-assistant-work {
-  flex: none;
-  display: grid;
-  gap: var(--space-2);
-  padding: 0 var(--space-2) var(--space-3);
-}
-.nt-assistant-leave {
-  margin: 0;
-  font: 450 12px / 16px var(--font-sans);
-  color: var(--ink-3);
-}
-.nt-touch {
-  display: grid;
-  gap: var(--space-1-5);
-}
-.nt-touch-caption {
-  font: 600 11px / 14px var(--font-sans);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.nt-touch-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.nt-touch-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  max-width: 100%;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-raised);
-  box-shadow: inset 0 0 0 0.5px var(--line-strong);
-  font: 450 12px / 16px var(--font-sans);
-  transition: box-shadow var(--dur-fast) var(--ease-out);
-}
-.nt-touch-item[data-live] {
-  box-shadow: inset 0 0 0 1px var(--accent-text);
-}
-.nt-touch-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink);
-}
-.nt-touch-verb {
-  flex: none;
-  color: var(--ink-3);
-}
+/* Hairlines between rows, inset to the text; hidden around the hovered row. */
+
+/* A conversation Cilica is still working in: a dot before the title, its step shimmering. */
+
+/* ───────── What changed, under a finished turn ───────── */
+
 .nt-changes {
   border-radius: calc(var(--radius-lg) * var(--sq));
   background: var(--bg-raised);
@@ -4108,36 +3668,17 @@ button.nt-suggest-row:active {
 .nt-cilica-mark {
   position: absolute;
   z-index: 0;
-  border-radius: calc(var(--radius-md) * var(--sq));
-  background: var(--accent-soft);
+  border-radius: calc(var(--radius-sm) * var(--sq));
+  background: var(--cilica-glow-soft);
 }
-.nt-cilica-mark-badge {
+/* In the section's top right corner: "Cilica is editing", then "Waiting for your answer". */
+.nt-cilica-mark-label {
   position: absolute;
   z-index: 2;
-  translate: calc(-100% - var(--space-2)) -50%;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 22px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--on-accent);
-  font: 500 11px / 1 var(--font-sans);
+  translate: calc(-100% - var(--space-3)) var(--space-1);
+  font: 550 11px / 16px var(--font-sans);
+  color: var(--cilica-glow);
   white-space: nowrap;
-  box-shadow: var(--shadow-xs);
-}
-@media (prefers-reduced-motion: reduce) {
-  .nt-conv-row[data-live] .nt-conv-meta {
-    animation: none;
-    color: var(--ink-3);
-    background: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .nt-conv-delete {
-    transition: none;
-  }
 }
 
 /* ───────── Lists in pages (activity, people, tasks) ───────── */
@@ -4550,6 +4091,17 @@ ul.nt-virtual {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A category's colour, after its name. Grows in when picked. */
+.nt-heading-label > .nt-heading-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 1px;
+  border-radius: 50%;
+  animation: nt-dot-in var(--spring-bouncy-dur) var(--spring-bouncy) both;
+  /* On the sidebar's first paint since launch, the dots pop in top to bottom (`--i`). */
+  animation-delay: calc(min(var(--i, 0), 8) * 18ms);
+}
 .nt-heading-label .nt-chevron {
   flex: none;
   width: 12px;
@@ -4758,12 +4310,9 @@ button.nt-searchbar:focus-visible {
 }
 
 /* ───────── Cilica's glow: a band of light along the panel's bottom edge while it works ─────────
-   One fixed electric blue (`--cilica-glow`, not the accent), no outline: the text box itself never
-   changes. The light sits in the gap under
-   the composer, so it is never behind words. */
-.nt-assistant {
-  position: relative;
-}
+   One fixed electric blue (`--cilica-glow`, not the accent). The light sits in the gap under the
+   composer, so it is never behind words. The rest of the panel is in assistant.css. */
+
 .nt-assistant > :not(.nt-cilica-glow) {
   position: relative;
   z-index: 1;
@@ -5567,12 +5116,34 @@ button.nt-searchbar:focus-visible {
   background: var(--accent);
   box-shadow: 0 0 0 3px var(--bg-canvas);
   rotate: 45deg;
-  animation: nt-pop-in var(--spring-bouncy-dur) var(--spring-bouncy) calc(200ms + var(--i) * 120ms)
+  animation: nt-dot-in var(--spring-bouncy-dur) var(--spring-bouncy) calc(200ms + var(--i) * 120ms)
     both;
 }
-@keyframes nt-pop-in {
+/* A dot growing from nothing (not `nt-pop-in`, which is the menus' open in components.css). */
+@keyframes nt-dot-in {
   from {
     scale: 0;
+  }
+}
+/* A short row of small marks (colour dots, faces) growing in one after another, as the colours in
+   a category's menu do. Set `--i` on each mark or its parent; past the ninth they all wait the
+   same, so a long row still lands in about 150ms. Faces are bigger, so they take a longer step and the bouncy spring. */
+.nt-dot-pop {
+  animation: nt-dot-in var(--spring-snappy-dur) var(--spring-snappy)
+    calc(min(var(--i, 0), 8) * var(--pop-step, 14ms)) both;
+}
+.nt-dot-pop-face {
+  animation: nt-dot-in var(--spring-bouncy-dur) var(--spring-bouncy)
+    calc(min(var(--i, 0), 8) * var(--pop-step, 40ms)) both;
+}
+/* Speakers in their popover: rows, so a step between dots and faces. */
+.nt-speakers-pop .nt-dot-pop {
+  --pop-step: 18ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nt-dot-pop,
+  .nt-dot-pop-face {
+    animation: none;
   }
 }
 .nt-decisions-ticks {
@@ -6883,15 +6454,9 @@ fieldset.nt-import-speakers {
   }
 }
 
-/* Proposals waiting on Accept or Reject pin to the bottom of the conversation, just above the
-   composer, while replies stream in above them. Answered, they return to their place in the thread. */
-.nt-thread-pinned {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding-top: var(--space-3);
-  background: linear-gradient(to bottom, transparent, var(--bg-canvas) var(--space-3));
+/* ───────── Settings › AI › Add a model ───────── */
+.nt-model-form {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
 }

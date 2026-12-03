@@ -60,6 +60,8 @@ const summary = (id: string, title: string, aliases: string[] = []): NoteSummary
   id,
   title,
   aliases,
+  gist: null,
+  gist_by_cilica: false,
   snippet: "",
   category_id: null,
   kind: "manual",

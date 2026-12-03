@@ -2,41 +2,49 @@
  * The graph (⌘G): every note and what it links to. Find is in the band; the few options sit
  * behind one button and start hidden. Click a note to open it, a note not created yet to create
  * it, a person to see Saved people. Drag to move, pinch or ⌘-scroll to zoom. Play replays the
- * graph growing, note by note, in the order they were created.
+ * graph growing, note by note, in the order they were created. Notes in a category that has a
+ * colour take that colour; right-click a note (or a category in the key) to change it, as in the
+ * sidebar.
  */
 import { Maximize, Minus, Play, Plus, Search, SlidersHorizontal, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, openNote } from "@/app/router";
-import { useCategories, useCreateNamedNote } from "@/features/notes/hooks";
+import { useCategories, useCreateNamedNote, useSetCategoryColor } from "@/features/notes/hooks";
+import { useNotePeek } from "@/features/notes/NotePeek";
 import { CanvasBand } from "@/features/shell/CanvasBand";
-import type { GraphNode } from "@/ipc/types";
+import type { Category, GraphNode } from "@/ipc/types";
 import { plural } from "@/lib/format";
 import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSwatches,
   Crumb,
   EmptyState,
   Field,
   Graph,
   type GraphHandle,
   IconButton,
+  Menu,
+  MenuContent,
+  MenuSwatches,
+  MenuTrigger,
   Popover,
   PopoverContent,
   PopoverTrigger,
-  SegmentedControl,
   Switch,
+  swatchColor,
   ViewLayer,
 } from "@/ui";
-import { categoryColor, growthOrder, searchNodes, toView } from "./graphModel";
+import { growthOrder, OPEN_ACTION, searchNodes, toView } from "./graphModel";
 import { useLinkGraph } from "./hooks";
 import { useGraphOptions } from "./store";
 
-const COLOR_BY = [
-  { value: "type", label: "Type" },
-  { value: "category", label: "Category" },
-] as const;
+/** Stable while categories load, so the view is not rebuilt on every render. */
+const NO_CATEGORIES: Category[] = [];
 
 export function GraphView({ focus }: { focus?: string }) {
   const { data: graph, isLoading } = useLinkGraph(null, 1);
-  const { data: categories = [] } = useCategories();
+  const { data: categories = NO_CATEGORIES } = useCategories();
   const options = useGraphOptions();
   const [query, setQuery] = useState("");
   const graphRef = useRef<GraphHandle>(null);
@@ -44,15 +52,9 @@ export function GraphView({ focus }: { focus?: string }) {
   /** During a replay, the step on screen (-1 before the first); null when not replaying. */
   const [growStep, setGrowStep] = useState<number | null>(null);
 
-  // The graph only reads category order (for colour), so collapsing or renaming one in the
-  // sidebar must not rebuild the nodes and reheat the layout.
-  const categoryOrder = categories.map((c) => c.id).join("\n");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on categoryOrder on purpose.
-  const graphCategories = useMemo(() => categories, [categoryOrder]);
   const view = useMemo(
-    () =>
-      graph ? toView(graph, options, graphCategories, focus ?? null) : { nodes: [], edges: [] },
-    [graph, options, graphCategories, focus],
+    () => (graph ? toView(graph, options, categories, focus ?? null) : { nodes: [], edges: [] }),
+    [graph, options, categories, focus],
   );
   const growth = useMemo(() => (graph ? growthOrder(graph, view) : null), [graph, view]);
   const growing = growStep !== null;
@@ -98,14 +100,42 @@ export function GraphView({ focus }: { focus?: string }) {
     }
   };
 
+  const nodeMenu = (key: string) => {
+    const node = byKey.get(key);
+    if (!node) return null;
+    const category =
+      node.kind === "note" ? categories.find((c) => c.id === node.category_id) : undefined;
+    // A tag here narrows Find rather than opening another graph.
+    const action =
+      node.kind === "tag" ? { label: "Find in graph", icon: Search } : OPEN_ACTION[node.kind];
+    return (
+      <>
+        <ContextMenuItem icon={action.icon} onSelect={() => open(key)}>
+          {action.label}
+        </ContextMenuItem>
+        {category && (
+          <>
+            <ContextMenuSeparator />
+            <CategoryColor category={category} swatches={ContextMenuSwatches} />
+          </>
+        )}
+      </>
+    );
+  };
+
+  // Resting on a note shows its preview, as on a tab. Not during a replay: the graph is moving.
+  const notePeek = useNotePeek();
+  const peek = (key: string) => {
+    const node = byKey.get(key);
+    return node?.kind === "note" && node.note_id && !growing ? notePeek(node.note_id) : null;
+  };
+
   const legendCounts = useMemo(() => {
     const c: Record<string, number> = { link: 0, dotted: 0 };
     for (const n of graph?.nodes ?? []) {
       c[n.kind] = (c[n.kind] ?? 0) + 1;
-      if (n.kind === "note") {
-        const cat = n.category_id ?? "none";
-        c[`cat:${cat}`] = (c[`cat:${cat}`] ?? 0) + 1;
-      }
+      if (n.kind === "note" && n.category_id)
+        c[`cat:${n.category_id}`] = (c[`cat:${n.category_id}`] ?? 0) + 1;
     }
     for (const e of graph?.edges ?? []) {
       if (e.kind === "transcript") c.dotted = (c.dotted ?? 0) + 1;
@@ -176,14 +206,6 @@ export function GraphView({ focus }: { focus?: string }) {
                   checked={options.missing}
                   onChange={(missing) => options.set({ missing })}
                 />
-                <div className="nt-menu-heading">Colour by</div>
-                <SegmentedControl
-                  label="Colour by"
-                  options={COLOR_BY}
-                  value={options.colorBy}
-                  onChange={(colorBy) => options.set({ colorBy })}
-                  className="nt-graph-options-seg"
-                />
               </PopoverContent>
             </Popover>
           </>
@@ -205,6 +227,8 @@ export function GraphView({ focus }: { focus?: string }) {
               focusKey={focus ?? null}
               highlight={matches}
               onOpen={open}
+              nodeMenu={nodeMenu}
+              peek={peek}
               onGrowStep={setGrowStep}
               label={`Graph of ${plural(noteCount, "note", "notes")} and ${plural(linkCount, "link", "links")}. Use Find in graph to look for a note.`}
             />
@@ -216,12 +240,7 @@ export function GraphView({ focus }: { focus?: string }) {
                     No links yet. Type [[ in a note to link it to another.
                   </p>
                 )}
-            <Legend
-              counts={legendCounts}
-              colorBy={options.colorBy}
-              categories={categories}
-              filter={options}
-            />
+            <Legend counts={legendCounts} categories={categories} filter={options} />
             <div className="nt-graph-zoom" role="toolbar" aria-label="Zoom">
               <IconButton
                 icon={Minus}
@@ -275,76 +294,144 @@ function OptionRow({
   );
 }
 
-/** What the dots and lines mean, plain in the corner. */
-export function Legend({
-  colorBy,
+/**
+ * What the dots and lines mean, plain in the corner. Each coloured category with notes in the
+ * graph gets its own row (click it to change the colour); every other note is "Notes" (or
+ * "Other notes" beside them).
+ */
+function Legend({
   categories,
   filter,
   counts,
 }: {
-  /** How many of each item: node kinds, `cat:<id>` / `cat:none`, `link`, `dotted`. */
-  counts?: Record<string, number>;
-  colorBy: "type" | "category";
-  categories: readonly { id: string; name: string }[];
+  /** How many of each item: node kinds, `cat:<id>`, `link`, `dotted`. */
+  counts: Record<string, number>;
+  /** In sidebar order; only those with a colour are listed. */
+  categories: readonly Category[];
   filter: { people: boolean; tags: boolean; missing: boolean };
 }) {
   const items: {
     key: string;
     label: string;
     swatch: string;
-    count: string;
-    color?: number | null;
+    count?: number;
+    category?: Category;
   }[] = [];
-  if (colorBy === "category" && categories.length) {
-    for (const c of categories.slice(0, 7)) {
-      items.push({
-        key: c.id,
-        label: c.name,
-        swatch: "group",
-        count: `cat:${c.id}`,
-        color: categoryColor(categories as never, c.id),
-      });
-    }
-    items.push({ key: "none", label: "No category", swatch: "note", count: "cat:none" });
-  } else {
-    items.push({ key: "note", label: "Notes", swatch: "note", count: "note" });
+  let colouredNotes = 0;
+  for (const c of categories) {
+    const count = counts[`cat:${c.id}`] ?? 0;
+    if (!count || !c.color_index) continue;
+    colouredNotes += count;
+    items.push({ key: c.id, label: c.name, swatch: "group", count, category: c });
   }
+  items.push({
+    key: "note",
+    label: items.length ? "Other notes" : "Notes",
+    swatch: "note",
+    count: (counts.note ?? 0) - colouredNotes,
+  });
   if (filter.people)
-    items.push({ key: "person", label: "People", swatch: "person", count: "person" });
-  if (filter.tags) items.push({ key: "tag", label: "Tags", swatch: "tag", count: "tag" });
+    items.push({ key: "person", label: "People", swatch: "person", count: counts.person });
+  if (filter.tags) items.push({ key: "tag", label: "Tags", swatch: "tag", count: counts.tag });
   if (filter.missing)
-    items.push({ key: "missing", label: "Not created yet", swatch: "missing", count: "missing" });
+    items.push({
+      key: "missing",
+      label: "Not created yet",
+      swatch: "missing",
+      count: counts.missing,
+    });
+  // Each key's mark pops in after the one before it (`--i` on the row, `nt-dot-pop` on the mark).
+  const order = (i: number) => ({ "--i": i }) as React.CSSProperties;
   return (
     <ul className="nt-graph-legend" aria-label="Key">
-      {items.map((item) => (
-        <li key={item.key}>
-          <span
-            className="nt-graph-swatch"
-            data-swatch={item.swatch}
-            style={
-              item.color
-                ? ({ "--swatch": `var(--speaker-${item.color})` } as React.CSSProperties)
-                : undefined
-            }
-            aria-hidden
-          />
-          {item.label}
-          <Count n={counts?.[item.count]} />
-        </li>
-      ))}
-      <li>
-        <span className="nt-graph-swatch" data-swatch="line" aria-hidden />
+      {items.map(({ key, label, swatch, count, category }, i) =>
+        category ? (
+          <CategoryKey key={key} category={category} count={count} index={i} />
+        ) : (
+          <li key={key} style={order(i)}>
+            <span className="nt-graph-swatch nt-dot-pop" data-swatch={swatch} aria-hidden />
+            {label}
+            <Count n={count} />
+          </li>
+        ),
+      )}
+      <li style={order(items.length)}>
+        <span className="nt-graph-swatch nt-dot-pop" data-swatch="line" aria-hidden />
         Link
-        <Count n={counts?.link} />
+        <Count n={counts.link} />
       </li>
       {filter.people && (
-        <li>
-          <span className="nt-graph-swatch" data-swatch="dotted" aria-hidden />
+        <li style={order(items.length + 1)}>
+          <span className="nt-graph-swatch nt-dot-pop" data-swatch="dotted" aria-hidden />
           Heard in a meeting
-          <Count n={counts?.dotted} />
+          <Count n={counts.dotted} />
         </li>
       )}
     </ul>
+  );
+}
+
+/** A coloured category in the key: click or right-click it to change the colour. */
+function CategoryKey({
+  category,
+  count,
+  index,
+}: {
+  category: Category;
+  count?: number;
+  index: number;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li style={{ "--i": index } as React.CSSProperties}>
+      <Menu open={open} onOpenChange={setOpen}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            className="nt-graph-legend-pick"
+            aria-label={`${category.name}: change colour`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setOpen(true);
+            }}
+          >
+            <span
+              className="nt-graph-swatch nt-dot-pop"
+              data-swatch="group"
+              style={
+                category.color_index
+                  ? ({ "--swatch": swatchColor(category.color_index) } as React.CSSProperties)
+                  : undefined
+              }
+              aria-hidden
+            />
+            {category.name}
+            <Count n={count} />
+          </button>
+        </MenuTrigger>
+        <MenuContent side="top" align="start">
+          <CategoryColor category={category} swatches={MenuSwatches} />
+        </MenuContent>
+      </Menu>
+    </li>
+  );
+}
+
+/** The colour row for a category, as in its sidebar menu, in a context menu or a dropdown. */
+function CategoryColor({
+  category,
+  swatches: Swatches,
+}: {
+  category: Category;
+  swatches: typeof ContextMenuSwatches;
+}) {
+  const setColor = useSetCategoryColor();
+  return (
+    <Swatches
+      label={`${category.name} colour`}
+      value={category.color_index}
+      onChange={(color) => setColor.mutate({ categoryId: category.id, color })}
+    />
   );
 }
 

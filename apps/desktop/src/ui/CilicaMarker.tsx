@@ -1,13 +1,11 @@
 /**
- * Where Cilica is working in a note: a soft wash over the section and a small dark badge on its
- * top edge ("Cilica is editing here"). When the target moves, both spring there quickly, like
- * someone moving around your screen. Only transform and opacity animate; size changes ride the
- * layout animation (transform). Reduce motion: they crossfade in place instead of travelling.
+ * The section of a note Cilica is editing: a soft `cilica-glow-soft` wash over it and a label in
+ * its top right corner ("Cilica is editing", then "Waiting for your answer"). It fades in where
+ * the edit is and stays there; if the section's size changes as text arrives, the wash follows on
+ * a spring. Reduce motion: it crossfades in place.
  */
-import type { LucideIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { reducedTransition, springs, tweens } from "@/app/motion";
-import { Icon } from "./Icon";
 
 export interface MarkerBox {
   top: number;
@@ -19,27 +17,27 @@ export interface MarkerBox {
 export function CilicaMarker({
   box,
   label,
-  icon,
+  place,
 }: {
   box: MarkerBox | null;
   label: string;
-  icon: LucideIcon;
+  /** Names the section marked. A different one fades in where it is; the wash never travels. */
+  place: string;
 }) {
   const reduced = useReducedMotion() ?? false;
   const travel = reduced ? reducedTransition : springs.snappy;
-  // Reduce motion: a new place is a new element that fades in, instead of one that travels.
-  const key = reduced && box ? `${Math.round(box.top)}:${Math.round(box.height)}` : "marker";
   return (
     <AnimatePresence>
       {box && (
         <motion.div
-          key={key}
+          key={place}
           className="nt-cilica-mark-layer"
           aria-hidden
           initial={{ opacity: 0 }}
           animate={{ opacity: 1, transition: tweens.base }}
           exit={{ opacity: 0, transition: tweens.exit }}
         >
+          {/* Text arriving in the section changes its size: the wash follows. */}
           <motion.div
             layout={!reduced}
             className="nt-cilica-mark"
@@ -48,11 +46,10 @@ export function CilicaMarker({
           />
           <motion.span
             layout={reduced ? false : "position"}
-            className="nt-cilica-mark-badge"
+            className="nt-cilica-mark-label"
             style={{ top: box.top, left: box.left + box.width }}
             transition={travel}
           >
-            <Icon icon={icon} size="sm" />
             {label}
           </motion.span>
         </motion.div>

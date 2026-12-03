@@ -21,6 +21,7 @@ const user: Message = {
   turn_id: TURN,
   role: "user",
   parts: [{ type: "text", text: "Tidy this note" }],
+  kept: false,
   created_at: "2026-11-11T10:00:00Z",
 };
 
@@ -59,7 +60,12 @@ const run = (state: ThreadState, ...actions: Parameters<typeof threadReducer>[1]
 describe("threadReducer", () => {
   it("builds a turn from the event stream in display order", () => {
     let s = run(emptyThread, { type: "load", threadId: T, messages: [] });
-    s = run(s, { type: "send", threadId: T, text: "Tidy this note", now: user.created_at });
+    s = run(s, {
+      type: "send",
+      threadId: T,
+      parts: [{ type: "text", text: "Tidy this note" }],
+      now: user.created_at,
+    });
     expect(s.messages).toHaveLength(1);
     expect(s.sending).toBe(true);
     s = run(
@@ -163,7 +169,12 @@ describe("threadReducer", () => {
 
   it("keeps a streaming turn when the same thread's history loads", () => {
     let s = run(emptyThread, { type: "load", threadId: T, messages: [] });
-    s = run(s, { type: "send", threadId: T, text: "Hi", now: user.created_at });
+    s = run(s, {
+      type: "send",
+      threadId: T,
+      parts: [{ type: "text", text: "Hi" }],
+      now: user.created_at,
+    });
     s = run(s, { type: "load", threadId: T, messages: [] });
     expect(s.messages).toHaveLength(1);
     s = run(s, { type: "load", threadId: "other", messages: [] });
@@ -174,7 +185,7 @@ describe("threadReducer", () => {
     let s = run(emptyThread, { type: "load", threadId: T, messages: [] });
     s = run(
       s,
-      { type: "send", threadId: T, text: "Hi", now: user.created_at },
+      { type: "send", threadId: T, parts: [{ type: "text", text: "Hi" }], now: user.created_at },
       { type: "send_failed", message: "Add a key." },
     );
     expect(s.sending).toBe(false);

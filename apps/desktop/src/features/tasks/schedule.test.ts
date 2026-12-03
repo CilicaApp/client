@@ -101,7 +101,7 @@ describe("schedule form", () => {
     expect(describeScope({ type: "last_days", days: 7 }, [])).toBe("The last 7 days");
     expect(
       describeScope({ type: "category", category_id: "x" }, [
-        { id: "x", name: "Product", position: 1, collapsed: false },
+        { id: "x", name: "Product", position: 1, collapsed: false, color_index: null },
       ]),
     ).toBe("Product");
   });

@@ -1,6 +1,7 @@
 /**
  * Small pixel illustrations for the browser pages (the web editor's gate, shared links, the passkey
- * page): a laptop, a key, a link pulled apart and so on, each in front of a dithered warm sun. Drawn
+ * page) and the achievements: a laptop, a key, a link pulled apart, a bookcase and so on, each in
+ * front of a dithered warm sun. Drawn
  * in code on a 24×20 grid, one canvas pixel per art pixel, and scaled up without smoothing, in the
  * same style as the scene behind them (SceneArt). Every colour is mixed from the theme tokens, so
  * they follow the theme.
@@ -198,6 +199,95 @@ export class PixelSketch {
     this.set(6, 4, "g");
     this.set(8, 4, "g");
     this.rect(2, 6, 20, 1, "o");
+  }
+
+  /** Book spines standing on `bottom`, one pixel wide each, from `x`: their heights, with one warm. */
+  spines(x: number, bottom: number, heights: readonly number[], warm = -1): void {
+    heights.forEach((h, i) => {
+      const ink = i === warm ? "W" : i % 2 ? "g" : i % 4 ? "s" : "o";
+      this.rect(x + i, bottom - h + 1, 1, h, ink);
+    });
+  }
+
+  /** A bookcase of `rows` shelves, `w` wide, every shelf full; `warm` books lit per shelf. */
+  bookcase(x: number, y: number, w: number, rows: number, warm = 1): void {
+    const rowH = 6;
+    this.box(x, y, w, rows * rowH + 1, "f");
+    for (let r = 0; r < rows; r++) {
+      const bottom = y + (r + 1) * rowH - 1;
+      const heights = Array.from({ length: w - 2 }, (_, i) => 3 + ((i * 7 + r * 3) % 3));
+      this.spines(x + 1, bottom, heights, -1);
+      for (let k = 0; k < warm; k++)
+        this.rect(x + 1 + ((r * 5 + k * 3 + 2) % (w - 2)), bottom - 3, 1, 4, "W");
+      this.rect(x, bottom + 1, w, 1, "o");
+    }
+  }
+
+  /** A person from the shoulders up: `head` and `body` inks, the head centred on `cx`. */
+  bust(cx: number, top: number, head: PixelInk, body: PixelInk): void {
+    this.disc(cx, top + 2.5, 2.7, "o");
+    this.disc(cx, top + 2.5, 1.7, head);
+    this.around(cx, top + 10, (x, y, d) => {
+      if (y >= top + 5 && y <= top + 9 && d <= 4.5) this.set(x, y, d > 3.5 ? "o" : body);
+    });
+  }
+
+  /** One square of a video call: a window with someone in it, warm when they are talking. */
+  tile(x: number, y: number, w: number, h: number, warm: boolean): void {
+    this.box(x, y, w, h, warm ? "W" : "f");
+    const cx = x + w / 2;
+    if (w >= 8) {
+      this.disc(cx, y + h * 0.42, Math.max(1, w * 0.14), "o");
+      this.rect(Math.round(cx - w * 0.25), y + h - 2, Math.round(w * 0.5), 1, "o");
+    } else {
+      this.set(Math.floor(cx), y + Math.floor(h / 2) - 1, "o");
+      this.rect(Math.floor(cx) - 1, y + h - 2, 3, 1, "o");
+    }
+  }
+
+  /** A speech bubble with its tail at the bottom left (or right). */
+  bubble(x: number, y: number, w: number, h: number, c: PixelInk, tailRight = false): void {
+    this.box(x, y, w, h, c);
+    const tx = tailRight ? x + w - 5 : x + 3;
+    this.rect(tx, y + h - 1, 2, 1, c);
+    this.line(tx, y + h, tx + (tailRight ? 2 : -1), y + h + 2, "o");
+    this.line(tx + 2, y + h - 1, tx + (tailRight ? 2 : -1), y + h + 2, "o");
+    this.set(tx + (tailRight ? 1 : 0), y + h, c);
+  }
+
+  /** The wall calendar's page: its rings, its header and a grid of grey days. */
+  calendarPage(): void {
+    this.sun(19, 4, 5);
+    this.box(4, 4, 16, 14, "f");
+    this.rect(4, 4, 16, 3, "o");
+    this.rect(7, 2, 2, 4, "o");
+    this.rect(15, 2, 2, 4, "o");
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 4; i++) this.set(7 + i * 3, 9 + j * 3, "g");
+  }
+
+  /** A week as seven days in a strip, the ones written on warm. */
+  weekStrip(written: readonly boolean[]): void {
+    this.sun(19, 4, 5);
+    this.box(1, 9, 22, 7, "f");
+    written.forEach((on, i) => {
+      const x = 2 + i * 3;
+      if (on) this.rect(x, 10, 2, 5, "W");
+      if (i > 0) this.rect(x - 1, 10, 1, 5, "o");
+    });
+  }
+
+  /** The swear jar, empty, with a warm tick on it. */
+  jar(): void {
+    this.box(6, 6, 12, 13, "f");
+    this.set(6, 6, null);
+    this.set(17, 6, null);
+    this.set(6, 18, null);
+    this.set(17, 18, null);
+    this.box(8, 3, 8, 3, "s");
+    this.line(9, 12, 11, 14, "W");
+    this.line(9, 13, 11, 15, "W");
+    this.line(11, 14, 15, 10, "W");
+    this.line(11, 15, 15, 11, "W");
   }
 
   /** A two-pixel-thick mark over the sun: a tick or a cross, in outline ink. */
@@ -411,7 +501,7 @@ const ARTS = {
     s.set(12, 11, "W");
   },
   // ── Achievements (Settings › Achievements) ──
-  /** A pile of notes: a hundred of them. */
+  /** Three notes in a pile: fifty of them. */
   stack: (s: PixelSketch) => {
     s.sun(19, 4.5, 5);
     s.box(9, 2, 12, 13, "s");
@@ -455,16 +545,15 @@ const ARTS = {
   /** An empty jar with a warm tick: a week with no coins. */
   jar: (s: PixelSketch) => {
     s.sun(18.5, 4.5, 5);
-    s.box(6, 6, 12, 13, "f");
-    s.set(6, 6, null);
-    s.set(17, 6, null);
-    s.set(6, 18, null);
-    s.set(17, 18, null);
-    s.box(8, 3, 8, 3, "s");
-    s.line(9, 12, 11, 14, "W");
-    s.line(9, 13, 11, 15, "W");
-    s.line(11, 14, 15, 10, "W");
-    s.line(11, 15, 15, 11, "W");
+    s.jar();
+  },
+  /** The empty jar with sparks around it: four clean weeks in a row. */
+  jarStars: (s: PixelSketch) => {
+    s.jar();
+    s.spark(3, 5);
+    s.spark(20, 4);
+    s.spark(21, 13);
+    s.spark(2, 14);
   },
   /** Two links of a chain joined, one warm: notes linked together. */
   chain: (s: PixelSketch) => {
@@ -549,13 +638,477 @@ const ARTS = {
   },
   /** A wall calendar with one warm day: a year in. */
   calendar: (s: PixelSketch) => {
-    s.sun(19, 4, 5);
-    s.box(4, 4, 16, 14, "f");
-    s.rect(4, 4, 16, 3, "o");
-    s.rect(7, 2, 2, 4, "o");
-    s.rect(15, 2, 2, 4, "o");
-    for (let j = 0; j < 3; j++) for (let i = 0; i < 4; i++) s.set(7 + i * 3, 9 + j * 3, "g");
+    s.calendarPage();
     s.rect(13, 12, 2, 2, "W");
+  },
+  /** The calendar with two warm days: two years in. */
+  calendarTwo: (s: PixelSketch) => {
+    s.calendarPage();
+    s.rect(7, 9, 2, 2, "W");
+    s.rect(13, 12, 2, 2, "W");
+  },
+  /** The calendar with five warm days: five years in. */
+  calendarFive: (s: PixelSketch) => {
+    s.calendarPage();
+    for (const [x, y] of [
+      [7, 9],
+      [13, 9],
+      [10, 12],
+      [16, 12],
+      [7, 15],
+    ] as const)
+      s.rect(x, y, 2, 2, "W");
+  },
+  /** Seven days in a row, all written on: a week in. */
+  week: (s: PixelSketch) => s.weekStrip([true, true, true, true, true, true, true]),
+  /** A week with its Saturday and Sunday written on. */
+  weekend: (s: PixelSketch) => {
+    s.weekStrip([false, false, false, false, false, true, true]);
+    s.spark(17, 5);
+  },
+  /** A firework over the night: the first of January. */
+  firework: (s: PixelSketch) => {
+    s.sun(4.5, 4.5, 4);
+    for (let a = 0; a < 8; a++) {
+      const t = (a * Math.PI) / 4;
+      s.line(
+        Math.round(13 + Math.cos(t) * 2),
+        Math.round(8 + Math.sin(t) * 2),
+        Math.round(13 + Math.cos(t) * 6),
+        Math.round(8 + Math.sin(t) * 6),
+        a % 2 ? "W" : "o",
+      );
+    }
+    s.set(13, 8, "W");
+    s.dither(12, 15, 2, 5, "g");
+    s.spark(20, 16);
+    s.spark(4, 14);
+  },
+  /** A frog sitting, eyes up: the 29th of February. */
+  frog: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    for (const x of [4.5, 19.5]) {
+      s.disc(x, 15.5, 3, "o");
+      s.disc(x, 15.5, 2, "W");
+    }
+    s.around(12, 13.5, (x, y) => {
+      const e = Math.hypot((x + 0.5 - 12) / 8, (y + 0.5 - 13.5) / 5.5);
+      if (e <= 1) s.set(x, y, e > 0.84 ? "o" : "W");
+    });
+    s.ditherOver(5, 15, 14, 4, "w", "W");
+    for (const x of [8, 16]) {
+      s.disc(x, 8, 2.6, "o");
+      s.disc(x, 8, 1.6, "f");
+      s.set(x, 8, "o");
+    }
+    s.line(9, 14, 15, 14, "o");
+    s.rect(7, 19, 3, 1, "o");
+    s.rect(14, 19, 3, 1, "o");
+  },
+  // ── Ladders: notes ──
+  /** Two notes, one behind the other: ten of them. */
+  pages: (s: PixelSketch) => {
+    s.sun(19, 4.5, 5);
+    s.box(10, 2, 11, 15, "s");
+    s.box(5, 5, 12, 14, "f");
+    s.rect(7, 9, 7, 1, "g");
+    s.rect(7, 12, 8, 1, "g");
+    s.rect(7, 15, 4, 1, "W");
+  },
+  /** A ream of paper seen from the side: a hundred notes. */
+  pile: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(3, 8, 18, 11, "f");
+    for (let y = 10; y < 18; y += 2) s.rect(4, y, 16, 1, "s");
+    s.box(5, 5, 17, 4, "f");
+    s.rect(8, 6, 7, 1, "W");
+  },
+  /** One shelf of books: 250 notes. */
+  shelf: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.spines(3, 15, [8, 6, 9, 7, 7, 10, 6, 8, 9, 5, 7, 8, 6, 9, 7, 8], 5);
+    s.rect(1, 16, 22, 2, "o");
+    s.rect(3, 18, 2, 2, "o");
+    s.rect(19, 18, 2, 2, "o");
+  },
+  /** A bookcase of three shelves: 500 notes. */
+  bookcase: (s: PixelSketch) => {
+    s.sun(19.5, 3.5, 4.5);
+    s.bookcase(5, 1, 14, 3);
+  },
+  /** Two bookcases side by side: a library. */
+  library: (s: PixelSketch) => {
+    s.sun(12, 3, 4);
+    s.bookcase(1, 1, 10, 3, 1);
+    s.bookcase(13, 1, 10, 3, 1);
+  },
+  /** A filing cabinet, one drawer warm: an archive. */
+  cabinet: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(5, 2, 13, 18, "f");
+    for (const [y, warm] of [
+      [3, false],
+      [8, true],
+      [13, false],
+    ] as const) {
+      s.box(6, y, 11, 5, warm ? "W" : "s");
+      s.rect(9, y + 2, 5, 1, "o");
+    }
+  },
+  /** Aisles of bookcases going back: the stacks. */
+  aisles: (s: PixelSketch) => {
+    s.sun(12, 3, 4);
+    s.bookcase(0, 7, 7, 2, 1);
+    s.bookcase(8, 1, 8, 3, 1);
+    s.bookcase(17, 7, 7, 2, 1);
+  },
+  /** A bookcase lit through, with sparks: ten thousand notes. */
+  libraryLit: (s: PixelSketch) => {
+    s.sun(12, 10, 10);
+    s.bookcase(5, 1, 14, 3, 4);
+    s.spark(2, 4);
+    s.spark(21, 15);
+    s.spark(2, 16);
+  },
+
+  // ── Ladders: words ──
+  /** A page full of writing: a short story. */
+  writtenPage: (s: PixelSketch) => {
+    s.sun(18.5, 4.5, 5);
+    s.box(5, 1, 13, 19, "f");
+    for (let y = 4; y < 17; y += 2) s.rect(7, y, y % 4 ? 9 : 8, 1, "g");
+    s.rect(7, 17, 5, 1, "W");
+  },
+  /** A closed book, warm: novel length. */
+  book: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(6, 3, 12, 16, "W");
+    s.rect(7, 4, 2, 14, "o");
+    s.rect(11, 7, 5, 1, "f");
+    s.rect(11, 9, 4, 1, "f");
+    s.rect(16, 4, 1, 14, "w");
+  },
+  /** Two books standing: a hundred thousand words. */
+  books: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(4, 5, 7, 14, "f");
+    s.rect(5, 8, 5, 1, "g");
+    s.rect(5, 15, 5, 1, "g");
+    s.box(11, 3, 7, 16, "W");
+    s.rect(12, 6, 5, 1, "o");
+    s.rect(12, 15, 5, 1, "o");
+  },
+  /** Three books lying in a pile: a quarter of a million words. */
+  bookPile: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(3, 15, 18, 4, "f");
+    s.rect(18, 16, 2, 2, "s");
+    s.box(5, 11, 15, 4, "W");
+    s.rect(17, 12, 2, 2, "w");
+    s.box(4, 7, 16, 4, "s");
+    s.rect(6, 8, 2, 2, "o");
+  },
+  /** An open book with sparks over it: a million words. */
+  openBook: (s: PixelSketch) => {
+    s.sun(12, 3, 4);
+    s.box(1, 8, 11, 10, "f");
+    s.box(12, 8, 11, 10, "f");
+    s.rect(11, 8, 2, 11, "o");
+    for (let y = 10; y < 16; y += 2) {
+      s.rect(3, y, 7, 1, "g");
+      s.rect(14, y, 7, 1, y === 14 ? "W" : "g");
+    }
+    s.spark(4, 3);
+    s.spark(20, 4);
+  },
+
+  // ── Ladders: links ──
+  /** Two notes joined by a warm thread: the first links. */
+  thread: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(2, 9, 7, 9, "f");
+    s.rect(3, 12, 4, 1, "g");
+    s.box(14, 3, 7, 9, "f");
+    s.rect(15, 6, 4, 1, "g");
+    s.line(8, 12, 14, 8, "W");
+    s.line(8, 13, 14, 9, "W");
+  },
+  /** Notes joined to several others: a network. */
+  network: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    const nodes = [
+      [4, 4],
+      [11, 9],
+      [4, 15],
+      [18, 15],
+      [19, 6],
+    ] as const;
+    for (const [a, b] of [
+      [0, 1],
+      [1, 2],
+      [1, 3],
+      [1, 4],
+      [2, 3],
+    ] as const)
+      s.line(nodes[a][0], nodes[a][1], nodes[b][0], nodes[b][1], "o");
+    nodes.forEach(([x, y], i) => {
+      s.disc(x + 0.5, y + 0.5, 2.2, "o");
+      s.disc(x + 0.5, y + 0.5, 1.2, i === 1 ? "W" : "f");
+    });
+  },
+  /** A web of links around a warm middle: a thousand links. */
+  web: (s: PixelSketch) => {
+    s.sun(12, 10, 9);
+    for (let a = 0; a < 8; a++) {
+      const t = (a * Math.PI) / 4;
+      s.line(12, 10, Math.round(12 + Math.cos(t) * 10), Math.round(10 + Math.sin(t) * 9), "o");
+    }
+    s.ring(12, 10, 4.5, "o");
+    s.ring(12, 10, 8, "o");
+    s.disc(12, 10, 1.6, "W");
+  },
+  /** One warm note with links coming in from all sides: a hub. */
+  hub: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    for (const [x, y] of [
+      [3, 3],
+      [3, 17],
+      [12, 1],
+      [21, 17],
+      [2, 10],
+      [21, 10],
+    ] as const) {
+      s.line(12, 10, x, y, "g");
+      s.disc(x + 0.5, y + 0.5, 1.6, "o");
+    }
+    s.box(8, 6, 8, 9, "W");
+    s.rect(10, 9, 4, 1, "o");
+    s.rect(10, 11, 3, 1, "o");
+  },
+
+  // ── Writing ──
+  /** A long scroll, unrolled: a long read. */
+  scroll: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(7, 2, 10, 16, "f");
+    s.box(5, 1, 14, 3, "s");
+    s.box(5, 17, 14, 3, "s");
+    for (let y = 5; y < 16; y += 2) s.rect(9, y, y === 15 ? 3 : 6, 1, y === 15 ? "W" : "g");
+  },
+  /** Drafts fanned out, the front one scribbled over: fifty drafts. */
+  drafts: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(12, 1, 9, 12, "s");
+    s.box(8, 4, 9, 12, "s");
+    s.box(4, 7, 10, 13, "f");
+    s.rect(6, 10, 6, 1, "g");
+    s.rect(6, 13, 6, 1, "g");
+    s.line(6, 14, 11, 12, "W");
+    s.rect(6, 16, 4, 1, "W");
+  },
+  /** A note with a warm arrow curling back to it: back to it. */
+  returnNote: (s: PixelSketch) => {
+    s.box(2, 7, 11, 13, "f");
+    s.rect(4, 10, 6, 1, "g");
+    s.rect(4, 13, 7, 1, "g");
+    s.rect(4, 16, 4, 1, "g");
+    // An arrow up from the bottom right and back left over the note
+    s.sun(19.5, 15, 4.5);
+    s.rect(19, 3, 2, 12, "W");
+    s.rect(16, 3, 3, 2, "W");
+    for (let i = 0; i < 3; i++) s.rect(13 + i, 3 - i, 1, 2 + 2 * i, "W");
+  },
+  /** A framed picture of hills under a sun: fifty images. */
+  picture: (s: PixelSketch) => {
+    s.box(2, 3, 20, 15, "s");
+    s.rect(4, 5, 16, 11, "f");
+    s.disc(16, 8, 2.2, "W");
+    s.dither(13, 6, 6, 5, "w");
+    for (let x = 4; x < 20; x++) {
+      const h = Math.max(0, 6 - Math.abs(x - 9));
+      if (h) s.rect(x, 16 - h, 1, h, x === 9 ? "o" : "g");
+    }
+    s.rect(4, 15, 16, 1, "o");
+  },
+  /** A table: a warm header over rows and columns. */
+  table: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(2, 5, 20, 13, "f");
+    s.rect(3, 6, 18, 3, "W");
+    for (const y of [9, 12, 15]) s.rect(2, y, 20, 1, "o");
+    for (const x of [8, 15]) s.rect(x, 5, 1, 13, "o");
+  },
+  /** A moving box with its flaps open: moved in. */
+  box: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(4, 8, 16, 11, "s");
+    s.rect(11, 8, 2, 11, "W");
+    s.line(4, 8, 1, 5, "o");
+    s.line(19, 8, 22, 5, "o");
+    s.line(1, 5, 7, 5, "o");
+    s.line(22, 5, 16, 5, "o");
+    s.box(7, 3, 6, 5, "f");
+    s.rect(8, 5, 4, 1, "g");
+  },
+
+  // ── Ladders: meetings ──
+  /** A call with one person in it: the first meeting. */
+  callOne: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(2, 4, 20, 15, "s");
+    s.tile(5, 6, 14, 11, true);
+  },
+  /** A call of four: ten meetings. */
+  callFour: (s: PixelSketch) => {
+    s.sun(19, 3, 4);
+    s.box(2, 3, 20, 16, "s");
+    s.tile(3, 4, 9, 7, true);
+    s.tile(12, 4, 9, 7, false);
+    s.tile(3, 11, 9, 7, false);
+    s.tile(12, 11, 9, 7, false);
+  },
+  /** A call of nine: a hundred meetings. */
+  callNine: (s: PixelSketch) => {
+    s.sun(19, 3, 4);
+    s.box(2, 2, 20, 17, "s");
+    for (let j = 0; j < 3; j++)
+      for (let i = 0; i < 3; i++) s.tile(3 + i * 6, 3 + j * 5, 6, 5, i === 1 && j === 1);
+  },
+  /** A headset with its microphone lit: five hundred meetings. */
+  headset: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.around(12, 11, (x, y, d) => {
+      if (y <= 11 && d > 6.5 && d <= 8) s.set(x, y, "o");
+    });
+    s.box(2, 10, 5, 7, "f");
+    s.box(17, 10, 5, 7, "f");
+    s.line(5, 17, 9, 19, "o");
+    s.rect(9, 18, 4, 2, "W");
+  },
+  /** A warm cup on a stand: a thousand meetings. */
+  trophy: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.around(12, 4, (x, y, d) => {
+      if (y >= 3 && d <= 7) s.set(x, y, d > 6 ? "o" : "W");
+    });
+    s.rect(5, 3, 15, 1, "o");
+    s.ditherOver(6, 4, 4, 5, "w", "W");
+    s.ring(4.5, 6.5, 2.5, "o");
+    s.ring(19.5, 6.5, 2.5, "o");
+    s.rect(11, 11, 2, 4, "o");
+    s.box(7, 15, 10, 4, "f");
+  },
+
+  // ── Ladders: hours ──
+  /** A cassette: ten hours. */
+  cassette: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(2, 6, 20, 12, "f");
+    s.rect(4, 7, 16, 3, "W");
+    s.box(7, 11, 10, 5, "s");
+    s.ring(9.5, 13.5, 2, "o");
+    s.ring(14.5, 13.5, 2, "o");
+  },
+  /** A long waveform with the loud parts warm: five hundred hours. */
+  waveform: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    [2, 4, 7, 3, 9, 12, 6, 4, 10, 14, 8, 5, 3, 7, 11, 6, 2, 4, 6, 3, 2].forEach((h, i) => {
+      s.rect(1 + i, 12 - Math.floor(h / 2), 1, h, h >= 10 ? "W" : "o");
+    });
+  },
+  /** A reel of tape with its end running off warm: a thousand hours. */
+  reel: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.disc(10, 10, 8.5, "o");
+    s.disc(10, 10, 7.5, "s");
+    s.ring(10, 10, 5.5, "g");
+    s.disc(10, 10, 3, "f");
+    s.disc(10, 10, 1.2, "o");
+    s.rect(10, 18, 13, 1, "W");
+    s.rect(10, 19, 13, 1, "w");
+  },
+  // ── Meetings ──
+  /** A stopwatch with its first quarter warm: short and sweet. */
+  stopwatch: (s: PixelSketch) => {
+    s.sun(4.5, 4.5, 4);
+    s.disc(12, 12, 7.5, "o");
+    s.disc(12, 12, 6.5, "f");
+    s.around(12, 12, (x, y, d) => {
+      if (d <= 6.5 && x >= 12 && y < 12) s.set(x, y, "W");
+    });
+    s.rect(11, 2, 3, 2, "o");
+    s.rect(18, 4, 2, 2, "o");
+    s.line(12, 12, 12, 7, "o");
+    s.line(12, 12, 16, 12, "o");
+  },
+  /** A name badge with a warm band: someone saved by name. */
+  nameTag: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(3, 6, 18, 12, "f");
+    s.rect(4, 7, 16, 3, "W");
+    s.rect(6, 12, 9, 1, "g");
+    s.rect(6, 14, 6, 1, "g");
+    s.rect(11, 3, 2, 3, "o");
+  },
+  /** Two people side by side, one warm: the same person again. */
+  pair: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.bust(7, 7, "s", "s");
+    s.bust(16, 8, "W", "f");
+    s.rect(1, 19, 22, 1, "o");
+  },
+
+  // ── Cilica ──
+  /** A speech bubble with a question in it: the first question. */
+  question: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.bubble(3, 2, 17, 13, "f");
+    s.rect(9, 5, 5, 1, "W");
+    s.rect(13, 6, 1, 3, "W");
+    s.rect(11, 8, 2, 1, "W");
+    s.rect(11, 9, 1, 2, "W");
+    s.rect(11, 12, 1, 1, "W");
+  },
+  /** A wand over a note, throwing sparks: Cilica's first edit. */
+  wand: (s: PixelSketch) => {
+    s.box(2, 9, 11, 11, "f");
+    s.rect(4, 12, 6, 1, "g");
+    s.rect(4, 15, 5, 1, "g");
+    s.line(9, 18, 18, 7, "o");
+    s.line(10, 18, 19, 7, "o");
+    s.spark(20, 5);
+    s.spark(16, 3);
+    s.spark(22, 10);
+    s.dither(17, 3, 5, 6, "w");
+  },
+  /** A warm bookmark ribbon: an answer kept. */
+  bookmark: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.box(7, 1, 10, 18, "W");
+    s.dither(8, 2, 8, 4, "w");
+    for (let i = 0; i < 4; i++) {
+      s.rect(8 + i, 18 - i, 8 - i * 2, 1, null);
+    }
+    s.line(7, 18, 11, 14, "o");
+    s.line(16, 18, 12, 14, "o");
+  },
+  /** Two speech bubbles, back and forth: a hundred conversations. */
+  bubbles: (s: PixelSketch) => {
+    s.sun(19, 3, 4);
+    s.bubble(1, 2, 14, 9, "s");
+    s.bubble(8, 8, 15, 9, "f", true);
+    for (const x of [12, 15, 18]) s.rect(x, 12, 2, 1, x === 18 ? "W" : "g");
+  },
+  /** A broom sweeping: scheduled tasks at work. */
+  broom: (s: PixelSketch) => {
+    s.sun(19, 4, 5);
+    s.line(18, 1, 10, 12, "o");
+    s.line(19, 2, 11, 12, "o");
+    s.around(8, 20, (x, y, d) => {
+      if (y >= 12 && y <= 18 && d <= 8) s.set(x, y, d > 7 ? "o" : "W");
+    });
+    for (let x = 3; x < 14; x += 2) s.set(x, 18, "o");
+    s.dither(14, 16, 8, 3, "g");
   },
 } satisfies Record<string, (s: PixelSketch) => void>;
 

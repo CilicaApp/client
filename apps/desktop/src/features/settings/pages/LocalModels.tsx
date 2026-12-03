@@ -1,6 +1,7 @@
 /**
- * Settings › AI › Local model, shown when Ollama is the provider: set up Ollama, then download,
- * cancel, delete and choose a model, like Settings › Transcription does for speech models.
+ * Settings › AI › Local models: set up Ollama, then download, cancel and delete models, like
+ * Settings › Transcription does for speech models. A downloaded model joins your models (Settings
+ * › AI › Models), where it can be chosen as the standard or small model.
  */
 import { Check, CircleAlert, Download, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -18,6 +19,7 @@ import {
   SkeletonText,
   Tooltip,
 } from "@/ui";
+import { useSettings } from "../hooks";
 import {
   type Download as DownloadState,
   formatBytes,
@@ -29,7 +31,12 @@ import {
   useOllamaStatus,
 } from "../system";
 
-export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
+export function LocalModelsGroup() {
+  const title = "Local models";
+  const { data: settings } = useSettings();
+  const added = new Set(
+    settings?.ai.models.filter((m) => m.provider === "ollama").map((m) => m.model),
+  );
   const { data: status, isLoading: statusLoading } = useOllamaStatus(true);
   const running = status?.running ?? false;
   const { data: models, isLoading } = useLocalModels(running);
@@ -41,7 +48,7 @@ export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
 
   if (statusLoading) {
     return (
-      <SettingsGroup title="Local model">
+      <SettingsGroup title={title}>
         <div className="nt-settings-row">
           <SkeletonText lines={2} />
         </div>
@@ -53,7 +60,7 @@ export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
     const fraction = installing?.total ? (installing.downloaded ?? 0) / installing.total : null;
     return (
       <SettingsGroup
-        title="Local model"
+        title={title}
         footer={`Ollama runs models on ${THIS_DEVICE}. Notes and transcripts never leave it.`}
       >
         <SettingsRow
@@ -103,8 +110,8 @@ export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
 
   return (
     <SettingsGroup
-      title="Local model"
-      footer={`Runs on ${THIS_DEVICE} through Ollama ${status?.version ?? ""}. Larger models write better notes and need more memory.`}
+      title={title}
+      footer={`These run on ${THIS_DEVICE} through Ollama ${status?.version ?? ""}. Larger models write better notes and need more memory; a light one is enough for small tasks.`}
     >
       {isLoading || !models ? (
         <div className="nt-settings-row">
@@ -115,7 +122,7 @@ export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
           <LocalModelRow
             key={model.id}
             model={model}
-            active={model.id === activeModel}
+            added={added.has(model.id)}
             download={downloads[OLLAMA_PREFIX + model.id]}
           />
         ))
@@ -126,11 +133,12 @@ export function LocalModelsGroup({ activeModel }: { activeModel: string }) {
 
 function LocalModelRow({
   model,
-  active,
+  added,
   download: state,
 }: {
   model: LocalLlmModel;
-  active: boolean;
+  /** It is in your models (Settings › AI › Models). */
+  added: boolean;
   download: DownloadState | undefined;
 }) {
   const { pull, cancel, remove, choose } = useLocalModelActions();
@@ -166,7 +174,7 @@ function LocalModelRow({
       control={
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.span
-            key={download ? "dl" : model.downloaded ? (active ? "active" : "ready") : "get"}
+            key={download ? "dl" : model.downloaded ? (added ? "added" : "ready") : "get"}
             className="nt-model-control"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: tweens.base }}
@@ -189,17 +197,21 @@ function LocalModelRow({
               </>
             ) : model.downloaded ? (
               <>
-                {active ? (
+                {added ? (
                   <Chip tone="success" icon={Check}>
-                    In use
+                    Added
                   </Chip>
                 ) : (
-                  <Button size="sm" variant="secondary" onClick={() => choose.mutate(model.id)}>
-                    Use this model
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => choose.mutate({ modelId: model.id, useAs: "neither" })}
+                  >
+                    Add to models
                   </Button>
                 )}
                 <Tooltip
-                  label={active ? "Choose another model before deleting this one" : "Delete"}
+                  label={added ? "Remove it from Models before deleting it" : "Delete"}
                   side="top"
                 >
                   <span>
@@ -208,7 +220,7 @@ function LocalModelRow({
                       iconMotion="trash"
                       label={`Delete ${model.name}`}
                       noTooltip
-                      disabled={active}
+                      disabled={added}
                       onClick={() => remove.mutate(model.id)}
                     />
                   </span>

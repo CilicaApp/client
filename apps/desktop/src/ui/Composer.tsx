@@ -1,12 +1,15 @@
 /**
- * The assistant's input (Composer doc): one row holding an optional leading control, a field that
- * grows to 8 lines and the round Send, which stays on the field's last line. While Cilica works,
- * Send becomes Stop (the panel's glow under the box shows the work).
- * ↩ sends, ⇧↩ adds a line, Esc stops.
+ * The assistant's input (Composer doc): a box holding, top to bottom, the chips for what the next
+ * message points at, a field that grows to 8 lines, an optional status line (dictation) and a row
+ * of tools ending in the round Send.
+ *
+ * ↩ sends, ⇧↩ adds a line. While Cilica works, Send with an empty field is Stop (Esc does the
+ * same); with words in the field it sends them to wait their turn.
  */
-import { ArrowUp, type LucideIcon } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { ArrowUp, ChevronDown, type LucideIcon, Square, X } from "lucide-react";
 import {
+  type ButtonHTMLAttributes,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
@@ -14,7 +17,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { tweens } from "@/app/motion";
+import { cn } from "./cn";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 
@@ -26,13 +29,21 @@ export interface ComposerProps {
   working: boolean;
   placeholder: string;
   disabled?: boolean;
-  /** Left of the field, on its last line: a small icon control. */
-  leading?: ReactNode;
+  /** Above the field: what the next message points at (a selection, mentions, attachments). */
+  chips?: ReactNode;
+  /** Under the field: one line about something in progress (dictation). */
+  status?: ReactNode;
+  /** The tool row, left of Send. */
+  tools?: ReactNode;
+  /** Sees keys before the field does; return true when it handled one (an open menu). */
+  onKey?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** Bumped on every send: the arrow flies up and comes back. */
+  fired?: number;
   ref?: Ref<HTMLTextAreaElement>;
 }
 
 const MAX_LINES = 8;
-const LINE = 20;
+const LINE = 22;
 
 export function Composer({
   value,
@@ -42,7 +53,11 @@ export function Composer({
   working,
   placeholder,
   disabled,
-  leading,
+  chips,
+  status,
+  tools,
+  onKey,
+  fired = 0,
   ref,
 }: ComposerProps) {
   const inner = useRef<HTMLTextAreaElement | null>(null);
@@ -54,8 +69,8 @@ export function Composer({
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the text changes
   useLayoutEffect(fitHeight, [value]);
-  // The field can mount before it has its final width (a panel sliding in, the bar opening), and
-  // wraps differently once it does: re-measure whenever the width changes.
+  // The field can mount before it has its final width (a panel sliding in), and wraps differently
+  // once it does: re-measure whenever the width changes.
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
@@ -69,11 +84,15 @@ export function Composer({
     return () => observer.disconnect();
   }, [fitHeight]);
 
+  const hasText = value.trim().length > 0;
+  const state = working && !hasText ? "stop" : hasText && !disabled ? "ready" : "idle";
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
+    if (onKey?.(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!working && value.trim()) onSubmit();
+      if (hasText) onSubmit();
     } else if (event.key === "Escape" && working) {
       event.preventDefault();
       event.stopPropagation();
@@ -81,10 +100,9 @@ export function Composer({
     }
   };
 
-  const canSend = !working && !disabled && value.trim().length > 0;
   return (
     <div className="nt-composer nt-composer-app" data-working={working || undefined}>
-      {leading && <span className="nt-composer-lead">{leading}</span>}
+      {chips && <div className="nt-composer-chips">{chips}</div>}
       <textarea
         ref={(el) => {
           inner.current = el;
@@ -99,55 +117,95 @@ export function Composer({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
       />
-      <AnimatePresence mode="popLayout" initial={false}>
-        {working ? (
-          <motion.span
-            key="stop"
-            className="nt-send-slot"
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1, transition: tweens.base }}
-            exit={{ opacity: 0, scale: 0.8, transition: tweens.exit }}
+      {status && <div className="nt-composer-status">{status}</div>}
+      <div className="nt-composer-tools">
+        {tools}
+        <span className="nt-composer-grow" />
+        <Tooltip
+          label={state === "stop" ? "Stop" : working ? "Send when Cilica finishes" : "Send"}
+          shortcut={state === "stop" ? ["esc"] : ["↩"]}
+          side="top"
+          enabled={state !== "idle"}
+        >
+          <button
+            type="button"
+            className="nt-send nt-send-app"
+            data-state={state}
+            aria-label={state === "stop" ? "Stop" : "Send"}
+            aria-keyshortcuts={state === "stop" ? "Escape" : undefined}
+            disabled={state === "idle"}
+            onClick={state === "stop" ? onStop : onSubmit}
           >
-            <button
-              type="button"
-              className="nt-send nt-send-stop"
-              aria-keyshortcuts="Escape"
-              onClick={onStop}
-            >
-              <span className="nt-send-square" aria-hidden />
-              Stop
-              <kbd className="nt-send-key">esc</kbd>
-            </button>
-          </motion.span>
-        ) : (
-          <motion.span
-            key="send"
-            className="nt-send-slot"
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1, transition: tweens.base }}
-            exit={{ opacity: 0, scale: 0.8, transition: tweens.exit }}
-          >
-            <Tooltip label="Send" shortcut={["↩"]} side="top" enabled={canSend}>
-              <button
-                type="button"
-                className="nt-send nt-anim"
-                aria-label="Send"
-                disabled={!canSend}
-                onClick={onSubmit}
-              >
-                <Icon icon={ArrowUp} size="sm" motion="up" />
-              </button>
-            </Tooltip>
-          </motion.span>
-        )}
-      </AnimatePresence>
+            {/* Remounting on `fired` replays the arrow's flight. */}
+            <Icon
+              key={fired}
+              icon={ArrowUp}
+              size="sm"
+              className={cn("nt-send-arrow", fired > 0 && "nt-send-fired")}
+            />
+            <Icon icon={Square} size="sm" className="nt-send-stop-glyph" />
+          </button>
+        </Tooltip>
+      </div>
     </div>
   );
 }
 
+/** A labelled pill in the tool row that opens a menu (how much Cilica may do, which model). */
+export function ComposerPill({
+  icon,
+  children,
+  className,
+  type = "button",
+  ref,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  icon?: LucideIcon;
+  ref?: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <button ref={ref} type={type} className={cn("nt-composer-pill", className)} {...props}>
+      {icon && <Icon icon={icon} size="sm" />}
+      <span>{children}</span>
+      <Icon icon={ChevronDown} size="sm" className="nt-composer-pill-chevron" />
+    </button>
+  );
+}
+
+/** One thing the next message points at. `onRemove` takes it off again. */
+export function ComposerChip({
+  icon,
+  dot,
+  tone = "neutral",
+  children,
+  onRemove,
+}: {
+  icon?: LucideIcon;
+  /** A colour dot instead of an icon (a person's speaker colour). */
+  dot?: string;
+  /** `quote` is the text selected in the note. */
+  tone?: "neutral" | "quote";
+  children: string;
+  onRemove: () => void;
+}) {
+  return (
+    <span className={cn("nt-composer-chip", tone === "quote" && "nt-composer-chip-quote")}>
+      {dot ? (
+        <i className="nt-composer-chip-dot" style={{ "--dot": dot } as CSSProperties} />
+      ) : (
+        icon && <Icon icon={icon} size="sm" />
+      )}
+      <span>{children}</span>
+      <button type="button" aria-label={`Remove ${children}`} onClick={onRemove}>
+        <Icon icon={X} size="sm" />
+      </button>
+    </span>
+  );
+}
+
 /**
- * A small mark in the composer's leading slot that explains itself on hover or focus, such as
- * "Images not included". Clicking does nothing: it only says something about the next message.
+ * A small mark in the tool row that explains itself on hover or focus, such as "Images not
+ * included". Clicking does nothing: it only says something about the next message.
  */
 export function ComposerMark({
   icon,

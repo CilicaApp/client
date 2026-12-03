@@ -32,20 +32,8 @@
 .nt-kept-number .nt-roll {
   height: 36px;
 }
-/* One mark per achievement: filled once earned. */
-.nt-ach-marks {
-  display: flex;
-  gap: var(--space-1);
-}
-.nt-ach-marks span {
-  flex: 1;
-  max-width: 28px;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--fill-press);
-}
-.nt-ach-marks span[data-on] {
-  background: var(--accent);
+.nt-ach-summary-count .nt-progress {
+  max-width: 320px;
 }
 .nt-ach-note {
   display: flex;
@@ -107,6 +95,21 @@
 .nt-ach-how {
   font: 450 13px / 18px var(--font-sans);
   color: var(--ink-2);
+}
+/* A ladder's steps: one mark each, filled once earned. */
+.nt-ach-steps {
+  display: flex;
+  gap: 3px;
+  margin-top: var(--space-1);
+}
+.nt-ach-steps span[aria-hidden] {
+  width: 10px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-press);
+}
+.nt-ach-steps span[data-on] {
+  background: var(--accent);
 }
 .nt-ach-row-ahead .nt-ach-name {
   color: var(--ink-2);

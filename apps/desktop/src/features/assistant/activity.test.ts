@@ -20,7 +20,7 @@ const tool = (tool: string, args: object, status: AiAction["status"] = "running"
   created_at: "2026-11-17T10:00:00Z",
 });
 
-const empty = { runs: {}, turnThreads: {}, focus: null };
+const empty = { runs: {}, turnThreads: {}, focus: null, took: {} };
 const started: AssistantEvent = {
   type: "turn_started",
   thread_id: T,
@@ -31,6 +31,7 @@ const started: AssistantEvent = {
     turn_id: TURN,
     role: "user",
     parts: [],
+    kept: false,
     created_at: "2026-11-17T10:00:00Z",
   },
 };
@@ -57,11 +58,9 @@ describe("touchOf", () => {
 });
 
 describe("focus", () => {
-  it("sweeps a note being read and jumps to the text an edit finds", () => {
-    expect(focusOfTool(tool("get_note", { note_id: "n1" }))).toMatchObject({
-      mode: "reading",
-      phrases: [],
-    });
+  it("marks the text an edit finds and nothing a read touches", () => {
+    expect(focusOfTool(tool("get_note", { note_id: "n1" }))).toBeUndefined();
+    expect(focusOfTool(tool("rename_note", { note_id: "n1", title: "x" }))).toBeUndefined();
     const edit = focusOfTool(
       tool("edit_note", { note_id: "n1", edits: [{ find: "- Follow up on SSO", replace: "x" }] }),
     );
@@ -81,40 +80,29 @@ describe("applyActivity", () => {
     let s = applyActivity(empty, started, 1000);
     expect(s.runs[T]?.startedAt).toBe(1000);
     expect(s.turnThreads[TURN]).toBe(T);
-    s = applyActivity(
-      s,
-      {
-        type: "tool",
-        thread_id: T,
-        turn_id: TURN,
-        message_id: "r",
-        action: tool("get_note", { note_id: "n1" }),
-      },
-      1100,
-    );
+    const step = (action: ReturnType<typeof tool>, now: number) =>
+      applyActivity(s, { type: "tool", thread_id: T, turn_id: TURN, message_id: "r", action }, now);
+    // Reading a note is tracked as a touch but marks nothing in the note.
+    s = step(tool("get_note", { note_id: "n1" }), 1100);
     expect(s.runs[T]?.touched).toHaveLength(1);
+    expect(s.focus).toBeNull();
+    s = step(
+      tool("edit_note", { note_id: "n1", edits: [{ find: "Follow up", replace: "x" }] }),
+      1150,
+    );
     expect(s.focus?.noteId).toBe("n1");
     // A search elsewhere leaves the marker where it was.
-    s = applyActivity(
-      s,
-      {
-        type: "tool",
-        thread_id: T,
-        turn_id: TURN,
-        message_id: "r",
-        action: tool("search_notes", {}),
-      },
-      1200,
-    );
+    s = step(tool("search_notes", {}), 1200);
     expect(s.focus?.noteId).toBe("n1");
     s = applyActivity(
       s,
       { type: "turn_finished", thread_id: T, turn_id: TURN, end: { type: "completed" } },
-      1300,
+      4300,
     );
     expect(s.runs[T]).toBeUndefined();
     expect(s.focus).toBeNull();
     expect(s.turnThreads[TURN]).toBe(T);
+    expect(s.took[TURN]).toBe(3);
   });
 
   it("points the marker at a proposed edit", () => {

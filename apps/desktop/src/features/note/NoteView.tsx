@@ -29,6 +29,7 @@ import { useRouter, type View } from "@/app/router";
 import { Connections } from "@/features/links/Connections";
 import { LinkSuggestions } from "@/features/links/LinkSuggestions";
 import { AboutNote } from "@/features/note/about/AboutNote";
+import { useNoteLeft } from "@/features/notes/gists";
 import {
   useCategories,
   useDiscardEmptyNote,
@@ -154,6 +155,8 @@ function LoadedNote({
 }) {
   const setBandSlot = useBandSlot((s) => s.setEl);
   const reduced = useReducedMotion();
+  // Leaving a note you changed lets Cilica write its preview summary (Settings › AI).
+  useNoteLeft(note.id, note.updated_at);
   const here = (view: View) => view.name === "note" && view.noteId === note.id;
   const routePanel = useRouter((s) =>
     here(s.view) && s.view.name === "note" ? s.view.panel : undefined,
@@ -477,7 +480,7 @@ function LoadedNote({
                           </Chip>
                         )}
                         {people.length > 0 && (
-                          <Chip leading={<AvatarStack people={people} />}>
+                          <Chip leading={<AvatarStack people={people} popIn />}>
                             {people.length === 1 ? "1 person" : `${people.length} people`}
                           </Chip>
                         )}

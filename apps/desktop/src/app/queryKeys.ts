@@ -39,8 +39,10 @@ export const qk = {
   threadMessagesPrefix: ["thread_messages"] as const,
   proposal: (id: string) => ["proposals", id] as const,
   promptChips: (key: string) => ["prompt_chips", key] as const,
+  followUps: (threadId: string, turnId: string) => ["follow-ups", threadId, turnId] as const,
   promptChipsPrefix: ["prompt_chips"] as const,
-  providerStatus: ["provider_status"] as const,
+  aiModels: ["ai_models"] as const,
+  gistStatus: ["gist_status"] as const,
   claudeCode: ["claude_code"] as const,
   taskRuns: (taskId: string) => ["tasks", "runs", taskId] as const,
   taskRun: (runId: string) => ["tasks", "run", runId] as const,
@@ -84,6 +86,8 @@ export function keysForScope(scope: DataScope, noteId?: string | null): QueryKey
         qk.links,
         noteId ? qk.noteAbout(noteId) : qk.noteAboutPrefix,
       ];
+    case "gists":
+      return [qk.notes, qk.gistStatus];
     case "categories":
       return [qk.categories, qk.notes];
     case "trash":

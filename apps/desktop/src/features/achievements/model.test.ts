@@ -8,6 +8,7 @@ import {
   progressFraction,
   progressLabel,
   shelf,
+  shownCopy,
   summarise,
   unseen,
 } from "./model";
@@ -15,6 +16,7 @@ import {
 const a = (id: AchievementId, over: Partial<Achievement> = {}): Achievement => ({
   id,
   group: "writing",
+  ladder: null,
   earned_at: null,
   unseen: false,
   current: 0,
@@ -43,6 +45,16 @@ describe("achievement wording", () => {
     expect(progressLabel(a("year_in", { current: 273, target: 365 }))).toBe("92 days to go");
     expect(progressLabel(a("year_in", { current: 364, target: 365 }))).toBe("1 day to go");
     expect(progressLabel(a("night_owl", { current: 3, target: 10 }))).toBe("3 of 10 nights");
+    expect(progressLabel(a("library", { current: 612, target: 1000 }))).toBe("612 of 1,000 notes");
+    expect(progressLabel(a("week_in", { current: 4, target: 7 }))).toBe("Longest run: 4 days");
+    expect(progressLabel(a("hub", { current: 0, target: 25 }))).toBe("Not yet");
+    expect(progressLabel(a("tabled", { current: 0, target: 1 }))).toBe("Not yet");
+  });
+
+  it("keeps a secret until it is earned", () => {
+    const leap = a("leap_day", { group: "time", current: 0, target: 1 });
+    expect(shownCopy(leap, true).name).toBe("Secret");
+    expect(shownCopy({ ...leap, earned_at: "2028-02-29T09:00:00Z" }, true).name).toBe("Leap day");
   });
 
   it("writes lengths and dates plainly", () => {
@@ -71,29 +83,51 @@ describe("achievement progress", () => {
 });
 
 describe("achievement shelves", () => {
+  const step = (id: AchievementId, target: number, over: Partial<Achievement> = {}) =>
+    a(id, { ladder: "notes", target, current: 120, ...over });
   const all = [
-    a("first_note", { earned_at: "2026-03-03T09:00:00Z" }),
-    a("hundred", { earned_at: "2026-08-12T09:00:00Z", unseen: true }),
-    a("joined_up", { current: 38, target: 50 }),
+    step("first_note", 1, { earned_at: "2026-03-03T09:00:00Z" }),
+    step("double_digits", 10, { earned_at: "2026-04-01T09:00:00Z" }),
+    step("fifty", 50, { earned_at: "2026-06-01T09:00:00Z" }),
+    step("hundred", 100, { earned_at: "2026-08-12T09:00:00Z", unseen: true }),
+    step("shelf", 250),
+    a("tabled", { earned_at: "2026-09-01T09:00:00Z", current: 1, target: 1 }),
     a("ten_thousand_words", { current: 1000, target: 10000 }),
+    a("hub", { current: 20, target: 25 }),
     a("marathon", { group: "meetings", current: null, target: 180 }),
   ];
 
-  it("puts earned ones first, newest first, then the closest", () => {
-    expect(shelf(all, "writing").map((x) => x.id)).toEqual([
-      "hundred",
-      "first_note",
-      "joined_up",
+  it("shows a ladder as one row at its highest step, with the next ahead", () => {
+    const notes = shelf(all, "writing").find((t) => t.key === "notes");
+    expect(notes?.shown.id).toBe("hundred");
+    expect(notes?.next?.id).toBe("shelf");
+    expect([notes?.earned, notes?.steps.length]).toEqual([4, 5]);
+  });
+
+  it("starts a ladder at its first step while nothing is earned", () => {
+    const fresh = shelf(
+      [step("first_note", 1, { current: 0 }), step("double_digits", 10)],
+      "writing",
+    );
+    expect(fresh[0]?.shown.id).toBe("first_note");
+    expect(fresh[0]?.earned).toBe(0);
+  });
+
+  it("puts rows with something earned first, newest first, then the closest", () => {
+    expect(shelf(all, "writing").map((t) => t.key)).toEqual([
+      "tabled",
+      "notes",
+      "hub",
       "ten_thousand_words",
     ]);
     expect(shelf(all, "time")).toEqual([]);
   });
 
-  it("sums up the page", () => {
+  it("sums up the page, counting every step", () => {
     const s = summarise(all);
-    expect([s.earned, s.total]).toEqual([2, 5]);
-    expect(s.latest?.id).toBe("hundred");
-    expect(s.next?.id).toBe("joined_up");
+    expect([s.earned, s.total]).toEqual([5, 9]);
+    expect(s.latest?.id).toBe("tabled");
+    expect(s.next?.id).toBe("hub");
     expect(summarise([a("marathon", { current: null })]).next).toBeNull();
   });
 
