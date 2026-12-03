@@ -4,6 +4,7 @@
 # (`[workspace.package]`), which is the one place to bump. Each platform builds on its own runner and attaches its installers,
 # plus the signed updater packages and `latest.json` that installed copies check for updates.
 # Windows ships one file, Cilica Setup, which is both the download and the updater's package.
+# The web editor ships as cilica-web-<version>.tar.gz, which Cilica servers download and serve at /app.
 # See docs/releasing.md for the secrets this needs.
 
 name: Release
@@ -20,7 +21,7 @@ on:
       platform:
         description: Platform to build
         type: choice
-        options: [all, macOS (Apple Silicon), Windows, Linux]
+        options: [all, macOS (Apple Silicon), Windows, Linux, Web editor]
         default: all
 
 permissions:
@@ -31,12 +32,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Picks the platforms to build: all of them for a published release, or the one asked for.
+  # Checks the tag matches the app version, then picks the platforms to build: all of them for a
+  # published release, or the one asked for.
   platforms:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the release tag matches the app version
+        shell: bash
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag }}"
+          VERSION="${TAG#v}"
+          CARGO_VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml)
+          if [ "$VERSION" != "$CARGO_VERSION" ]; then
+            echo "::error::Tag $TAG does not match the version in Cargo.toml ($CARGO_VERSION). Bump [workspace.package] version, push, then re-tag."
+            exit 1
+          fi
+          echo "Building Cilica $VERSION"
+
       - id: pick
         shell: bash
         env:
@@ -51,6 +67,7 @@ jobs:
 
   build:
     needs: platforms
+    if: ${{ needs.platforms.outputs.matrix != '[]' }}
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -82,19 +99,7 @@ jobs:
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
             libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libclang-dev clang cmake pkg-config
 
-      # ───────── Version and secrets ─────────
-
-      - name: Check the release tag matches the app version
-        shell: bash
-        run: |
-          TAG="${{ github.event.release.tag_name || inputs.tag }}"
-          VERSION="${TAG#v}"
-          CARGO_VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml)
-          if [ "$VERSION" != "$CARGO_VERSION" ]; then
-            echo "::error::Tag $TAG does not match the version in Cargo.toml ($CARGO_VERSION). Bump [workspace.package] version, push, then re-tag."
-            exit 1
-          fi
-          echo "Building Cilica $VERSION"
+      # ───────── Secrets ─────────
 
       - name: Write the App Store Connect key for notarization
         if: runner.os == 'macOS'
@@ -153,6 +158,54 @@ jobs:
         run: |
           bun tools/build-windows-setup.ts package
           gh release upload "$TAG" target/release/bundle/setup/*_Setup.exe target/release/bundle/setup/*_Setup.exe.sig --clobber
+
+  # The web editor (apps/desktop/dist-web) as cilica-web-<version>.tar.gz, with its SHA-256 beside it.
+  # Cilica servers download it from the latest release; they take only files at plain paths, with
+  # index.html at the top, so the archive lists the build's files and no folders.
+  web:
+    needs: platforms
+    if: ${{ (inputs.platform || 'all') == 'all' || inputs.platform == 'Web editor' }}
+    name: Build (web editor)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: wasm32-unknown-unknown
+
+      # tools/build-web-core.ts needs the wasm-bindgen CLI at exactly the version Cargo.lock pins
+      - name: Find the wasm-bindgen version
+        id: bindgen
+        shell: bash
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the web editor
+        run: bun run build:web
+
+      - name: Package it and attach it to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          ARCHIVE="cilica-web-${TAG#v}.tar.gz"
+          (cd apps/desktop/dist-web && find . -type f | sed 's|^\./||' | sort | tar -czf "$RUNNER_TEMP/$ARCHIVE" -T -)
+          (cd "$RUNNER_TEMP" && sha256sum "$ARCHIVE" > "$ARCHIVE.sha256")
+          gh release upload "$TAG" "$RUNNER_TEMP/$ARCHIVE" "$RUNNER_TEMP/$ARCHIVE.sha256" --clobber
 
   # Points latest.json's Windows entries at Cilica Setup. Runs after every platform, because each
   # tauri-action run rewrites latest.json from what it found.

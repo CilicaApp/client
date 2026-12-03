@@ -65,9 +65,19 @@ CI runs `prepare` before tauri-action, which only builds on Windows, and `packag
 
 Try the window without Windows: `bun run setup` (`-- --uninstall` for removal, `-- --update x.exe --version 9.9.9` for an update) runs it against a simulated backend; start `bun run dev:web` first. On Windows, try the real thing in a VM: install, update over it with Setup, update from inside Cilica (Settings › General, then Restart), remove from Settings › Apps with and without deleting notes, and a PC without WebView2.
 
+## Web editor
+
+Every release also carries the web editor: **`cilica-web-<version>.tar.gz`**, the files of `bun run build:web` (`apps/desktop/dist-web`), with `cilica-web-<version>.tar.gz.sha256` beside it. Cilica servers with the web editor turned on download it from the latest release, check it against GitHub's SHA-256 of the asset (or the `.sha256` file), and serve it at `/app`. They only accept an archive whose entries are files at plain paths with `index.html` at the top, so CI lists the build's files and no folders:
+
+```bash
+(cd apps/desktop/dist-web && find . -type f | sed 's|^\./||' | sort | tar -czf ../cilica-web-<version>.tar.gz -T -)
+```
+
+The build needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version `Cargo.lock` pins (`tools/build-web-core.ts` says how to install it).
+
 ## Releasing from GitHub
 
-[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs when a GitHub release is **published**. It builds macOS (Apple Silicon), Windows and Linux on separate runners, signs and notarizes the Mac build, and attaches every installer to the release, plus the signed updater packages and `latest.json`. The version lives in one place, `[workspace.package]` in the root `Cargo.toml`; the crates, the Tauri bundle and the updater all read it. To release, bump it, commit and push, then publish a release whose tag matches (`v0.2.1` for 0.2.1). The workflow fails fast if the tag and the version disagree. A failing platform doesn't stop the others from shipping.
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs when a GitHub release is **published**. It builds macOS (Apple Silicon), Windows, Linux and the web editor on separate runners, signs and notarizes the Mac build, and attaches every installer to the release, plus the signed updater packages, `latest.json` and the web editor's archive. The version lives in one place, `[workspace.package]` in the root `Cargo.toml`; the crates, the Tauri bundle and the updater all read it. To release, bump it, commit and push, then publish a release whose tag matches (`v0.2.1` for 0.2.1). The workflow fails fast if the tag and the version disagree. A failing platform doesn't stop the others from shipping.
 
 To release: create a release on GitHub with a new tag such as `v0.2.0`, write the notes (they appear in the update prompt), and publish it. Watch the Actions tab; the installers appear on the release when each job finishes.
 
