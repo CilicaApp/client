@@ -169,7 +169,7 @@ impl Sharing {
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
         let space = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
-        let loaded = Space::load(&self.keys, &session, &identity, space).await?;
+        let loaded = self.load_space(&session, &identity, space).await?;
         let roster = match &loaded {
             Some(space) => &space.roster,
             None => return Ok(self.waiting(note, &share).await),
@@ -473,7 +473,8 @@ impl Sharing {
             .await?
             .ok_or(SyncError::NotShared)?;
         let space_id = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
-        let space = Space::load(&self.keys, &session, &identity, space_id)
+        let space = self
+            .load_space(&session, &identity, space_id)
             .await?
             .ok_or(SyncError::NotShared)?;
         let keys = space
@@ -889,14 +890,24 @@ impl Sharing {
         self.owned(note).await
     }
 
-    /// A space loaded fresh from the server.
+    /// A space loaded fresh from the server, or `None` while this account has no key it can open.
+    async fn load_space(
+        &self,
+        session: &Session,
+        identity: &Identity,
+        space: Uuid,
+    ) -> SyncResult<Option<Space>> {
+        Space::load(&self.keys, session, identity, space).await
+    }
+
+    /// A space loaded fresh from the server, which must open.
     async fn reload(
         &self,
         session: &Session,
         identity: &Identity,
         space: Uuid,
     ) -> SyncResult<Space> {
-        Space::load(&self.keys, session, identity, space)
+        self.load_space(session, identity, space)
             .await?
             .ok_or_else(|| unverified(session))
     }

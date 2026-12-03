@@ -106,7 +106,7 @@ impl Sharing {
     /// A space's runtime, loaded fresh each full round so new members and guests are known before
     /// their envelopes are checked.
     async fn space(&self, session: &Session, identity: &Identity, id: Uuid) -> SyncResult<Option<Arc<Space>>> {
-        let Some(space) = Space::load(&self.keys, session, identity, id).await? else {
+        let Some(space) = self.load_space(session, identity, id).await? else {
             self.state().spaces.remove(&id);
             return Ok(None);
         };
