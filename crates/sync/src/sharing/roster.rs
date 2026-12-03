@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cilica_crypto::{AccountHistory, AccountPublicKeys, DevicePublicKeys, EncryptionPublicKey, Id, Roster, RosterPerson, SafetyCode, SigningPublicKey};
+use cilica_crypto::{AccountHistory, AccountPublicKeys, DevicePublicKeys, EncryptionPublicKey, Id, Role, Roster, RosterPerson, SafetyCode, SigningPublicKey};
 use cilica_domain::ServerConnection;
 use cilica_store::Db;
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,25 @@ impl VerifiedRoster {
     /// Every grant listed for a member at an epoch, encoded, with the device that granted it.
     pub fn grants<'a>(&'a self, space: Uuid, user: &'a str, epoch: u32) -> impl Iterator<Item = (Vec<u8>, Uuid)> + 'a {
         self.wire.grants.iter().filter(move |grant| grant.user_id == user && grant.epoch == epoch).filter_map(move |row| Some((grant_bytes(space, row)?, row.granted_by)))
+    }
+
+    /// Everyone the server still lists as a member whose grant at `epoch` verified, by account,
+    /// with the role that grant says (never the role the server lists).
+    pub fn members_at(&self, epoch: u32) -> BTreeMap<String, Role> {
+        self.wire
+            .people
+            .iter()
+            .filter(|person| person.member)
+            .filter_map(|person| {
+                let account = Uuid::parse_str(&person.user_id).ok()?;
+                Some((person.user_id.clone(), self.roster.role(crypto_id(account), epoch)?))
+            })
+            .collect()
+    }
+
+    /// A person's name as the server lists it, or empty.
+    pub fn name_of(&self, user: &str) -> String {
+        self.wire.people.iter().find(|person| person.user_id == user).map(|person| person.name.clone()).unwrap_or_default()
     }
 
     /// A person's current published keys, when they verified.

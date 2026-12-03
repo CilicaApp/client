@@ -50,7 +50,14 @@ export class TestSpace {
   readonly keys = new Map<number, Uint8Array>();
   epoch = 0;
   readonly grants: GrantWire[] = [];
-  readonly members: { person: TestPerson; role: number }[] = [];
+  /**
+   * Everyone the roster lists: their role, the role the server claims when it lies
+   * (`listedRole`), and whether they `left` (still listed, so what they wrote verifies).
+   */
+  readonly members: { person: TestPerson; role: number; listedRole?: number; left?: boolean }[] =
+    [];
+  /** The server answers a removal but keeps listing the person as a member. */
+  ignoresRemovals = false;
   readonly records = new Map<string, { change: bigint; envelope: Uint8Array }>();
   readonly log: Stored[] = [];
   /** Bodies of other notes the server lists in this space, by note id. */
@@ -127,7 +134,8 @@ export class TestSpace {
         this.core.chainPrevious(this.key(), this.spaceId, this.epoch, previous),
       ),
     });
-    for (const { person: member, role } of this.members) this.grantTo(member, role);
+    for (const { person: member, role, left } of this.members)
+      if (!left) this.grantTo(member, role);
   }
 
   /** The current key. */
@@ -239,12 +247,12 @@ export class TestSpace {
 
   /** The roster as the server lists it. */
   roster(): RosterWire {
-    const people = this.members.map(({ person: p, role }) => ({
+    const people = this.members.map(({ person: p, role, listedRole, left }) => ({
       userId: p.id,
       name: p.name,
       email: null,
-      member: true,
-      role,
+      member: !left,
+      role: listedRole ?? role,
       addedAt: null,
       hasKey: this.grants.some((g) => g.userId === p.id && g.epoch === this.epoch),
       keys: {
@@ -399,7 +407,7 @@ export class TestSpace {
 
       // Sharing, as the viewer's account
       if (path === "/api/v1/shares" && method === "GET") {
-        const member = this.members.find((m) => m.person.id === this.viewer.id);
+        const member = this.members.find((m) => m.person.id === this.viewer.id && !m.left);
         return json({
           shared: member
             ? [
@@ -422,7 +430,8 @@ export class TestSpace {
       }
       if (path === "/api/v1/shares/pending") {
         const waiting = this.members.filter(
-          (m) => !this.grants.some((g) => g.userId === m.person.id && g.epoch === this.epoch),
+          (m) =>
+            !m.left && !this.grants.some((g) => g.userId === m.person.id && g.epoch === this.epoch),
         );
         return json({
           grants: waiting.map((m) => ({
@@ -448,12 +457,16 @@ export class TestSpace {
         return json({ ok: true });
       }
       if (people?.[1] && method === "DELETE") {
-        const at = this.members.findIndex((m) => m.person.id === people[1]);
-        if (at >= 0) this.members.splice(at, 1);
+        const gone = this.members.find((m) => m.person.id === people[1]);
+        if (gone && !this.ignoresRemovals) gone.left = true;
         this.rotationNeeded = true;
         return new Response(null, { status: 204 });
       }
-      if (path === `/api/v1/shares/${this.spaceId}/rotate`) {
+      // A rotation, or one that hands the note over (the roster here keeps its first owner)
+      if (
+        path === `/api/v1/shares/${this.spaceId}/rotate` ||
+        path === `/api/v1/shares/${this.spaceId}/owner`
+      ) {
         const body = JSON.parse(String(init?.body)) as {
           epoch: number;
           grants: GrantWire[];

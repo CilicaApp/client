@@ -12,6 +12,8 @@ mod live;
 mod roster;
 mod rounds;
 mod space;
+#[cfg(test)]
+mod testing;
 mod wire;
 
 use std::collections::{BTreeSet, HashMap};
@@ -30,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::live::Outgoing;
-use self::roster::{Contact, Contacts, SpaceOwners, safety_code};
+use self::roster::{Contact, Contacts, SpaceOwners, VerifiedRoster, safety_code};
 use self::space::Space;
 use self::wire::{EpochGrantWire, LinkRewrapWire, NewLinkWire, SharedRotateWire};
 use crate::account::{Account, Session};
@@ -361,7 +363,8 @@ impl Sharing {
                 )
                 .await?;
             let space = self.reload(&session, &identity, space.id).await?;
-            self.rotate(&session, &identity, &space, None).await?;
+            self.rotate(&session, &identity, &space, Rotation::Without(user))
+                .await?;
         }
         self.changed(Some(note));
         self.get(note).await
@@ -404,7 +407,8 @@ impl Sharing {
                 (Some(_), LinkAccess::Off) => {
                     session.client.disable_link(caller, space.id).await?;
                     let space = self.reload(&session, &identity, space.id).await?;
-                    self.rotate(&session, &identity, &space, None).await?;
+                    self.rotate(&session, &identity, &space, Rotation::Renew)
+                        .await?;
                 }
                 (None, _) => {
                     // A new link: its secret, its certified signing key, the key wrapped by it
@@ -459,7 +463,8 @@ impl Sharing {
         {
             let _op = self.op.lock().await;
             let (session, identity, space) = self.owned(note).await?;
-            self.rotate(&session, &identity, &space, Some(user)).await?;
+            self.rotate(&session, &identity, &space, Rotation::Transfer(user))
+                .await?;
         }
         self.changed(Some(note));
         self.get(note).await
@@ -644,75 +649,47 @@ impl Sharing {
             .histories
             .get(user)
             .ok_or_else(|| unverified(session))?;
-        let name = space
-            .roster
-            .wire
-            .people
-            .iter()
-            .find(|person| person.user_id == user)
-            .map(|person| person.name.clone())
-            .unwrap_or_default();
         match self
             .contacts
             .check(&session.connection, user, history)
             .await?
         {
             Contact::Trusted => Ok(history.current().0),
-            Contact::Changed => Err(SyncError::ContactKeysChanged { name }),
+            Contact::Changed => Err(SyncError::ContactKeysChanged {
+                name: space.roster.name_of(user),
+            }),
         }
     }
 
-    /// Moves a shared space to its next epoch from the owner's device: a new key for every member
-    /// whose keys check out, the old key chained under it, the link re-wrapped when it's on. With
-    /// `transfer`, that member becomes owner and this person an editor.
+    /// Moves a shared space to its next epoch from the owner's device: a new key for everyone
+    /// [`Rotation::roles`] keeps whose keys check out, the old key chained under it, the link
+    /// re-wrapped when it's on.
     async fn rotate(
         &self,
         session: &Session,
         identity: &Identity,
         space: &Space,
-        transfer: Option<&str>,
+        rotation: Rotation<'_>,
     ) -> SyncResult<()> {
         let epoch = space.epoch + 1;
         let key = SpaceKey::generate();
         let at = SpaceEpoch::new(crypto_id(space.id), epoch);
         let me = identity.account_id.to_string();
 
-        // Everyone who keeps access, at their role (or the transfer's)
+        // Everyone who keeps access, at the role their grant says (or the rotation's)
         let mut grants: Vec<MemberGrantWire> = Vec::new();
-        for person in space
-            .roster
-            .wire
-            .people
-            .iter()
-            .filter(|person| person.member)
-        {
-            let mut role = person
-                .role
-                .and_then(ShareRole::from_byte)
-                .unwrap_or(ShareRole::Viewer);
-            if transfer == Some(person.user_id.as_str()) {
-                role = ShareRole::Owner;
-            } else if transfer.is_some() && person.user_id == me {
-                role = ShareRole::Editor;
-            }
-            let keys = if person.user_id == me {
+        for (user, role) in rotation.roles(&space.roster, &me)? {
+            let keys = if user == me {
                 identity.bundle.keys.public_keys()
             } else {
-                match self.trusted_keys(session, space, &person.user_id).await {
+                match self.trusted_keys(session, space, &user).await {
                     Ok(keys) => keys,
-                    // Someone without keys yet, or whose keys changed, waits for the key
-                    Err(_) if transfer != Some(person.user_id.as_str()) => continue,
+                    // Someone whose keys changed waits for the key
+                    Err(_) if rotation != Rotation::Transfer(&user) => continue,
                     Err(error) => return Err(error),
                 }
             };
-            grants.push(sign_grant(
-                identity,
-                &key,
-                at,
-                &person.user_id,
-                &keys,
-                role_of(role),
-            )?);
+            grants.push(sign_grant(identity, &key, at, &user, &keys, role)?);
         }
 
         // The link gets the new key too, when it's on
@@ -731,7 +708,10 @@ impl Sharing {
             grants,
             wrapped_previous: key.chain_previous(at, space.current()).into(),
             link,
-            user_id: transfer.map(str::to_string),
+            user_id: match rotation {
+                Rotation::Transfer(user) => Some(user.to_string()),
+                _ => None,
+            },
         };
         match session
             .client
@@ -931,6 +911,51 @@ impl Sharing {
     }
 }
 
+// ---------- Rotations ---------- //
+
+/// Why a shared space moves to its next key, and what that changes for whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rotation<'a> {
+    /// Someone left, the link went off, or someone's account keys rotated: everyone keeps their
+    /// role.
+    Renew,
+    /// Someone was removed: they never get the new key.
+    Without(&'a str),
+    /// Someone becomes the owner from the new epoch, and this person an editor.
+    Transfer(&'a str),
+}
+
+impl Rotation<'_> {
+    /// Who gets the next key, and at what role: everyone the server still lists as a member whose
+    /// grant at the current epoch verified, at the role that grant says (never the role the server
+    /// lists), apart from anyone this rotation leaves out. People still waiting for a key stay
+    /// waiting, and nobody but the owner, or a transfer's new owner, is granted ownership.
+    fn roles(self, roster: &VerifiedRoster, me: &str) -> SyncResult<Vec<(String, Role)>> {
+        let mut roles = roster.members_at(roster.wire.space.epoch);
+        match self {
+            Self::Renew => {}
+            Self::Without(user) => {
+                roles.remove(user);
+            }
+            Self::Transfer(user) => {
+                if !roles.contains_key(user) {
+                    return Err(SyncError::WaitingForKey {
+                        name: roster.name_of(user),
+                    });
+                }
+                for (member, role) in &mut roles {
+                    if member == user {
+                        *role = Role::Owner;
+                    } else if member == me {
+                        *role = Role::Editor;
+                    }
+                }
+            }
+        }
+        Ok(roles.into_iter().collect())
+    }
+}
+
 // ---------- Free helpers ---------- //
 
 /// A grant of the space key at `epoch` for a member, signed by this device.
@@ -1021,5 +1046,44 @@ fn owner_grant(identity: &Identity, space: Uuid, key: &SpaceKey) -> SealedGrantW
     SealedGrantWire {
         wrapped: grant.wrapped().into(),
         signature: grant.signature().as_slice().into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::testing::{Person, roster};
+    use super::*;
+
+    #[test]
+    fn a_rotation_keeps_only_people_with_a_verified_grant_at_their_verified_role() {
+        let space = Uuid::now_v7();
+        let key = SpaceKey::generate();
+        let (ada, mia, vic, bob, eve) = (Person::new("ada@example.com"), Person::new("mia@example.com"), Person::new("vic@example.com"), Person::new("bob@example.com"), Person::new("eve@example.com"));
+        let grants = vec![
+            ada.grant(space, 0, &key, &ada, Role::Owner),
+            ada.grant(space, 0, &key, &mia, Role::Editor),
+            ada.grant(space, 0, &key, &vic, Role::Viewer),
+            // Someone who left still has their grant listed
+            ada.grant(space, 0, &key, &bob, Role::Editor),
+            // A grant the owner never made
+            mia.grant(space, 0, &key, &eve, Role::Editor),
+        ];
+        // The server claims Vic edits and lists Eve, an account of its own, as an editor too
+        let people = [(&ada, true, 3), (&mia, true, 2), (&vic, true, 2), (&bob, false, 2), (&eve, true, 2)];
+        let roster = roster(space, 0, &people, grants);
+        let me = ada.user();
+        let roles = |rotation: Rotation| rotation.roles(&roster, &me).unwrap().into_iter().collect::<BTreeMap<_, _>>();
+
+        let renewed = roles(Rotation::Renew);
+        assert_eq!(renewed, BTreeMap::from([(ada.user(), Role::Owner), (mia.user(), Role::Editor), (vic.user(), Role::Viewer)]));
+        let without = roles(Rotation::Without(&mia.user()));
+        assert_eq!(without, BTreeMap::from([(ada.user(), Role::Owner), (vic.user(), Role::Viewer)]));
+
+        // A transfer makes them owner and this person an editor; nobody else is granted ownership
+        let transferred = roles(Rotation::Transfer(&mia.user()));
+        assert_eq!(transferred, BTreeMap::from([(ada.user(), Role::Editor), (mia.user(), Role::Owner), (vic.user(), Role::Viewer)]));
+        assert!(matches!(Rotation::Transfer(&eve.user()).roles(&roster, &me), Err(SyncError::WaitingForKey { .. })));
     }
 }

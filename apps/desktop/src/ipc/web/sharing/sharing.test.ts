@@ -63,6 +63,13 @@ async function sharingFor(space: TestSpace, who: TestPerson) {
   return { sharing, events, vault, personal };
 }
 
+/** Each grant's role at an epoch, by account. */
+function rolesAt(space: TestSpace, epoch: number): Record<string, number> {
+  return Object.fromEntries(
+    space.grants.filter((g) => g.epoch === epoch).map((g) => [g.userId, g.role]),
+  );
+}
+
 /** A space owned by Ada with a note in it. */
 function sharedNote() {
   const ada = person(core, "Ada");
@@ -266,6 +273,30 @@ describe("WebSharing", { timeout: 10_000 }, () => {
       fromBase64Url(space.chain[0]?.wrappedPrevious ?? ""),
     );
     expect(previous).toEqual(space.keys.get(0));
+    sharing.close();
+  });
+
+  it("moves to a new key only for people whose grant verified, at the role it says", async () => {
+    const { ada, space } = sharedNote();
+    const [mia, vic, bob] = [person(core, "Mia"), person(core, "Vic"), person(core, "Bob")];
+    // The server claims Vic edits, and keeps listing Mia after she's removed
+    space.members.push(
+      { person: mia, role: 2 },
+      { person: vic, role: 1, listedRole: 2 },
+      { person: bob, role: 2, left: true },
+    );
+    space.grantTo(mia, 2);
+    space.grantTo(vic, 1);
+    space.grantTo(bob, 2);
+    space.ignoresRemovals = true;
+    const { sharing } = await sharingFor(space, ada);
+
+    await sharing.removePerson(space.noteId, mia.id);
+    expect(rolesAt(space, 1)).toEqual({ [ada.id]: 3, [vic.id]: 1 });
+
+    // A transfer makes them owner and this person an editor; nobody else is granted ownership
+    await sharing.transfer(space.noteId, vic.id);
+    expect(rolesAt(space, 2)).toEqual({ [ada.id]: 2, [vic.id]: 3 });
     sharing.close();
   });
 

@@ -11,7 +11,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::space::Space;
-use super::{Sharing, owner_grant, unverified};
+use super::{Rotation, Sharing, owner_grant, unverified};
 use crate::account::Session;
 use crate::connection::Caller;
 use crate::engine::{Clock, Payload, RecordState};
@@ -350,7 +350,7 @@ impl Sharing {
         let pending = session.client.shares_pending(Caller::device(&session.token, identity.device_id)).await?;
         for rotation in &pending.rotations {
             let space = self.reload(session, identity, rotation.space_id).await?;
-            if let Err(error) = self.rotate(session, identity, &space, None).await {
+            if let Err(error) = self.rotate(session, identity, &space, Rotation::Renew).await {
                 tracing::info!(code = ?error.code(), "a shared note's new key waits");
             }
         }
