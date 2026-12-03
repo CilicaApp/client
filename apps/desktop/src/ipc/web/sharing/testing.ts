@@ -53,6 +53,8 @@ export class TestSpace {
   readonly members: { person: TestPerson; role: number }[] = [];
   readonly records = new Map<string, { change: bigint; envelope: Uint8Array }>();
   readonly log: Stored[] = [];
+  /** Bodies of other notes the server lists in this space, by note id. */
+  readonly strays = new Map<string, Stored[]>();
   readonly guests: { id: string; linkId: string; signPk: string; certificate: string }[] = [];
   link: {
     id: string;
@@ -83,26 +85,49 @@ export class TestSpace {
     this.grantTo(owner, 3);
   }
 
-  /** The owner's device grants the current key to someone. */
-  grantTo(member: TestPerson, role: number): void {
+  /**
+   * A device grants a key to someone at the current epoch: the owner's device and the current key
+   * unless `by` and `key` say otherwise. Returns the grant as listed.
+   */
+  grantTo(
+    member: TestPerson,
+    role: number,
+    { by = this.owner, key = this.key() }: { by?: TestPerson; key?: Uint8Array } = {},
+  ): GrantWire {
     const made = this.core.grant({
-      deviceSecret: this.owner.device.secret,
-      deviceId: this.owner.deviceId,
-      key: this.key(),
+      deviceSecret: by.device.secret,
+      deviceId: by.deviceId,
+      key,
       spaceId: this.spaceId,
       epoch: this.epoch,
       memberAccountId: member.id,
       member: member.account,
       role,
     });
-    this.grants.push({
+    const grant = {
       userId: member.id,
       epoch: this.epoch,
       role,
-      grantedBy: this.owner.deviceId,
+      grantedBy: by.deviceId,
       wrapped: toBase64Url(made.wrapped),
       signature: toBase64Url(made.signature),
+    };
+    this.grants.push(grant);
+    return grant;
+  }
+
+  /** The owner's device moves the space to a new key, granted to every member at their role. */
+  rotate(): void {
+    const previous = this.key();
+    this.epoch += 1;
+    this.keys.set(this.epoch, this.core.spaceKeyNew());
+    this.chain.push({
+      epoch: this.epoch,
+      wrappedPrevious: toBase64Url(
+        this.core.chainPrevious(this.key(), this.spaceId, this.epoch, previous),
+      ),
     });
+    for (const { person: member, role } of this.members) this.grantTo(member, role);
   }
 
   /** The current key. */
@@ -157,6 +182,37 @@ export class TestSpace {
   append(envelope: Uint8Array): void {
     this.change += 1n;
     this.log.push({ seq: BigInt(this.log.length + 1), envelope });
+  }
+
+  /** The owner writes a record and a body for another note into this space. */
+  stray(noteId: string): void {
+    const recordId = this.core.spaceRecordId(
+      this.keys.get(0) as Uint8Array,
+      this.spaceId,
+      "note",
+      noteId,
+    );
+    const clock = new Clock(this.owner.deviceId);
+    const payload = canonicalJson({
+      v: 1,
+      collection: "note",
+      id: noteId,
+      fields: { title: ["Someone else's note", clock.tick()] },
+      deleted: null,
+    });
+    this.change += 1n;
+    this.records.set(recordId, {
+      change: this.change,
+      envelope: this.seal(this.owner, Kind.Record, recordId, utf8(payload)),
+    });
+    const update = this.core.applyMarkdown(Y.encodeStateAsUpdateV2(new Y.Doc()), "Overwritten", 98);
+    this.strays.set(
+      noteId,
+      update.map((bytes, at) => ({
+        seq: BigInt(at + 1),
+        envelope: this.seal(this.owner, Kind.DocumentUpdate, noteId, bytes),
+      })),
+    );
   }
 
   /** Turns the link on, with a role (1 view, 2 edit). Returns its address parts. */
@@ -425,28 +481,35 @@ export class TestSpace {
               records: [...this.records].map(([id, r]) =>
                 create(RecordSchema, { id, change: r.change, envelope: r.envelope }),
               ),
-              docs: this.log.length
-                ? [
-                    create(DocHeadSchema, {
-                      docId: this.noteId,
-                      seq: BigInt(this.log.length),
-                      change: this.change,
-                    }),
-                  ]
-                : [],
+              docs: [
+                ...(this.log.length
+                  ? [
+                      create(DocHeadSchema, {
+                        docId: this.noteId,
+                        seq: BigInt(this.log.length),
+                        change: this.change,
+                      }),
+                    ]
+                  : []),
+                ...[...this.strays].map(([docId, log]) =>
+                  create(DocHeadSchema, { docId, seq: BigInt(log.length), change: this.change }),
+                ),
+              ],
               cursor: this.change,
               more: false,
             }),
           ),
         );
       }
-      if (path === `/api/v1/sync/docs/${this.noteId}`) {
+      const docLog = path.match(/^\/api\/v1\/sync\/docs\/([^/]+)$/);
+      const log = docLog?.[1] === this.noteId ? this.log : this.strays.get(docLog?.[1] ?? "");
+      if (log) {
         const after = BigInt(url.searchParams.get("after") ?? "0");
         return proto(
           toBinary(
             DocLogSchema,
             create(DocLogSchema, {
-              updates: this.log
+              updates: log
                 .filter((u) => u.seq > after)
                 .map((u) => create(DocUpdateSchema, { seq: u.seq, envelope: u.envelope })),
               more: false,

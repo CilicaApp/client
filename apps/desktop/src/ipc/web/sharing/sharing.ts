@@ -27,7 +27,7 @@ import type {
 } from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
 import { fromBase64Url, newId, toBase64Url } from "../bytes";
-import type { PublicKeys, WebCore } from "../core/core";
+import type { PublicKeys, VerifiedRoster, WebCore } from "../core/core";
 import type { Identity, Keys } from "../keys";
 import { SHARED_NOTE_FIELDS, type SharedNoteSource } from "../notes";
 import {
@@ -275,34 +275,51 @@ export class WebSharing implements RealtimeExtension {
   /** The space for a share, with its current key opened from the account's grant. */
   private async openShare(share: ShareWire): Promise<SharedSpace | null> {
     let space = this.spaces.get(share.spaceId);
+    // A space's epoch never goes back: an older one would seal under a key removed people hold
+    if (space?.currentKey() && share.epoch < space.epoch) {
+      console.warn(
+        "The server listed a shared note at an older key than this browser has; left out.",
+      );
+      return null;
+    }
     if (space?.currentKey() && space.epoch === share.epoch) return space;
     space ??= await this.makeSpace(share.spaceId);
     const roster = await space.loadRoster(true);
-    const wire = space.rosterWire;
-    const grant = wire?.grants.find((g) => g.userId === this.me.id && g.epoch === share.epoch);
-    // The roster only lists a role for a grant an owner's device signed
-    if (!wire || !grant || roster.role(this.me.id, share.epoch) === null) return null;
-    const granter = wire.people
-      .flatMap((person) => person.devices)
-      .find((device) => device.id === grant.grantedBy);
-    if (!granter || !roster.present(granter.id)) return null;
-    try {
-      const opened = this.core.openGrant({
-        accountSecret: this.identity.accountSecret,
-        memberAccountId: this.me.id,
-        grant: grantBytes(share.spaceId, grant),
-        granter: { signPk: fromBase64Url(granter.signPk), encPk: fromBase64Url(granter.encPk) },
-        spaceId: share.spaceId,
-        epoch: share.epoch,
-      });
-      space.setKey(share.epoch, opened.key);
-    } catch {
-      // Sealed to keys this browser doesn't hold (before a rotation): the owner's computer re-shares
-      return null;
-    }
+    const key = this.openGrant(space, roster, share.epoch);
+    if (!key) return null;
+    space.setKey(share.epoch, key);
     this.spaces.set(share.spaceId, space);
     await this.saveKeys(space);
     return space;
+  }
+
+  /**
+   * Opens this account's grant at `epoch`, when the roster verified it: one a device of the space's
+   * owner signed (at this epoch, or the one before while ownership moves), never another member's.
+   */
+  private openGrant(space: SharedSpace, roster: VerifiedRoster, epoch: number): Uint8Array | null {
+    if (roster.role(this.me.id, epoch) === null) return null;
+    const owners = [roster.owner(epoch), epoch > 0 ? roster.owner(epoch - 1) : null];
+    const devices = space.rosterWire?.people.flatMap((person) => person.devices) ?? [];
+    for (const grant of space.rosterWire?.grants ?? []) {
+      if (grant.userId !== this.me.id || grant.epoch !== epoch) continue;
+      const granter = roster.present(grant.grantedBy);
+      const device = devices.find((d) => d.id === grant.grantedBy);
+      if (!granter?.accountId || !owners.includes(granter.accountId) || !device) continue;
+      try {
+        return this.core.openGrant({
+          accountSecret: this.identity.accountSecret,
+          memberAccountId: this.me.id,
+          grant: grantBytes(space.spaceId, grant),
+          granter: { signPk: granter.signPk, encPk: fromBase64Url(device.encPk) },
+          spaceId: space.spaceId,
+          epoch,
+        }).key;
+      } catch {
+        // Sealed to keys this browser doesn't hold (before a rotation): the owner's computer re-shares
+      }
+    }
+    return null;
   }
 
   /** A space object with its store, reading its roster and chain as this account. */

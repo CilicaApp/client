@@ -137,6 +137,60 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     sharing.close();
   });
 
+  it("opens only a grant a device of the owner signed, never another member's", async () => {
+    const { space } = sharedNote();
+    const mia = person(core, "Mia");
+    const bob = person(core, "Bob");
+    space.members.push({ person: mia, role: 2 }, { person: bob, role: 2 });
+    space.grantTo(mia, 2);
+    space.grantTo(bob, 2);
+    // The server lists, first, a grant Mia's device made for Bob with a key of her choosing
+    const forged = space.grantTo(bob, 2, { by: mia, key: core.spaceKeyNew() });
+    space.grants.splice(space.grants.indexOf(forged), 1);
+    space.grants.unshift(forged);
+    const { sharing, vault } = await sharingFor(space, bob);
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+    expect(await vault.get(`sharing:keys:${space.spaceId}`)).toEqual({
+      "0": toBase64Url(space.keys.get(0) as Uint8Array),
+    });
+    sharing.close();
+  });
+
+  it("refuses a note the server lists at an older key than this browser holds", async () => {
+    const { space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    space.rotate();
+    const { sharing } = await sharingFor(space, mia);
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+
+    // The server goes back to epoch 0, whose key removed people may hold
+    space.epoch = 0;
+    space.requests.length = 0;
+    sharing.refresh();
+    await sharing.settled();
+    expect(space.requests.filter((r) => r.includes("/changes"))).toEqual([]);
+    await expect(sharing.get(space.noteId)).rejects.toThrow(/older key/);
+    sharing.close();
+  });
+
+  it("only ever writes the note a space holds", async () => {
+    const { space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const other = crypto.randomUUID();
+    space.stray(other);
+    const { sharing } = await sharingFor(space, mia);
+    const note = sharing.notes().get(space.noteId);
+    expect(note?.store.recordFor("note", space.noteId)).toBeDefined();
+    expect(note?.store.recordFor("note", other)).toBeUndefined();
+    expect(note?.store.docs.has(other)).toBe(false);
+    expect([...sharing.notes().keys()]).toEqual([space.noteId]);
+    sharing.close();
+  });
+
   it("lets a viewer read but not edit", async () => {
     const { space } = sharedNote();
     const vic = person(core, "Vic");

@@ -204,6 +204,9 @@ export class SharedSpace {
   async loadRoster(force = false): Promise<VerifiedRoster> {
     if (this.roster && !force && Date.now() - this.rosterAt < 5000) return this.roster;
     const wire = await this.source.roster();
+    // A space's epoch never goes back: an older one would seal under a key removed people hold
+    if (this.currentKey() && wire.space.epoch < this.epoch)
+      throw new ServerError(409, "older_epoch", OLDER_EPOCH);
     this.rosterWire = wire;
     this.roster = this.core.roster(rosterInput(this.spaceId, wire));
     this.rosterAt = Date.now();
@@ -297,7 +300,7 @@ export class SharedSpace {
           change.record = true;
       }
       for (const head of changes.docs) {
-        this.noteId ??= head.docId;
+        if (!this.holds(head.docId)) continue;
         if (head.deleted) {
           if (this.store.docs.has(head.docId)) change.body = true;
           this.store.dropDoc(head.docId);
@@ -324,8 +327,20 @@ export class SharedSpace {
       console.warn("A record didn't match its id; left out.");
       return null;
     }
-    if (payload.collection === "note") this.noteId ??= payload.id;
+    if (!this.holds(payload.id)) return null;
     return payload;
+  }
+
+  /**
+   * Whether `noteId` is the note this space holds; a space that holds none yet takes the first that
+   * arrives. A space holds one note, so a record or body naming another is refused rather than
+   * written over a note here.
+   */
+  private holds(noteId: string): boolean {
+    this.noteId ??= noteId;
+    if (this.noteId === noteId) return true;
+    console.warn("A shared note's space named another note; left out.");
+    return false;
   }
 
   /** Reads a note body's log after what's applied and merges it in. Returns whether it changed. */
@@ -494,3 +509,5 @@ export class SharedSpace {
 }
 
 const MISSING_KEY = "This browser doesn't hold the note's current key yet. Reload the page.";
+const OLDER_EPOCH =
+  "The server listed this note at an older key than this browser holds, so it was left as it is. Try again later.";
