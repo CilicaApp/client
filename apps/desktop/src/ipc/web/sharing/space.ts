@@ -46,6 +46,9 @@ export interface SpaceAuthor {
   secret: Uint8Array;
 }
 
+/** An envelope that may open once this browser knows more: a newer key, author or role. */
+export const NOT_YET = Symbol("not yet");
+
 /** Where a space's roster and key chain come from: the account's routes or the link session's. */
 export interface SpaceSource {
   roster(): Promise<RosterWire>;
@@ -234,11 +237,24 @@ export class SharedSpace {
 
   // ---------- Opening ---------- //
 
-  /**
-   * Opens an envelope of `kind` for `object` in this space, or `null` when it doesn't verify.
-   * An author the roster doesn't know yet makes it fetch the roster once more.
-   */
+  /** Opens an envelope of `kind` for `object` in this space, or `null` when it doesn't (yet). */
   async open(envelope: Uint8Array, kind: Kind, object: string): Promise<Uint8Array | null> {
+    const opened = await this.read(envelope, kind, object);
+    return opened instanceof Uint8Array ? opened : null;
+  }
+
+  /**
+   * Opens an envelope of `kind` for `object` in this space when the roster says its author may
+   * write it (or, for presence, is in the space), signature first. An author the roster doesn't
+   * know yet makes it fetch the roster once more. An author, role or key still unknown at this
+   * browser's newest epoch or a later one is `NOT_YET` (a member added or raised since, or a key
+   * not here yet), so what follows it waits; anything else that fails never opens (`null`).
+   */
+  async read(
+    envelope: Uint8Array,
+    kind: Kind,
+    object: string,
+  ): Promise<Uint8Array | typeof NOT_YET | null> {
     let header: ReturnType<WebCore["header"]>;
     try {
       header = this.core.header(envelope);
@@ -255,6 +271,7 @@ export class SharedSpace {
     if (!signPk) signPk = signer(await this.loadRoster(true));
     const key = await this.keyAt(header.epoch);
     if (!signPk || !key) {
+      if (header.epoch >= this.epoch || !key) return NOT_YET;
       console.warn("Left out an update from someone this note's roster doesn't vouch for.");
       return null;
     }
@@ -296,9 +313,14 @@ export class SharedSpace {
 
   // ---------- Pulling ---------- //
 
-  /** Reads what changed in the space since the cursor, page by page. */
+  /**
+   * Reads what changed in the space since the cursor, page by page. A body that waited last time,
+   * on someone or a key this browser didn't know yet, is read again first.
+   */
   async pull(): Promise<SpaceChange> {
     const change: SpaceChange = { record: false, body: false };
+    for (const doc of [...this.store.docs.values()])
+      if (doc.headSeq > doc.appliedSeq && (await this.fetchDoc(doc))) change.body = true;
     for (;;) {
       const changes = await this.client.changes(this.spaceId, BigInt(this.store.cursor), PAGE);
       for (const record of changes.records) {
@@ -352,29 +374,36 @@ export class SharedSpace {
     return false;
   }
 
-  /** Reads a note body's log after what's applied and merges it in. Returns whether it changed. */
+  /**
+   * Reads a note body's log after what's applied and merges it in, up to the first update that may
+   * open once this browser knows more (the next look). Returns whether it changed.
+   */
   private async fetchDoc(doc: StoredDoc): Promise<boolean> {
     let changed = false;
     for (;;) {
       const log = await this.client.docLog(doc.noteId, BigInt(doc.appliedSeq));
+      const entries = [
+        ...(log.snapshot ? [{ kind: Kinds.DocumentSnapshot, ...log.snapshot }] : []),
+        ...log.updates.map((update) => ({ kind: Kinds.DocumentUpdate, ...update })),
+      ];
       const updates: Uint8Array[] = [];
-      let last = 0;
-      if (log.snapshot) {
-        const opened = await this.open(log.snapshot.envelope, Kinds.DocumentSnapshot, doc.noteId);
+      let last = doc.appliedSeq;
+      let waiting = false;
+      for (const entry of entries) {
+        const opened = await this.read(entry.envelope, entry.kind, doc.noteId);
+        if (opened === NOT_YET) {
+          waiting = true;
+          break;
+        }
         if (opened) updates.push(opened);
-        last = Number(log.snapshot.seq);
-      }
-      for (const update of log.updates) {
-        const opened = await this.open(update.envelope, Kinds.DocumentUpdate, doc.noteId);
-        if (opened) updates.push(opened);
-        last = Math.max(last, Number(update.seq));
+        last = Math.max(last, Number(entry.seq));
       }
       if (last <= doc.appliedSeq) return changed;
       if (this.store.applyDoc(doc.noteId, updates, false)) changed = true;
       doc.appliedSeq = last;
       doc.headSeq = Math.max(doc.headSeq, last);
       this.store.saveDoc(doc);
-      if (!log.more) return changed;
+      if (waiting || !log.more) return changed;
     }
   }
 
@@ -386,9 +415,11 @@ export class SharedSpace {
     if (!fresh.length) return false;
     const first = Math.min(...fresh.map((update) => Number(update.seq)));
     if (first !== doc.appliedSeq + 1) return (await this.pull()).body;
+    // All or nothing: one that may open later leaves the lot to a pull
     const opened: Uint8Array[] = [];
     for (const update of fresh) {
-      const bytes = await this.open(update.envelope, Kinds.DocumentUpdate, docId);
+      const bytes = await this.read(update.envelope, Kinds.DocumentUpdate, docId);
+      if (bytes === NOT_YET) return (await this.pull()).body;
       if (bytes) opened.push(bytes);
     }
     const changed = this.store.applyDoc(docId, opened, false);

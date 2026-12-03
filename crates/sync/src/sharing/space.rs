@@ -13,6 +13,17 @@ use crate::connection::Caller;
 use crate::error::{SyncError, SyncResult};
 use crate::keys::{Identity, Keys, crypto_id};
 
+/// Why an envelope didn't open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unopened {
+    /// At an epoch, or from an author or role, this computer doesn't know yet: it may open once the
+    /// roster and keys are loaded again, so nothing after it is taken as read.
+    NotYet,
+    /// It never will: not this object's, malformed, badly signed, or from someone who couldn't
+    /// write it at its epoch.
+    Invalid,
+}
+
 /// A shared space this computer holds a key for.
 pub(crate) struct Space {
     pub id: Uuid,
@@ -95,15 +106,33 @@ impl Space {
     }
 
     /// Opens an envelope of `kind` for `object` when the roster says its author may write it
-    /// (or, for presence, is in the space), signature first. Returns the author too.
-    pub fn open(&self, bytes: &[u8], kind: Kind, object: Uuid) -> Option<(Uuid, Vec<u8>)> {
-        let envelope = Envelope::parse(bytes).ok()?;
+    /// (or, for presence, is in the space), signature first. Returns the author too. An author,
+    /// role or key this computer doesn't know at the current epoch or a later one is
+    /// [`Unopened::NotYet`]: a member added, or raised, since the roster was loaded.
+    pub fn open(&self, bytes: &[u8], kind: Kind, object: Uuid) -> Result<(Uuid, Vec<u8>), Unopened> {
+        let envelope = Envelope::parse(bytes).map_err(|_| Unopened::Invalid)?;
         let header = envelope.header();
+        if header.kind != kind || header.space_id != crypto_id(self.id) || header.object_id != crypto_id(object) {
+            return Err(Unopened::Invalid);
+        }
+
+        // Who may sign it, and the key: what isn't known yet at the newest epoch may be later
+        let unknown = if header.epoch >= self.epoch { Unopened::NotYet } else { Unopened::Invalid };
         let author = header.author_device_id;
-        let sign = if kind == Kind::Presence { self.roster.roster.present(author).map(|author| author.sign) } else { self.roster.roster.writer(author, header.epoch).copied() }?;
-        let key = self.keys.get(&header.epoch)?;
-        let framed = envelope.open_signed(kind, crypto_id(self.id), crypto_id(object), &sign, key).ok()?;
-        Some((Uuid::from_bytes(*author.as_bytes()), unframe(&framed)?))
+        let sign = if kind == Kind::Presence { self.roster.roster.present(author).map(|author| author.sign) } else { self.roster.roster.writer(author, header.epoch).copied() }.ok_or(unknown)?;
+        let key = self.keys.get(&header.epoch).ok_or(Unopened::NotYet)?;
+
+        // Then the signature, and only then the content
+        let framed = envelope.open_signed(kind, crypto_id(self.id), crypto_id(object), &sign, key).map_err(|_| Unopened::Invalid)?;
+        Ok((Uuid::from_bytes(*author.as_bytes()), unframe(&framed).ok_or(Unopened::Invalid)?))
+    }
+
+    /// A space as tests hold it: `keys` by epoch, the newest the current one.
+    #[cfg(test)]
+    pub fn for_tests(id: Uuid, keys: BTreeMap<u32, SpaceKey>, roster: VerifiedRoster) -> Self {
+        let epoch = keys.keys().copied().max().unwrap_or(0);
+        let record_key = keys.get(&0).map(|zero| SpaceRecordKey::derive(crypto_id(id), zero));
+        Self { id, epoch, keys, record_key, roster }
     }
 
     /// Seals `plaintext` as `kind` for `object` under the current epoch, signed by this device.

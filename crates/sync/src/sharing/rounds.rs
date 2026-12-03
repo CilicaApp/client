@@ -10,7 +10,7 @@ use cilica_store::sync::{DocState, NoteShare, RemoteDoc, RemoteRow, SharedDoc, S
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::space::Space;
+use super::space::{Space, Unopened};
 use super::{Rotation, Sharing, owner_grant, unverified};
 use crate::account::Session;
 use crate::connection::Caller;
@@ -118,10 +118,18 @@ impl Sharing {
     // ---------- Pulling ---------- //
 
     /// Reads what changed in a space since its cursor: the note's record and transcript, then its
-    /// body. A note that arrives here for the first time is linked to its space.
+    /// body. A body that waited last round, on someone or a key this computer didn't know yet, is
+    /// read again first. A note that arrives here for the first time is linked to its space.
     async fn pull(&self, session: &Session, identity: &Identity, space: &Space) -> SyncResult<()> {
         let caller = Caller::device(&session.token, identity.device_id);
         let key = space.id.to_string();
+        let held = self.db.shared_spaces().await?.into_iter().find(|share| share.space_id == key).and_then(|share| share.note_id);
+        if let Some(note) = held
+            && let Some(mut doc) = self.db.shared_doc(note).await?
+            && doc.head_seq > doc.applied_seq
+        {
+            self.fetch_doc(session, identity, space, &mut doc).await?;
+        }
         loop {
             let since = u64::try_from(self.db.sync_cursor(&key).await?).unwrap_or(0);
             let changes = session.client.changes(caller, space.id, since, 500).await?;
@@ -141,7 +149,7 @@ impl Sharing {
     /// Merges one record and writes it here: the note's own fields, or its transcript.
     async fn receive_record(&self, identity: &Identity, space: &Space, record: &proto::Record) -> SyncResult<()> {
         let Ok(id) = Uuid::parse_str(&record.id) else { return Ok(()) };
-        let Some((_, plaintext)) = space.open(&record.envelope, Kind::Record, id) else {
+        let Ok((_, plaintext)) = space.open(&record.envelope, Kind::Record, id) else {
             tracing::warn!("a shared record didn't verify as written by an editor; left out");
             return Ok(());
         };
@@ -205,38 +213,28 @@ impl Sharing {
         self.fetch_doc(session, identity, space, &mut doc).await
     }
 
-    /// Reads a shared body's log after what this computer applied and merges it into the note.
+    /// Reads a shared body's log after what this computer applied and merges it into the note,
+    /// up to the first update that may open once the roster is loaded again (the next round).
     pub(super) async fn fetch_doc(&self, session: &Session, identity: &Identity, space: &Space, doc: &mut SharedDoc) -> SyncResult<()> {
         let caller = Caller::device(&session.token, identity.device_id);
         let object = Uuid::from_bytes(*doc.note_id.as_bytes());
         while doc.head_seq > doc.applied_seq {
             let log = session.client.doc_log(caller, object, u64::try_from(doc.applied_seq).unwrap_or(0)).await?;
-            let mut updates = Vec::new();
-            let mut last = doc.applied_seq;
-            if let Some(snapshot) = &log.snapshot {
-                if let Some((_, state)) = space.open(&snapshot.envelope, Kind::DocumentSnapshot, object) {
-                    updates.push(state);
-                }
-                last = last.max(i64::try_from(snapshot.seq).unwrap_or(0));
+            let read = LogRead::of(space, object, &log, doc.applied_seq);
+            if read.waiting {
+                tracing::info!("a shared note update waits until this computer knows who wrote it");
             }
-            for update in &log.updates {
-                match space.open(&update.envelope, Kind::DocumentUpdate, object) {
-                    Some((_, bytes)) => updates.push(bytes),
-                    None => tracing::warn!("a shared note update didn't verify as written by an editor; left out"),
-                }
-                last = last.max(i64::try_from(update.seq).unwrap_or(0));
-            }
-            if last <= doc.applied_seq {
+            if read.through <= doc.applied_seq {
                 return Ok(());
             }
-            match self.db.apply_remote_doc(doc.note_id, &updates).await? {
+            match self.db.apply_remote_doc(doc.note_id, &read.updates).await? {
                 RemoteDoc::MissingNote => return Ok(()),
                 RemoteDoc::Changed { .. } => self.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::Notes], note_id: Some(doc.note_id) }),
                 RemoteDoc::Unchanged => {}
             }
-            doc.applied_seq = last;
+            doc.applied_seq = read.through;
             self.db.save_shared_doc(doc).await?;
-            if !log.more {
+            if read.waiting || !log.more {
                 break;
             }
         }
@@ -463,6 +461,38 @@ pub(super) async fn remove_copy(db: &Db, events: &Events, share: &NoteShare, tel
     Ok(())
 }
 
+/// What of one page of a shared body's log this computer can take in.
+struct LogRead {
+    /// The snapshot's and updates' contents that opened, in order.
+    updates: Vec<Vec<u8>>,
+    /// The sequence number read through: everything up to it opened or never will.
+    through: i64,
+    /// Stopped at one that may open once the roster is loaded again.
+    waiting: bool,
+}
+
+impl LogRead {
+    /// Reads `log` after `applied`, skipping what never opens and stopping before the first that
+    /// may open later, so nothing after it is taken as read.
+    fn of(space: &Space, object: Uuid, log: &proto::DocLog, applied: i64) -> Self {
+        let mut read = Self { updates: Vec::new(), through: applied, waiting: false };
+        let snapshot = log.snapshot.iter().map(|snapshot| (Kind::DocumentSnapshot, snapshot.seq, &snapshot.envelope));
+        let updates = log.updates.iter().map(|update| (Kind::DocumentUpdate, update.seq, &update.envelope));
+        for (kind, seq, envelope) in snapshot.chain(updates) {
+            match space.open(envelope, kind, object) {
+                Ok((_, bytes)) => read.updates.push(bytes),
+                Err(Unopened::NotYet) => {
+                    read.waiting = true;
+                    break;
+                }
+                Err(Unopened::Invalid) => tracing::warn!("a shared note update didn't verify as written by an editor; left out"),
+            }
+            read.through = read.through.max(i64::try_from(seq).unwrap_or(0));
+        }
+        read
+    }
+}
+
 /// Whether a space already holds a note other than `note`. A space holds one note, so a record or
 /// body naming another is refused rather than written over a note here.
 async fn holds_another(db: &Db, space: Uuid, note: Id) -> SyncResult<bool> {
@@ -485,12 +515,74 @@ fn removed_notice(owner: &str, title: &str) -> ToastRequest {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::Arc;
 
+    use cilica_crypto::{DeviceKeys, Role, SpaceKey};
     use cilica_domain::RecordingSink;
     use cilica_store::NewNote;
 
     use super::*;
+    use crate::sharing::testing::{Person, roster};
+
+    /// A page of a body's log: each envelope at the next sequence number.
+    fn log(envelopes: Vec<Vec<u8>>) -> proto::DocLog {
+        let updates = envelopes.into_iter().zip(1..).map(|(envelope, seq)| proto::DocUpdate { seq, envelope }).collect();
+        proto::DocLog { doc_id: String::new(), snapshot: None, updates, more: false }
+    }
+
+    /// The texts a read took in.
+    fn texts(read: &LogRead) -> Vec<String> {
+        read.updates.iter().map(|bytes| String::from_utf8_lossy(bytes).into_owned()).collect()
+    }
+
+    #[test]
+    fn a_body_waits_at_an_update_it_cant_check_yet_and_skips_one_that_never_will() {
+        let (space, note) = (Uuid::now_v7(), Uuid::now_v7());
+        let (zero, one) = (SpaceKey::generate(), SpaceKey::generate());
+        let (ada, mia, kim) = (Person::new("ada@example.com"), Person::new("mia@example.com"), Person::new("kim@example.com"));
+        let grants = vec![ada.grant(space, 0, &zero, &ada, Role::Owner), ada.grant(space, 0, &zero, &mia, Role::Editor)];
+        let listed = roster(space, 0, &[(&ada, true, 3), (&mia, true, 2)], grants);
+        let held = Space::for_tests(space, BTreeMap::from([(0, zero.clone())]), listed);
+
+        // A forged signature never opens; Kim, whom this roster doesn't list yet, may
+        let forged = {
+            let mut impostor = Person::new("mia@example.com");
+            impostor.device = mia.device;
+            impostor.device_keys = DeviceKeys::generate();
+            impostor.update(space, 0, &zero, note, "forged")
+        };
+        let page = log(vec![ada.update(space, 0, &zero, note, "one"), forged, kim.update(space, 0, &zero, note, "new member"), ada.update(space, 0, &zero, note, "after")]);
+        let read = LogRead::of(&held, note, &page, 0);
+        assert_eq!((texts(&read), read.through, read.waiting), (vec!["one".to_string()], 2, true));
+
+        // So does anything at an epoch whose key hasn't reached this computer
+        let read = LogRead::of(&held, note, &log(vec![ada.update(space, 1, &one, note, "next key")]), 0);
+        assert_eq!((texts(&read), read.through, read.waiting), (vec![], 0, true));
+    }
+
+    #[test]
+    fn after_a_role_is_lowered_what_was_written_before_still_counts_and_nothing_new_does() {
+        let (space, note) = (Uuid::now_v7(), Uuid::now_v7());
+        let (zero, one) = (SpaceKey::generate(), SpaceKey::generate());
+        let (ada, mia, kim) = (Person::new("ada@example.com"), Person::new("mia@example.com"), Person::new("kim@example.com"));
+        // Mia edited at epoch 0, was lowered to viewer there, and the note moved to epoch 1
+        let grants = vec![
+            ada.grant(space, 0, &zero, &ada, Role::Owner),
+            ada.grant(space, 0, &zero, &mia, Role::Editor),
+            ada.grant(space, 0, &zero, &mia, Role::Viewer),
+            ada.grant(space, 1, &one, &ada, Role::Owner),
+            ada.grant(space, 1, &one, &mia, Role::Viewer),
+        ];
+        let listed = roster(space, 1, &[(&ada, true, 3), (&mia, true, 1)], grants);
+        let held = Space::for_tests(space, BTreeMap::from([(0, zero.clone()), (1, one.clone())]), listed);
+
+        // Someone catching up keeps her earlier edit; an older update from nobody the roster lists
+        // never opens; her new one waits rather than counting
+        let page = log(vec![mia.update(space, 0, &zero, note, "before"), kim.update(space, 0, &zero, note, "stranger"), mia.update(space, 1, &one, note, "after")]);
+        let read = LogRead::of(&held, note, &page, 0);
+        assert_eq!((texts(&read), read.through, read.waiting), (vec!["before".to_string()], 2, true));
+    }
 
     /// A note shared by Sam Lee, here on this computer.
     async fn shared_note(db: &Db, title: &str) -> NoteShare {

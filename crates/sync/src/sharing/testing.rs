@@ -2,7 +2,8 @@
 //! server lists them, verified the way [`VerifiedRoster::verify`] verifies a real one.
 
 use base64ct::{Base64UrlUnpadded, Encoding};
-use cilica_crypto::{AccountKeys, DeviceKeys, Role, SpaceEpoch, SpaceKey};
+use cilica_crypto::plaintext::frame;
+use cilica_crypto::{AccountKeys, DeviceKeys, EnvelopeHeader, Kind, Role, SpaceEpoch, SpaceKey};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -67,6 +68,12 @@ impl Person {
             "wrapped": b64(grant.wrapped()),
             "signature": b64(&grant.signature()),
         })
+    }
+
+    /// A body update for `note` this person's device seals under `key` at `epoch`.
+    pub fn update(&self, space: Uuid, epoch: u32, key: &SpaceKey, note: Uuid, text: &str) -> Vec<u8> {
+        let header = EnvelopeHeader { kind: Kind::DocumentUpdate, space_id: crypto_id(space), epoch, object_id: crypto_id(note), author_device_id: crypto_id(self.device) };
+        self.device_keys.seal_envelope(&header, key, &frame(text.as_bytes()))
     }
 
     /// This person's device saying it added `email` to `space` with `role` (crypto.md §19).

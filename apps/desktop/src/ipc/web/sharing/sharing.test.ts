@@ -14,6 +14,7 @@ import { ServerClient } from "../server/client";
 import { MemoryVault, SyncStore } from "../sync/store";
 import type { Vault } from "../vault/vault";
 import { WebSharing } from "./sharing";
+import type { SharedSpace } from "./space";
 import { encodedGrant, person, type TestPerson, TestSpace } from "./testing";
 
 const core = testCore();
@@ -390,6 +391,35 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     const body = core.markdown(state ? [state] : []);
     expect(body).toContain("Mia was here.");
     expect(body).not.toContain("Mia again.");
+    sharing.close();
+  });
+
+  it("waits at an update under a key it doesn't hold yet, then reads it once it does", async () => {
+    const { space } = sharedNote();
+    const bob = person(core, "Bob");
+    space.members.push({ person: bob, role: 1 });
+    space.grantTo(bob, 1);
+    const { sharing } = await sharingFor(space, bob);
+    const body = () => {
+      const state = sharing.notes().get(space.noteId)?.store.docs.get(space.noteId)?.state;
+      return core.markdown(state ? [state] : []);
+    };
+    expect(body()).toContain("Ship it.");
+
+    // Ada moves the note to a new key and writes under it; the update arrives before Bob's key
+    space.rotate();
+    space.writeBody("# Launch\n\nShip it.\n\nUnder the new key.");
+    const held = (sharing as unknown as { spaces: Map<string, SharedSpace> }).spaces.get(
+      space.spaceId,
+    );
+    await held?.pull();
+    expect(body()).not.toContain("Under the new key.");
+    expect(held?.store.docs.get(space.noteId)?.appliedSeq).toBe(1);
+
+    // Once the key is here, the next look reads it
+    sharing.refresh();
+    await sharing.settled();
+    expect(body()).toContain("Under the new key.");
     sharing.close();
   });
 
