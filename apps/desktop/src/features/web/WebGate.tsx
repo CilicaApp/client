@@ -5,13 +5,14 @@
  * first device it makes the keys by itself (encryption isn't optional) and shows the recovery key
  * until the person confirms they saved it; otherwise it unlocks with a passkey, approval from
  * another device or the recovery key. After the account started over somewhere else, it says so
- * before making new keys. Then the notes open.
+ * before making new keys. Then the notes open, and stay open: when the keys need the person after
+ * that, a dialog over them asks (`KeysDialog`), so the page never has to load again.
  *
  * Each screen is a browser page of one kind (ScenePage): a wait while the keys are checked, asks
  * for every step, and faults when the server can't be reached or its keys don't match.
  */
 import { KeyRound, Lock, LogOut, RotateCw } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   EncryptionProblem,
   EnterRecoveryKey,
@@ -48,13 +49,27 @@ import {
   Spinner,
 } from "@/ui";
 import { gatePage, gateStage } from "./gateStage";
+import { KeysDialog } from "./KeysDialog";
 
 export function WebGate({ children }: { children: ReactNode }) {
   const { data: status, error } = useEncryptionStatus();
+  // A recovery key made here is saved before the notes open
+  const ready = status?.type === "ready" && status.recovery_key_saved;
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (ready) setOpened(true);
+  }, [ready]);
+
+  // Once open, the notes stay; anything the keys need from the person is asked over them
+  if (opened || ready)
+    return (
+      <>
+        {children}
+        {status && <KeysDialog status={status} />}
+      </>
+    );
   if (error) return <Problem error={error} />;
   if (!status || status.type === "checking" || status.type === "off") return <Opening />;
-  // A recovery key made here is saved before the notes open
-  if (status.type === "ready" && status.recovery_key_saved) return children;
   return <Gate status={status} />;
 }
 

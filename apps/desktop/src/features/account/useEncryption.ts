@@ -31,7 +31,7 @@ export function useEncryptionStatus(check = false) {
 
 /**
  * Everything the encryption flow does, shared by the setup step and Settings: set up, unlock by
- * approval or recovery key, and show a recovery key until it is confirmed.
+ * approval or recovery key, show a recovery key until it is confirmed, and check the keys again.
  */
 export function useEncryptionFlow() {
   const queryClient = useQueryClient();
@@ -80,6 +80,10 @@ export function useEncryptionFlow() {
     mutationFn: () => api.encryptionStartFresh(),
     onSuccess: settle,
   });
+  const checkAgain = useMutation({
+    mutationFn: () => api.encryptionRefresh(),
+    onSuccess: settle,
+  });
   const openPasskeyPage = useMutation({
     mutationFn: () => api.encryptionOpenPasskeyPage(),
     onError: (error) =>
@@ -99,6 +103,7 @@ export function useEncryptionFlow() {
     recover,
     unlockWithPasskey,
     startFresh,
+    checkAgain,
     openPasskeyPage,
   };
 }
