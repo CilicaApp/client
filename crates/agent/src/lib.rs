@@ -200,8 +200,12 @@ impl Agent {
         cilica_domain::AssistantImageSupport { sees_images, model_name: Self::model_name(model) }
     }
 
-    /// The model as people know it: "Qwen3 8B", "Claude Sonnet 5.5", "Claude Code", or the model id.
+    /// The model as people know it: the name you gave it, else "Qwen3 8B", "Claude Sonnet 5.5",
+    /// "Claude Code", or the model id.
     pub fn model_name(model: &AiModel) -> String {
+        if let Some(name) = model.custom_name() {
+            return name.to_string();
+        }
         match model.provider {
             ProviderKind::ClaudeCode => "Claude Code".to_string(),
             ProviderKind::Anthropic => cilica_llm::anthropic::model_display_name(&model.model),

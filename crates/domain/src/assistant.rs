@@ -409,6 +409,11 @@ pub struct AiModelStatus {
     pub on_device: bool,
     /// A key is stored in the OS keychain (the key itself never crosses IPC).
     pub has_key: bool,
+    /// The key's last 4 characters, so you can tell keys apart. `None` without a key.
+    pub key_hint: Option<String>,
+    /// The other added models that read the same key, in list order. Replacing the key changes
+    /// theirs too, and removing this model leaves the key to them.
+    pub shares_key_with: Vec<String>,
     /// Ready to answer: key present, server reachable or CLI signed in.
     pub ready: bool,
     /// When not ready, what to do about it.

@@ -308,6 +308,15 @@ export const commands = {
 	 */
 	setProviderKey: (kind: ProviderKind, baseUrl: string | null, key: string) => __TAURI_INVOKE<string | null>("set_provider_key", { kind, baseUrl, key }),
 	clearProviderKey: (kind: ProviderKind, baseUrl: string | null) => __TAURI_INVOKE<null>("clear_provider_key", { kind, baseUrl }),
+	/**
+	 *  Check a model's key against its server and, when the server accepts it, save it in the
+	 *  keychain for that model and every model sharing its key. The model need not be added yet, so
+	 *  a new model's key is checked before the model is. A rejected key is an error and nothing is
+	 *  saved. `Some(note)` means the key is saved but could not be checked just now.
+	 */
+	setModelKey: (model: AiModel_Deserialize, key: string) => __TAURI_INVOKE<string | null>("set_model_key", { model, key }),
+	/**  Remove the key a model reads from the keychain. Call it once no added model reads that key. */
+	clearModelKey: (model: AiModel_Deserialize) => __TAURI_INVOKE<null>("clear_model_key", { model }),
 	detectClaudeCode: () => __TAURI_INVOKE<ClaudeCodeStatus_Serialize>("detect_claude_code"),
 	/**
 	 *  Whether Cilica, with the provider and model chosen now, can look at the images in notes.
@@ -1010,6 +1019,13 @@ export type AiModelStatus_Deserialize = {
 	on_device: boolean,
 	/**  A key is stored in the OS keychain (the key itself never crosses IPC). */
 	has_key: boolean,
+	/**  The key's last 4 characters, so you can tell keys apart. `None` without a key. */
+	key_hint?: string | null,
+	/**
+	 *  The other added models that read the same key, in list order. Replacing the key changes
+	 *  theirs too, and removing this model leaves the key to them.
+	 */
+	shares_key_with: string[],
 	/**  Ready to answer: key present, server reachable or CLI signed in. */
 	ready: boolean,
 	/**  When not ready, what to do about it. */
@@ -1030,6 +1046,13 @@ export type AiModelStatus_Serialize = {
 	on_device: boolean,
 	/**  A key is stored in the OS keychain (the key itself never crosses IPC). */
 	has_key: boolean,
+	/**  The key's last 4 characters, so you can tell keys apart. `None` without a key. */
+	key_hint: string | null,
+	/**
+	 *  The other added models that read the same key, in list order. Replacing the key changes
+	 *  theirs too, and removing this model leaves the key to them.
+	 */
+	shares_key_with: string[],
 	/**  Ready to answer: key present, server reachable or CLI signed in. */
 	ready: boolean,
 	/**  When not ready, what to do about it. */
@@ -1045,6 +1068,14 @@ export type AiModel_Deserialize = {
 	model: string,
 	/**  The server, for OpenAI-compatible and Ollama providers. `None` is the provider's default. */
 	base_url?: string | null,
+	/**  The name you gave it in Settings › AI. `None` (or blank) shows the provider's name for it. */
+	name?: string | null,
+	/**
+	 *  Which keychain key it reads: models with the same id share one key. `None` reads the
+	 *  provider's key (one per provider and server), the one saved before keys were kept per
+	 *  model, so models added before then keep working without moving a key.
+	 */
+	key_id?: string | null,
 };
 
 /**  A model the user added in Settings › AI: where it runs and what the provider calls it. */
@@ -1056,6 +1087,14 @@ export type AiModel_Serialize = {
 	model: string,
 	/**  The server, for OpenAI-compatible and Ollama providers. `None` is the provider's default. */
 	base_url: string | null,
+	/**  The name you gave it in Settings › AI. `None` (or blank) shows the provider's name for it. */
+	name: string | null,
+	/**
+	 *  Which keychain key it reads: models with the same id share one key. `None` reads the
+	 *  provider's key (one per provider and server), the one saved before keys were kept per
+	 *  model, so models added before then keep working without moving a key.
+	 */
+	key_id: string | null,
 };
 
 export type AiSettings = AiSettings_Serialize | AiSettings_Deserialize;

@@ -50,8 +50,22 @@ export function defaultSettings(onboardingDone: boolean): Settings {
     },
     ai: {
       models: [
-        { id: "standard", provider: "anthropic", model: "claude-sonnet-5-5", base_url: null },
-        { id: "small", provider: "anthropic", model: "claude-haiku-5-5", base_url: null },
+        {
+          id: "standard",
+          provider: "anthropic",
+          model: "claude-sonnet-5-5",
+          base_url: null,
+          name: null,
+          key_id: null,
+        },
+        {
+          id: "small",
+          provider: "anthropic",
+          model: "claude-haiku-5-5",
+          base_url: null,
+          name: null,
+          key_id: null,
+        },
       ],
       model_id: "standard",
       small_model_id: "small",
@@ -130,8 +144,13 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
       current.ai,
       input.ai && {
         ...input.ai,
-        // A model sent without a server has none, as serde reads a missing Option.
-        models: input.ai.models.map((m) => ({ ...m, base_url: m.base_url ?? null })),
+        // A model sent without a server, name or key id has none, as serde reads a missing Option.
+        models: input.ai.models.map((m) => ({
+          ...m,
+          base_url: m.base_url ?? null,
+          name: m.name ?? null,
+          key_id: m.key_id ?? null,
+        })),
       },
     ),
     sounds: pick(current.sounds, input.sounds),

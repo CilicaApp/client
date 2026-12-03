@@ -6,6 +6,7 @@ export * from "./Band";
 export * from "./Button";
 export * from "./Checkbox";
 export * from "./Chip";
+export * from "./ChoiceCards";
 export * from "./CilicaMarker";
 export * from "./Collapse";
 export * from "./Composer";

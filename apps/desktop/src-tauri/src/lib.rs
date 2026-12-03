@@ -138,6 +138,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::assistant::cancel_gist_backfill,
             commands::assistant::set_provider_key,
             commands::assistant::clear_provider_key,
+            commands::assistant::set_model_key,
+            commands::assistant::clear_model_key,
             commands::assistant::detect_claude_code,
             commands::assistant::assistant_image_support,
             commands::ollama::get_ollama_status,

@@ -26,7 +26,14 @@ export type SeedKind = "demo" | "empty";
 
 /** A local model beside the defaults, so the composer's model picker has something to show. */
 function withLocalModel(settings: Settings): Settings {
-  const local = { id: "local", provider: "ollama", model: "qwen3:8b", base_url: null } as const;
+  const local = {
+    id: "local",
+    provider: "ollama",
+    model: "qwen3:8b",
+    base_url: null,
+    name: null,
+    key_id: null,
+  } as const;
   return { ...settings, ai: { ...settings.ai, models: [...settings.ai.models, local] } };
 }
 
@@ -57,6 +64,7 @@ export function createState(seed: SeedKind, now: number = Date.now()): MockState
       accessibility: "not_determined",
     },
     providerKeys: [],
+    keyHints: {},
     recording: idleRecording(),
   };
   if (seed === "empty") return base;

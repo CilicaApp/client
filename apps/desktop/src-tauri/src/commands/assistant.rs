@@ -3,9 +3,11 @@
 //! Every command here is part of the IPC contract in `src/ipc/bindings.ts`. Keep names, arguments and
 //! return types as they are unless the orchestrator agrees to a change; replace the stub bodies.
 //!
-//! API keys live only in the OS keychain (service `app.cilica.desktop`, one entry per provider, or per
-//! server for OpenAI-compatible ones). They
-//! are read on demand by the provider's key loader and never logged, stored in SQLite or sent over IPC.
+//! API keys live only in the OS keychain (service `app.cilica.desktop`). A model with a `key_id`
+//! reads the entry `key:<key_id>`, and models with the same id share it; one without reads its
+//! provider's entry (one per provider, or per server for OpenAI-compatible ones), as every model did
+//! before keys were kept per model. Keys are read on demand by the provider's key loader and never
+//! logged, stored in SQLite or sent over IPC; only their last 4 characters are shown.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -73,8 +75,9 @@ static KEY_CACHE: std::sync::LazyLock<KeyCache> = std::sync::LazyLock::new(KeyCa
 /// read when a server has no key of its own.
 const SHARED_COMPAT_ACCOUNT: &str = "openai_compat";
 
-/// The OS keychain, read through [`KeyCache`]: one entry for Anthropic, and one per server for
-/// OpenAI-compatible providers, so OpenRouter and Groq can each have their key.
+/// The OS keychain, read through [`KeyCache`]. A model with a key id reads `key:<id>`; one without
+/// reads its provider's entry: one for Anthropic, and one per server for OpenAI-compatible
+/// providers, so OpenRouter and Groq can each have their key.
 pub struct KeyStore;
 
 impl KeyStore {
@@ -90,6 +93,12 @@ impl KeyStore {
         }
     }
 
+    /// Keychain account a model reads: its key id's, else its provider's. `None` when it takes no key.
+    fn model_account(model: &AiModel) -> Option<String> {
+        let provider = Self::account(model.provider, model.server())?;
+        Some(model.key().map_or(provider, |id| format!("key:{id}")))
+    }
+
     fn read(account: &str) -> Option<String> {
         KEY_CACHE.get_or_load(account, || crate::keychain::read(account).map_err(|_| ()))
     }
@@ -101,13 +110,37 @@ impl KeyStore {
         Self::read(&account).or_else(|| (account != SHARED_COMPAT_ACCOUNT && kind == ProviderKind::OpenaiCompat).then(|| Self::read(SHARED_COMPAT_ACCOUNT)).flatten())
     }
 
+    /// The key a model reads: its own (or shared) one, else its provider's.
+    pub fn get_for(model: &AiModel) -> Option<String> {
+        match model.key() {
+            Some(_) => Self::read(&Self::model_account(model)?),
+            None => Self::get(model.provider, model.server()),
+        }
+    }
+
+    fn write(account: &str, key: &str) -> AppResult<()> {
+        crate::keychain::write(account, key)
+            .map_err(|_| AppError::unavailable("Cilica could not save the key in your keychain. Check that the keychain is unlocked and try again."))?;
+        KEY_CACHE.put(account, Some(key.to_string()).filter(|k| !k.trim().is_empty()));
+        Ok(())
+    }
+
+    fn delete(account: &str) -> AppResult<()> {
+        crate::keychain::delete(account).map_err(|_| AppError::unavailable("Cilica could not remove the key from your keychain. Try again."))?;
+        KEY_CACHE.put(account, None);
+        Ok(())
+    }
+
     /// Saves the key in the keychain and updates the cache.
     pub fn set(kind: ProviderKind, base_url: Option<&str>, key: &str) -> AppResult<()> {
         let account = Self::account(kind, base_url).ok_or_else(|| AppError::invalid("This provider doesn't use a key."))?;
-        crate::keychain::write(&account, key)
-            .map_err(|_| AppError::unavailable("Cilica could not save the key in your keychain. Check that the keychain is unlocked and try again."))?;
-        KEY_CACHE.put(&account, Some(key.to_string()).filter(|k| !k.trim().is_empty()));
-        Ok(())
+        Self::write(&account, key)
+    }
+
+    /// Saves the key a model reads, for every model that shares it.
+    pub fn set_for(model: &AiModel, key: &str) -> AppResult<()> {
+        let account = Self::model_account(model).ok_or_else(|| AppError::invalid("This model doesn't use a key."))?;
+        Self::write(&account, key)
     }
 
     /// Removes the key from the keychain and the cache, along with the shared one this server
@@ -119,15 +152,41 @@ impl KeyStore {
             accounts.push(SHARED_COMPAT_ACCOUNT.to_string());
         }
         for account in accounts {
-            crate::keychain::delete(&account).map_err(|_| AppError::unavailable("Cilica could not remove the key from your keychain. Try again."))?;
-            KEY_CACHE.put(&account, None);
+            Self::delete(&account)?;
         }
         Ok(())
     }
 
-    fn loader(kind: ProviderKind, base_url: Option<String>) -> KeyLoader {
-        Arc::new(move || KeyStore::get(kind, base_url.as_deref()))
+    /// Removes the key a model reads.
+    pub fn clear_for(model: &AiModel) -> AppResult<()> {
+        match model.key() {
+            Some(_) => Self::model_account(model).map_or(Ok(()), |account| Self::delete(&account)),
+            None => Self::clear(model.provider, model.server()),
+        }
     }
+
+    /// Reads the model's key when a request needs it, so a key replaced meanwhile is used at once.
+    fn loader(model: &AiModel) -> KeyLoader {
+        let model = model.clone();
+        Arc::new(move || KeyStore::get_for(&model))
+    }
+
+    /// Which added models read the same key, as groups of ids. Models that take no key are left out.
+    fn sharing(models: &[AiModel]) -> std::collections::HashMap<String, Vec<String>> {
+        let mut groups: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for model in models {
+            if let Some(account) = Self::model_account(model) {
+                groups.entry(account).or_default().push(model.id.clone());
+            }
+        }
+        groups
+    }
+}
+
+/// The last 4 characters of a key, so keys can be told apart without showing them.
+fn key_hint(key: &str) -> Option<String> {
+    let chars: Vec<char> = key.trim().chars().collect();
+    (chars.len() >= 8).then(|| chars[chars.len() - 4..].iter().collect())
 }
 
 /// The host (and port) of a server address, lowercased: `https://OpenRouter.ai/api/v1` → `openrouter.ai`.
@@ -170,14 +229,20 @@ fn is_local(base_url: &str) -> bool {
 }
 
 impl AppProviders {
+    /// The provider for a model, reading its key from the keychain.
     fn build(&self, model: &AiModel) -> AppResult<Arc<dyn Provider>> {
+        let key = KeyStore::get_for(model).is_some().then(|| KeyStore::loader(model));
+        self.build_with(model, key)
+    }
+
+    /// The provider for a model with the given key. Anthropic needs a key; OpenAI-compatible
+    /// servers do unless they run on this computer.
+    fn build_with(&self, model: &AiModel, key: Option<KeyLoader>) -> AppResult<Arc<dyn Provider>> {
         Ok(match model.provider {
             ProviderKind::Anthropic => {
                 // Fail fast with what to do, so turns, summaries and chips do not wait on the network.
-                if KeyStore::get(ProviderKind::Anthropic, None).is_none() {
-                    return Err(AppError::unavailable("Add your Anthropic API key in Settings › AI to use Cilica."));
-                }
-                Arc::new(AnthropicProvider::new(KeyStore::loader(ProviderKind::Anthropic, None)))
+                let key = key.ok_or_else(|| AppError::unavailable("Add your Anthropic API key in Settings › AI to use Cilica."))?;
+                Arc::new(AnthropicProvider::new(key))
             }
             ProviderKind::OpenaiCompat => {
                 let base = model
@@ -185,11 +250,9 @@ impl AppProviders {
                     .ok_or_else(|| AppError::unavailable("Add the server address for your OpenAI-compatible provider in Settings › AI."))?
                     .to_string();
                 // Local servers (LM Studio) work without a key; others need one.
-                let has_key = KeyStore::get(ProviderKind::OpenaiCompat, Some(&base)).is_some();
-                if !has_key && !is_local(&base) {
+                if key.is_none() && !is_local(&base) {
                     return Err(AppError::unavailable(format!("Add your {} API key in Settings › AI to use Cilica.", compat_name(&base))));
                 }
-                let key = has_key.then(|| KeyStore::loader(ProviderKind::OpenaiCompat, Some(base.clone())));
                 Arc::new(OpenAiCompatProvider::new(compat_name(&base), base, key))
             }
             ProviderKind::Ollama => Arc::new(OpenAiCompatProvider::ollama(model.server().map(str::to_string))),
@@ -461,8 +524,9 @@ fn provider_name(model: &AiModel) -> &'static str {
 }
 
 /// An added model as the UI shows it: its names, and whether it can answer now.
-async fn status_of(app: &AppHandle, model: &AiModel, ollama: &mut OllamaTags, claude_code: &mut Option<ClaudeCodeStatus>) -> AiModelStatus {
-    let has_key = KeyStore::get(model.provider, model.server()).is_some();
+async fn status_of(app: &AppHandle, model: &AiModel, shares_key_with: Vec<String>, ollama: &mut OllamaTags, claude_code: &mut Option<ClaudeCodeStatus>) -> AiModelStatus {
+    let key = KeyStore::get_for(model);
+    let has_key = key.is_some();
     let services = (model.provider == ProviderKind::Cilica).then(|| super::server_services::services(app)).flatten();
     let problem = match model.provider {
         ProviderKind::Anthropic => (!has_key).then(|| "Add your Anthropic API key to use this model.".to_string()),
@@ -504,12 +568,14 @@ async fn status_of(app: &AppHandle, model: &AiModel, ollama: &mut OllamaTags, cl
         provider: model.provider,
         model: model.model.clone(),
         base_url: model.base_url.clone(),
-        // "Claude" is said by the provider name beside it.
-        name: name.strip_prefix("Claude ").filter(|_| model.provider == ProviderKind::Anthropic).map(str::to_string).unwrap_or(name),
+        // "Claude" is said by the provider name beside it, unless you named it yourself.
+        name: name.strip_prefix("Claude ").filter(|_| model.provider == ProviderKind::Anthropic && model.custom_name().is_none()).map(str::to_string).unwrap_or(name),
         provider_name: provider_name(model).to_string(),
         on_device: model.provider == ProviderKind::Ollama && cilica_llm::ollama::is_local_root(&cilica_llm::ollama::root_url(model.server()))
             || model.provider == ProviderKind::OpenaiCompat && model.server().is_some_and(is_local),
         has_key,
+        key_hint: key.as_deref().and_then(key_hint),
+        shares_key_with,
         ready: problem.is_none(),
         problem,
     }
@@ -521,9 +587,14 @@ async fn status_of(app: &AppHandle, model: &AiModel, ollama: &mut OllamaTags, cl
 pub async fn get_ai_models(state: State<'_, AssistantState>) -> AppResult<Vec<AiModelStatus>> {
     let settings = state.providers.ai_settings().await;
     let (mut ollama, mut claude_code) = (OllamaTags::default(), None);
+    let groups = KeyStore::sharing(&settings.models);
     let mut out = Vec::with_capacity(settings.models.len());
     for model in &settings.models {
-        out.push(status_of(&state.providers.app, model, &mut ollama, &mut claude_code).await);
+        let others = KeyStore::model_account(model)
+            .and_then(|account| groups.get(&account))
+            .map(|ids| ids.iter().filter(|id| **id != model.id).cloned().collect())
+            .unwrap_or_default();
+        out.push(status_of(&state.providers.app, model, others, &mut ollama, &mut claude_code).await);
     }
     Ok(out)
 }
@@ -588,6 +659,36 @@ pub async fn set_provider_key(state: State<'_, AssistantState>, kind: ProviderKi
     })
 }
 
+/// Check a model's key against its server and, when the server accepts it, save it in the
+/// keychain for that model and every model sharing its key. The model need not be added yet, so
+/// a new model's key is checked before the model is. A rejected key is an error and nothing is
+/// saved. `Some(note)` means the key is saved but could not be checked just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_model_key(state: State<'_, AssistantState>, model: AiModel, key: String) -> AppResult<Option<String>> {
+    let key = key.trim().to_string();
+    if key.is_empty() {
+        return Err(AppError::invalid("Paste a key first."));
+    }
+    let candidate = key.clone();
+    let provider = state.providers.build_with(&model, Some(Arc::new(move || Some(candidate.clone()))))?;
+    let note = match tokio::time::timeout(std::time::Duration::from_secs(15), provider.verify()).await {
+        Ok(Ok(())) => None,
+        Ok(Err(e @ LlmError::Auth { .. })) => return Err(e.into()),
+        Ok(Err(e)) => Some(format!("Saved. {e}")),
+        Err(_) => Some("Saved. Cilica could not check the key just now.".into()),
+    };
+    KeyStore::set_for(&model, &key)?;
+    Ok(note)
+}
+
+/// Remove the key a model reads from the keychain. Call it once no added model reads that key.
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_model_key(model: AiModel) -> AppResult<()> {
+    KeyStore::clear_for(&model)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_provider_key(kind: ProviderKind, base_url: Option<String>) -> AppResult<()> {
@@ -606,7 +707,9 @@ mod tests {
 
     use cilica_domain::ProviderKind;
 
-    use super::{KeyCache, KeyStore, host_of};
+    use cilica_domain::AiModel;
+
+    use super::{KeyCache, KeyStore, host_of, key_hint};
 
     /// OpenAI-compatible keys are kept per server host; other providers ignore the server.
     #[test]
@@ -620,6 +723,50 @@ mod tests {
         assert_eq!(account(ProviderKind::Anthropic, Some("https://example.com")).as_deref(), Some("anthropic"));
         assert_eq!(account(ProviderKind::Ollama, None), None);
         assert_eq!(host_of("https://user:pw@Host.example:8080/v1?x=1").as_deref(), Some("host.example:8080"));
+    }
+
+    /// A model with a key id reads its own entry; one without reads its provider's, so models
+    /// added before keys were kept per model keep working. Models that take no key have none.
+    #[test]
+    fn a_model_reads_its_own_key_or_its_providers() {
+        let mut claude = AiModel::new(ProviderKind::Anthropic, "claude-sonnet-5-5", None);
+        assert_eq!(KeyStore::model_account(&claude).as_deref(), Some("anthropic"));
+        claude.key_id = Some("k1".into());
+        assert_eq!(KeyStore::model_account(&claude).as_deref(), Some("key:k1"));
+        claude.key_id = Some("  ".into());
+        assert_eq!(KeyStore::model_account(&claude).as_deref(), Some("anthropic"));
+
+        let groq = AiModel::new(ProviderKind::OpenaiCompat, "llama-3.3-70b", Some("https://api.groq.com/openai/v1".into()));
+        assert_eq!(KeyStore::model_account(&groq).as_deref(), Some("openai_compat:api.groq.com"));
+
+        let mut local = AiModel::new(ProviderKind::Ollama, "qwen3:8b", None);
+        local.key_id = Some("k1".into());
+        assert_eq!(KeyStore::model_account(&local), None);
+    }
+
+    /// Models with the same key id, or none on the same provider, are told they share a key.
+    #[test]
+    fn groups_models_that_read_the_same_key() {
+        let with_key = |id: &str, key: Option<&str>| {
+            let mut m = AiModel::new(ProviderKind::Anthropic, "claude-haiku-5-5", None);
+            m.id = id.into();
+            m.key_id = key.map(Into::into);
+            m
+        };
+        let models = vec![with_key("a", None), with_key("b", None), with_key("c", Some("k1")), with_key("d", Some("k1")), with_key("e", Some("k2")), AiModel::new(ProviderKind::Ollama, "qwen3:8b", None)];
+        let groups = KeyStore::sharing(&models);
+        assert_eq!(groups.get("anthropic"), Some(&vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(groups.get("key:k1"), Some(&vec!["c".to_string(), "d".to_string()]));
+        assert_eq!(groups.get("key:k2"), Some(&vec!["e".to_string()]));
+        assert_eq!(groups.len(), 3);
+    }
+
+    /// Only the last 4 characters are shown, and only for a key long enough to keep the rest hidden.
+    #[test]
+    fn hints_at_a_key_by_its_last_four_characters() {
+        assert_eq!(key_hint(" sk-ant-api03-abcd1234 ").as_deref(), Some("1234"));
+        assert_eq!(key_hint("short"), None);
+        assert_eq!(key_hint("sk-ant-é€ab").as_deref(), Some("é€ab"));
     }
 
     /// A found key is read once and then served from memory.

@@ -10,6 +10,7 @@ import { SYSTEM_SETTINGS, THIS_DEVICE } from "@/app/platform";
 import { qk } from "@/app/queryKeys";
 import { api, errorMessage } from "@/ipc/client";
 import type {
+  AiModel,
   LocalLlmModel,
   ModelDownloadProgress,
   ModelUse,
@@ -456,6 +457,33 @@ export function useProviderKey() {
       toast.error("The key was not removed", { description: errorMessage(error) }),
   });
   return { save, clear };
+}
+
+/**
+ * A model's key. `check` sends a key to the model's server and saves it in the keychain only
+ * when the server accepts it, so a new model's key is checked before the model is added; it
+ * resolves with what the check found and rejects when the key was not saved. `clear` takes a key
+ * no model reads any more out of the keychain.
+ */
+export function useModelKey() {
+  const queryClient = useQueryClient();
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: qk.aiModels });
+  const check = useMutation({
+    mutationFn: async ({ model, key }: { model: AiModel; key: string }): Promise<KeyCheck> => {
+      const note = await api.setModelKey(model, key);
+      return note ? { ok: false, message: note } : { ok: true, message: "The key works." };
+    },
+    onSuccess: refresh,
+  });
+  const clear = useMutation({
+    mutationFn: (model: AiModel) => api.clearModelKey(model),
+    onSuccess: refresh,
+    onError: (error) =>
+      toast.error("The key was not removed from your keychain", {
+        description: errorMessage(error),
+      }),
+  });
+  return { check, clear };
 }
 
 export function useClaudeCode(enabled: boolean) {

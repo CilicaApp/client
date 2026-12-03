@@ -49,6 +49,8 @@ export interface MockState {
   permissions: Permissions;
   /** Keychain accounts with a key (see `keyAccount`). The key itself is never kept. */
   providerKeys: string[];
+  /** The last 4 characters of each saved key, by account, as the app shows them. */
+  keyHints: Record<string, string>;
   recording: RecordingState;
 }
 
