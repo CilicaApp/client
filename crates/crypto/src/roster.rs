@@ -188,7 +188,7 @@ impl Roster {
                 if cert.link_id() != *link_id {
                     continue;
                 }
-                let Some(granter) = devices.get(&cert.granter_device_id()).filter(|(account, _)| roster.owners.values().any(|owner| owner == account)) else { continue };
+                let Some(granter) = devices.get(&cert.granter_device_id()).filter(|(account, _)| roster.has_owned(*account)) else { continue };
                 if let Ok((role, sign)) = cert.verify(space_id, &granter.1) {
                     let entry = link_keys.entry(*link_id).or_insert((role, sign));
                     entry.0 = entry.0.max(role);
@@ -208,6 +208,12 @@ impl Roster {
     /// The owner at an epoch.
     pub fn owner(&self, epoch: u32) -> Option<Id> {
         self.owners.get(&epoch).copied()
+    }
+
+    /// Whether `account_id` owned the space at any epoch: their devices' member statements
+    /// (§19) still count after they hand it over.
+    pub fn has_owned(&self, account_id: Id) -> bool {
+        self.owners.values().any(|owner| *owner == account_id)
     }
 
     /// An account's verified role at an epoch.

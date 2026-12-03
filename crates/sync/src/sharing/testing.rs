@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::roster::VerifiedRoster;
-use super::wire::RosterWire;
+use super::wire::{PendingGrantWire, RosterWire, StatementWire};
 use crate::keys::crypto_id;
 
 /// When every test device was certified.
@@ -67,6 +67,18 @@ impl Person {
             "wrapped": b64(grant.wrapped()),
             "signature": b64(&grant.signature()),
         })
+    }
+
+    /// This person's device saying it added `email` to `space` with `role` (crypto.md §19).
+    pub fn added(&self, space: Uuid, email: &str, role: Role) -> StatementWire {
+        let statement = self.device_keys.sign_member(crypto_id(self.device), crypto_id(space), email, role, CERTIFIED_AT_MS).expect("a role below owner");
+        StatementWire { device_id: self.device, at_ms: CERTIFIED_AT_MS, signature: statement.signature().as_slice().into() }
+    }
+
+    /// This person waiting for the key at `epoch` with the role the server lists, and the
+    /// statement it kept, if any.
+    pub fn waiting(&self, space: Uuid, epoch: u32, role: u8, added: Option<StatementWire>) -> PendingGrantWire {
+        PendingGrantWire { space_id: space, user_id: self.user(), role, epoch, email: Some(self.email.clone()), added }
     }
 }
 

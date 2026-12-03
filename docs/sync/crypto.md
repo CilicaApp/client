@@ -284,12 +284,12 @@ message    = "cilica/share-member/v1" || space_id(16) || email_hash(32) || role(
 signature  = Ed25519(device signing key, message)
 ```
 
-The server keeps `{ deviceId, atMs, signature }` beside the person (or the invite, until it becomes a membership) and lists it with each member waiting for a key (`GET /api/v1/shares/pending`, `added`), with their email. Nobody is added as owner: role 3 is refused. Changing the role of someone still waiting signs a new statement for the new role.
+The server keeps `{ deviceId, atMs, signature }` beside the person (or the invite, until it becomes a membership) and lists it with each member waiting for a key (`GET /api/v1/shares/pending`, `added`), with their email. Nobody is added as owner: role 3 is refused. Every role change signs a new statement for the new role, so someone still waiting gets the key at the role the owner last chose.
 
-An owner's device hands the key to someone waiting (§4) only when one of these holds; otherwise it leaves them waiting and logs a warning:
+An owner's device hands the key to someone waiting (§4), whom the roster still lists as a member, only when one of these holds; otherwise it leaves them waiting and logs a warning:
 
-- the verified roster (§17) shows them with a grant at an earlier epoch: a re-grant after their account keys rotated, at the role that grant says; or
-- the statement verifies under the certified signing key (§1) of a device of an account that has owned the space, for this space, the email the entry lists and the role it asks for.
+- the statement verifies under the certified signing key (§1) of a device of an account that has owned the space (so statements outlive a transfer), for this space, the email the entry lists and the role it asks for: the key goes at that role; or
+- the verified roster (§17) shows them with a grant at an earlier epoch (a re-grant after their keys changed and the owner confirmed them, say): the key goes at no more than the role of their latest such grant, the role the entry asks for, and editor.
 
 ## Plaintexts
 

@@ -32,10 +32,12 @@ import type { Identity, Keys } from "../keys";
 import { SHARED_NOTE_FIELDS, type SharedNoteSource } from "../notes";
 import {
   type AccountKeysWire,
+  type PendingWire,
   type RosterWire,
   type ServerClient,
   ServerError,
   type ShareWire,
+  type StatementWire,
 } from "../server/client";
 import type { DocUpdate } from "../server/proto/cilica/sync/v1/sync_pb";
 import type { RealtimeExtension } from "../sync/engine";
@@ -582,9 +584,10 @@ export class WebSharing implements RealtimeExtension {
   // ---------- Managing (the owner) ---------- //
 
   /**
-   * Adds someone by email; a member with keys gets the key at once, an account still setting up an
-   * invite. Nobody with that email comes back as `no_account`, with nothing created; `invite`
-   * then invites them to sign up, where the server allows it.
+   * Adds someone by email, with this device's statement that the owner did (crypto.md §19); a
+   * member with keys gets the key at once, an account still setting up an invite. Nobody with that
+   * email comes back as `no_account`, with nothing created; `invite` then invites them to sign up,
+   * where the server allows it.
    */
   async addPerson(
     noteId: string,
@@ -593,7 +596,14 @@ export class WebSharing implements RealtimeExtension {
     invite: boolean,
   ): Promise<AddedPerson> {
     const space = this.ownedSpace(noteId);
-    const added = await this.client.addPerson(space.spaceId, email.trim(), roleByte(role), invite);
+    const statement = this.statementFor(space, email.trim(), roleByte(role));
+    const added = await this.client.addPerson(
+      space.spaceId,
+      email.trim(),
+      roleByte(role),
+      invite,
+      statement,
+    );
     if (added.member) {
       await space.loadRoster(true);
       await this.grantWaiting(space.spaceId);
@@ -615,7 +625,10 @@ export class WebSharing implements RealtimeExtension {
     }));
   }
 
-  /** Changes someone's role, with a grant signed for it at the current epoch. */
+  /**
+   * Changes someone's role, with this device's statement that the owner did (crypto.md §19) and,
+   * for someone who holds the key, a grant signed for it at the current epoch.
+   */
   async setRole(noteId: string, userId: string, role: ShareRole): Promise<NoteSharing> {
     const space = this.ownedSpace(noteId);
     if (role === "owner") return this.transfer(noteId, userId);
@@ -623,17 +636,19 @@ export class WebSharing implements RealtimeExtension {
     const wire = space.rosterWire as RosterWire;
     const person = wire.people.find((p) => p.userId === userId && p.member);
     if (!person) throw new SharingError("not_found", "That person no longer has this note.");
-    const key = space.currentKey();
-    if (!person.hasKey || !person.keys || !key) {
-      throw new SharingError(
-        "invalid",
-        `${person.name || "They"} doesn't have the note yet. Change their role once it has reached them.`,
-      );
+    if (!person.email) throw new SharingError("invalid", UNLISTED);
+    const added = this.statementFor(space, person.email, roleByte(role));
+    if (!person.hasKey) {
+      // Someone still waiting gets the key at the new role once it reaches them
+      await this.client.setPersonRole(space.spaceId, { userId, role: roleByte(role), added });
+    } else {
+      const key = space.currentKey();
+      if (!person.keys || !key) throw new SharingError("unavailable", MISSING_KEY);
+      const contact = this.contact(userId, person.keys, true);
+      if (contact.changed) throw new SharingError("invalid", keyChanged(person.name));
+      const grant = this.grantFor(space, key, userId, contact.keys, roleByte(role));
+      await this.client.setPersonRole(space.spaceId, { ...grant, epoch: space.epoch, added });
     }
-    const contact = this.contact(userId, person.keys, true);
-    if (contact.changed) throw new SharingError("invalid", keyChanged(person.name));
-    const grant = this.grantFor(space, key, userId, contact.keys, roleByte(role));
-    await this.client.setPersonRole(space.spaceId, { ...grant, epoch: space.epoch });
     this.hooks.sharingChanged(noteId);
     return this.get(noteId);
   }
@@ -781,21 +796,34 @@ export class WebSharing implements RealtimeExtension {
     }
   }
 
-  /** Wraps the current key for every member of a space waiting for it whose keys check out. */
-  private async grantWaiting(
-    spaceId: string,
-    pending?: Awaited<ReturnType<ServerClient["sharesPending"]>>,
-  ): Promise<void> {
+  /**
+   * Wraps the current key for every member of a space waiting for it whom the owner added
+   * (`waitingRole`) and whose keys check out.
+   */
+  private async grantWaiting(spaceId: string, pending?: PendingWire): Promise<void> {
     const space = this.spaces.get(spaceId);
     const key = space?.currentKey();
     if (!space || !key) return;
     const list = pending ?? (await this.client.sharesPending());
-    for (const waiting of list.grants) {
-      if (waiting.spaceId !== spaceId || !waiting.keys || waiting.epoch !== space.epoch) continue;
+    const waitingHere = list.grants.filter(
+      (waiting) => waiting.spaceId === spaceId && waiting.epoch === space.epoch,
+    );
+    if (waitingHere.length === 0) return;
+    const roster = await space.loadRoster();
+    const wire = space.rosterWire as RosterWire;
+    for (const waiting of waitingHere) {
+      if (!waiting.keys) continue;
+      const role = waitingRole(this.core, roster, wire, waiting);
+      if (role === null) {
+        console.warn(
+          "Someone waiting for a shared note's key wasn't added by its owner; left them waiting.",
+        );
+        continue;
+      }
       const contact = this.contact(waiting.userId, waiting.keys, true);
       // A key change that didn't verify: nothing new for them until the person confirms
       if (contact.changed) continue;
-      const grant = this.grantFor(space, key, waiting.userId, contact.keys, waiting.role);
+      const grant = this.grantFor(space, key, waiting.userId, contact.keys, role);
       await this.client.grantPerson(spaceId, { ...grant, epoch: waiting.epoch });
     }
   }
@@ -990,6 +1018,21 @@ export class WebSharing implements RealtimeExtension {
     };
   }
 
+  /** This device's statement that the owner added `email` to a space with `role` (crypto.md §19). */
+  private statementFor(space: SharedSpace, email: string, role: number): StatementWire {
+    if (role >= OWNER) throw new SharingError("invalid", ONE_OWNER);
+    const atMs = Date.now();
+    const signature = this.core.memberSign({
+      deviceSecret: this.identity.deviceSecret,
+      deviceId: this.identity.deviceId,
+      spaceId: space.spaceId,
+      email,
+      role,
+      signedAtMs: atMs,
+    });
+    return { deviceId: this.identity.deviceId, atMs, signature: toBase64Url(signature) };
+  }
+
   /** The link's secret, opened from what's kept for members. */
   private async linkFragment(space: SharedSpace, wire: RosterWire): Promise<string> {
     const link = wire.link;
@@ -1023,6 +1066,10 @@ export class WebSharing implements RealtimeExtension {
 const NOT_SHARED = "That note isn't shared.";
 const OTHER_OWNER =
   "The server listed this note under a different owner from the one this browser first saw, so it was left as it is. Ask the owner to check the note in Cilica.";
+const ONE_OWNER =
+  "A note has one owner. Add them as an editor, then make them the owner once the note has reached them.";
+const UNLISTED =
+  "The server didn't list that person's email, so their role was left as it is. Try again in a moment.";
 const MISSING_KEY =
   "This browser doesn't hold the note's key yet. Wait a moment for it to arrive, then try again.";
 
@@ -1074,6 +1121,54 @@ export function nextRoles(
     }
   }
   return roles;
+}
+
+/**
+ * The role a member waiting for the key may get, if any, and never ownership: the role the server
+ * lists when a device of someone who has owned the space signed that it added their email with it
+ * (crypto.md §19); otherwise, for someone the owner already granted the key (whose keys changed,
+ * say), no more than their latest verified grant said. Anyone else the server lists was never
+ * added by the owner.
+ */
+export function waitingRole(
+  core: WebCore,
+  roster: VerifiedRoster,
+  wire: RosterWire,
+  waiting: PendingWire["grants"][number],
+): number | null {
+  const listed = waiting.role;
+  if (listed !== VIEWER && listed !== EDITOR) return null;
+  if (!wire.people.some((p) => p.userId === waiting.userId && p.member)) return null;
+
+  // Added by the owner's device with this role
+  const signer = waiting.added ? roster.present(waiting.added.deviceId) : null;
+  const owners = [...roster.owners.values()];
+  if (
+    waiting.added &&
+    waiting.email &&
+    signer?.accountId &&
+    owners.includes(signer.accountId) &&
+    core.memberVerify({
+      spaceId: waiting.spaceId,
+      email: waiting.email,
+      role: listed,
+      deviceId: waiting.added.deviceId,
+      signedAtMs: waiting.added.atMs,
+      signature: fromBase64Url(waiting.added.signature),
+      signPk: signer.signPk,
+    })
+  )
+    return listed;
+
+  // Granted before, at no more than that role
+  let latest: { epoch: number; role: number } | null = null;
+  for (const grant of wire.grants) {
+    if (grant.userId !== waiting.userId || grant.epoch >= wire.space.epoch) continue;
+    const role = roster.role(waiting.userId, grant.epoch);
+    if (role !== null && (!latest || grant.epoch > latest.epoch))
+      latest = { epoch: grant.epoch, role };
+  }
+  return latest ? Math.min(listed, latest.role, EDITOR) : null;
 }
 
 /** A role's name for the UI. */

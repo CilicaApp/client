@@ -5,13 +5,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cilica_crypto::{AccountHistory, AccountPublicKeys, DevicePublicKeys, EncryptionPublicKey, Id, Role, Roster, RosterPerson, SafetyCode, SigningPublicKey};
+use cilica_crypto::{AccountHistory, AccountPublicKeys, DevicePublicKeys, EncryptionPublicKey, Id, MemberStatement, Role, Roster, RosterPerson, SafetyCode, SigningPublicKey};
 use cilica_domain::ServerConnection;
 use cilica_store::Db;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::wire::{GrantRowWire, RosterWire};
+use super::wire::{GrantRowWire, PendingGrantWire, RosterWire, StatementWire};
 use crate::connection::Bytes;
 use crate::error::SyncResult;
 use crate::keys::{account_history_of, crypto_id};
@@ -87,6 +87,46 @@ impl VerifiedRoster {
                 Some((person.user_id.clone(), self.roster.role(crypto_id(account), epoch)?))
             })
             .collect()
+    }
+
+    /// The role a member waiting for the key may get, if any, and never ownership: the role the
+    /// server lists when a device of someone who has owned the space signed that it added their
+    /// email with it (crypto.md §19); otherwise, for someone the owner already granted the key
+    /// (whose keys changed, say), no more than their latest verified grant said. Anyone else the
+    /// server lists was never added by the owner.
+    pub fn waiting_role(&self, space: Uuid, waiting: &PendingGrantWire) -> Option<Role> {
+        let listed = Role::from_byte(waiting.role).filter(|role| *role < Role::Owner)?;
+        let member = self.wire.people.iter().any(|person| person.user_id == waiting.user_id && person.member);
+        if !member {
+            return None;
+        }
+
+        // Added by the owner's device with this role
+        if let (Some(email), Some(added)) = (&waiting.email, &waiting.added)
+            && self.vouches(space, email, listed, added)
+        {
+            return Some(listed);
+        }
+
+        // Granted before, at no more than that role
+        let account = crypto_id(Uuid::parse_str(&waiting.user_id).ok()?);
+        let earlier = self
+            .wire
+            .grants
+            .iter()
+            .filter(|grant| grant.user_id == waiting.user_id && grant.epoch < self.wire.space.epoch)
+            .filter_map(|grant| Some((grant.epoch, self.roster.role(account, grant.epoch)?)))
+            .max_by_key(|(epoch, _)| *epoch)?;
+        Some(listed.min(earlier.1).min(Role::Editor))
+    }
+
+    /// Whether a device of someone who has owned `space` signed that it added `email` with `role`.
+    fn vouches(&self, space: Uuid, email: &str, role: Role, added: &StatementWire) -> bool {
+        let Some((account, keys)) = self.devices.get(&added.device_id) else { return false };
+        let Ok(account) = Uuid::parse_str(account) else { return false };
+        let Some(signature) = added.signature.array() else { return false };
+        self.roster.has_owned(crypto_id(account))
+            && MemberStatement::new(crypto_id(space), email, role, crypto_id(added.device_id), added.at_ms, signature).and_then(|statement| statement.verify(&keys.sign)).is_ok()
     }
 
     /// A person's name as the server lists it, or empty.
@@ -258,9 +298,69 @@ fn pinned_keys(bytes: &Bytes) -> Option<AccountPublicKeys> {
 
 #[cfg(test)]
 mod tests {
-    use cilica_crypto::{AccountBundle, AccountKeys};
+    use cilica_crypto::{AccountBundle, AccountKeys, SpaceKey};
 
     use super::*;
+    use crate::sharing::testing::{Person, roster};
+
+    #[test]
+    fn only_people_an_owner_added_get_the_key_at_no_more_than_their_role() {
+        let space = Uuid::now_v7();
+        let key = SpaceKey::generate();
+        let (ann, mia, sam, eve) = (Person::new("ann@example.com"), Person::new("mia@example.com"), Person::new("sam@example.com"), Person::new("eve@example.com"));
+        let grants = vec![ann.grant(space, 0, &key, &ann, Role::Owner), ann.grant(space, 0, &key, &mia, Role::Editor)];
+        let listed = roster(space, 0, &[(&ann, true, 3), (&mia, true, 2), (&sam, true, 2), (&eve, true, 2)], grants);
+        let role = |waiting: PendingGrantWire| listed.waiting_role(space, &waiting);
+
+        // Added by the owner's device, at the role it signed
+        assert_eq!(role(sam.waiting(space, 0, 2, Some(ann.added(space, &sam.email, Role::Editor)))), Some(Role::Editor));
+        assert_eq!(role(sam.waiting(space, 0, 1, Some(ann.added(space, &sam.email, Role::Viewer)))), Some(Role::Viewer));
+
+        // The server raising the role, moving the statement to someone else, or another note's
+        assert_eq!(role(sam.waiting(space, 0, 2, Some(ann.added(space, &sam.email, Role::Viewer)))), None);
+        assert_eq!(role(eve.waiting(space, 0, 2, Some(ann.added(space, &sam.email, Role::Editor)))), None);
+        assert_eq!(role(sam.waiting(space, 0, 2, Some(ann.added(Uuid::now_v7(), &sam.email, Role::Editor)))), None);
+
+        // Nobody added, added by a member who isn't the owner, or listed as owner
+        assert_eq!(role(eve.waiting(space, 0, 2, None)), None);
+        assert_eq!(role(eve.waiting(space, 0, 2, Some(mia.added(space, &eve.email, Role::Editor)))), None);
+        let ann_as_owner = ann.added(space, &sam.email, Role::Editor);
+        assert_eq!(role(sam.waiting(space, 0, 3, Some(ann_as_owner))), None);
+    }
+
+    #[test]
+    fn someone_granted_before_waits_for_no_more_than_their_last_grant() {
+        let space = Uuid::now_v7();
+        let (old, new) = (SpaceKey::generate(), SpaceKey::generate());
+        let (ann, mia, sam) = (Person::new("ann@example.com"), Person::new("mia@example.com"), Person::new("sam@example.com"));
+
+        // Mia's keys changed, so the move to epoch 1 left her waiting; Sam was never granted
+        let grants = vec![ann.grant(space, 0, &old, &ann, Role::Owner), ann.grant(space, 0, &old, &mia, Role::Viewer), ann.grant(space, 1, &new, &ann, Role::Owner)];
+        let listed = roster(space, 1, &[(&ann, true, 3), (&mia, true, 2), (&sam, true, 2)], grants);
+        assert_eq!(listed.waiting_role(space, &mia.waiting(space, 1, 2, None)), Some(Role::Viewer));
+        assert_eq!(listed.waiting_role(space, &sam.waiting(space, 1, 2, None)), None);
+
+        // Removed by the server's say-so: not a member any more
+        let grants = vec![ann.grant(space, 0, &old, &ann, Role::Owner), ann.grant(space, 0, &old, &mia, Role::Editor), ann.grant(space, 1, &new, &ann, Role::Owner)];
+        let listed = roster(space, 1, &[(&ann, true, 3), (&mia, false, 2)], grants);
+        assert_eq!(listed.waiting_role(space, &mia.waiting(space, 1, 2, Some(ann.added(space, &mia.email, Role::Editor)))), None);
+    }
+
+    #[test]
+    fn a_previous_owners_statements_still_count_after_a_transfer() {
+        let space = Uuid::now_v7();
+        let (old, new) = (SpaceKey::generate(), SpaceKey::generate());
+        let (ann, mia, sam) = (Person::new("ann@example.com"), Person::new("mia@example.com"), Person::new("sam@example.com"));
+        let grants = vec![
+            ann.grant(space, 0, &old, &ann, Role::Owner),
+            ann.grant(space, 0, &old, &mia, Role::Editor),
+            ann.grant(space, 1, &new, &mia, Role::Owner),
+            ann.grant(space, 1, &new, &ann, Role::Editor),
+        ];
+        let listed = roster(space, 1, &[(&mia, true, 3), (&ann, true, 2), (&sam, true, 1)], grants);
+        assert_eq!(listed.owner().as_deref(), Some(mia.user().as_str()));
+        assert_eq!(listed.waiting_role(space, &sam.waiting(space, 1, 1, Some(ann.added(space, &sam.email, Role::Viewer)))), Some(Role::Viewer));
+    }
 
     /// A connection to pin contacts under.
     fn connection() -> ServerConnection {

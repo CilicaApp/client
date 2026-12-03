@@ -7,7 +7,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import * as Y from "yjs";
 import { be32, concat, fromBase64Url, newId, toBase64Url, utf8, uuidBytes } from "../bytes";
 import { Kind, type PublicKeys, type WebCore } from "../core/core";
-import type { GrantWire, RosterWire } from "../server/client";
+import type { GrantWire, RosterWire, StatementWire } from "../server/client";
 import {
   ChangesSchema,
   DocHeadSchema,
@@ -24,6 +24,7 @@ import { Clock, canonicalJson } from "../sync/record";
 export interface TestPerson {
   id: string;
   name: string;
+  email: string;
   account: { secret: Uint8Array } & PublicKeys;
   deviceId: string;
   device: { secret: Uint8Array } & PublicKeys;
@@ -34,7 +35,8 @@ export interface TestPerson {
 export function person(core: WebCore, name: string): TestPerson {
   const account = core.deviceNew();
   const device = core.deviceNew();
-  return { id: newId(), name, account, deviceId: newId(), device, certifiedAtMs: 7 };
+  const email = `${name.toLowerCase()}@example.test`;
+  return { id: newId(), name, email, account, deviceId: newId(), device, certifiedAtMs: 7 };
 }
 
 /** One stored envelope with its sequence number. */
@@ -54,7 +56,18 @@ export class TestSpace {
    * Everyone the roster lists: their role, the role the server claims when it lies
    * (`listedRole`), and whether they `left` (still listed, so what they wrote verifies).
    */
-  readonly members: { person: TestPerson; role: number; listedRole?: number; left?: boolean }[] =
+  readonly members: {
+    person: TestPerson;
+    role: number;
+    listedRole?: number;
+    left?: boolean;
+    /** The statement the server keeps for them (crypto.md §19). */
+    added?: StatementWire;
+  }[] = [];
+  /** People with accounts, found by email when someone is added. */
+  readonly directory: TestPerson[] = [];
+  /** Every role change the server was sent. */
+  readonly roleChanges: { userId: string; role: number; epoch?: number; added: StatementWire }[] =
     [];
   /** The server answers a removal but keeps listing the person as a member. */
   ignoresRemovals = false;
@@ -121,6 +134,25 @@ export class TestSpace {
     };
     this.grants.push(grant);
     return grant;
+  }
+
+  /** Someone a device (the owner's unless `by` says otherwise) added with `role`, waiting for the key. */
+  add(member: TestPerson, role: number, { by = this.owner }: { by?: TestPerson } = {}): void {
+    this.members.push({ person: member, role, added: this.statement(by, member.email, role) });
+  }
+
+  /** A device's statement that it added `email` to this space with `role`. */
+  statement(by: TestPerson, email: string, role: number): StatementWire {
+    const atMs = 11;
+    const signature = this.core.memberSign({
+      deviceSecret: by.device.secret,
+      deviceId: by.deviceId,
+      spaceId: this.spaceId,
+      email,
+      role,
+      signedAtMs: atMs,
+    });
+    return { deviceId: by.deviceId, atMs, signature: toBase64Url(signature) };
   }
 
   /** The owner's device moves the space to a new key, granted to every member at their role. */
@@ -250,7 +282,7 @@ export class TestSpace {
     const people = this.members.map(({ person: p, role, listedRole, left }) => ({
       userId: p.id,
       name: p.name,
-      email: null,
+      email: p.email,
       member: !left,
       role: listedRole ?? role,
       addedAt: null,
@@ -439,7 +471,9 @@ export class TestSpace {
             userId: m.person.id,
             role: m.role,
             epoch: this.epoch,
+            email: m.person.email,
             name: m.person.name,
+            added: m.added ?? null,
             keys: {
               signPk: toBase64Url(m.person.account.signPk),
               encPk: toBase64Url(m.person.account.encPk),
@@ -450,10 +484,41 @@ export class TestSpace {
           rotations: this.rotationNeeded ? [{ spaceId: this.spaceId, epoch: this.epoch }] : [],
         });
       }
+      if (path === `/api/v1/shares/${this.spaceId}/people` && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as {
+          email: string;
+          role: number;
+          added: StatementWire;
+        };
+        const found = this.directory.find((p) => p.email === body.email.toLowerCase());
+        if (!found) return json({ noAccount: { email: body.email, canSignUp: false } });
+        this.members.push({ person: found, role: body.role, added: body.added });
+        return json({ member: { userId: found.id, role: body.role, epoch: this.epoch } });
+      }
       const people = path.match(/^\/api\/v1\/shares\/[^/]+\/people\/([^/]+)(\/grant)?$/);
       if (people?.[1] && people[2] && method === "POST") {
         const body = JSON.parse(String(init?.body)) as GrantWire & { epoch: number };
         this.grants.push({ ...body, grantedBy: this.viewer.deviceId });
+        return json({ ok: true });
+      }
+      if (people?.[1] && method === "PUT") {
+        const body = JSON.parse(String(init?.body)) as GrantWire & {
+          epoch?: number;
+          added: StatementWire;
+        };
+        this.roleChanges.push(body);
+        const member = this.members.find((m) => m.person.id === people[1]);
+        if (member) Object.assign(member, { role: body.role, added: body.added });
+        const { userId, role, wrapped, signature } = body;
+        if (wrapped)
+          this.grants.push({
+            userId,
+            role,
+            wrapped,
+            signature,
+            epoch: this.epoch,
+            grantedBy: this.viewer.deviceId,
+          });
         return json({ ok: true });
       }
       if (people?.[1] && method === "DELETE") {

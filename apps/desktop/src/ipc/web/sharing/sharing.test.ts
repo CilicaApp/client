@@ -237,7 +237,7 @@ describe("WebSharing", { timeout: 10_000 }, () => {
   it("as the owner's browser, hands the key to a member waiting and rotates once they're removed", async () => {
     const { ada, space } = sharedNote();
     const bob = person(core, "Bob");
-    space.members.push({ person: bob, role: 2 });
+    space.add(bob, 2);
     const { sharing } = await sharingFor(space, ada);
 
     // Bob was waiting: the browser granted the key, and it opens for him
@@ -300,10 +300,80 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     sharing.close();
   });
 
+  it("hands the key only to people a device of the owner added, at the role it signed", async () => {
+    const { ada, space } = sharedNote();
+    const [mia, sam, vic, eve, ivy] = ["Mia", "Sam", "Vic", "Eve", "Ivy"].map((name) =>
+      person(core, name),
+    ) as [TestPerson, TestPerson, TestPerson, TestPerson, TestPerson];
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    space.add(sam, 2);
+    space.add(vic, 1);
+    // The server adds Eve itself, lets Mia (an editor) add Ivy, and lists Vic as an editor
+    space.members.push({ person: eve, role: 2 });
+    space.add(ivy, 2, { by: mia });
+    const listedVic = space.members.find((m) => m.person === vic);
+    if (listedVic) listedVic.role = 2;
+    const { sharing } = await sharingFor(space, ada);
+
+    expect(rolesAt(space, 0)).toEqual({ [ada.id]: 3, [mia.id]: 2, [sam.id]: 2 });
+    sharing.close();
+  });
+
+  it("signs who the owner added and at what role, whether or not they hold the key yet", async () => {
+    const { ada, space } = sharedNote();
+    const [sam, kim] = [person(core, "Sam"), person(core, "Kim")];
+    space.directory.push(sam);
+    const { sharing } = await sharingFor(space, ada);
+    const verifies = (email: string, role: number) => {
+      const added = space.members.find((m) => m.person.email === email)?.added;
+      return (
+        !!added &&
+        core.memberVerify({
+          spaceId: space.spaceId,
+          email,
+          role,
+          deviceId: added.deviceId,
+          signedAtMs: added.atMs,
+          signature: fromBase64Url(added.signature),
+          signPk: ada.device.signPk,
+        })
+      );
+    };
+
+    // Adding Sam says so, and he gets the key at once
+    await sharing.addPerson(space.noteId, ` ${sam.email.toUpperCase()} `, "viewer", false);
+    expect(verifies(sam.email, 1)).toBe(true);
+    expect(rolesAt(space, 0)[sam.id]).toBe(1);
+
+    // Raising him carries a grant at the new role and a statement for it
+    await sharing.setRole(space.noteId, sam.id, "editor");
+    expect(space.roleChanges.at(-1)).toMatchObject({ userId: sam.id, role: 2, epoch: 0 });
+    expect(verifies(sam.email, 2)).toBe(true);
+
+    // Kim is still waiting: only the statement for her new role goes, and the key follows at it
+    space.add(kim, 2);
+    space.roster();
+    await sharing.setRole(space.noteId, kim.id, "viewer");
+    const change = space.roleChanges.at(-1);
+    expect(change).toMatchObject({ userId: kim.id, role: 1 });
+    expect(change && "wrapped" in change).toBe(false);
+    expect(verifies(kim.email, 1)).toBe(true);
+    sharing.refresh();
+    await sharing.settled();
+    expect(rolesAt(space, 0)[kim.id]).toBe(1);
+
+    // Nobody is added as an owner
+    await expect(sharing.addPerson(space.noteId, sam.email, "owner", false)).rejects.toThrow(
+      "one owner",
+    );
+    sharing.close();
+  });
+
   it("stops wrapping for someone whose keys changed without verifying", async () => {
     const { ada, space } = sharedNote();
     const bob = person(core, "Bob");
-    space.members.push({ person: bob, role: 2 });
+    space.add(bob, 2);
     space.grantTo(bob, 2);
     const first = await sharingFor(space, ada);
     // Bob's keys were pinned when his grant was checked; now the server lists other keys

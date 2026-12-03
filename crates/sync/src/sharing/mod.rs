@@ -34,7 +34,10 @@ use uuid::Uuid;
 use self::live::Outgoing;
 use self::roster::{Contact, Contacts, SpaceOwners, VerifiedRoster, safety_code};
 use self::space::Space;
-use self::wire::{EpochGrantWire, LinkRewrapWire, NewLinkWire, SharedRotateWire};
+use self::wire::{
+    EpochGrantWire, HeldKeyWire, LinkRewrapWire, NewLinkWire, RoleChangeWire, SharedRotateWire,
+    StatementWire,
+};
 use crate::account::{Account, Session};
 use crate::connection::{Caller, MemberGrantWire, SealedGrantWire};
 use crate::error::{SyncError, SyncResult};
@@ -256,9 +259,10 @@ impl Sharing {
         })
     }
 
-    /// Adds someone by email. A note that isn't shared moves into its own space first. Nobody
-    /// with that email comes back as `no_account`, with nothing created; `invite` then asks the
-    /// server to invite them to sign up, which it only does where its sign-up policy allows.
+    /// Adds someone by email, with this device's statement that the owner did (crypto.md §19). A
+    /// note that isn't shared moves into its own space first. Nobody with that email comes back as
+    /// `no_account`, with nothing created; `invite` then asks the server to invite them to sign
+    /// up, which it only does where its sign-up policy allows.
     pub async fn add_person(
         &self,
         note: Id,
@@ -271,9 +275,10 @@ impl Sharing {
             let _op = self.op.lock().await;
             let (session, identity, space) = self.owned_or_share(note).await?;
             let caller = Caller::device(&session.token, identity.device_id);
+            let statement = statement(&identity, space.id, email, role_of(role))?;
             let added = session
                 .client
-                .add_person(caller, space.id, email, role.to_byte(), invite)
+                .add_person(caller, space.id, email, role.to_byte(), invite, &statement)
                 .await?;
             // Someone with keys gets the key now; anyone else when they have keys
             if let Some(member) = added.member {
@@ -284,7 +289,7 @@ impl Sharing {
                         &identity,
                         &space,
                         &member.user_id,
-                        role,
+                        role_of(role),
                         space.epoch,
                     )
                     .await
@@ -326,21 +331,48 @@ impl Sharing {
             .collect())
     }
 
-    /// Changes someone's role, with a grant signed for it.
+    /// Changes someone's role, with this device's statement that the owner did (crypto.md §19)
+    /// and, for someone who holds the key, a grant signed for it. Making someone the owner hands
+    /// the note over.
     pub async fn set_role(&self, note: Id, user: &str, role: ShareRole) -> SyncResult<NoteSharing> {
+        if role == ShareRole::Owner {
+            return self.transfer(note, user).await;
+        }
         {
             let _op = self.op.lock().await;
             let (session, identity, space) = self.owned(note).await?;
-            let keys = self.trusted_keys(&session, &space, user).await?;
-            let grant = grant_wire(&identity, &space, user, &keys, role, space.epoch)?;
+            let person = space
+                .roster
+                .wire
+                .people
+                .iter()
+                .find(|person| person.user_id == user && person.member)
+                .ok_or(SyncError::NotShared)?;
+            let email = person.email.as_deref().ok_or_else(|| unverified(&session))?;
+            let added = statement(&identity, space.id, email, role_of(role))?;
+
+            // Someone who holds the key gets it again at the new role
+            let key = if person.has_key {
+                let keys = self.trusted_keys(&session, &space, user).await?;
+                let grant = grant_wire(&identity, &space, user, &keys, role_of(role), space.epoch)?;
+                Some(HeldKeyWire {
+                    epoch: space.epoch,
+                    wrapped: grant.wrapped,
+                    signature: grant.signature,
+                })
+            } else {
+                None
+            };
             session
                 .client
                 .set_member_role(
                     Caller::device(&session.token, identity.device_id),
                     space.id,
-                    &EpochGrantWire {
-                        grant,
-                        epoch: space.epoch,
+                    &RoleChangeWire {
+                        user_id: user.to_string(),
+                        role: role.to_byte(),
+                        key,
+                        added,
                     },
                 )
                 .await?;
@@ -622,7 +654,7 @@ impl Sharing {
         identity: &Identity,
         space: &Space,
         user: &str,
-        role: ShareRole,
+        role: Role,
         epoch: u32,
     ) -> SyncResult<()> {
         let keys = self.trusted_keys(session, space, user).await?;
@@ -964,12 +996,12 @@ fn grant_wire(
     space: &Space,
     user: &str,
     keys: &cilica_crypto::AccountPublicKeys,
-    role: ShareRole,
+    role: Role,
     epoch: u32,
 ) -> SyncResult<MemberGrantWire> {
     let key = space.key(epoch).ok_or(SyncError::NotShared)?;
     let at = SpaceEpoch::new(crypto_id(space.id), epoch);
-    sign_grant(identity, key, at, user, keys, role_of(role))
+    sign_grant(identity, key, at, user, keys, role)
 }
 
 /// A grant of `key` at `at` for a member, signed by this device.
@@ -991,6 +1023,21 @@ fn sign_grant(
         role: role as u8,
         wrapped: grant.wrapped().into(),
         signature: grant.signature().as_slice().into(),
+    })
+}
+
+/// This device's statement that the owner added `email` to `space` with `role` (crypto.md §19).
+/// A note has one owner, so nobody is added as one.
+fn statement(identity: &Identity, space: Uuid, email: &str, role: Role) -> SyncResult<StatementWire> {
+    let at_ms = u64::try_from(cilica_domain::now().timestamp_millis()).unwrap_or_default();
+    let statement = identity
+        .device
+        .sign_member(identity.device(), crypto_id(space), email, role, at_ms)
+        .map_err(|_| SyncError::OneOwner)?;
+    Ok(StatementWire {
+        device_id: identity.device_id,
+        at_ms,
+        signature: statement.signature().as_slice().into(),
     })
 }
 

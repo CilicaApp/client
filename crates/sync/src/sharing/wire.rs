@@ -39,7 +39,8 @@ pub(crate) struct PendingWire {
     pub rotations: Vec<PendingRotationWire>,
 }
 
-/// A member waiting for the key at the current epoch.
+/// A member waiting for the key at the current epoch, with the email and statement the owner's
+/// device added them with (crypto.md §19), when the server kept one.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingGrantWire {
@@ -47,6 +48,19 @@ pub(crate) struct PendingGrantWire {
     pub user_id: String,
     pub role: u8,
     pub epoch: u32,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub added: Option<StatementWire>,
+}
+
+/// An owner's device saying it added someone's email with a role (crypto.md §19).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatementWire {
+    pub device_id: Uuid,
+    pub at_ms: u64,
+    pub signature: Bytes,
 }
 
 /// A space that needs a new key.
@@ -204,6 +218,27 @@ pub(crate) struct EpochGrantWire {
     pub epoch: u32,
 }
 
+/// `PUT /api/v1/shares/{space}/people/{user}`: a new role with the owner's device's statement for
+/// it, and for someone who holds the key, the key at that role.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoleChangeWire {
+    pub user_id: String,
+    pub role: u8,
+    #[serde(flatten)]
+    pub key: Option<HeldKeyWire>,
+    pub added: StatementWire,
+}
+
+/// The key at a role for someone who holds it: a grant (crypto.md §4) at `epoch`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HeldKeyWire {
+    pub epoch: u32,
+    pub wrapped: Bytes,
+    pub signature: Bytes,
+}
+
 /// The link's key re-wrapped for a new epoch.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -266,9 +301,11 @@ impl ServerClient {
         self.call_empty(Method::DELETE, &format!("/api/v1/shares/{space}"), caller).await
     }
 
-    /// Adds someone by email; `invite` asks for an invite to sign up when they have no account.
-    pub(crate) async fn add_person(&self, caller: Caller<'_>, space: Uuid, email: &str, role: u8, invite: bool) -> SyncResult<AddedWire> {
-        self.call(Method::POST, &format!("/api/v1/shares/{space}/people"), caller, Some(&serde_json::json!({ "email": email, "role": role, "invite": invite }))).await
+    /// Adds someone by email with the owner's device's statement that it did; `invite` asks for an
+    /// invite to sign up when they have no account.
+    pub(crate) async fn add_person(&self, caller: Caller<'_>, space: Uuid, email: &str, role: u8, invite: bool, added: &StatementWire) -> SyncResult<AddedWire> {
+        let body = serde_json::json!({ "email": email, "role": role, "invite": invite, "added": added });
+        self.call(Method::POST, &format!("/api/v1/shares/{space}/people"), caller, Some(&body)).await
     }
 
     /// People in the account's organisations whose name or email has `query` in it.
@@ -282,9 +319,9 @@ impl ServerClient {
         self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/shares/{space}/people/{}/grant", grant.grant.user_id), caller, Some(grant)).await.map(drop)
     }
 
-    /// Changes a member's role with a grant for it.
-    pub(crate) async fn set_member_role(&self, caller: Caller<'_>, space: Uuid, grant: &EpochGrantWire) -> SyncResult<()> {
-        self.call::<IgnoredAny>(Method::PUT, &format!("/api/v1/shares/{space}/people/{}", grant.grant.user_id), caller, Some(grant)).await.map(drop)
+    /// Changes a member's role.
+    pub(crate) async fn set_member_role(&self, caller: Caller<'_>, space: Uuid, change: &RoleChangeWire) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::PUT, &format!("/api/v1/shares/{space}/people/{}", change.user_id), caller, Some(change)).await.map(drop)
     }
 
     /// Removes someone, or leaves.

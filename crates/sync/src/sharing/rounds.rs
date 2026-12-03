@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use cilica_crypto::Kind;
-use cilica_domain::{AppEvent, DataScope, Events, Id, ShareRole, ToastKind, ToastRequest};
+use cilica_domain::{AppEvent, DataScope, Events, Id, ToastKind, ToastRequest};
 use cilica_store::Db;
 use cilica_store::sync::{DocState, NoteShare, RemoteDoc, RemoteRow, SharedDoc, SharedRecord, TranscriptLine, shared_note_fields};
 use serde_json::Value;
@@ -344,8 +344,8 @@ impl Sharing {
 
     // ---------- The owner's duties ---------- //
 
-    /// Wraps keys for members waiting (whose keys check out), and moves spaces that need it to a
-    /// new key: someone left or was removed, the link was turned off, or a member's keys rotated.
+    /// Wraps keys for members waiting whom the owner added (and whose keys check out), and moves
+    /// spaces that need it to a new key: someone left or was removed, the link was turned off, or a member's keys rotated.
     async fn owner_duties(&self, session: &Session, identity: &Identity) -> SyncResult<()> {
         let pending = session.client.shares_pending(Caller::device(&session.token, identity.device_id)).await?;
         for rotation in &pending.rotations {
@@ -359,7 +359,11 @@ impl Sharing {
             if space.epoch != grant.epoch {
                 continue;
             }
-            let role = ShareRole::from_byte(grant.role).unwrap_or(ShareRole::Viewer);
+            // Only someone the owner added gets the key, at no more than the role they were added with
+            let Some(role) = space.roster.waiting_role(space.id, grant) else {
+                tracing::warn!("someone waiting for a shared note's key wasn't added by its owner; nothing was shared with them");
+                continue;
+            };
             match self.grant(session, identity, &space, &grant.user_id, role, grant.epoch).await {
                 Ok(()) => tracing::info!("shared a note's key with someone who was waiting"),
                 Err(error) => tracing::info!(code = ?error.code(), "someone's key waits"),
