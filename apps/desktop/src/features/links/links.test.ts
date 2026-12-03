@@ -97,6 +97,12 @@ describe("graph view model", () => {
       if (inProduct.has(n.key)) expect(n).toMatchObject({ tone: "group", colorIndex: 6 });
       else expect(n.tone).not.toBe("group");
     }
+
+    // A custom colour colours the same notes, in that hex.
+    const custom = [{ ...product, color_hex: "#3b82f6" }, ...cats.filter((c) => c !== product)];
+    for (const n of toView(graph, SHOW_ALL, custom).nodes) {
+      if (inProduct.has(n.key)) expect(n).toMatchObject({ tone: "group", color: "#3b82f6" });
+    }
     mock.dispose();
   });
 });

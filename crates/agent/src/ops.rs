@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use cilica_domain::{
-    AppError, AppResult, Author, CategoryDeletion, DataScope, ErrorCode, Id, MoveGroup, NoteRef, ProposalKind, TaskDraft, ToolTier,
+    AppError, AppResult, Author, CategoryColor, CategoryDeletion, DataScope, ErrorCode, Id, MoveGroup, NoteRef, ProposalKind, TaskDraft, ToolTier,
 };
 use cilica_store::{Db, NewNote};
 use serde::{Deserialize, Serialize};
@@ -52,6 +52,9 @@ pub enum UndoOp {
         position: f64,
         #[serde(default)]
         color_index: Option<u8>,
+        /// A custom colour; older undo records have none.
+        #[serde(default)]
+        color_hex: Option<String>,
         note_ids: Vec<Id>,
     },
     RecreateCategories { categories: Vec<RecreatedCategory> },
@@ -65,7 +68,24 @@ pub struct RecreatedCategory {
     /// Older undo records have none.
     #[serde(default)]
     pub color_index: Option<u8>,
+    #[serde(default)]
+    pub color_hex: Option<String>,
     pub note_ids: Vec<Id>,
+}
+
+impl RecreatedCategory {
+    fn color(&self) -> Option<CategoryColor> {
+        color_of(self.color_index, self.color_hex.as_deref())
+    }
+}
+
+/// The colour an undo record keeps, a custom one first.
+fn color_of(index: Option<u8>, hex: Option<&str>) -> Option<CategoryColor> {
+    match (hex, index) {
+        (Some(hex), _) => Some(CategoryColor::Custom { hex: hex.into() }),
+        (None, Some(index)) => Some(CategoryColor::Palette { index }),
+        (None, None) => None,
+    }
 }
 
 /// "Reading", "Reading and Home", or "Reading, Home and 2 more".
@@ -454,8 +474,9 @@ pub async fn apply(notes: &dyn NoteStore, db: &Db, op: &WriteOp, action_id: Id) 
             Some(UndoOp::UnMerge { merged_note_id: merged.id, source_ids: sources.iter().map(|s| s.id).collect() })
         }
         WriteOp::DeleteCategory { category_id, .. } => {
-            let RecreatedCategory { name, position, color_index, note_ids } = delete_category(notes, *category_id).await?;
-            Some(UndoOp::RecreateCategory { name, position, color_index, note_ids })
+            let RecreatedCategory { name, position, color_index, color_hex, note_ids } =
+                delete_category(notes, *category_id).await?;
+            Some(UndoOp::RecreateCategory { name, position, color_index, color_hex, note_ids })
         }
         WriteOp::DeleteCategories { categories } => {
             // Check every category still exists before deleting any, so a stale card changes nothing.
@@ -525,12 +546,13 @@ pub async fn undo(notes: &dyn NoteStore, db: &Db, op: &UndoOp, action_id: Id) ->
             }
             notes.trash_note(*merged_note_id).await?;
         }
-        UndoOp::RecreateCategory { name, position, color_index, note_ids } => {
-            recreate_category(notes, name, *position, *color_index, note_ids).await?
+        UndoOp::RecreateCategory { name, position, color_index, color_hex, note_ids } => {
+            let color = color_of(*color_index, color_hex.as_deref());
+            recreate_category(notes, name, *position, color, note_ids).await?
         }
         UndoOp::RecreateCategories { categories } => {
             for c in categories {
-                recreate_category(notes, &c.name, c.position, c.color_index, &c.note_ids).await?;
+                recreate_category(notes, &c.name, c.position, c.color(), &c.note_ids).await?;
             }
         }
     }
@@ -543,15 +565,21 @@ async fn delete_category(notes: &dyn NoteStore, category_id: Id) -> AppResult<Re
     let note_ids: Vec<Id> =
         notes.list_notes().await?.into_iter().filter(|n| n.category_id == Some(category_id)).map(|n| n.id).collect();
     notes.delete_category(category_id).await?;
-    Ok(RecreatedCategory { name: c.name, position: c.position, color_index: c.color_index, note_ids })
+    Ok(RecreatedCategory {
+        name: c.name,
+        position: c.position,
+        color_index: c.color_index,
+        color_hex: c.color_hex,
+        note_ids,
+    })
 }
 
 /// Bring a deleted category back (its place and colour) and refile its notes.
-async fn recreate_category(notes: &dyn NoteStore, name: &str, position: f64, color_index: Option<u8>, note_ids: &[Id]) -> AppResult<()> {
+async fn recreate_category(notes: &dyn NoteStore, name: &str, position: f64, color: Option<CategoryColor>, note_ids: &[Id]) -> AppResult<()> {
     let c = notes.create_category(name).await?;
     notes.reorder_category(c.id, position).await?;
-    if color_index.is_some() {
-        notes.set_category_color(c.id, color_index).await?;
+    if color.is_some() {
+        notes.set_category_color(c.id, color).await?;
     }
     let current = notes.list_notes().await?;
     let mut pos = 0.0;

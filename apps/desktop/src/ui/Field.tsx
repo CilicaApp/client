@@ -5,6 +5,8 @@ import { Icon } from "./Icon";
 
 export interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "size"> {
   icon?: LucideIcon;
+  /** Leading content in place of an icon: a prefix such as `#`. */
+  leading?: ReactNode;
   /** Trailing content: a Kbd, a clear button. */
   trailing?: ReactNode;
   /** Error text under the field; also switches the field to its error state (shakes once). */
@@ -17,6 +19,7 @@ export interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
 /** Short text: search, names, rename. Placeholders are examples, not instructions. */
 export function Field({
   icon,
+  leading,
   trailing,
   error,
   size = "md",
@@ -37,6 +40,7 @@ export function Field({
         )}
       >
         {icon && <Icon icon={icon} size="sm" />}
+        {leading}
         <input
           id={id}
           aria-invalid={error ? true : undefined}

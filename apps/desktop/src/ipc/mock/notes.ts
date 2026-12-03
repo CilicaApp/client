@@ -4,6 +4,7 @@ import type {
   AppInfo,
   Author,
   Category,
+  CategoryColor,
   Note,
   NoteSummary,
   NoteVersion,
@@ -13,6 +14,7 @@ import type {
   SettingsInput,
 } from "@/ipc/types";
 import { noteAliases, withKeptProperties } from "@/lib/properties";
+import { normalizeHex } from "@/ui/color";
 import { gistOf, syncGist } from "./gists";
 import { relinkAfterRename } from "./links";
 import type { MockContext, MockState } from "./state";
@@ -329,6 +331,7 @@ export function notesCommands(ctx: MockContext) {
         position: endPosition([...state.categories.values()].map((c) => c.position)),
         collapsed: false,
         color_index: null,
+        color_hex: null,
       };
       state.categories.set(category.id, category);
       return category;
@@ -358,14 +361,20 @@ export function notesCommands(ctx: MockContext) {
       return category;
     },
 
-    setCategoryColor(categoryId: string, colorIndex: number | null): Category {
+    setCategoryColor(categoryId: string, color: CategoryColor | null): Category {
       const category = requireCategory(state, categoryId);
-      if (
-        colorIndex !== null &&
-        (!Number.isInteger(colorIndex) || colorIndex < 1 || colorIndex > 8)
-      )
-        throw appError("invalid", "Pick a colour from 1 to 8.");
-      category.color_index = colorIndex;
+      let index: number | null = null;
+      let hex: string | null = null;
+      if (color?.kind === "palette") {
+        if (!Number.isInteger(color.index) || color.index < 1 || color.index > 16)
+          throw appError("invalid", "Pick a colour from 1 to 16.");
+        index = color.index;
+      } else if (color?.kind === "custom") {
+        hex = normalizeHex(color.hex);
+        if (!hex) throw appError("invalid", "Use a hex colour with six digits, like #3b82f6.");
+      }
+      category.color_index = index;
+      category.color_hex = hex;
       return category;
     },
 

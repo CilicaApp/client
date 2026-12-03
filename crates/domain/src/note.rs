@@ -87,9 +87,69 @@ pub struct Category {
     pub name: String,
     pub position: f64,
     pub collapsed: bool,
-    /// 1..=8, maps to the `speaker-N` colour tokens; shown as a dot in the sidebar and colours the
-    /// category's notes in the graph. `None` (the default) has no colour.
+    /// 1..=16 (`CATEGORY_COLOR_COUNT`): 1–8 are the `speaker-N` colour tokens, 9–16 the
+    /// `category-N` ones. Shown as a dot in the sidebar and colours the category's notes in the graph. `None` (the default) has no colour.
     pub color_index: Option<u8>,
+    /// A custom colour, `#rrggbb` in lowercase, picked in place of a palette one. At most one of
+    /// `color_index` and `color_hex` is set.
+    #[serde(default)]
+    pub color_hex: Option<String>,
+}
+
+impl Category {
+    /// The colour it has, if any.
+    pub fn color(&self) -> Option<CategoryColor> {
+        match (&self.color_hex, self.color_index) {
+            (Some(hex), _) => Some(CategoryColor::Custom { hex: hex.clone() }),
+            (None, Some(index)) => Some(CategoryColor::Palette { index }),
+            (None, None) => None,
+        }
+    }
+}
+
+/// How many palette colours a category can pick from: the eight `speaker-N` colours, then the
+/// eight `category-N` ones (9–16).
+pub const CATEGORY_COLOR_COUNT: u8 = 16;
+
+/// A category's colour: one of the sixteen palette colours, or any custom colour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CategoryColor {
+    /// 1..=16: `speaker-1`…`speaker-8`, then `category-9`…`category-16`; follows the theme.
+    Palette { index: u8 },
+    /// `#rgb` or `#rrggbb`, with or without the `#`; stored as `#rrggbb` in lowercase.
+    Custom { hex: String },
+}
+
+/// `"#3B82F6"`, `"3b82f6"` or `"#38f"` → `Some("#3b82f6")` (`"#3388ff"` for the short form).
+/// Anything else is `None`.
+pub fn normalize_hex(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let full: String = match digits.len() {
+        3 => digits.chars().flat_map(|c| [c, c]).collect(),
+        6 => digits.into(),
+        _ => return None,
+    };
+    Some(format!("#{}", full.to_ascii_lowercase()))
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::normalize_hex;
+
+    #[test]
+    fn hex_is_normalised_or_refused() {
+        assert_eq!(normalize_hex("#3B82F6").as_deref(), Some("#3b82f6"));
+        assert_eq!(normalize_hex(" 3b82f6 ").as_deref(), Some("#3b82f6"));
+        assert_eq!(normalize_hex("#38f").as_deref(), Some("#3388ff"));
+        for bad in ["", "#", "#12345", "#1234567", "#ggg", "red", "##123456"] {
+            assert_eq!(normalize_hex(bad), None, "{bad:?}");
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

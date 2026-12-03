@@ -262,7 +262,9 @@ export function NoteTree() {
             key={category.id}
             category={category}
             count={list.length}
-            launchOrder={launchPop && category.color_index ? dotOrder++ : undefined}
+            launchOrder={
+              launchPop && (category.color_index || category.color_hex) ? dotOrder++ : undefined
+            }
             dropTarget={drop?.kind === "note-into" && drop.categoryId === category.id}
             dropLine={drop?.kind === "cat-line" && drop.overId === category.id ? drop.edge : null}
             dragging={category.id === draggingCategory}

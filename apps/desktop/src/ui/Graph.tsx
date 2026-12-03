@@ -40,6 +40,7 @@ import { HoverFade } from "./graphHover";
 import { ForceSim } from "./graphSim";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./Menu";
 import { PEEK_DELAY, type PeekAnchor, PeekCard } from "./Peek";
+import { CATEGORY_COLORS, swatchToken } from "./Swatch";
 
 /** Which colour token a node takes. */
 export type GraphTone = "note" | "person" | "tag" | "missing" | "group";
@@ -50,6 +51,8 @@ export interface GraphViewNode {
   tone: GraphTone;
   /** For people and groups: the speaker colour, 1–8. */
   colorIndex?: number | null;
+  /** For groups: a custom colour (`#rrggbb`), drawn in place of `colorIndex`. */
+  color?: string | null;
   /** Links in the full graph; sizes the dot. */
   degree: number;
 }
@@ -91,6 +94,8 @@ export interface GraphProps {
    * A right-click away from every node opens nothing.
    */
   nodeMenu?: (key: string) => ReactNode | null;
+  /** The node menu's `onCloseAutoFocus`: prevent it to hand focus to something the menu opened. */
+  onNodeMenuCloseAutoFocus?: (event: Event) => void;
   /**
    * The preview card for a node the pointer rests on (`PeekText` and friends), or null for none.
    * Opens after `PEEK_DELAY`; moving on, dragging, zooming or panning puts it away.
@@ -135,7 +140,7 @@ function readColors(el: Element): Colors {
     lineHot: v("--accent"),
     text: v("--ink-2"),
     halo: v("--graph-bg"),
-    speakers: Array.from({ length: 8 }, (_, i) => v(`--speaker-${i + 1}`)),
+    speakers: CATEGORY_COLORS.map((_, i) => v(swatchToken(i + 1))),
     font: css.fontFamily,
   };
 }
@@ -153,6 +158,7 @@ export function Graph({
   variant = "full",
   onOpen,
   nodeMenu,
+  onNodeMenuCloseAutoFocus,
   peek,
   onGrowStep,
   label,
@@ -307,8 +313,10 @@ export function Graph({
     const colorOf = (n: GraphViewNode, i: number) => {
       if (i === s.focus) return c.focus;
       switch (n.tone) {
-        case "person":
         case "group":
+          if (n.color) return n.color;
+          return c.speakers[(n.colorIndex ?? 1) - 1] ?? c.note;
+        case "person":
           return c.speakers[((n.colorIndex ?? 1) - 1 + 8) % 8] ?? c.note;
         case "tag":
           return c.tag;
@@ -946,7 +954,9 @@ export function Graph({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{graph}</ContextMenuTrigger>
-      <ContextMenuContent>{menuKey ? nodeMenu(menuKey) : null}</ContextMenuContent>
+      <ContextMenuContent onCloseAutoFocus={onNodeMenuCloseAutoFocus}>
+        {menuKey ? nodeMenu(menuKey) : null}
+      </ContextMenuContent>
     </ContextMenu>
   );
 }

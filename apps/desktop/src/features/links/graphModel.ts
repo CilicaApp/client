@@ -31,7 +31,11 @@ export function toView(
   keep: string | null = null,
 ): { nodes: GraphViewNode[]; edges: GraphViewEdge[] } {
   const colors = new Map(
-    categories.flatMap((c) => (c.color_index ? [[c.id, c.color_index] as const] : [])),
+    categories.flatMap((c) =>
+      c.color_index || c.color_hex
+        ? [[c.id, { index: c.color_index, hex: c.color_hex }] as const]
+        : [],
+    ),
   );
   const index = new Map<number, number>();
   const nodes: GraphViewNode[] = [];
@@ -50,7 +54,8 @@ export function toView(
       label: n.label || "Untitled",
       degree: n.degree,
       tone: group ? "group" : n.kind,
-      colorIndex: group ?? n.color_index,
+      colorIndex: group ? group.index : n.color_index,
+      ...(group?.hex ? { color: group.hex } : {}),
     });
   });
   const edges: GraphViewEdge[] = [];

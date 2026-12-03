@@ -319,11 +319,11 @@ pub async fn set_category_collapsed(core: State<'_, Core>, category_id: Id, coll
     Ok(core.db.set_category_collapsed(category_id, collapsed).await?)
 }
 
-/// Give the category a colour (1..=8), or take it away with `None`.
+/// Give the category a palette colour (1..=16) or a custom hex one, or take it away with `None`.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_category_color(core: State<'_, Core>, category_id: Id, color_index: Option<u8>) -> AppResult<Category> {
-    Ok(core.db.set_category_color(category_id, color_index).await?)
+pub async fn set_category_color(core: State<'_, Core>, category_id: Id, color: Option<CategoryColor>) -> AppResult<Category> {
+    Ok(core.db.set_category_color(category_id, color).await?)
 }
 
 /// Deletes the category; its notes move to uncategorised.
