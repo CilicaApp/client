@@ -41,14 +41,13 @@ import { PasskeyError } from "./passkeys";
 import { type CapabilitiesWire, type MeWire, ServerClient, ServerError } from "./server/client";
 import { WebSettings } from "./settings";
 import { removedNotice, SharingError, WebSharing } from "./sharing/sharing";
+import { goSignIn } from "./signIn";
 import { SyncEngine } from "./sync/engine";
 import { recordValues } from "./sync/record";
 import { SyncStore } from "./sync/store";
 import { UNAVAILABLE_HERE, unavailableCommands } from "./unavailable";
 import { Vault } from "./vault/vault";
 
-/** Where the browser goes to sign in, coming back to the editor after. */
-export const SIGN_IN_PATH = "/signin?next=%2Fapp";
 /** How often to look for new devices waiting for approval while the page is visible. */
 const APPROVALS_MS = 30_000;
 /** How long signing out waits for local changes to reach the server. */
@@ -837,11 +836,6 @@ export function webAppError(error: unknown): AppError {
     "internal",
     "Something went wrong in the browser. Reload the page and try again.",
   );
-}
-
-/** Sends the browser to the server's sign-in page, coming back here after. */
-export function goSignIn(): void {
-  location.replace(SIGN_IN_PATH);
 }
 
 /** An image file's type from its extension. */
