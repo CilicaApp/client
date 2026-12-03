@@ -1,6 +1,7 @@
 //! Checking a shared space's roster (crypto.md §17) and pinning the people in it (§17, Pinned
-//! contacts): every account's keys through its rotations, its certified devices, the grants that
-//! say who may do what at each epoch, and the links and guests an owner vouched for.
+//! contacts) and its first owner: every account's keys through its rotations, its certified
+//! devices, the grants that say who may do what at each epoch, and the links and guests an owner
+//! vouched for.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -17,6 +18,9 @@ use crate::keys::{account_history_of, crypto_id};
 
 /// The settings-table key for pinned contacts.
 const CONTACTS_KEY: &str = "server_contact_keys";
+
+/// The settings-table key for each space's pinned first owner.
+const OWNERS_KEY: &str = "server_space_owners";
 
 // ---------- Verified rosters ---------- //
 
@@ -186,6 +190,36 @@ impl Contacts {
     }
 }
 
+// ---------- Pinned owners ---------- //
+
+/// The account that owned each shared space at epoch 0, pinned the first time this computer
+/// verified its roster, per server and account (settings key `server_space_owners`). A space's
+/// first owner never changes, so a roster naming another one is refused. Nothing here is secret.
+pub(crate) struct SpaceOwners {
+    db: Db,
+}
+
+impl SpaceOwners {
+    /// Owners kept in `db`.
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+
+    /// Pins `owner` as the space's first owner on first sight, and afterwards says whether it's
+    /// the one pinned.
+    pub async fn check(&self, connection: &ServerConnection, space: Uuid, owner: Id) -> SyncResult<bool> {
+        let owner = Uuid::from_bytes(*owner.as_bytes()).to_string();
+        let mut all: BTreeMap<String, BTreeMap<String, String>> = self.db.get_json(OWNERS_KEY).await?.unwrap_or_default();
+        let book = all.entry(book_key(connection)).or_default();
+        if let Some(pinned) = book.get(&space.to_string()) {
+            return Ok(*pinned == owner);
+        }
+        book.insert(space.to_string(), owner);
+        self.db.set_json(OWNERS_KEY, &all).await?;
+        Ok(true)
+    }
+}
+
 /// One book per server and account.
 fn book_key(connection: &ServerConnection) -> String {
     format!("{} {}", connection.url, connection.account_id)
@@ -237,5 +271,17 @@ mod tests {
         assert_eq!(contacts.check(&connection(), "sam", &rotated).await.unwrap(), Contact::Changed);
         contacts.trust(&connection(), "sam", &other).await.unwrap();
         assert_eq!(contacts.check(&connection(), "sam", &swapped).await.unwrap(), Contact::Trusted);
+    }
+
+    #[tokio::test]
+    async fn a_space_keeps_the_first_owner_this_computer_saw() {
+        let owners = SpaceOwners::new(Db::open_in_memory().await.unwrap());
+        let (space, other) = (Uuid::now_v7(), Uuid::now_v7());
+        let (sam, eve) = (crypto_id(Uuid::now_v7()), crypto_id(Uuid::now_v7()));
+        assert!(owners.check(&connection(), space, sam).await.unwrap());
+        assert!(owners.check(&connection(), space, sam).await.unwrap());
+        assert!(!owners.check(&connection(), space, eve).await.unwrap(), "another first owner is refused");
+        assert!(owners.check(&connection(), space, sam).await.unwrap(), "and doesn't move the pin");
+        assert!(owners.check(&connection(), other, eve).await.unwrap(), "each space has its own");
     }
 }

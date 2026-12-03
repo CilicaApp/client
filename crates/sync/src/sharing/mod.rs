@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::live::Outgoing;
-use self::roster::{Contact, Contacts, safety_code};
+use self::roster::{Contact, Contacts, SpaceOwners, safety_code};
 use self::space::Space;
 use self::wire::{EpochGrantWire, LinkRewrapWire, NewLinkWire, SharedRotateWire};
 use crate::account::{Account, Session};
@@ -58,6 +58,7 @@ pub struct Sharing {
     db: Db,
     events: Events,
     contacts: Contacts,
+    owners: SpaceOwners,
     live: Mutex<Live>,
     /// Something changed (the socket said so, or a command ran): run a round soon.
     wake: Notify,
@@ -75,6 +76,7 @@ impl Sharing {
             account,
             keys,
             contacts: Contacts::new(db.clone()),
+            owners: SpaceOwners::new(db.clone()),
             db,
             events,
             live: Mutex::new(Live::default()),
@@ -897,7 +899,7 @@ impl Sharing {
         identity: &Identity,
         space: Uuid,
     ) -> SyncResult<Option<Space>> {
-        Space::load(&self.keys, session, identity, space).await
+        Space::load(&self.keys, &self.owners, session, identity, space).await
     }
 
     /// A space loaded fresh from the server, which must open.

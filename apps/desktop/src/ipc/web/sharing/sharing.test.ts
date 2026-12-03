@@ -175,6 +175,31 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     sharing.close();
   });
 
+  it("keeps the first owner it saw, so a server can't hand the note to an owner of its own", async () => {
+    const { space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { sharing, vault } = await sharingFor(space, mia);
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+
+    // The server rewrites the history: Eve owned it from the start, and grants Mia a key she chose
+    const eve = person(core, "Eve");
+    space.members.push({ person: eve, role: 3 });
+    space.grants.length = 0;
+    space.grantTo(eve, 3, { by: eve });
+    space.grantTo(mia, 2, { by: eve });
+    space.epoch = 1;
+    space.keys.set(1, core.spaceKeyNew());
+    space.grantTo(eve, 3, { by: eve });
+    space.grantTo(mia, 2, { by: eve });
+    sharing.refresh();
+    await sharing.settled();
+    expect(Object.keys((await vault.get(`sharing:keys:${space.spaceId}`)) ?? {})).toEqual(["0"]);
+    await expect(sharing.get(space.noteId)).rejects.toThrow(/different owner/);
+    sharing.close();
+  });
+
   it("only ever writes the note a space holds", async () => {
     const { space } = sharedNote();
     const mia = person(core, "Mia");

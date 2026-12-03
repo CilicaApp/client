@@ -120,6 +120,8 @@ export class WebSharing implements RealtimeExtension {
   private readonly spaces = new Map<string, SharedSpace>();
   private shares: ShareWire[] = [];
   private contacts: Record<string, StoredContact> = {};
+  /** Each space's epoch-0 owner, pinned the first time its roster verified here. */
+  private owners: Record<string, string> = {};
   private loaded = false;
   private refreshing: Promise<void> | null = null;
   private again = false;
@@ -151,6 +153,7 @@ export class WebSharing implements RealtimeExtension {
     this.sendPresence = (docId, envelope) => socket.sendPresence(docId, envelope);
     this.resubscribe = () => socket.resubscribe();
     this.contacts = (await this.vault.get<Record<string, StoredContact>>("sharing:contacts")) ?? {};
+    this.owners = (await this.vault.get<Record<string, string>>("sharing:owners")) ?? {};
     const kept = (await this.vault.get<ShareWire[]>("sharing:shares")) ?? [];
     for (const share of kept) if (share.hasKey) await this.openKept(share);
     this.shares = kept;
@@ -330,7 +333,11 @@ export class WebSharing implements RealtimeExtension {
       this.client,
       spaceId,
       store,
-      { roster: () => this.client.roster(spaceId), chain: () => this.client.chain(spaceId) },
+      {
+        roster: () => this.client.roster(spaceId),
+        chain: () => this.client.chain(spaceId),
+        firstOwner: (owner) => this.pinOwner(spaceId, owner),
+      },
       { id: this.identity.deviceId, secret: this.identity.deviceSecret },
     );
   }
@@ -914,6 +921,15 @@ export class WebSharing implements RealtimeExtension {
     return { keys: current, changed: false };
   }
 
+  /** Pins a space's first owner on first sight; afterwards refuses a roster naming another. */
+  private async pinOwner(spaceId: string, owner: string): Promise<void> {
+    const pinned = this.owners[spaceId];
+    if (pinned === owner) return;
+    if (pinned) throw new SharingError("invalid", OTHER_OWNER);
+    this.owners[spaceId] = owner;
+    await this.vault.write([["sharing:owners", this.owners]]);
+  }
+
   /** Someone's keys at every generation, verified through their rotations, or `null`. */
   private history(userId: string, wire: AccountKeysWire): PublicKeys[] | null {
     try {
@@ -1026,6 +1042,8 @@ export class WebSharing implements RealtimeExtension {
 // ---------- Values ---------- //
 
 const NOT_SHARED = "That note isn't shared.";
+const OTHER_OWNER =
+  "The server listed this note under a different owner from the one this browser first saw, so it was left as it is. Ask the owner to check the note in Cilica.";
 const MISSING_KEY =
   "This browser doesn't hold the note's key yet. Wait a moment for it to arrive, then try again.";
 

@@ -7,7 +7,7 @@ use cilica_crypto::plaintext::{frame, unframe};
 use cilica_crypto::{Envelope, EnvelopeHeader, Kind, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey};
 use uuid::Uuid;
 
-use super::roster::VerifiedRoster;
+use super::roster::{SpaceOwners, VerifiedRoster};
 use crate::account::Session;
 use crate::connection::Caller;
 use crate::error::{SyncError, SyncResult};
@@ -24,14 +24,22 @@ pub(crate) struct Space {
 }
 
 impl Space {
-    /// Loads a space: verifies its roster, opens this account's grant at the current epoch (or
-    /// takes the key kept here), and walks the epoch chain back to epoch 0. `None` while this
-    /// account has no key it can open yet.
-    pub async fn load(keys: &Keys, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Option<Self>> {
+    /// Loads a space: verifies its roster against the first owner pinned in `owners`, opens this
+    /// account's grant at the current epoch (or takes the key kept here), and walks the epoch
+    /// chain back to epoch 0. `None` while this account has no key it can open yet, or when the
+    /// roster can't be trusted.
+    pub async fn load(keys: &Keys, owners: &SpaceOwners, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Option<Self>> {
         let caller = Caller::device(&session.token, identity.device_id);
         let roster = VerifiedRoster::verify(space, session.client.roster(caller, space).await?);
         let epoch = roster.wire.space.epoch;
         let me = identity.account_id.to_string();
+
+        // A space's first owner never changes: pinned the first time, checked every time after
+        let Some(first) = roster.roster.owner(0) else { return Ok(None) };
+        if !owners.check(&session.connection, space, first).await? {
+            tracing::warn!("the server listed a shared space under another first owner than this computer pinned; left out");
+            return Ok(None);
+        }
 
         // A space's epoch never goes back: an older one would seal under a key removed people hold
         let cached = keys.cached_space(space);

@@ -255,6 +255,8 @@ Clients check every envelope in a shared space against a roster they verify them
 
 - Each person's keys follow their rotations (§15) from the keys the first statement moved from to the published ones; a contact's pinned keys must be on that path. Their devices count when their certificate verifies under the generation it names.
 - The owner at epoch 0 is the account whose role-3 grant there is signed by its own device. The owner at epoch `n > 0` holds the role-3 grant at `n`, signed by a device of the owner at `n - 1`. Every other grant at epoch `n` must be signed by a device of the owner at `n` or `n - 1` (the outgoing owner signs a transfer).
+- A space has one owner at a time: an epoch whose qualifying role-3 grants name more than one account verifies nothing, and neither does any epoch after it. At epoch 0 this stops a server listing a self-signed owner grant of its own beside the real one.
+- **Pinned owners.** The first time a client verifies a space's roster it pins the epoch-0 owner (the desktop app's settings key `server_space_owners`, per server and account; the web editor's vault). A roster whose epoch-0 owner differs afterwards is refused whole, so a server can't rewrite the space's history under an owner of its own.
 - Links count when a certificate is signed by a device of any owner the space has had, and their guests when the guest certificate is signed by the link's key.
 - Content (kinds 1, 2, 3) at epoch `n` opens only when its author is a device of an account whose grant at `n` is editor or owner, or a guest of an editing link. Presence (kind 4) opens from anyone in the roster.
 

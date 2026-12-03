@@ -50,6 +50,11 @@ export interface SpaceAuthor {
 export interface SpaceSource {
   roster(): Promise<RosterWire>;
   chain(): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }>;
+  /**
+   * Checks the epoch-0 owner a roster verified (crypto.md §17) against the one pinned the first
+   * time, pinning it then; throws when it differs. Without it nothing is pinned.
+   */
+  firstOwner?(owner: string): Promise<void>;
 }
 
 /** What a pull or live update changed. */
@@ -207,10 +212,14 @@ export class SharedSpace {
     // A space's epoch never goes back: an older one would seal under a key removed people hold
     if (this.currentKey() && wire.space.epoch < this.epoch)
       throw new ServerError(409, "older_epoch", OLDER_EPOCH);
+    const roster = this.core.roster(rosterInput(this.spaceId, wire));
+    // A space's first owner never changes: pinned the first time, checked every time after
+    const first = roster.owner(0);
+    if (first) await this.source.firstOwner?.(first);
     this.rosterWire = wire;
-    this.roster = this.core.roster(rosterInput(this.spaceId, wire));
+    this.roster = roster;
     this.rosterAt = Date.now();
-    return this.roster;
+    return roster;
   }
 
   /** Whether this browser may write content at the newest epoch. */

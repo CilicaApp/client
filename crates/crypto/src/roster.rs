@@ -12,12 +12,14 @@
 //!   grant is signed by a device of the previous epoch's owner. Every other grant at epoch `n` is
 //!   signed by a device of the owner at `n` or `n - 1` (the outgoing owner signs the epoch that
 //!   transfers ownership).
+//! - An epoch whose owner grants that qualify name more than one account verifies nothing, and
+//!   neither does any epoch after it: a space has one owner at a time.
 //! - A link counts when one of its certificates is signed by a device of any owner the space has
 //!   had; its guests count when their certificate is signed by the link's key.
 //! - Content at epoch `n` may be written by a device of an account whose grant at `n` is editor or
 //!   owner, or by a guest of a link certified to edit. Presence may come from any member or guest.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{
     AccountPublicKeys, AccountRotation, DeviceCertificate, DevicePublicKeys, EncryptionPublicKey, GuestCertificate, Id, LinkCertificate, Result, Role, SigningPublicKey,
@@ -141,18 +143,25 @@ impl Roster {
             }
         }
 
-        // Owners epoch by epoch, then everyone else's roles
+        // Owners epoch by epoch (exactly one each), then everyone else's roles
         let mut roster = Self::default();
         let mut previous: Option<Id> = None;
         for (epoch, grants) in &by_epoch {
-            let owner = grants.iter().find(|grant| {
-                grant.role() == Role::Owner
-                    && match previous {
-                        None => signed_by(grant, grant.member_account_id()),
-                        Some(before) => signed_by(grant, before),
-                    }
-            });
-            let Some(owner) = owner.map(SpaceKeyGrant::member_account_id).or(previous) else { break };
+            let mut owners: BTreeSet<Id> = grants
+                .iter()
+                .filter(|grant| {
+                    grant.role() == Role::Owner
+                        && match previous {
+                            None => signed_by(grant, grant.member_account_id()),
+                            Some(before) => signed_by(grant, before),
+                        }
+                })
+                .map(SpaceKeyGrant::member_account_id)
+                .collect();
+            if owners.len() > 1 {
+                break;
+            }
+            let Some(owner) = owners.pop_first().or(previous) else { break };
             roster.owners.insert(*epoch, owner);
             for grant in grants {
                 let valid = signed_by(grant, owner) || previous.is_some_and(|before| signed_by(grant, before));
@@ -303,6 +312,33 @@ mod tests {
         assert!(roster.writer(viewer.device, 2).is_none());
         assert!(roster.present(viewer.device).is_some());
         assert!(roster.present(stranger.device).is_none());
+    }
+
+    #[test]
+    fn an_epoch_with_two_owners_verifies_nothing_from_there_on() {
+        let space = id(9);
+        let (owner, editor, server) = (Someone::new(1, 11), Someone::new(2, 12), Someone::new(3, 13));
+        let people = [owner.person(), editor.person(), server.person()];
+
+        // Epoch 0: an account the server controls lists its own self-signed owner grant first
+        let grants = vec![server.grant(space, 0, &server, Role::Owner), owner.grant(space, 0, &owner, Role::Owner), owner.grant(space, 0, &editor, Role::Editor)];
+        let roster = Roster::build(space, &people, &grants, &[], &[]);
+        assert_eq!(roster.owner(0), None);
+        assert!(roster.writer(editor.device, 0).is_none());
+        assert!(roster.writer(server.device, 0).is_none());
+
+        // A later epoch the owner's device granted to two owners stops the roster there
+        let grants = vec![
+            owner.grant(space, 0, &owner, Role::Owner),
+            owner.grant(space, 0, &editor, Role::Editor),
+            owner.grant(space, 1, &owner, Role::Owner),
+            owner.grant(space, 1, &editor, Role::Owner),
+            owner.grant(space, 2, &owner, Role::Owner),
+        ];
+        let roster = Roster::build(space, &people, &grants, &[], &[]);
+        assert_eq!(roster.owner(0), Some(owner.account));
+        assert!(roster.writer(editor.device, 0).is_some());
+        assert_eq!((roster.owner(1), roster.owner(2)), (None, None));
     }
 
     #[test]
