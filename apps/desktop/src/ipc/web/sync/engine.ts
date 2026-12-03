@@ -17,7 +17,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import type { DataScope, SyncStatus } from "@/ipc/types";
 import { fromUtf8, utf8 } from "../bytes";
 import { type Kind, Kind as Kinds, type WebCore } from "../core/core";
-import type { Identity, Keys, SpaceKeys, TrustedDevices } from "../keys";
+import { type Identity, type Keys, KeysError, type SpaceKeys, type TrustedDevices } from "../keys";
 import { type ServerClient, ServerError } from "../server/client";
 import {
   type BlobTicket,
@@ -256,7 +256,11 @@ export class SyncEngine {
     }
   }
 
-  /** Settles a failed round: offline, a problem to show, or signed out. */
+  /**
+   * Settles a failed round: offline, a problem to show, or signed out. A round that met new
+   * account keys has followed them already (`Keys.personalKeys`); a `KeysError` means following
+   * them needs the person, and the encryption status says how.
+   */
   private failed(error: unknown): void {
     if (error instanceof ServerError && error.sessionEnded) {
       this.hooks.sessionEnded();
@@ -272,6 +276,8 @@ export class SyncEngine {
         message:
           "Your plan doesn't include sync, so changes made here stay in this browser. Everything else still comes down.",
       });
+    } else if (error instanceof KeysError) {
+      this.setStatus({ type: "problem", problem: "failed", message: error.message });
     } else if (error instanceof ServerError && error.transient) {
       this.setStatus({ type: "offline" });
     } else {
