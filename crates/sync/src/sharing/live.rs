@@ -167,7 +167,7 @@ async fn live_updates(sharing: &Sharing, note: Id, updates: Vec<proto::DocUpdate
         let object = Uuid::from_bytes(*note.as_bytes());
         // All or nothing: one that doesn't open yet (a guest who just joined) waits for the round,
         // which knows the roster afresh
-        let Some(opened) = fresh.iter().map(|update| space.open(&update.envelope, Kind::DocumentUpdate, object).map(|(_, bytes)| bytes)).collect::<Option<Vec<Vec<u8>>>>() else { return Ok(false) };
+        let Ok(opened) = fresh.iter().map(|update| space.open(&update.envelope, Kind::DocumentUpdate, object).map(|(_, bytes)| bytes)).collect::<Result<Vec<Vec<u8>>, _>>() else { return Ok(false) };
         if let cilica_store::sync::RemoteDoc::Changed { .. } = sharing.db.apply_remote_doc(note, &opened).await? {
             sharing.events.emit(AppEvent::DataChanged { scopes: vec![cilica_domain::DataScope::Notes], note_id: Some(note) });
         }
@@ -189,7 +189,7 @@ fn presence_in(sharing: &Sharing, presence: &proto::Presence) {
     let object = Uuid::from_bytes(*note.as_bytes());
     let Ok(identity) = sharing.keys.unlocked() else { return };
     for space in spaces {
-        if let Some((author, update)) = space.open(&presence.envelope, Kind::Presence, object) {
+        if let Ok((author, update)) = space.open(&presence.envelope, Kind::Presence, object) {
             // This device's own presence comes back too
             if author != identity.device_id {
                 sharing.events.emit(AppEvent::Presence { note_id: note, author: author.to_string(), update: Base64::encode_string(&update) });

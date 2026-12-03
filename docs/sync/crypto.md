@@ -257,10 +257,13 @@ Clients check every envelope in a shared space against a roster they verify them
 
 - Each person's keys follow their rotations (§15) from the keys the first statement moved from to the published ones; a contact's pinned keys must be on that path. Their devices count when their certificate verifies under the generation it names.
 - The owner at epoch 0 is the account whose role-3 grant there is signed by its own device. The owner at epoch `n > 0` holds the role-3 grant at `n`, signed by a device of the owner at `n - 1`. Every other grant at epoch `n` must be signed by a device of the owner at `n` or `n - 1` (the outgoing owner signs a transfer).
+- A space has one owner at a time: an epoch whose qualifying role-3 grants name more than one account verifies nothing, and neither does any epoch after it. At epoch 0 this stops a server listing a self-signed owner grant of its own beside the real one.
+- **Pinned owners.** The first time a client verifies a space's roster it pins the epoch-0 owner (the desktop app's settings key `server_space_owners`, per server and account; the web editor's vault). A roster whose epoch-0 owner differs afterwards is refused whole, so a server can't rewrite the space's history under an owner of its own.
 - Links count when a certificate is signed by a device of any owner the space has had, and their guests when the guest certificate is signed by the link's key.
-- Content (kinds 1, 2, 3) at epoch `n` opens only when its author is a device of an account whose grant at `n` is editor or owner, or a guest of an editing link. Presence (kind 4) opens from anyone in the roster.
+- The owner raises a role with a new grant at the current epoch, which takes the place of the old one (the server keeps one grant per person and epoch). It lowers a role only by moving the space to a new epoch whose grant for them carries the lower role (below), never by replacing their grant at the current epoch: that would make what they wrote while they could stop verifying. So what someone wrote while they could still counts, and nothing new from them counts at the old role. Should a roster list more than one grant for an account at an epoch, the highest role among them counts.
+- Content (kinds 1, 2, 3) at epoch `n` opens only when its author is a device of an account whose grant at `n` is editor or owner, or a guest of an editing link. Presence (kind 4) opens from anyone in the roster. Content a client can't check yet, at its newest epoch or a later one (an author, role or key it doesn't know: someone added or raised since it loaded the roster, a key not here yet), stops the reading of that body there until the client has loaded the roster and keys again; it isn't skipped. Anything else that fails (a bad signature, an author who couldn't write at an older epoch) is skipped for good.
 
-The owner's device rotates a shared space when someone leaves or is removed, when the link is turned off, and when a member's account keys rotate: a new key, a grant to each member's current published key (members still waiting for a key stay waiting), the previous key chained under the new one (§5), and the link re-wrapped (§6, §16) when it's on. Members verify grants they receive as in §4, with the owner rule above.
+The owner's device rotates a shared space when someone leaves or is removed, when it lowers someone's role, when the link is turned off, and when a member's account keys rotate: a new key, the previous key chained under the new one (§5), the link re-wrapped (§6, §16) when it's on, and a grant to each member's current published key. Only people the server still lists as members whose grant at the current epoch verified get one, at the role that grant says or the lower role the server lists, never a higher one, and the person whose role is being lowered at that lower role; the person being removed is left out whatever the server says, and members still waiting for a key stay waiting (§19 says when they get one). Role 3 is only ever signed for the owner, or for the new owner in a transfer. Members verify grants they receive as in §4, with the owner rule above.
 
 **Pinned contacts.** The first time a computer wraps a key for someone or checks their grant, it pins their account keys and generation (settings key `server_contact_keys`). Later keys must be reached from the pin through verified rotations; then the pin moves on quietly. A change that doesn't verify marks the person `key_changed`: nothing new is wrapped for them until the person compares the safety code (§10) and confirms.
 
@@ -273,6 +276,23 @@ The key relay hands an account bundle between the desktop app and a browser on t
 - output: `nonce(24) || ciphertext`
 
 The opener checks the bundle holds the account's keys and generation as it knows them, as for §2. A relay lives on the server for ten minutes; whoever reads the bundle ends it right after (`DELETE`), and the server sweeps any left behind.
+
+### 19. Member statements
+
+A space's owner adds people by email, and the server says which account an email belongs to and lists who is waiting for the key. So that a server can't add accounts of its own and have the owner's devices hand them the key, the device that adds someone signs who it added:
+
+```
+email_hash = SHA-256(email, trimmed and lowercased, as UTF-8)
+message    = "cilica/share-member/v1" || space_id(16) || email_hash(32) || role(u8: 1 viewer, 2 editor) || signer_device_id(16) || signed_at_ms(u64)
+signature  = Ed25519(device signing key, message)
+```
+
+The server keeps `{ deviceId, atMs, signature }` beside the person (or the invite, until it becomes a membership) and lists it with each member waiting for a key (`GET /api/v1/shares/pending`, `added`), with their email. Nobody is added as owner: role 3 is refused. Every role change signs a new statement for the new role, so someone still waiting gets the key at the role the owner last chose.
+
+An owner's device hands the key to someone waiting (§4), whom the roster still lists as a member, only when one of these holds; otherwise it leaves them waiting and logs a warning:
+
+- the statement verifies under the certified signing key (§1) of a device of an account that has owned the space (so statements outlive a transfer), for this space, the email the entry lists and the role it asks for: the key goes at that role; or
+- the verified roster (§17) shows them with a grant at an earlier epoch (a re-grant after their keys changed and the owner confirmed them, say): the key goes at no more than the role of their latest such grant, the role the entry asks for, and editor.
 
 ## Plaintexts
 

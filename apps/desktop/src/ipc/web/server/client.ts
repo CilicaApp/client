@@ -308,10 +308,20 @@ export interface PendingWire {
     userId: string;
     role: number;
     epoch: number;
+    email: string | null;
     name: string;
     keys: AccountKeysWire | null;
+    /** The owner's device's statement that it added them with `role` (crypto.md §19). */
+    added: StatementWire | null;
   }[];
   rotations: { spaceId: string; epoch: number }[];
+}
+
+/** An owner's device saying it added someone's email with a role (crypto.md §19). */
+export interface StatementWire {
+  deviceId: string;
+  atMs: number;
+  signature: string;
 }
 
 /** A grant to send: the key for a member at an epoch. */
@@ -639,14 +649,16 @@ export class ServerClient {
   }
 
   /**
-   * Adds someone by email: a member to wrap the key for, an invite, or nobody with that email
-   * (nothing created). `invite` asks to invite them to sign up, where the server allows it.
+   * Adds someone by email with the owner's device's statement that it did: a member to wrap the
+   * key for, an invite, or nobody with that email (nothing created). `invite` asks to invite them
+   * to sign up, where the server allows it.
    */
   addPerson(
     spaceId: string,
     email: string,
     role: number,
     invite: boolean,
+    added: StatementWire,
   ): Promise<{
     member?: { userId: string; role: number; epoch: number };
     invite?: { id: string };
@@ -654,7 +666,7 @@ export class ServerClient {
   }> {
     return this.json("POST", `/api/v1/shares/${encodeURIComponent(spaceId)}/people`, {
       device: true,
-      json: { email, role, invite },
+      json: { email, role, invite, added },
     });
   }
 
@@ -676,8 +688,17 @@ export class ServerClient {
     );
   }
 
-  /** A new role for a member, with a grant signed for it. */
-  async setPersonRole(spaceId: string, body: GrantBody & { epoch: number }): Promise<void> {
+  /**
+   * A new role for a member with the owner's device's statement for it, and for someone who holds
+   * the key, a grant at it.
+   */
+  async setPersonRole(
+    spaceId: string,
+    body: { userId: string; role: number; added: StatementWire } & (
+      | { epoch: number; wrapped: string; signature: string }
+      | Record<never, never>
+    ),
+  ): Promise<void> {
     await this.json(
       "PUT",
       `/api/v1/shares/${encodeURIComponent(spaceId)}/people/${encodeURIComponent(body.userId)}`,

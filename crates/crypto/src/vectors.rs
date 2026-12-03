@@ -9,7 +9,7 @@ use rand_core::{Rng, SeedableRng, TryCryptoRng, TryRng};
 use serde_json::{Value, json};
 
 use crate::{
-    AccountBundle, AccountRotation, GuestCertificate, LinkCertificate, SpaceRecordKey, link_session_message,
+    AccountBundle, AccountRotation, GuestCertificate, LinkCertificate, MemberStatement, SpaceRecordKey, email_hash, link_session_message,
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
     EnvelopeHeader, Id, Kind, LinkSecret, PairingCode, PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, passkey_prf_salt, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
     RunnerIdentity, RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
@@ -118,6 +118,7 @@ const FILES: &[(&str, &str)] = &[
     ("link_identity", include_str!("../tests/vectors/link_identity.json")),
     ("passkey", include_str!("../tests/vectors/passkey.json")),
     ("relay", include_str!("../tests/vectors/relay.json")),
+    ("member_statement", include_str!("../tests/vectors/member_statement.json")),
 ];
 
 /// Regenerating every vector with the same seeds gives the committed bytes, and every
@@ -528,6 +529,21 @@ fn generate(name: &str) -> Value {
                 "sealed_secret": hex(secret.seal_for_members(SpaceEpoch::new(id(3), 2), id(4), &key)),
             })
         }
+        "member_statement" => {
+            let owner = DeviceKeys::generate();
+            let email = " Sam.Lee@Example.com ";
+            let statement = owner.sign_member(id(2), id(3), email, Role::Editor, 1_700_000_000_000).expect("editors can be added");
+            json!({
+                "space_id": hex(id(3).as_bytes()),
+                "email": email,
+                "email_hash": hex(email_hash(email)),
+                "role": Role::Editor as u8,
+                "signer_device_id": hex(id(2).as_bytes()),
+                "signer_device_keys": hex(*owner.to_bytes()),
+                "signed_at_ms": statement.signed_at_ms(),
+                "signature": hex(statement.signature()),
+            })
+        }
         other => panic!("no generator for {other}"),
     };
     unseed();
@@ -788,6 +804,14 @@ fn check(name: &str, v: &Value) {
             let at = SpaceEpoch::new(space, u32_field(v, "epoch"));
             let opened = LinkSecret::open_for_member(at, link_id, &SpaceKey::from_bytes(&array(v, "space_key")), &bytes(v, "sealed_secret")).expect("sealed secret opens");
             assert_eq!(*opened.to_fragment(), *secret.to_fragment());
+        }
+        "member_statement" => {
+            let email = v["email"].as_str().unwrap();
+            assert_eq!(hex(email_hash(email)), v["email_hash"].as_str().unwrap());
+            assert_eq!(hex(email_hash("sam.lee@example.com")), v["email_hash"].as_str().unwrap());
+            let role = Role::from_byte(u8::try_from(v["role"].as_u64().unwrap()).unwrap()).unwrap();
+            let statement = MemberStatement::new(id_field(v, "space_id"), email, role, id_field(v, "signer_device_id"), v["signed_at_ms"].as_u64().unwrap(), array(v, "signature")).expect("statement parses");
+            statement.verify(&DeviceKeys::from_bytes(&array(v, "signer_device_keys")).public_keys().sign).expect("statement verifies");
         }
         other => panic!("no checker for {other}"),
     }

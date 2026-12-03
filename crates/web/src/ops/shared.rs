@@ -1,6 +1,7 @@
-//! Shared spaces in the browser (crypto.md §4–§6, §10, §14 v2, §16, §17): space keys and their
-//! grants and chain, record ids every member derives, links and the guests they vouch for, the
-//! roster that says who may write, envelopes checked against it, and safety codes.
+//! Shared spaces in the browser (crypto.md §4–§6, §10, §14 v2, §16, §17, §19): space keys and
+//! their grants and chain, record ids every member derives, links and the guests they vouch for,
+//! the roster that says who may write, envelopes checked against it, safety codes, and the
+//! statements an owner's device signs for each person it adds.
 //!
 //! A link secret only ever travels as its URL fragment (43 characters of base64url), read again
 //! for each call and zeroed with the request.
@@ -9,7 +10,7 @@ use std::collections::BTreeSet;
 
 use cilica_crypto::plaintext::unframe;
 use cilica_crypto::{
-    AccountHistory, Envelope, Id, LinkSecret, Role, Roster, RosterPerson, SafetyCode,
+    AccountHistory, Envelope, Id, LinkSecret, MemberStatement, Role, Roster, RosterPerson, SafetyCode,
     SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey,
 };
 use zeroize::Zeroizing;
@@ -285,6 +286,33 @@ pub(super) fn safety_code(args: &mut Args) -> OpResult {
     let b = id(args)?;
     let b_keys = account_public_keys(args)?;
     Ok(vec![SafetyCode::new(a, &a_keys, b, &b_keys).to_string().into_bytes()])
+}
+
+// ---------- Member statements ---------- //
+
+/// `(device_secret, device_id, space_id, email, role, signed_at_ms)` → the signature of this
+/// owner's device saying it added `email` with `role` (1 viewer, 2 editor) (§19).
+pub(super) fn member_sign(args: &mut Args) -> OpResult {
+    let device = device_keys(args)?;
+    let (device_id, space) = (id(args)?, id(args)?);
+    let email = args.str()?.to_string();
+    let role = role(args.u8()?)?;
+    let statement = device.sign_member(device_id, space, &email, role, args.u64()?)?;
+    Ok(vec![statement.signature().to_vec()])
+}
+
+/// `(space_id, email, role, signer_device_id, signed_at_ms, signature, signer_sign_pk)` →
+/// nothing, or `member_statement` when that device didn't sign that it added `email` with `role`
+/// (§19). The caller has checked the device is one of an owner's.
+pub(super) fn member_verify(args: &mut Args) -> OpResult {
+    let space = id(args)?;
+    let email = args.str()?.to_string();
+    let role = role(args.u8()?)?;
+    let (signer, signed_at_ms) = (id(args)?, args.u64()?);
+    let signature = args.array::<64>()?;
+    let sign = SigningPublicKey::from_bytes(&args.array()?)?;
+    MemberStatement::new(space, &email, role, signer, signed_at_ms, signature)?.verify(&sign)?;
+    Ok(Vec::new())
 }
 
 // ---------- Arguments ---------- //

@@ -7,7 +7,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import * as Y from "yjs";
 import { be32, concat, fromBase64Url, newId, toBase64Url, utf8, uuidBytes } from "../bytes";
 import { Kind, type PublicKeys, type WebCore } from "../core/core";
-import type { GrantWire, RosterWire } from "../server/client";
+import type { GrantWire, RosterWire, StatementWire } from "../server/client";
 import {
   ChangesSchema,
   DocHeadSchema,
@@ -24,6 +24,7 @@ import { Clock, canonicalJson } from "../sync/record";
 export interface TestPerson {
   id: string;
   name: string;
+  email: string;
   account: { secret: Uint8Array } & PublicKeys;
   deviceId: string;
   device: { secret: Uint8Array } & PublicKeys;
@@ -34,7 +35,8 @@ export interface TestPerson {
 export function person(core: WebCore, name: string): TestPerson {
   const account = core.deviceNew();
   const device = core.deviceNew();
-  return { id: newId(), name, account, deviceId: newId(), device, certifiedAtMs: 7 };
+  const email = `${name.toLowerCase()}@example.test`;
+  return { id: newId(), name, email, account, deviceId: newId(), device, certifiedAtMs: 7 };
 }
 
 /** One stored envelope with its sequence number. */
@@ -49,10 +51,34 @@ export class TestSpace {
   readonly noteId = newId();
   readonly keys = new Map<number, Uint8Array>();
   epoch = 0;
+  /**
+   * Grants as the server lists them. Its routes keep one per person and epoch (`saveGrant`);
+   * `grantTo` adds rows as a test sets them up, forged ones included.
+   */
   readonly grants: GrantWire[] = [];
-  readonly members: { person: TestPerson; role: number }[] = [];
+  /**
+   * Everyone the roster lists: their role, the role the server claims when it lies
+   * (`listedRole`), and whether they `left` (still listed, so what they wrote verifies).
+   */
+  readonly members: {
+    person: TestPerson;
+    role: number;
+    listedRole?: number;
+    left?: boolean;
+    /** The statement the server keeps for them (crypto.md §19). */
+    added?: StatementWire;
+  }[] = [];
+  /** People with accounts, found by email when someone is added. */
+  readonly directory: TestPerson[] = [];
+  /** Every role change the server was sent. */
+  readonly roleChanges: { userId: string; role: number; epoch?: number; added: StatementWire }[] =
+    [];
+  /** The server answers a removal but keeps listing the person as a member. */
+  ignoresRemovals = false;
   readonly records = new Map<string, { change: bigint; envelope: Uint8Array }>();
   readonly log: Stored[] = [];
+  /** Bodies of other notes the server lists in this space, by note id. */
+  readonly strays = new Map<string, Stored[]>();
   readonly guests: { id: string; linkId: string; signPk: string; certificate: string }[] = [];
   link: {
     id: string;
@@ -83,26 +109,76 @@ export class TestSpace {
     this.grantTo(owner, 3);
   }
 
-  /** The owner's device grants the current key to someone. */
-  grantTo(member: TestPerson, role: number): void {
+  /**
+   * A device grants a key to someone at the current epoch: the owner's device and the current key
+   * unless `by` and `key` say otherwise. Returns the grant as listed.
+   */
+  grantTo(
+    member: TestPerson,
+    role: number,
+    { by = this.owner, key = this.key() }: { by?: TestPerson; key?: Uint8Array } = {},
+  ): GrantWire {
     const made = this.core.grant({
-      deviceSecret: this.owner.device.secret,
-      deviceId: this.owner.deviceId,
-      key: this.key(),
+      deviceSecret: by.device.secret,
+      deviceId: by.deviceId,
+      key,
       spaceId: this.spaceId,
       epoch: this.epoch,
       memberAccountId: member.id,
       member: member.account,
       role,
     });
-    this.grants.push({
+    const grant = {
       userId: member.id,
       epoch: this.epoch,
       role,
-      grantedBy: this.owner.deviceId,
+      grantedBy: by.deviceId,
       wrapped: toBase64Url(made.wrapped),
       signature: toBase64Url(made.signature),
+    };
+    this.grants.push(grant);
+    return grant;
+  }
+
+  /** Someone a device (the owner's unless `by` says otherwise) added with `role`, waiting for the key. */
+  add(member: TestPerson, role: number, { by = this.owner }: { by?: TestPerson } = {}): void {
+    this.members.push({ person: member, role, added: this.statement(by, member.email, role) });
+  }
+
+  /** A device's statement that it added `email` to this space with `role`. */
+  statement(by: TestPerson, email: string, role: number): StatementWire {
+    const atMs = 11;
+    const signature = this.core.memberSign({
+      deviceSecret: by.device.secret,
+      deviceId: by.deviceId,
+      spaceId: this.spaceId,
+      email,
+      role,
+      signedAtMs: atMs,
     });
+    return { deviceId: by.deviceId, atMs, signature: toBase64Url(signature) };
+  }
+
+  /** Keeps a grant as the server does: one per person and epoch, a later one replacing it. */
+  saveGrant(grant: GrantWire): void {
+    const at = this.grants.findIndex((g) => g.userId === grant.userId && g.epoch === grant.epoch);
+    if (at >= 0) this.grants[at] = grant;
+    else this.grants.push(grant);
+  }
+
+  /** The owner's device moves the space to a new key, granted to every member at their role. */
+  rotate(): void {
+    const previous = this.key();
+    this.epoch += 1;
+    this.keys.set(this.epoch, this.core.spaceKeyNew());
+    this.chain.push({
+      epoch: this.epoch,
+      wrappedPrevious: toBase64Url(
+        this.core.chainPrevious(this.key(), this.spaceId, this.epoch, previous),
+      ),
+    });
+    for (const { person: member, role, left } of this.members)
+      if (!left) this.grantTo(member, role);
   }
 
   /** The current key. */
@@ -159,6 +235,37 @@ export class TestSpace {
     this.log.push({ seq: BigInt(this.log.length + 1), envelope });
   }
 
+  /** The owner writes a record and a body for another note into this space. */
+  stray(noteId: string): void {
+    const recordId = this.core.spaceRecordId(
+      this.keys.get(0) as Uint8Array,
+      this.spaceId,
+      "note",
+      noteId,
+    );
+    const clock = new Clock(this.owner.deviceId);
+    const payload = canonicalJson({
+      v: 1,
+      collection: "note",
+      id: noteId,
+      fields: { title: ["Someone else's note", clock.tick()] },
+      deleted: null,
+    });
+    this.change += 1n;
+    this.records.set(recordId, {
+      change: this.change,
+      envelope: this.seal(this.owner, Kind.Record, recordId, utf8(payload)),
+    });
+    const update = this.core.applyMarkdown(Y.encodeStateAsUpdateV2(new Y.Doc()), "Overwritten", 98);
+    this.strays.set(
+      noteId,
+      update.map((bytes, at) => ({
+        seq: BigInt(at + 1),
+        envelope: this.seal(this.owner, Kind.DocumentUpdate, noteId, bytes),
+      })),
+    );
+  }
+
   /** Turns the link on, with a role (1 view, 2 edit). Returns its address parts. */
   linkOn(role: number): { linkId: string; fragment: string } {
     const fragment = this.core.linkNew();
@@ -183,12 +290,12 @@ export class TestSpace {
 
   /** The roster as the server lists it. */
   roster(): RosterWire {
-    const people = this.members.map(({ person: p, role }) => ({
+    const people = this.members.map(({ person: p, role, listedRole, left }) => ({
       userId: p.id,
       name: p.name,
-      email: null,
-      member: true,
-      role,
+      email: p.email,
+      member: !left,
+      role: listedRole ?? role,
       addedAt: null,
       hasKey: this.grants.some((g) => g.userId === p.id && g.epoch === this.epoch),
       keys: {
@@ -343,7 +450,7 @@ export class TestSpace {
 
       // Sharing, as the viewer's account
       if (path === "/api/v1/shares" && method === "GET") {
-        const member = this.members.find((m) => m.person.id === this.viewer.id);
+        const member = this.members.find((m) => m.person.id === this.viewer.id && !m.left);
         return json({
           shared: member
             ? [
@@ -366,7 +473,8 @@ export class TestSpace {
       }
       if (path === "/api/v1/shares/pending") {
         const waiting = this.members.filter(
-          (m) => !this.grants.some((g) => g.userId === m.person.id && g.epoch === this.epoch),
+          (m) =>
+            !m.left && !this.grants.some((g) => g.userId === m.person.id && g.epoch === this.epoch),
         );
         return json({
           grants: waiting.map((m) => ({
@@ -374,7 +482,9 @@ export class TestSpace {
             userId: m.person.id,
             role: m.role,
             epoch: this.epoch,
+            email: m.person.email,
             name: m.person.name,
+            added: m.added ?? null,
             keys: {
               signPk: toBase64Url(m.person.account.signPk),
               encPk: toBase64Url(m.person.account.encPk),
@@ -385,19 +495,64 @@ export class TestSpace {
           rotations: this.rotationNeeded ? [{ spaceId: this.spaceId, epoch: this.epoch }] : [],
         });
       }
+      if (path === `/api/v1/shares/${this.spaceId}/people` && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as {
+          email: string;
+          role: number;
+          added: StatementWire;
+        };
+        const found = this.directory.find((p) => p.email === body.email.toLowerCase());
+        if (!found) return json({ noAccount: { email: body.email, canSignUp: false } });
+        this.members.push({ person: found, role: body.role, added: body.added });
+        return json({ member: { userId: found.id, role: body.role, epoch: this.epoch } });
+      }
       const people = path.match(/^\/api\/v1\/shares\/[^/]+\/people\/([^/]+)(\/grant)?$/);
+      const refused = (code: string) => json({ error: { code, message: code } }, 400);
       if (people?.[1] && people[2] && method === "POST") {
         const body = JSON.parse(String(init?.body)) as GrantWire & { epoch: number };
-        this.grants.push({ ...body, grantedBy: this.viewer.deviceId });
+        this.saveGrant({ ...body, grantedBy: this.viewer.deviceId });
+        return json({ ok: true });
+      }
+      if (people?.[1] && method === "PUT") {
+        const body = JSON.parse(String(init?.body)) as GrantWire & {
+          epoch?: number;
+          added: StatementWire;
+        };
+        const member = this.members.find((m) => m.person.id === people[1]);
+        if (!member) return json({ error: { code: "not_found", message: "Not here." } }, 404);
+        const holds = this.grants.some(
+          (g) => g.userId === member.person.id && g.epoch === this.epoch,
+        );
+        const { userId, role, wrapped, signature } = body;
+        // Someone with the key: a grant at the new role, and only ever up
+        if (holds && !wrapped) return refused("grant_required");
+        if (holds && role < (member.listedRole ?? member.role))
+          return refused("lower_with_new_key");
+        if (!holds && wrapped) return refused("waiting_for_key");
+        this.roleChanges.push(body);
+        Object.assign(member, { role, listedRole: undefined, added: body.added });
+        if (wrapped)
+          this.saveGrant({
+            userId,
+            role,
+            wrapped,
+            signature,
+            epoch: this.epoch,
+            grantedBy: this.viewer.deviceId,
+          });
         return json({ ok: true });
       }
       if (people?.[1] && method === "DELETE") {
-        const at = this.members.findIndex((m) => m.person.id === people[1]);
-        if (at >= 0) this.members.splice(at, 1);
+        const gone = this.members.find((m) => m.person.id === people[1]);
+        if (gone && !this.ignoresRemovals) gone.left = true;
         this.rotationNeeded = true;
         return new Response(null, { status: 204 });
       }
-      if (path === `/api/v1/shares/${this.spaceId}/rotate`) {
+      // A rotation, or one that hands the note over (the roster here keeps its first owner)
+      if (
+        path === `/api/v1/shares/${this.spaceId}/rotate` ||
+        path === `/api/v1/shares/${this.spaceId}/owner`
+      ) {
         const body = JSON.parse(String(init?.body)) as {
           epoch: number;
           grants: GrantWire[];
@@ -408,9 +563,37 @@ export class TestSpace {
             { error: { code: "epoch_conflict", message: "Someone else moved it on." } },
             409,
           );
+        // Grants only for members, never above their role (bar a transfer's new owner); one
+        // below it lowers their role with the rotation
+        const transferTo = path.endsWith("/owner")
+          ? (JSON.parse(String(init?.body)) as { userId: string }).userId
+          : null;
+        const lowered: [(typeof this.members)[number], number][] = [];
+        for (const grant of body.grants) {
+          const member = this.members.find((m) => m.person.id === grant.userId && !m.left);
+          if (!member) return refused("not_a_member");
+          const listed = member.listedRole ?? member.role;
+          if (grant.role > listed && grant.userId !== transferTo) return refused("role_raised");
+          if (grant.role < listed) lowered.push([member, grant.role]);
+        }
+        for (const [member, role] of lowered)
+          Object.assign(member, { role, listedRole: undefined });
         this.epoch = body.epoch;
         for (const grant of body.grants)
-          this.grants.push({ ...grant, epoch: body.epoch, grantedBy: this.viewer.deviceId });
+          this.saveGrant({ ...grant, epoch: body.epoch, grantedBy: this.viewer.deviceId });
+        // The new key, from the rotating person's own grant, so tests can write under it
+        const own = this.grants.find((g) => g.epoch === body.epoch && g.userId === this.viewer.id);
+        if (own) {
+          const { key } = this.core.openGrant({
+            accountSecret: this.viewer.account.secret,
+            memberAccountId: this.viewer.id,
+            grant: encodedGrant(this.spaceId, own),
+            granter: this.viewer.device,
+            spaceId: this.spaceId,
+            epoch: body.epoch,
+          });
+          this.keys.set(body.epoch, key);
+        }
         this.chain.push({ epoch: body.epoch, wrappedPrevious: body.wrappedPrevious });
         this.rotationNeeded = false;
         return json({ ok: true });
@@ -425,28 +608,35 @@ export class TestSpace {
               records: [...this.records].map(([id, r]) =>
                 create(RecordSchema, { id, change: r.change, envelope: r.envelope }),
               ),
-              docs: this.log.length
-                ? [
-                    create(DocHeadSchema, {
-                      docId: this.noteId,
-                      seq: BigInt(this.log.length),
-                      change: this.change,
-                    }),
-                  ]
-                : [],
+              docs: [
+                ...(this.log.length
+                  ? [
+                      create(DocHeadSchema, {
+                        docId: this.noteId,
+                        seq: BigInt(this.log.length),
+                        change: this.change,
+                      }),
+                    ]
+                  : []),
+                ...[...this.strays].map(([docId, log]) =>
+                  create(DocHeadSchema, { docId, seq: BigInt(log.length), change: this.change }),
+                ),
+              ],
               cursor: this.change,
               more: false,
             }),
           ),
         );
       }
-      if (path === `/api/v1/sync/docs/${this.noteId}`) {
+      const docLog = path.match(/^\/api\/v1\/sync\/docs\/([^/]+)$/);
+      const log = docLog?.[1] === this.noteId ? this.log : this.strays.get(docLog?.[1] ?? "");
+      if (log) {
         const after = BigInt(url.searchParams.get("after") ?? "0");
         return proto(
           toBinary(
             DocLogSchema,
             create(DocLogSchema, {
-              updates: this.log
+              updates: log
                 .filter((u) => u.seq > after)
                 .map((u) => create(DocUpdateSchema, { seq: u.seq, envelope: u.envelope })),
               more: false,

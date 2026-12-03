@@ -46,10 +46,18 @@ export interface SpaceAuthor {
   secret: Uint8Array;
 }
 
+/** An envelope that may open once this browser knows more: a newer key, author or role. */
+export const NOT_YET = Symbol("not yet");
+
 /** Where a space's roster and key chain come from: the account's routes or the link session's. */
 export interface SpaceSource {
   roster(): Promise<RosterWire>;
   chain(): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }>;
+  /**
+   * Checks the epoch-0 owner a roster verified (crypto.md §17) against the one pinned the first
+   * time, pinning it then; throws when it differs. Without it nothing is pinned.
+   */
+  firstOwner?(owner: string): Promise<void>;
 }
 
 /** What a pull or live update changed. */
@@ -204,10 +212,17 @@ export class SharedSpace {
   async loadRoster(force = false): Promise<VerifiedRoster> {
     if (this.roster && !force && Date.now() - this.rosterAt < 5000) return this.roster;
     const wire = await this.source.roster();
+    // A space's epoch never goes back: an older one would seal under a key removed people hold
+    if (this.currentKey() && wire.space.epoch < this.epoch)
+      throw new ServerError(409, "older_epoch", OLDER_EPOCH);
+    const roster = this.core.roster(rosterInput(this.spaceId, wire));
+    // A space's first owner never changes: pinned the first time, checked every time after
+    const first = roster.owner(0);
+    if (first) await this.source.firstOwner?.(first);
     this.rosterWire = wire;
-    this.roster = this.core.roster(rosterInput(this.spaceId, wire));
+    this.roster = roster;
     this.rosterAt = Date.now();
-    return this.roster;
+    return roster;
   }
 
   /** Whether this browser may write content at the newest epoch. */
@@ -222,11 +237,24 @@ export class SharedSpace {
 
   // ---------- Opening ---------- //
 
-  /**
-   * Opens an envelope of `kind` for `object` in this space, or `null` when it doesn't verify.
-   * An author the roster doesn't know yet makes it fetch the roster once more.
-   */
+  /** Opens an envelope of `kind` for `object` in this space, or `null` when it doesn't (yet). */
   async open(envelope: Uint8Array, kind: Kind, object: string): Promise<Uint8Array | null> {
+    const opened = await this.read(envelope, kind, object);
+    return opened instanceof Uint8Array ? opened : null;
+  }
+
+  /**
+   * Opens an envelope of `kind` for `object` in this space when the roster says its author may
+   * write it (or, for presence, is in the space), signature first. An author the roster doesn't
+   * know yet makes it fetch the roster once more. An author, role or key still unknown at this
+   * browser's newest epoch or a later one is `NOT_YET` (a member added or raised since, or a key
+   * not here yet), so what follows it waits; anything else that fails never opens (`null`).
+   */
+  async read(
+    envelope: Uint8Array,
+    kind: Kind,
+    object: string,
+  ): Promise<Uint8Array | typeof NOT_YET | null> {
     let header: ReturnType<WebCore["header"]>;
     try {
       header = this.core.header(envelope);
@@ -243,6 +271,7 @@ export class SharedSpace {
     if (!signPk) signPk = signer(await this.loadRoster(true));
     const key = await this.keyAt(header.epoch);
     if (!signPk || !key) {
+      if (header.epoch >= this.epoch || !key) return NOT_YET;
       console.warn("Left out an update from someone this note's roster doesn't vouch for.");
       return null;
     }
@@ -284,9 +313,14 @@ export class SharedSpace {
 
   // ---------- Pulling ---------- //
 
-  /** Reads what changed in the space since the cursor, page by page. */
+  /**
+   * Reads what changed in the space since the cursor, page by page. A body that waited last time,
+   * on someone or a key this browser didn't know yet, is read again first.
+   */
   async pull(): Promise<SpaceChange> {
     const change: SpaceChange = { record: false, body: false };
+    for (const doc of [...this.store.docs.values()])
+      if (doc.headSeq > doc.appliedSeq && (await this.fetchDoc(doc))) change.body = true;
     for (;;) {
       const changes = await this.client.changes(this.spaceId, BigInt(this.store.cursor), PAGE);
       for (const record of changes.records) {
@@ -297,7 +331,7 @@ export class SharedSpace {
           change.record = true;
       }
       for (const head of changes.docs) {
-        this.noteId ??= head.docId;
+        if (!this.holds(head.docId)) continue;
         if (head.deleted) {
           if (this.store.docs.has(head.docId)) change.body = true;
           this.store.dropDoc(head.docId);
@@ -324,33 +358,52 @@ export class SharedSpace {
       console.warn("A record didn't match its id; left out.");
       return null;
     }
-    if (payload.collection === "note") this.noteId ??= payload.id;
+    if (!this.holds(payload.id)) return null;
     return payload;
   }
 
-  /** Reads a note body's log after what's applied and merges it in. Returns whether it changed. */
+  /**
+   * Whether `noteId` is the note this space holds; a space that holds none yet takes the first that
+   * arrives. A space holds one note, so a record or body naming another is refused rather than
+   * written over a note here.
+   */
+  private holds(noteId: string): boolean {
+    this.noteId ??= noteId;
+    if (this.noteId === noteId) return true;
+    console.warn("A shared note's space named another note; left out.");
+    return false;
+  }
+
+  /**
+   * Reads a note body's log after what's applied and merges it in, up to the first update that may
+   * open once this browser knows more (the next look). Returns whether it changed.
+   */
   private async fetchDoc(doc: StoredDoc): Promise<boolean> {
     let changed = false;
     for (;;) {
       const log = await this.client.docLog(doc.noteId, BigInt(doc.appliedSeq));
+      const entries = [
+        ...(log.snapshot ? [{ kind: Kinds.DocumentSnapshot, ...log.snapshot }] : []),
+        ...log.updates.map((update) => ({ kind: Kinds.DocumentUpdate, ...update })),
+      ];
       const updates: Uint8Array[] = [];
-      let last = 0;
-      if (log.snapshot) {
-        const opened = await this.open(log.snapshot.envelope, Kinds.DocumentSnapshot, doc.noteId);
+      let last = doc.appliedSeq;
+      let waiting = false;
+      for (const entry of entries) {
+        const opened = await this.read(entry.envelope, entry.kind, doc.noteId);
+        if (opened === NOT_YET) {
+          waiting = true;
+          break;
+        }
         if (opened) updates.push(opened);
-        last = Number(log.snapshot.seq);
-      }
-      for (const update of log.updates) {
-        const opened = await this.open(update.envelope, Kinds.DocumentUpdate, doc.noteId);
-        if (opened) updates.push(opened);
-        last = Math.max(last, Number(update.seq));
+        last = Math.max(last, Number(entry.seq));
       }
       if (last <= doc.appliedSeq) return changed;
       if (this.store.applyDoc(doc.noteId, updates, false)) changed = true;
       doc.appliedSeq = last;
       doc.headSeq = Math.max(doc.headSeq, last);
       this.store.saveDoc(doc);
-      if (!log.more) return changed;
+      if (waiting || !log.more) return changed;
     }
   }
 
@@ -362,9 +415,11 @@ export class SharedSpace {
     if (!fresh.length) return false;
     const first = Math.min(...fresh.map((update) => Number(update.seq)));
     if (first !== doc.appliedSeq + 1) return (await this.pull()).body;
+    // All or nothing: one that may open later leaves the lot to a pull
     const opened: Uint8Array[] = [];
     for (const update of fresh) {
-      const bytes = await this.open(update.envelope, Kinds.DocumentUpdate, docId);
+      const bytes = await this.read(update.envelope, Kinds.DocumentUpdate, docId);
+      if (bytes === NOT_YET) return (await this.pull()).body;
       if (bytes) opened.push(bytes);
     }
     const changed = this.store.applyDoc(docId, opened, false);
@@ -494,3 +549,5 @@ export class SharedSpace {
 }
 
 const MISSING_KEY = "This browser doesn't hold the note's current key yet. Reload the page.";
+const OLDER_EPOCH =
+  "The server listed this note at an older key than this browser holds, so it was left as it is. Try again later.";

@@ -121,6 +121,12 @@ pub enum SyncError {
     /// Someone's keys changed in a way Cilica couldn't verify.
     #[error("{name}'s encryption keys changed, so Cilica didn't share anything new with them. Compare safety codes with {name}, then confirm their new keys.")]
     ContactKeysChanged { name: String },
+    /// Someone hasn't received the note's key yet, so what was asked can't be done for them.
+    #[error("{name} doesn't have the note yet. Try again once it has reached them.")]
+    WaitingForKey { name: String },
+    /// Someone was to be added as the owner: a note has one, and it's handed over instead.
+    #[error("A note has one owner. Add them as an editor, then make them the owner once the note has reached them.")]
+    OneOwner,
 
     #[error("{server} doesn't run scheduled tasks for your account. Choose a computer to run this task instead.")]
     RemoteTasksUnavailable { server: String },
@@ -152,8 +158,9 @@ impl SyncError {
             | Self::ThisDevice => ErrorCode::Invalid,
             Self::RemoteTasksUnavailable { .. } => ErrorCode::Unavailable,
             Self::NotShared => ErrorCode::NotFound,
+            Self::OneOwner => ErrorCode::Invalid,
             Self::NotOwner { .. } => ErrorCode::PermissionDenied,
-            Self::ContactKeysChanged { .. } => ErrorCode::Conflict,
+            Self::ContactKeysChanged { .. } | Self::WaitingForKey { .. } => ErrorCode::Conflict,
             Self::RunnerChanged { .. } => ErrorCode::Conflict,
             Self::UnknownDevice | Self::UnknownPasskey | Self::RequestEnded => ErrorCode::NotFound,
             Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Busy { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,

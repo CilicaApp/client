@@ -34,6 +34,7 @@ impl From<cilica_crypto::Error> for Failure {
             E::BlobTooLarge => "blob_too_large",
             E::AccountRotation => "account_rotation",
             E::LinkCertificate => "link_certificate",
+            E::MemberStatement => "member_statement",
             E::TaskKey => "task_key",
         })
     }

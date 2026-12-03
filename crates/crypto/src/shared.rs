@@ -1,6 +1,7 @@
-//! Shared spaces: §14 v2 record ids from a key the members share, and §16 the identities of
-//! people who edit through a link: the link's signing key, the owner's certificate for it, the
-//! guest certificates it signs, and the link secret kept for members.
+//! Shared spaces: §14 v2 record ids from a key the members share, §16 the identities of people
+//! who edit through a link (the link's signing key, the owner's certificate for it, the guest
+//! certificates it signs, and the link secret kept for members), and §19 the statements an owner's
+//! device signs for each person it adds.
 
 use core::fmt;
 
@@ -8,7 +9,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use zeroize::Zeroizing;
 
 use crate::encoding::Reader;
-use crate::primitives::{hkdf, open, seal};
+use crate::primitives::{hkdf, open, seal, sha256};
 use crate::rotation::uuid_v8;
 use crate::{DeviceKeys, DevicePublicKeys, Error, Id, LinkSecret, Result, Role, SigningPublicKey, SpaceEpoch, SpaceKey};
 
@@ -32,6 +33,9 @@ const LINK_SESSION_CONTEXT: &[u8] = b"cilica/link-session/v1";
 
 /// AAD prefix for the link secret kept for members.
 const LINK_SECRET_CONTEXT: &[u8] = b"cilica/link-secret/v1";
+
+/// Signature prefix for a member statement.
+const MEMBER_CONTEXT: &[u8] = b"cilica/share-member/v1";
 
 /// Length of an encoded link certificate.
 const LINK_CERT_LEN: usize = 16 + 16 + 1 + 32 + 16 + 64;
@@ -288,6 +292,83 @@ impl GuestCertificate {
     }
 }
 
+// ---------- Member statements ---------- //
+
+/// §19: an owner's device saying it added someone, by email, to a space with a role, so the
+/// owner's other devices hand the space key only to people the owner added.
+///
+/// Signed by the adding device over `"cilica/share-member/v1" || space_id || email_hash(32) ||
+/// role(u8) || signer_device_id || signed_at_ms(u64)`. The server keeps the device, the time and
+/// the signature beside the person; whoever checks it supplies the space, email and role it
+/// expects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberStatement {
+    space_id: Id,
+    email_hash: [u8; 32],
+    role: Role,
+    signer_device_id: Id,
+    signed_at_ms: u64,
+    signature: [u8; 64],
+}
+
+impl MemberStatement {
+    /// A statement to check: the space, email and role the checker expects, with the signer, time
+    /// and signature the server listed. Fails with [`Error::Malformed`] for the owner's role,
+    /// which nobody is added with.
+    pub fn new(space_id: Id, email: &str, role: Role, signer_device_id: Id, signed_at_ms: u64, signature: [u8; 64]) -> Result<Self> {
+        if role == Role::Owner {
+            return Err(Error::Malformed);
+        }
+        Ok(Self { space_id, email_hash: email_hash(email), role, signer_device_id, signed_at_ms, signature })
+    }
+
+    /// The device that claims to have signed it, whose certificate the caller looks up.
+    pub fn signer_device_id(&self) -> Id {
+        self.signer_device_id
+    }
+
+    /// When the device signed it, in Unix milliseconds.
+    pub fn signed_at_ms(&self) -> u64 {
+        self.signed_at_ms
+    }
+
+    /// The signature, as the server stores it.
+    pub fn signature(&self) -> [u8; 64] {
+        self.signature
+    }
+
+    /// Checks `signer` (the certified key of a device of the space's owner, as the caller has
+    /// checked) signed this statement. Fails with [`Error::MemberStatement`].
+    pub fn verify(&self, signer: &SigningPublicKey) -> Result<()> {
+        if !signer.verifies(&self.signed_message(), &self.signature) {
+            return Err(Error::MemberStatement);
+        }
+        Ok(())
+    }
+
+    /// `"cilica/share-member/v1" || space_id || email_hash || role || signer_device_id ||
+    /// signed_at_ms`.
+    fn signed_message(&self) -> Vec<u8> {
+        [MEMBER_CONTEXT, self.space_id.as_bytes(), &self.email_hash, &[self.role as u8], self.signer_device_id.as_bytes(), &self.signed_at_ms.to_be_bytes()].concat()
+    }
+}
+
+/// SHA-256 of an email as it's compared: trimmed and lowercased, as UTF-8.
+pub fn email_hash(email: &str) -> [u8; 32] {
+    sha256(&[email.trim().to_lowercase().as_bytes()])
+}
+
+impl DeviceKeys {
+    /// Signs that this device added `email` to a space with `role` (viewer or editor) at
+    /// `signed_at_ms`. `device_id` is this device's own id. Fails with [`Error::Malformed`] for
+    /// the owner's role.
+    pub fn sign_member(&self, device_id: Id, space_id: Id, email: &str, role: Role, signed_at_ms: u64) -> Result<MemberStatement> {
+        let mut statement = MemberStatement::new(space_id, email, role, device_id, signed_at_ms, [0; 64])?;
+        statement.signature = self.sign(&statement.signed_message());
+        Ok(statement)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,6 +416,25 @@ mod tests {
         // The session proof verifies under the link's key
         let proof = link_key.sign_session(id(4), b"challenge");
         assert!(sign.verifies(&link_session_message(id(4), b"challenge"), &proof));
+    }
+
+    #[test]
+    fn member_statements_bind_the_space_email_role_and_signer() {
+        let owner = DeviceKeys::generate();
+        let statement = owner.sign_member(id(2), id(3), " Sam@Example.com ", Role::Editor, 7).unwrap();
+        let sign = owner.public_keys().sign;
+        let listed = |space, email, role, device, at| MemberStatement::new(space, email, role, device, at, statement.signature()).unwrap();
+        assert!(listed(id(3), "sam@example.com", Role::Editor, id(2), 7).verify(&sign).is_ok());
+        assert_eq!(email_hash("sam@example.com"), email_hash("  SAM@example.COM"));
+        // Another space, person, role, signer or time, or someone else's key, is refused
+        assert!(listed(id(4), "sam@example.com", Role::Editor, id(2), 7).verify(&sign).is_err());
+        assert!(listed(id(3), "eve@example.com", Role::Editor, id(2), 7).verify(&sign).is_err());
+        assert!(listed(id(3), "sam@example.com", Role::Viewer, id(2), 7).verify(&sign).is_err());
+        assert!(listed(id(3), "sam@example.com", Role::Editor, id(5), 7).verify(&sign).is_err());
+        assert!(listed(id(3), "sam@example.com", Role::Editor, id(2), 8).verify(&sign).is_err());
+        assert!(statement.verify(&DeviceKeys::generate().public_keys().sign).is_err());
+        // Nobody is added as owner
+        assert!(owner.sign_member(id(2), id(3), "sam@example.com", Role::Owner, 7).is_err());
     }
 
     #[test]
