@@ -13,6 +13,7 @@ import type {
   SettingsInput,
 } from "@/ipc/types";
 import { noteAliases, withKeptProperties } from "@/lib/properties";
+import { gistOf, syncGist } from "./gists";
 import { relinkAfterRename } from "./links";
 import type { MockContext, MockState } from "./state";
 import {
@@ -30,7 +31,7 @@ import {
 
 export function summaryOf(note: Note): NoteSummary {
   const { body_md: body, started_at: _s, ended_at: _e, ...rest } = note;
-  return { ...rest, aliases: noteAliases(body) };
+  return { ...rest, aliases: noteAliases(body), ...gistOf(note.id) };
 }
 
 export function requireNote(state: MockState, noteId: string): Note {
@@ -189,6 +190,7 @@ export function notesCommands(ctx: MockContext) {
         .reduce<string | null>((acc, v) => (acc && acc > v.created_at ? acc : v.created_at), null);
       const stale = !last || Date.now() - Date.parse(last) > time.MINUTE;
       if (stale && note.body_md.trim()) snapshot(state, note, "user");
+      syncGist(noteId, note.body_md, bodyMd);
       note.body_md = bodyMd;
       note.updated_at = iso();
       if (note.kind !== "meeting" || !note.snippet) note.snippet = snippetFrom(bodyMd);
@@ -326,6 +328,7 @@ export function notesCommands(ctx: MockContext) {
         name: trimmed,
         position: endPosition([...state.categories.values()].map((c) => c.position)),
         collapsed: false,
+        color_index: null,
       };
       state.categories.set(category.id, category);
       return category;
@@ -352,6 +355,17 @@ export function notesCommands(ctx: MockContext) {
     setCategoryCollapsed(categoryId: string, collapsed: boolean): Category {
       const category = requireCategory(state, categoryId);
       category.collapsed = collapsed;
+      return category;
+    },
+
+    setCategoryColor(categoryId: string, colorIndex: number | null): Category {
+      const category = requireCategory(state, categoryId);
+      if (
+        colorIndex !== null &&
+        (!Number.isInteger(colorIndex) || colorIndex < 1 || colorIndex > 8)
+      )
+        throw appError("invalid", "Pick a colour from 1 to 8.");
+      category.color_index = colorIndex;
       return category;
     },
 
@@ -392,6 +406,7 @@ export function notesCommands(ctx: MockContext) {
       if (!version) throw notFound("version");
       const note = requireLiveNote(state, version.note_id);
       snapshot(state, note, "user");
+      syncGist(note.id, note.body_md, version.body_md);
       note.body_md = version.body_md;
       note.updated_at = iso();
       if (note.kind !== "meeting" || !note.snippet) note.snippet = snippetFrom(note.body_md);
@@ -613,7 +628,14 @@ export function mergeSettings(current: Settings, input: SettingsInput): Settings
           input.transcription.cloud && pick(current.transcription.cloud, input.transcription.cloud),
       },
     ),
-    ai: pick(current.ai, input.ai),
+    ai: pick(
+      current.ai,
+      input.ai && {
+        ...input.ai,
+        // A model sent without a server has none, as serde reads a missing Option.
+        models: input.ai.models.map((m) => ({ ...m, base_url: m.base_url ?? null })),
+      },
+    ),
     sounds: pick(current.sounds, input.sounds),
     swear_jar: pick(current.swear_jar, input.swear_jar),
     writing: pick(current.writing, input.writing),

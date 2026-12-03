@@ -47,6 +47,12 @@ pub struct NoteSummary {
     /// Other names for the note, from its `aliases` property, as written.
     pub aliases: Vec<String>,
     pub snippet: String,
+    /// Cilica's one-line summary for hover previews: the note's `description` property, or one the
+    /// small model wrote. `None` when there is none or the note has changed a lot since.
+    pub gist: Option<String>,
+    /// Whether Cilica wrote `gist` (previews mark it), rather than it being the note's own
+    /// `description`. Meaningless while `gist` is `None`.
+    pub gist_by_cilica: bool,
     pub category_id: Option<Id>,
     pub kind: NoteKind,
     pub meeting_app: Option<String>,
@@ -81,6 +87,9 @@ pub struct Category {
     pub name: String,
     pub position: f64,
     pub collapsed: bool,
+    /// 1..=8, maps to the `speaker-N` colour tokens; shown as a dot in the sidebar and colours the
+    /// category's notes in the graph. `None` (the default) has no colour.
+    pub color_index: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

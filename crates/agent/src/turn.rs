@@ -3,12 +3,12 @@
 
 use futures::StreamExt;
 use cilica_domain::{
-    AiActionStatus, AppError, AppEvent, AppResult, AssistantEvent, DataScope, ErrorCode, Id, Message, MessagePart,
-    Role, Timestamp, ToastAction, ToastKind, ToastRequest, TurnEnd, ViewContext, new_id, now,
+    AiActionStatus, AppError, AppEvent, AppResult, AssistantEvent, DataScope, ErrorCode, Hands, Id, Message,
+    MessagePart, Role, Timestamp, ToastAction, ToastKind, ToastRequest, TurnEnd, TurnOptions, ViewContext, new_id, now,
 };
 use cilica_llm::{
     CancellationToken, ChatMessage, ChatRequest, ChatRole, ContentBlock, Effort, LlmError, Provider, StopReason,
-    StreamEvent,
+    StreamEvent, ToolImage,
 };
 
 use crate::prompt::{self, SYSTEM_PROMPT};
@@ -21,6 +21,10 @@ const OLD_TOOL_RESULT_CHARS: usize = 2_000;
 /// Images in tool results stay attached for this many of the latest turns; older ones are
 /// dropped (their text stays), so a long conversation doesn't resend every picture.
 const IMAGE_TURNS: usize = 2;
+/// How much of the selected text a message shows above its words.
+const QUOTE_CHARS: usize = 280;
+/// What takes the place of an image the user attached, once it is no longer sent.
+const ATTACHED_IMAGE_DROPPED: &str = "[An image was attached here in an earlier turn and is no longer shown.]";
 /// What an old tool result says once its images are dropped.
 const IMAGES_DROPPED: &str = "[The images were shown in an earlier turn and are no longer attached. Call view_images again to look at them.]";
 
@@ -79,7 +83,7 @@ pub(crate) struct LoopRequest {
 
 impl Agent {
     /// Start a turn. Returns its id at once; progress streams as `AppEvent::Assistant`.
-    pub async fn send_message(&self, thread_id: Id, text: String, view: ViewContext) -> AppResult<Id> {
+    pub async fn send_message(&self, thread_id: Id, text: String, view: ViewContext, options: TurnOptions) -> AppResult<Id> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Err(AppError::invalid("Type a message first."));
@@ -98,15 +102,16 @@ impl Agent {
             Some(c) => self.inner.notes.get_category(c).await.ok().map(|c| c.name),
             None => None,
         };
-        let user_raw = vec![ChatMessage::user(prompt::user_turn_text(&view, category_name.as_deref(), &text))];
-        let user_message = Message {
-            id: new_id(),
-            thread_id,
-            turn_id,
-            role: Role::User,
-            parts: vec![MessagePart::Text { text: text.clone() }],
-            created_at: now(),
-        };
+        let mut content = vec![ContentBlock::text(prompt::user_turn_text(&view, category_name.as_deref(), &options, &text))];
+        content.extend(options.images.iter().take(prompt::MAX_IMAGES).map(|image| ContentBlock::Image {
+            // The media type is settled when the bytes are loaded for a request.
+            image: ToolImage { path: image.path.clone(), media_type: String::new(), data: None },
+        }));
+        let user_raw = vec![ChatMessage { role: ChatRole::User, content }];
+        let mut parts = Vec::new();
+        parts.extend(refs_part(&view, &options));
+        parts.push(MessagePart::Text { text: text.clone() });
+        let user_message = Message { id: new_id(), thread_id, turn_id, role: Role::User, parts, kept: false, created_at: now() };
         let saved = async {
             db.save_message(&user_message, Some(&serde_json::to_string(&user_raw).unwrap_or_default())).await?;
             db.touch_thread(thread_id).await
@@ -124,7 +129,7 @@ impl Agent {
 
         let this = self.clone();
         tokio::spawn(async move {
-            let end = this.run_chat_turn(thread_id, turn_id, &user_raw[0], cancel).await;
+            let end = this.run_chat_turn(thread_id, turn_id, &user_raw[0], options.hands, cancel).await;
             this.inner.turns.lock().unwrap().remove(&turn_id);
             this.inner.busy_threads.lock().unwrap().remove(&thread_id);
             this.inner.events.emit(AppEvent::Assistant { event: AssistantEvent::TurnFinished { thread_id, turn_id, end } });
@@ -133,14 +138,17 @@ impl Agent {
         Ok(turn_id)
     }
 
-    async fn run_chat_turn(&self, thread_id: Id, turn_id: Id, user_raw: &ChatMessage, cancel: CancellationToken) -> TurnEnd {
+    async fn run_chat_turn(&self, thread_id: Id, turn_id: Id, user_raw: &ChatMessage, hands: Option<Hands>, cancel: CancellationToken) -> TurnEnd {
         let message = AssistantMessage { id: new_id(), thread_id, turn_id, created_at: now() };
         let settings = self.inner.providers.ai_settings().await;
-        if Agent::is_bridge(&settings) {
-            return self.run_bridge_turn(&settings, message, &user_raw.text(), cancel).await;
+        let model = settings.standard().cloned();
+        // The bridge runs the CLI itself and needs no provider.
+        if let Some(model) = model.as_ref().filter(|m| Agent::is_bridge(m)) {
+            return self.run_bridge_turn(model, message, &user_raw.text(), hands == Some(Hands::ReadOnly), cancel).await;
         }
-        let provider = match self.inner.providers.provider(&settings) {
-            Ok(p) => p,
+        let ready = model.ok_or_else(Agent::no_model).and_then(|m| self.inner.providers.provider(&m).map(|p| (m, p)));
+        let (model, provider) = match ready {
+            Ok(ready) => ready,
             Err(e) => {
                 let mut state = LoopState::default();
                 state.push_error(e.message.clone());
@@ -152,12 +160,19 @@ impl Agent {
             Ok(h) => h,
             Err(e) => return TurnEnd::Error { message: e.message },
         };
-        let ctx = CallContext::chat(Some(thread_id), turn_id, settings.auto_apply_edits, Some(ChatEmit { thread_id, message_id: message.id }));
-        let sees_images = self.sees_images(&settings, provider.as_ref()).await;
+        // The composer's choice for this turn wins over the setting.
+        let read_only = hands == Some(Hands::ReadOnly);
+        let auto_apply_edits = match hands {
+            Some(Hands::ApplyEdits) => true,
+            Some(Hands::AskFirst | Hands::ReadOnly) => false,
+            None => settings.auto_apply_edits,
+        };
+        let ctx = CallContext::chat(Some(thread_id), turn_id, auto_apply_edits, Some(ChatEmit { thread_id, message_id: message.id })).read_only(read_only);
+        let sees_images = self.sees_images(&model, provider.as_ref()).await;
         let request = LoopRequest {
-            model: settings.model.clone(),
+            model: model.model.clone(),
             system: SYSTEM_PROMPT.to_string(),
-            tools: tools::specs(false, sees_images),
+            tools: if read_only { tools::read_only_specs(sees_images) } else { tools::specs(false, sees_images) },
             max_tokens: self.inner.limits.max_tokens,
             effort: Some(Effort::Medium),
             sees_images,
@@ -177,6 +192,8 @@ impl Agent {
             turn_id: message.turn_id,
             role: Role::Assistant,
             parts: state.parts.clone(),
+            // Saving again never changes whether the answer is kept (the store leaves it alone).
+            kept: false,
             created_at: message.created_at,
         };
         let raw = serde_json::to_string(&state.raw).unwrap_or_else(|_| "[]".into());
@@ -363,12 +380,9 @@ impl Agent {
 
     async fn make_title(&self, text: &str) -> String {
         let fallback = fallback_title(text);
-        let Ok((settings, provider)) = self.provider().await else { return fallback };
-        if Agent::is_bridge(&settings) {
-            return fallback;
-        }
+        let Some((small, provider)) = self.small_provider().await else { return fallback };
         let mut req = ChatRequest::new(
-            settings.fast_model.clone(),
+            small.model.clone(),
             "Write a title of 2 to 6 words for a conversation that starts with the message below. Sentence case, no quotes, no punctuation at the end, no emoji. Reply with the title only.",
             vec![ChatMessage::user(prompt::quoted("message", &[], text))],
         );
@@ -397,6 +411,24 @@ pub(crate) fn clean_title(raw: &str) -> Option<String> {
     (!t.is_empty() && t.chars().count() <= 80).then(|| t.to_string())
 }
 
+/// What a message pointed at, for its bubble: the selection, mentions and attachment names.
+/// `None` when it pointed at nothing.
+fn refs_part(view: &ViewContext, options: &TurnOptions) -> Option<MessagePart> {
+    let quote = view.selected_text.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| {
+        let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        match line.char_indices().nth(QUOTE_CHARS) {
+            Some((at, _)) => format!("{}…", line[..at].trim_end()),
+            None => line,
+        }
+    });
+    let files: Vec<String> = options.files.iter().take(prompt::MAX_FILES).map(|f| f.name.clone()).collect();
+    let images: Vec<String> = options.images.iter().take(prompt::MAX_IMAGES).map(|i| i.name.clone()).collect();
+    if quote.is_none() && options.mentions.is_empty() && files.is_empty() && images.is_empty() {
+        return None;
+    }
+    Some(MessagePart::Refs { quote, mentions: options.mentions.clone(), files, images })
+}
+
 fn chars(msgs: &[ChatMessage]) -> usize {
     msgs.iter().map(|m| serde_json::to_string(m).map(|s| s.len()).unwrap_or(0)).sum()
 }
@@ -412,12 +444,14 @@ pub(crate) fn trim_history(turns: Vec<(Id, Vec<ChatMessage>)>, budget: usize) ->
     let keep_from = turns.len().saturating_sub(IMAGE_TURNS);
     for turn in turns.iter_mut().take(keep_from) {
         for block in turn.iter_mut().flat_map(|m| m.content.iter_mut()) {
-            if let ContentBlock::ToolResult { content, images, .. } = block
-                && !images.is_empty()
-            {
-                images.clear();
-                content.push('\n');
-                content.push_str(IMAGES_DROPPED);
+            match block {
+                ContentBlock::ToolResult { content, images, .. } if !images.is_empty() => {
+                    images.clear();
+                    content.push('\n');
+                    content.push_str(IMAGES_DROPPED);
+                }
+                ContentBlock::Image { .. } => *block = ContentBlock::text(ATTACHED_IMAGE_DROPPED),
+                _ => {}
             }
         }
     }

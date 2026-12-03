@@ -336,11 +336,16 @@ describe("assistant", () => {
   it("streams a turn with a tool row, text and an edit proposal", async () => {
     vi.useFakeTimers();
     const thread = await api().createThread();
-    const turnId = await api().sendMessage(thread.id, "Make the action items clearer", {
-      note_id: "note_q3",
-      note_title: "Q3 planning sync",
-      is_recording: false,
-    });
+    const turnId = await api().sendMessage(
+      thread.id,
+      "Make the action items clearer",
+      {
+        note_id: "note_q3",
+        note_title: "Q3 planning sync",
+        is_recording: false,
+      },
+      {},
+    );
     await vi.advanceTimersByTimeAsync(10_000);
     const assistant = ofType("assistant").map((e) => e.event);
     expect(assistant[0]?.type).toBe("turn_started");
@@ -562,5 +567,64 @@ describe("saved voices", () => {
     const people = await api().forgetAllVoices();
     expect(people.every((p) => p.sample_count === 0)).toBe(true);
     expect((await api().getPersonVoice(someone.id)).shape).toBeNull();
+  });
+});
+
+describe("models", () => {
+  it("lists the added models with their names and whether each can answer", async () => {
+    const models = await api().getAiModels();
+    expect(models.map((m) => [m.name, m.provider_name, m.on_device, m.ready])).toEqual([
+      ["Sonnet 5.5", "Anthropic", false, false],
+      ["Haiku 5.5", "Anthropic", false, false],
+      ["Qwen3 8B", "Ollama", true, true],
+    ]);
+    await api().setProviderKey("anthropic", null, "sk-ant-test-key");
+    expect((await api().getAiModels()).every((m) => m.ready)).toBe(true);
+  });
+
+  it("keeps a key per OpenAI-compatible server and rejects a bad one", async () => {
+    const settings = await api().getSettings();
+    const server = (id: string, base_url: string) => ({
+      id,
+      provider: "openai_compat" as const,
+      model: "llama",
+      base_url,
+    });
+    await api().updateSettings({
+      ...settings,
+      ai: {
+        ...settings.ai,
+        models: [
+          server("or", "https://openrouter.ai/api/v1"),
+          server("groq", "https://api.groq.com/openai/v1"),
+        ],
+        model_id: "or",
+      },
+    });
+    await api().setProviderKey("openai_compat", "https://openrouter.ai/api/v1", "sk-or-12345");
+    let [openrouter, groq] = await api().getAiModels();
+    expect([openrouter?.provider_name, openrouter?.ready]).toEqual(["OpenRouter", true]);
+    expect([groq?.provider_name, groq?.has_key, groq?.ready]).toEqual(["Groq", false, false]);
+
+    const bad = api().setProviderKey(
+      "openai_compat",
+      "https://api.groq.com/openai/v1",
+      "nope-12345",
+    );
+    expect((await rejection(bad)).message).toMatch(/rejected/);
+    await api().clearProviderKey("openai_compat", "https://openrouter.ai/api/v1");
+    [openrouter, groq] = await api().getAiModels();
+    expect(openrouter?.has_key).toBe(false);
+  });
+
+  it("adds a local model once and gives it a job only when asked", async () => {
+    await api().selectLocalModel("qwen3:4b", "neither");
+    await api().selectLocalModel("qwen3:4b", "small");
+    const { ai } = await api().getSettings();
+    const added = ai.models.filter((m) => m.model === "qwen3:4b");
+    expect(added).toHaveLength(1);
+    expect(ai.small_model_id).toBe(added[0]?.id);
+    expect(ai.model_id).toBe("standard");
+    expect(ofType("settings_changed")).toHaveLength(2);
   });
 });

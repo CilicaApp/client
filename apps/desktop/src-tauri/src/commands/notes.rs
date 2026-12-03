@@ -38,6 +38,12 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
             Ok(n) => tracing::info!(notes = n, "indexed links"),
             Err(error) => tracing::warn!(%error, "could not index links"),
         }
+        // Snippets written by older rules catch up once, and descriptions become preview summaries.
+        match db.refresh_snippets().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(notes = n, "refreshed snippets"),
+            Err(error) => tracing::warn!(%error, "could not refresh snippets"),
+        }
         // Wall-clock check every hour, so a laptop that sleeps through the night still purges.
         let mut last_purge: Option<Timestamp> = None;
         loop {
@@ -311,6 +317,13 @@ pub async fn reorder_category(core: State<'_, Core>, category_id: Id, position: 
 #[specta::specta]
 pub async fn set_category_collapsed(core: State<'_, Core>, category_id: Id, collapsed: bool) -> AppResult<Category> {
     Ok(core.db.set_category_collapsed(category_id, collapsed).await?)
+}
+
+/// Give the category a colour (1..=8), or take it away with `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_category_color(core: State<'_, Core>, category_id: Id, color_index: Option<u8>) -> AppResult<Category> {
+    Ok(core.db.set_category_color(category_id, color_index).await?)
 }
 
 /// Deletes the category; its notes move to uncategorised.

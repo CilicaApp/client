@@ -12,15 +12,20 @@ import type {
   AboutTurn,
   Achievement_Serialize,
   AiAction_Serialize,
+  AiModel_Serialize,
+  AiModelStatus_Serialize,
   AiSettings_Serialize,
   AppEvent_Serialize,
   AppearanceSettings_Serialize,
   AssistantEvent_Serialize,
   Backlinks,
   BiggestDay,
+  Category_Serialize,
+  ChatMention_Serialize,
   ClaudeCodeStatus_Serialize,
   CloudSttSettings_Serialize,
   commands,
+  GistStatus_Serialize,
   GraphNode_Serialize,
   GrowthChange,
   GrowthPoint,
@@ -54,7 +59,6 @@ import type {
   PersonVoice_Serialize,
   Proposal_Serialize,
   ProposalKind_Serialize,
-  ProviderStatus_Serialize,
   RecordingSettings_Serialize,
   RecordingState_Serialize,
   RewrittenLine,
@@ -82,6 +86,7 @@ import type {
   Transcript_Serialize,
   TranscriptionSettings_Serialize,
   TranscriptionTest_Serialize,
+  TurnOptions_Deserialize,
   UpdateInfo_Serialize,
   UpdateSettings_Serialize,
   ViewContext_Deserialize,
@@ -94,6 +99,7 @@ import type {
 export type {
   AchievementGroup,
   AchievementId,
+  AchievementLadder,
   AiActionStatus,
   AppError,
   AppInfo,
@@ -102,7 +108,7 @@ export type {
   AudioDevice,
   AudioLevels,
   Author,
-  Category,
+  ChatMentionKind,
   ColorScheme,
   DataScope,
   DateField,
@@ -112,6 +118,7 @@ export type {
   GraphEdge,
   GraphEdgeKind,
   GraphNodeKind,
+  Hands,
   HapticKind,
   HardwareProfile,
   ImportCategoryMode,
@@ -124,6 +131,7 @@ export type {
   LinkSuggestion,
   LocalLlmModel,
   Mention,
+  ModelUse,
   NoteFont,
   NoteKind,
   NoteLine,
@@ -168,6 +176,8 @@ export type {
   TranscriptionTotals,
   TrashScope,
   TurnEnd,
+  TurnFile,
+  TurnImage,
   UnsupportedItem,
   WritingHours,
 } from "./bindings";
@@ -178,6 +188,7 @@ export type Commands = typeof commands;
 export type Note = Note_Serialize;
 export type LinkGraph = LinkGraph_Serialize;
 export type GraphNode = GraphNode_Serialize;
+export type Category = Category_Serialize;
 export type { Backlinks, ImageTextStatus, SavedImage };
 export type NoteSummary = NoteSummary_Serialize;
 export type NoteVersion = NoteVersion_Serialize;
@@ -247,11 +258,16 @@ export type MessagePart = MessagePart_Serialize;
 export type AiAction = AiAction_Serialize;
 export type Proposal = Proposal_Serialize;
 export type ProposalKind = ProposalKind_Serialize;
-export type ProviderStatus = ProviderStatus_Serialize;
+export type AiModel = AiModel_Serialize;
+export type AiModelStatus = AiModelStatus_Serialize;
+export type GistStatus = GistStatus_Serialize;
 export type ClaudeCodeStatus = ClaudeCodeStatus_Serialize;
 export type OllamaStatus = OllamaStatus_Serialize;
 export type AssistantEvent = AssistantEvent_Serialize;
 export type ViewContext = ViewContext_Deserialize;
+export type TurnOptions = TurnOptions_Deserialize;
+/** Something already in Cilica that a message points at (`@`). */
+export type ChatMention = ChatMention_Serialize;
 
 export type Task = Task_Serialize;
 export type TaskRun = TaskRun_Serialize;

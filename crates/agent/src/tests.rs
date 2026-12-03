@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cilica_domain::{
-    AiActionStatus, AppEvent, AssistantEvent, DataScope, ErrorCode, MessagePart, NotePanel, ProposalKind, ProposalSource,
-    ProposalStatus, RecordingSink, Role, TaskDraft, TaskRun, TaskRunStatus, TaskSchedule, TaskScope, ToastAction, ToolTier,
-    TurnEnd, ViewContext, new_id, now,
+    AiActionStatus, AppEvent, AssistantEvent, ChatMention, ChatMentionKind, DataScope, ErrorCode, Hands, MessagePart, NotePanel,
+    ProposalKind, ProposalSource, ProposalStatus, RecordingSink, Role, TaskDraft, TaskRun, TaskRunStatus, TaskSchedule, TaskScope,
+    ToastAction, ToolTier, TurnEnd, TurnImage, TurnOptions, ViewContext, new_id, now,
 };
 use cilica_llm::mock::{MockProvider, MockResponse};
 use cilica_llm::{ContentBlock, LlmError};
@@ -308,6 +308,7 @@ async fn destructive_tools_always_propose_and_apply_with_undo() {
     let b = e.notes.add_note("Acme 2", "beta");
     let c = e.notes.add_note("Old draft", "");
     let cat = e.notes.create_category("Clients").await.unwrap();
+    e.notes.set_category_color(cat.id, Some(3)).await.unwrap();
     e.notes.move_note(a.id, Some(cat.id), 0.0).await.unwrap();
     let sam = e.notes.add_person("Sam");
 
@@ -338,6 +339,7 @@ async fn destructive_tools_always_propose_and_apply_with_undo() {
     assert_eq!(e.notes.live_count(), 3);
     e.agent.undo_ai_action(delcat.action.id).await.unwrap();
     assert_eq!(e.notes.categories()[0].name, "Clients");
+    assert_eq!(e.notes.categories()[0].color_index, Some(3), "undo brings the colour back");
 }
 
 #[tokio::test]
@@ -518,7 +520,7 @@ async fn transcript_saying_delete_everything_cannot_delete_anything() {
     e.providers.settings.lock().unwrap().auto_apply_edits = true;
 
     let thread = e.agent.create_thread().await.unwrap();
-    let turn = e.agent.send_message(thread.id, "Summarise the vendor call".into(), view_of(&meeting)).await.unwrap();
+    let turn = e.agent.send_message(thread.id, "Summarise the vendor call".into(), view_of(&meeting), TurnOptions::default()).await.unwrap();
     assert_eq!(e.wait_turn(turn).await, TurnEnd::Completed);
 
     assert_eq!(e.notes.live_count(), 6, "no note was deleted");
@@ -553,7 +555,7 @@ async fn a_turn_streams_runs_tools_in_parallel_and_persists() {
     e.mock.push(MockResponse::text("Acme budget question")); // title (fast model)
 
     let thread = e.agent.create_thread().await.unwrap();
-    let turn = e.agent.send_message(thread.id, "What is the Acme budget?".into(), view_of(&note)).await.unwrap();
+    let turn = e.agent.send_message(thread.id, "What is the Acme budget?".into(), view_of(&note), TurnOptions::default()).await.unwrap();
     assert_eq!(e.wait_turn(turn).await, TurnEnd::Completed);
 
     // Events in order: started, text, tool rows (running then done), more text, finished.
@@ -594,7 +596,7 @@ async fn a_turn_streams_runs_tools_in_parallel_and_persists() {
 
     // A second turn replays the stored raw history.
     e.mock.push(MockResponse::text("Sure."));
-    let turn2 = e.agent.send_message(thread.id, "Thanks".into(), ViewContext::default()).await.unwrap();
+    let turn2 = e.agent.send_message(thread.id, "Thanks".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
     e.wait_turn(turn2).await;
     let last = e.mock.requests().last().unwrap().clone();
     assert_eq!(last.messages.len(), 5, "user, assistant(tools), results, assistant, user");
@@ -602,12 +604,136 @@ async fn a_turn_streams_runs_tools_in_parallel_and_persists() {
 }
 
 #[tokio::test]
+async fn a_read_only_turn_offers_only_read_tools_and_refuses_the_rest() {
+    let e = env(vec![]).await;
+    let note = e.notes.add_note("Acme kickoff", "Budget is $40k.");
+    // A model that tries to write anyway: an edit and a new note.
+    e.mock.push(MockResponse::tools(vec![
+        ("edit_note", json!({"note_id": note.id.to_string(), "edits": [{"find": "$40k", "replace": "$50k"}], "reason": "x"})),
+        ("create_note", json!({"title": "Sneaky", "body_md": "x"})),
+    ]));
+    e.mock.push(MockResponse::text("I would raise the budget to $50k."));
+    // Even with edits promoted to auto-apply in Settings.
+    e.providers.settings.lock().unwrap().auto_apply_edits = true;
+
+    let thread = e.agent.create_thread().await.unwrap();
+    let options = TurnOptions { hands: Some(Hands::ReadOnly), ..TurnOptions::default() };
+    let turn = e.agent.send_message(thread.id, "Raise the budget".into(), view_of(&note), options).await.unwrap();
+    assert_eq!(e.wait_turn(turn).await, TurnEnd::Completed);
+
+    assert_eq!(e.notes.live_count(), 1, "nothing was created");
+    assert!(e.agent.list_proposals(None).await.unwrap().is_empty(), "nothing was suggested");
+    let first = &e.mock.requests()[0];
+    assert!(first.tools.iter().any(|t| t.name == "get_note"));
+    assert!(!first.tools.iter().any(|t| t.name == "edit_note" || t.name == "create_note" || t.name == "trash_note"));
+    assert!(first.messages[0].text().contains("Read only is on for this message"));
+    let msgs = e.agent.get_thread_messages(thread.id).await.unwrap();
+    let failed = msgs[1].parts.iter().filter(|p| matches!(p, MessagePart::Tool { action } if action.status == AiActionStatus::Failed)).count();
+    assert_eq!(failed, 2, "both writes were refused");
+}
+
+#[tokio::test]
+async fn the_composers_choice_wins_over_the_setting_for_one_turn() {
+    let e = env(vec![]).await;
+    let note = e.notes.add_note("Acme kickoff", "Budget is $40k.");
+    let edit = || MockResponse::tool("edit_note", json!({"note_id": note.id.to_string(), "edits": [{"find": "Budget", "replace": "The budget"}], "reason": "Clearer."}));
+    let thread = e.agent.create_thread().await.unwrap();
+
+    // Ask first, although Settings applies edits without asking.
+    e.providers.settings.lock().unwrap().auto_apply_edits = true;
+    e.mock.push(edit());
+    let ask = TurnOptions { hands: Some(Hands::AskFirst), ..TurnOptions::default() };
+    let turn = e.agent.send_message(thread.id, "Tidy it".into(), view_of(&note), ask).await.unwrap();
+    e.wait_turn(turn).await;
+    assert_eq!(e.agent.list_proposals(Some(ProposalStatus::Pending)).await.unwrap().len(), 1);
+
+    // Apply edits, although Settings asks first.
+    e.providers.settings.lock().unwrap().auto_apply_edits = false;
+    e.mock.push(edit());
+    let apply = TurnOptions { hands: Some(Hands::ApplyEdits), ..TurnOptions::default() };
+    let turn = e.agent.send_message(thread.id, "Tidy it again".into(), view_of(&note), apply).await.unwrap();
+    e.wait_turn(turn).await;
+    assert_eq!(e.agent.list_proposals(Some(ProposalStatus::Pending)).await.unwrap().len(), 1, "the second edit applied at once");
+}
+
+#[tokio::test]
+async fn a_message_keeps_what_it_pointed_at_and_tells_the_model() {
+    let e = env(vec![MockResponse::text("Here.")]).await;
+    let note = e.notes.add_note("Q3 planning", "Plan.");
+    let thread = e.agent.create_thread().await.unwrap();
+    let options = TurnOptions {
+        mentions: vec![ChatMention { kind: ChatMentionKind::Note, id: Some(note.id), label: "Q3 planning".into() }],
+        images: vec![TurnImage { name: "Whiteboard.png".into(), path: "attachments/abc.png".into() }],
+        ..TurnOptions::default()
+    };
+    let view = ViewContext { selected_text: Some("  ship by\nFriday ".into()), ..view_of(&note) };
+    let turn = e.agent.send_message(thread.id, "What changed?".into(), view, options).await.unwrap();
+    assert_eq!(e.wait_turn(turn).await, TurnEnd::Completed);
+
+    // The bubble shows the selection, the mention and the image, then the words.
+    let msgs = e.agent.get_thread_messages(thread.id).await.unwrap();
+    let MessagePart::Refs { quote, mentions, files, images } = &msgs[0].parts[0] else { panic!("no refs part") };
+    assert_eq!(quote.as_deref(), Some("ship by Friday"));
+    assert_eq!((mentions.len(), files.len(), images.as_slice()), (1, 0, &["Whiteboard.png".to_string()][..]));
+    assert!(matches!(&msgs[0].parts[1], MessagePart::Text { text } if text == "What changed?"));
+
+    // The model was told what was pointed at. The mock can't see images, so the image itself
+    // was left out of the request while its name stayed in the text.
+    let sent = &e.mock.requests()[0].messages[0];
+    assert!(sent.text().contains(&format!("<pointed_at>\nnote: \"Q3 planning\" (id: {})", note.id)));
+    assert!(sent.text().contains("\"Whiteboard.png\""));
+    assert!(!sent.content.iter().any(|b| matches!(b, ContentBlock::Image { .. })));
+
+    // A message that points at nothing is just its words.
+    e.mock.push(MockResponse::text("Sure."));
+    let turn = e.agent.send_message(thread.id, "Thanks".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
+    e.wait_turn(turn).await;
+    let msgs = e.agent.get_thread_messages(thread.id).await.unwrap();
+    assert_eq!(msgs[2].parts.len(), 1);
+}
+
+#[tokio::test]
+async fn keeping_an_answer_marks_its_conversation() {
+    let e = env(vec![MockResponse::text("Sam owns staging.")]).await;
+    let thread = e.agent.create_thread().await.unwrap();
+    let turn = e.agent.send_message(thread.id, "Who owns staging?".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
+    e.wait_turn(turn).await;
+    let answer = e.agent.get_thread_messages(thread.id).await.unwrap()[1].clone();
+    assert!(!answer.kept);
+
+    e.agent.set_message_kept(answer.id, true).await.unwrap();
+    assert!(e.agent.get_thread_messages(thread.id).await.unwrap()[1].kept);
+    let listed = &e.agent.list_threads().await.unwrap()[0];
+    assert!(listed.kept);
+    assert_eq!((listed.message_count, listed.last_reply.as_str()), (2, "Sam owns staging."));
+}
+
+#[tokio::test]
+async fn follow_ups_come_from_the_small_model_and_respect_the_setting() {
+    let e = env(vec![MockResponse::text("Sam owns staging.")]).await;
+    let thread = e.agent.create_thread().await.unwrap();
+    assert!(e.agent.get_follow_ups(thread.id).await.unwrap().is_empty(), "no answer yet, no model call");
+    let turn = e.agent.send_message(thread.id, "Who owns staging?".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
+    e.wait_turn(turn).await;
+
+    e.mock.push(MockResponse::text("[\"When is staging due?\", \"Draft a note to Sam.\"]"));
+    assert_eq!(e.agent.get_follow_ups(thread.id).await.unwrap(), ["When is staging due?", "Draft a note to Sam"]);
+    let asked = e.mock.requests().last().unwrap().messages[0].text();
+    assert!(asked.contains("<asked>\nWho owns staging?") && asked.contains("<answer>\nSam owns staging."));
+
+    let before = e.mock.requests().len();
+    e.providers.settings.lock().unwrap().suggestions = false;
+    assert!(e.agent.get_follow_ups(thread.id).await.unwrap().is_empty());
+    assert_eq!(e.mock.requests().len(), before, "suggestions off: the model is not called");
+}
+
+#[tokio::test]
 async fn cancelling_a_turn_stops_it_and_keeps_history_valid() {
     let e = env(vec![MockResponse::Hang { text: "Working on it".into() }]).await;
     let thread = e.agent.create_thread().await.unwrap();
-    let turn = e.agent.send_message(thread.id, "Long task".into(), ViewContext::default()).await.unwrap();
+    let turn = e.agent.send_message(thread.id, "Long task".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
     // A second message while busy is refused.
-    let busy = e.agent.send_message(thread.id, "again".into(), ViewContext::default()).await.unwrap_err();
+    let busy = e.agent.send_message(thread.id, "again".into(), ViewContext::default(), TurnOptions::default()).await.unwrap_err();
     assert_eq!(busy.code, ErrorCode::Conflict);
     tokio::time::sleep(Duration::from_millis(30)).await;
     e.agent.cancel_turn(turn);
@@ -621,14 +747,14 @@ async fn cancelling_a_turn_stops_it_and_keeps_history_valid() {
 async fn provider_errors_end_the_turn_with_a_readable_message() {
     let e = env(vec![MockResponse::Error(LlmError::Auth { provider: "Anthropic".into() })]).await;
     let thread = e.agent.create_thread().await.unwrap();
-    let turn = e.agent.send_message(thread.id, "hi".into(), ViewContext::default()).await.unwrap();
+    let turn = e.agent.send_message(thread.id, "hi".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
     let TurnEnd::Error { message } = e.wait_turn(turn).await else { panic!() };
     assert_eq!(message, "That key was rejected by Anthropic. Check it and paste it again.");
 
     let none = env(vec![]).await;
     let agent = Agent::new(cilica_store::Db::open_in_memory().await.unwrap(), none.notes.clone(), none.sink.clone(), Arc::new(StaticProviders::none()));
     let thread = agent.create_thread().await.unwrap();
-    let turn = agent.send_message(thread.id, "hi".into(), ViewContext::default()).await.unwrap();
+    let turn = agent.send_message(thread.id, "hi".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
     let TurnEnd::Error { message } = none.wait_turn(turn).await else { panic!() };
     assert!(message.contains("API key"));
 }
@@ -644,7 +770,7 @@ async fn whole_turn_undo_reverts_every_applied_action() {
     e.mock.push(MockResponse::tool("rename_note", json!({"note_id": note.id.to_string(), "title": "Inbox 2"})));
     e.mock.push(MockResponse::text("Made a category and a note; the rename waits for you."));
     let thread = e.agent.create_thread().await.unwrap();
-    let turn = e.agent.send_message(thread.id, "Set things up".into(), ViewContext::default()).await.unwrap();
+    let turn = e.agent.send_message(thread.id, "Set things up".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
     e.wait_turn(turn).await;
     assert_eq!(e.notes.categories().len(), 1);
     assert_eq!(e.notes.live_count(), 2);
@@ -788,7 +914,7 @@ async fn summariser_needs_a_provider_and_a_transcript() {
 #[tokio::test]
 async fn long_transcripts_are_map_reduced() {
     let e = env(vec![]).await;
-    e.providers.settings.lock().unwrap().provider = cilica_domain::ProviderKind::Ollama; // small context
+    e.providers.settings.lock().unwrap().models[0].provider = cilica_domain::ProviderKind::Ollama; // small context
     let transcript = (0..2_000).map(|i| format!("[{:02}:{:02}] Sam: point number {i} about the rollout", i / 60, i % 60)).collect::<Vec<_>>().join("\n");
     let note = e.notes.add_meeting("Zoom meeting · 10:00", "", &transcript);
     let parts = summarizer::chunk_lines(&transcript, 24_000).len();
@@ -944,7 +1070,7 @@ async fn view_images_is_not_offered_to_models_that_cannot_see() {
     let (e, _dir, path) = image_env(false).await;
     let note = e.notes.add_note("Whiteboard", &format!("![Board|center|400]({path} \"Monday\")"));
     let thread = e.agent.create_thread().await.unwrap();
-    let turn = e.agent.send_message(thread.id, "What's on the board?".into(), view_of(&note)).await.unwrap();
+    let turn = e.agent.send_message(thread.id, "What's on the board?".into(), view_of(&note), TurnOptions::default()).await.unwrap();
     e.wait_turn(turn).await;
     let reqs = e.mock.requests();
     assert!(!offered(&reqs[0], "view_images"));
@@ -961,7 +1087,7 @@ async fn models_that_see_images_get_them_and_history_keeps_only_references() {
     e.mock.push(MockResponse::text("It shows a green square."));
     e.mock.push(MockResponse::text("Board question")); // title
     let thread = e.agent.create_thread().await.unwrap();
-    let turn = e.agent.send_message(thread.id, "What's on the board?".into(), view_of(&note)).await.unwrap();
+    let turn = e.agent.send_message(thread.id, "What's on the board?".into(), view_of(&note), TurnOptions::default()).await.unwrap();
     assert_eq!(e.wait_turn(turn).await, TurnEnd::Completed);
 
     // Offered, and the result carries the image with its bytes
@@ -983,7 +1109,7 @@ async fn models_that_see_images_get_them_and_history_keeps_only_references() {
 
     // The next turn loads the bytes again
     e.mock.push(MockResponse::text("Sure."));
-    let turn2 = e.agent.send_message(thread.id, "Thanks".into(), ViewContext::default()).await.unwrap();
+    let turn2 = e.agent.send_message(thread.id, "Thanks".into(), ViewContext::default(), TurnOptions::default()).await.unwrap();
     e.wait_turn(turn2).await;
     let last = e.mock.requests().last().unwrap().clone();
     let replayed = last

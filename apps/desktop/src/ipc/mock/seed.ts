@@ -343,10 +343,10 @@ interface NoteSeed {
 
 function seedDemo(state: MockState, now: number): void {
   const categories: Category[] = [
-    { id: "cat_product", name: "Product", position: 1, collapsed: false },
-    { id: "cat_hiring", name: "Hiring", position: 2, collapsed: false },
-    { id: "cat_one_on_ones", name: "1:1s", position: 3, collapsed: false },
-    { id: "cat_personal", name: "Personal", position: 4, collapsed: true },
+    { id: "cat_product", name: "Product", position: 1, collapsed: false, color_index: null },
+    { id: "cat_hiring", name: "Hiring", position: 2, collapsed: false, color_index: null },
+    { id: "cat_one_on_ones", name: "1:1s", position: 3, collapsed: false, color_index: null },
+    { id: "cat_personal", name: "Personal", position: 4, collapsed: true, color_index: null },
   ];
   for (const c of categories) state.categories.set(c.id, c);
 
@@ -1022,6 +1022,10 @@ function seedThread(now: number): { threads: Thread[]; messages: Message[] } {
     title: "Onboarding decisions",
     created_at: ago(now, { hours: 2, minutes: 1 }),
     updated_at: ago(now, { hours: 2 }),
+    // Counted from the messages when the list is asked for.
+    message_count: 0,
+    last_reply: "",
+    kept: false,
   };
   const messages: Message[] = [
     {
@@ -1030,6 +1034,7 @@ function seedThread(now: number): { threads: Thread[]; messages: Message[] } {
       turn_id: "turn_seed_1",
       role: "user",
       parts: [{ type: "text", text: "What did we decide about onboarding, and who owns it?" }],
+      kept: false,
       created_at: ago(now, { hours: 2, minutes: 1 }),
     },
     {
@@ -1060,6 +1065,7 @@ function seedThread(now: number): { threads: Thread[]; messages: Message[] } {
           text: "You agreed to ship the three-step onboarding before the pricing change, with email verification moved after the first note. Priya owns the rollout plan and shares it on Thursday (Q3 planning sync, 15:01).",
         },
       ],
+      kept: false,
       created_at: ago(now, { hours: 2 }),
     },
   ];

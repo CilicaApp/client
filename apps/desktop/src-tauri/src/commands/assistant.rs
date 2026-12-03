@@ -3,7 +3,8 @@
 //! Every command here is part of the IPC contract in `src/ipc/bindings.ts`. Keep names, arguments and
 //! return types as they are unless the orchestrator agrees to a change; replace the stub bodies.
 //!
-//! API keys live only in the OS keychain (service `app.cilica.desktop`, one entry per provider). They
+//! API keys live only in the OS keychain (service `app.cilica.desktop`, one entry per provider, or per
+//! server for OpenAI-compatible ones). They
 //! are read on demand by the provider's key loader and never logged, stored in SQLite or sent over IPC.
 
 use std::path::PathBuf;
@@ -30,7 +31,7 @@ use crate::core::Core;
 /// The cache lives only in process memory; it is never persisted, logged or sent over IPC.
 struct KeyCache {
     /// Account name → `Some(key)` or `None` for a confirmed missing entry.
-    entries: std::sync::Mutex<std::collections::HashMap<&'static str, Option<String>>>,
+    entries: std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
 }
 
 impl KeyCache {
@@ -41,7 +42,7 @@ impl KeyCache {
 
     /// Returns the cached answer for `account`, or calls `load` once and caches a definite result.
     /// `load` returns `Ok(Some)` for a key, `Ok(None)` for no entry and `Err` for a failed read.
-    fn get_or_load(&self, account: &'static str, load: impl FnOnce() -> Result<Option<String>, ()>) -> Option<String> {
+    fn get_or_load(&self, account: &str, load: impl FnOnce() -> Result<Option<String>, ()>) -> Option<String> {
         // Serve a cached answer without touching the keychain
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cached) = entries.get(account) {
@@ -52,7 +53,7 @@ impl KeyCache {
         match load() {
             Ok(value) => {
                 let value = value.filter(|k| !k.trim().is_empty());
-                entries.insert(account, value.clone());
+                entries.insert(account.to_string(), value.clone());
                 value
             }
             Err(()) => None,
@@ -60,59 +61,81 @@ impl KeyCache {
     }
 
     /// Records a value the app just wrote (`Some`) or removed (`None`), so no re-read is needed.
-    fn put(&self, account: &'static str, value: Option<String>) {
-        self.entries.lock().unwrap_or_else(|e| e.into_inner()).insert(account, value);
+    fn put(&self, account: &str, value: Option<String>) {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), value);
     }
 }
 
 /// The process-wide key cache behind [`KeyStore`].
 static KEY_CACHE: std::sync::LazyLock<KeyCache> = std::sync::LazyLock::new(KeyCache::new);
 
-/// The OS keychain, one entry per provider, read through [`KeyCache`].
+/// Keychain account every OpenAI-compatible server shared before keys were kept per server. Still
+/// read when a server has no key of its own.
+const SHARED_COMPAT_ACCOUNT: &str = "openai_compat";
+
+/// The OS keychain, read through [`KeyCache`]: one entry for Anthropic, and one per server for
+/// OpenAI-compatible providers, so OpenRouter and Groq can each have their key.
 pub struct KeyStore;
 
 impl KeyStore {
-    /// Keychain account for a provider, or `None` for providers that take no key.
-    fn account(kind: ProviderKind) -> Option<&'static str> {
+    /// Keychain account for a provider and its server, or `None` for providers that take no key.
+    fn account(kind: ProviderKind, base_url: Option<&str>) -> Option<String> {
         match kind {
-            ProviderKind::Anthropic => Some("anthropic"),
-            ProviderKind::OpenaiCompat => Some("openai_compat"),
+            ProviderKind::Anthropic => Some("anthropic".to_string()),
+            ProviderKind::OpenaiCompat => Some(match base_url.and_then(host_of) {
+                Some(host) => format!("{SHARED_COMPAT_ACCOUNT}:{host}"),
+                None => SHARED_COMPAT_ACCOUNT.to_string(),
+            }),
             ProviderKind::Ollama | ProviderKind::ClaudeCode => None,
         }
     }
 
-    /// The provider's key, read from the keychain on first use and from memory after that.
-    pub fn get(kind: ProviderKind) -> Option<String> {
-        let account = Self::account(kind)?;
-        KEY_CACHE.get_or_load(account, || {
-            crate::keychain::read(account).map_err(|_| ())
-        })
+    fn read(account: &str) -> Option<String> {
+        KEY_CACHE.get_or_load(account, || crate::keychain::read(account).map_err(|_| ()))
+    }
+
+    /// The key, read from the keychain on first use and from memory after that. A server with no
+    /// key of its own uses the one saved before keys were kept per server.
+    pub fn get(kind: ProviderKind, base_url: Option<&str>) -> Option<String> {
+        let account = Self::account(kind, base_url)?;
+        Self::read(&account).or_else(|| (account != SHARED_COMPAT_ACCOUNT && kind == ProviderKind::OpenaiCompat).then(|| Self::read(SHARED_COMPAT_ACCOUNT)).flatten())
     }
 
     /// Saves the key in the keychain and updates the cache.
-    pub fn set(kind: ProviderKind, key: &str) -> AppResult<()> {
-        let account = Self::account(kind).ok_or_else(|| AppError::invalid("This provider doesn't use a key."))?;
-        crate::keychain::write(account, key)
+    pub fn set(kind: ProviderKind, base_url: Option<&str>, key: &str) -> AppResult<()> {
+        let account = Self::account(kind, base_url).ok_or_else(|| AppError::invalid("This provider doesn't use a key."))?;
+        crate::keychain::write(&account, key)
             .map_err(|_| AppError::unavailable("Cilica could not save the key in your keychain. Check that the keychain is unlocked and try again."))?;
-        KEY_CACHE.put(account, Some(key.to_string()).filter(|k| !k.trim().is_empty()));
+        KEY_CACHE.put(&account, Some(key.to_string()).filter(|k| !k.trim().is_empty()));
         Ok(())
     }
 
-    /// Removes the key from the keychain and the cache.
-    pub fn clear(kind: ProviderKind) -> AppResult<()> {
-        let Some(account) = Self::account(kind) else { return Ok(()) };
-        match crate::keychain::delete(account) {
-            Ok(()) => {
-                KEY_CACHE.put(account, None);
-                Ok(())
-            }
-            Err(_) => Err(AppError::unavailable("Cilica could not remove the key from your keychain. Try again.")),
+    /// Removes the key from the keychain and the cache, along with the shared one this server
+    /// would otherwise fall back to.
+    pub fn clear(kind: ProviderKind, base_url: Option<&str>) -> AppResult<()> {
+        let Some(account) = Self::account(kind, base_url) else { return Ok(()) };
+        let mut accounts = vec![account];
+        if kind == ProviderKind::OpenaiCompat && accounts[0] != SHARED_COMPAT_ACCOUNT {
+            accounts.push(SHARED_COMPAT_ACCOUNT.to_string());
         }
+        for account in accounts {
+            crate::keychain::delete(&account).map_err(|_| AppError::unavailable("Cilica could not remove the key from your keychain. Try again."))?;
+            KEY_CACHE.put(&account, None);
+        }
+        Ok(())
     }
 
-    fn loader(kind: ProviderKind) -> KeyLoader {
-        Arc::new(move || KeyStore::get(kind))
+    fn loader(kind: ProviderKind, base_url: Option<String>) -> KeyLoader {
+        Arc::new(move || KeyStore::get(kind, base_url.as_deref()))
     }
+}
+
+/// The host (and port) of a server address, lowercased: `https://OpenRouter.ai/api/v1` → `openrouter.ai`.
+fn host_of(base_url: &str) -> Option<String> {
+    let rest = base_url.trim();
+    let rest = rest.split_once("://").map_or(rest, |(_, after)| after);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default().to_lowercase();
+    (!host.is_empty()).then_some(host)
 }
 
 // ── Providers ────────────────────────────────────────────────────────────
@@ -146,33 +169,32 @@ fn is_local(base_url: &str) -> bool {
 }
 
 impl AppProviders {
-    fn build(&self, settings: &AiSettings) -> AppResult<Arc<dyn Provider>> {
-        Ok(match settings.provider {
+    fn build(&self, model: &AiModel) -> AppResult<Arc<dyn Provider>> {
+        Ok(match model.provider {
             ProviderKind::Anthropic => {
                 // Fail fast with what to do, so turns, summaries and chips do not wait on the network.
-                if KeyStore::get(ProviderKind::Anthropic).is_none() {
+                if KeyStore::get(ProviderKind::Anthropic, None).is_none() {
                     return Err(AppError::unavailable("Add your Anthropic API key in Settings › AI to use Cilica."));
                 }
-                Arc::new(AnthropicProvider::new(KeyStore::loader(ProviderKind::Anthropic)))
+                Arc::new(AnthropicProvider::new(KeyStore::loader(ProviderKind::Anthropic, None)))
             }
             ProviderKind::OpenaiCompat => {
-                let base = settings
-                    .base_url
-                    .clone()
-                    .filter(|u| !u.trim().is_empty())
-                    .ok_or_else(|| AppError::unavailable("Add the server address for your OpenAI-compatible provider in Settings › AI."))?;
+                let base = model
+                    .server()
+                    .ok_or_else(|| AppError::unavailable("Add the server address for your OpenAI-compatible provider in Settings › AI."))?
+                    .to_string();
                 // Local servers (LM Studio) work without a key; others need one.
-                let has_key = KeyStore::get(ProviderKind::OpenaiCompat).is_some();
+                let has_key = KeyStore::get(ProviderKind::OpenaiCompat, Some(&base)).is_some();
                 if !has_key && !is_local(&base) {
                     return Err(AppError::unavailable(format!("Add your {} API key in Settings › AI to use Cilica.", compat_name(&base))));
                 }
-                let key = has_key.then(|| KeyStore::loader(ProviderKind::OpenaiCompat));
+                let key = has_key.then(|| KeyStore::loader(ProviderKind::OpenaiCompat, Some(base.clone())));
                 Arc::new(OpenAiCompatProvider::new(compat_name(&base), base, key))
             }
-            ProviderKind::Ollama => Arc::new(OpenAiCompatProvider::ollama(settings.base_url.clone().filter(|u| !u.trim().is_empty()))),
+            ProviderKind::Ollama => Arc::new(OpenAiCompatProvider::ollama(model.server().map(str::to_string))),
             ProviderKind::ClaudeCode => {
                 let binary = claude_code::find_binary()
-                    .ok_or_else(|| AppError::unavailable("Claude Code is not installed. Install it or pick another provider in Settings › AI."))?;
+                    .ok_or_else(|| AppError::unavailable("Claude Code is not installed. Install it or pick another model in Settings › AI."))?;
                 Arc::new(ClaudeCodeTextProvider { binary, cwd: self.data_dir.join("claude-bridge") })
             }
         })
@@ -185,8 +207,8 @@ impl ProviderSource for AppProviders {
         self.db.ai_settings().await.unwrap_or_default()
     }
 
-    fn provider(&self, settings: &AiSettings) -> AppResult<Arc<dyn Provider>> {
-        self.build(settings)
+    fn provider(&self, model: &AiModel) -> AppResult<Arc<dyn Provider>> {
+        self.build(model)
     }
 
     fn bridge(&self) -> Option<BridgeConfig> {
@@ -321,8 +343,24 @@ pub async fn get_thread_messages(state: State<'_, AssistantState>, thread_id: Id
 /// Start an assistant turn. Returns the turn id at once; progress streams as Assistant events.
 #[tauri::command]
 #[specta::specta]
-pub async fn send_message(state: State<'_, AssistantState>, thread_id: Id, text: String, view: ViewContext) -> AppResult<Id> {
-    state.agent.send_message(thread_id, text, view).await
+pub async fn send_message(state: State<'_, AssistantState>, thread_id: Id, text: String, view: ViewContext, options: TurnOptions) -> AppResult<Id> {
+    state.agent.send_message(thread_id, text, view, options).await
+}
+
+/// Keep an answer (the bookmark under it), or stop keeping it. A conversation with a kept answer
+/// is never cleared by Delete conversations after.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_message_kept(state: State<'_, AssistantState>, message_id: Id, kept: bool) -> AppResult<()> {
+    state.agent.set_message_kept(message_id, kept).await
+}
+
+/// Two things you might ask after the newest answer in a conversation. Empty when suggestions
+/// are off. Costs one small model call: ask once per answer.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_follow_ups(state: State<'_, AssistantState>, thread_id: Id) -> AppResult<Vec<String>> {
+    state.agent.get_follow_ups(thread_id).await
 }
 
 #[tauri::command]
@@ -391,82 +429,157 @@ pub async fn undo_turn(state: State<'_, AssistantState>, turn_id: Id) -> AppResu
     state.agent.undo_turn(turn_id).await
 }
 
-async fn status_for(providers: &AppProviders, kind: ProviderKind) -> ProviderStatus {
-    let mut settings = providers.ai_settings().await;
-    settings.provider = kind;
-    let has_key = KeyStore::get(kind).is_some();
-    let (ready, problem) = match kind {
-        ProviderKind::Anthropic => {
-            if has_key { (true, None) } else { (false, Some("Add your Anthropic API key to use Cilica.".to_string())) }
+/// What each Ollama server has installed, asked once per server while statuses are worked out.
+/// `None` means the server did not answer.
+#[derive(Default)]
+struct OllamaTags(std::collections::HashMap<String, Option<Vec<String>>>);
+
+impl OllamaTags {
+    async fn installed(&mut self, root: &str) -> Option<&[String]> {
+        if !self.0.contains_key(root) {
+            let manager = cilica_llm::ollama::OllamaManager::new(Arc::new(NullSink));
+            self.0.insert(root.to_string(), manager.installed(root).await.ok());
         }
-        ProviderKind::OpenaiCompat => match settings.base_url.as_deref().filter(|u| !u.trim().is_empty()) {
-            None => (false, Some("Add the server address for your OpenAI-compatible provider.".to_string())),
-            Some(url) if !has_key && !is_local(url) => (false, Some(format!("Add your {} API key to use Cilica.", compat_name(url)))),
-            Some(_) => (true, None),
+        self.0.get(root).and_then(|tags| tags.as_deref())
+    }
+}
+
+/// Who serves a model, as people know it.
+fn provider_name(model: &AiModel) -> &'static str {
+    match model.provider {
+        ProviderKind::Anthropic => "Anthropic",
+        ProviderKind::OpenaiCompat => model.server().map_or("Your provider", compat_name),
+        ProviderKind::Ollama => "Ollama",
+        ProviderKind::ClaudeCode => "Claude Code",
+    }
+}
+
+/// An added model as the UI shows it: its names, and whether it can answer now.
+async fn status_of(model: &AiModel, ollama: &mut OllamaTags, claude_code: &mut Option<ClaudeCodeStatus>) -> AiModelStatus {
+    let has_key = KeyStore::get(model.provider, model.server()).is_some();
+    let problem = match model.provider {
+        ProviderKind::Anthropic => (!has_key).then(|| "Add your Anthropic API key to use this model.".to_string()),
+        ProviderKind::OpenaiCompat => match model.server() {
+            None => Some("Add the server address for this model.".to_string()),
+            Some(url) if !has_key && !is_local(url) => Some(format!("Add your {} API key to use this model.", compat_name(url))),
+            Some(_) => None,
         },
         ProviderKind::Ollama => {
-            // Ready only when Ollama answers and has the chosen model.
-            let manager = cilica_llm::ollama::OllamaManager::new(Arc::new(NullSink));
-            let root = cilica_llm::ollama::root_url(settings.base_url.as_deref());
-            match manager.installed(&root).await {
-                Err(_) => (false, Some("Ollama is not running yet. Set it up below.".to_string())),
-                Ok(tags) if !tags.iter().any(|t| t == &settings.model || *t == format!("{}:latest", settings.model)) => {
-                    (false, Some("Download a local model below, then choose it.".to_string()))
+            // Ready only when Ollama answers and has the model.
+            let root = cilica_llm::ollama::root_url(model.server());
+            match ollama.installed(&root).await {
+                None => Some("Ollama is not running. Start it, then try again.".to_string()),
+                Some(tags) if !tags.iter().any(|t| t == &model.model || *t == format!("{}:latest", model.model)) => {
+                    Some("This model is not downloaded. Download it under Local models.".to_string())
                 }
-                Ok(_) => (true, None),
+                Some(_) => None,
             }
         }
         ProviderKind::ClaudeCode => {
-            let s = claude_code::detect(None).await;
-            match (s.installed, s.signed_in) {
-                (false, _) => (false, Some("Claude Code is not installed.".to_string())),
-                (true, false) => (false, Some("Claude Code is not signed in. Run `claude` once in a terminal to sign in.".to_string())),
-                (true, true) => (true, None),
+            if claude_code.is_none() {
+                *claude_code = Some(claude_code::detect(None).await);
+            }
+            match claude_code.as_ref().map(|s| (s.installed, s.signed_in)) {
+                Some((true, true)) => None,
+                Some((true, false)) => Some("Claude Code is not signed in. Run `claude` once in a terminal to sign in.".to_string()),
+                _ => Some("Claude Code is not installed.".to_string()),
             }
         }
     };
-    ProviderStatus { kind, has_key, ready, problem }
+    let name = Agent::model_name(model);
+    AiModelStatus {
+        id: model.id.clone(),
+        provider: model.provider,
+        model: model.model.clone(),
+        base_url: model.base_url.clone(),
+        // "Claude" is said by the provider name beside it.
+        name: name.strip_prefix("Claude ").filter(|_| model.provider == ProviderKind::Anthropic).map(str::to_string).unwrap_or(name),
+        provider_name: provider_name(model).to_string(),
+        on_device: model.provider == ProviderKind::Ollama && cilica_llm::ollama::is_local_root(&cilica_llm::ollama::root_url(model.server()))
+            || model.provider == ProviderKind::OpenaiCompat && model.server().is_some_and(is_local),
+        has_key,
+        ready: problem.is_none(),
+        problem,
+    }
 }
 
-/// Status of the provider chosen in settings.
+/// Every added model, in the order of Settings › AI, with whether each can answer now.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_provider_status(state: State<'_, AssistantState>) -> AppResult<ProviderStatus> {
-    let kind = state.providers.ai_settings().await.provider;
-    Ok(status_for(&state.providers, kind).await)
+pub async fn get_ai_models(state: State<'_, AssistantState>) -> AppResult<Vec<AiModelStatus>> {
+    let settings = state.providers.ai_settings().await;
+    let (mut ollama, mut claude_code) = (OllamaTags::default(), None);
+    let mut out = Vec::with_capacity(settings.models.len());
+    for model in &settings.models {
+        out.push(status_of(model, &mut ollama, &mut claude_code).await);
+    }
+    Ok(out)
 }
 
-/// Store an API key in the OS keychain and verify it.
+// ── Note summaries ───────────────────────────────────────────────────────
+
+/// The editor left a note. `opened_at` is the note's `updated_at` when it opened. If it changed
+/// meanwhile and Summarise notes you change is on, the small model writes its preview summary in
+/// the background. Returns at once.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_provider_key(state: State<'_, AssistantState>, kind: ProviderKind, key: String) -> AppResult<ProviderStatus> {
+pub async fn note_left(state: State<'_, AssistantState>, note_id: Id, opened_at: Timestamp) -> AppResult<()> {
+    state.agent.note_left(note_id, opened_at);
+    Ok(())
+}
+
+/// How many notes Summarise existing notes would send, and how a run is going.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_gist_status(state: State<'_, AssistantState>) -> AppResult<GistStatus> {
+    state.agent.gist_status().await
+}
+
+/// Summarise every note that has no summary yet, one after another. Progress arrives as
+/// `gist_progress` events.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_gist_backfill(state: State<'_, AssistantState>) -> AppResult<GistStatus> {
+    state.agent.start_gist_backfill().await
+}
+
+/// Stop summarising existing notes. Summaries already written stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_gist_backfill(state: State<'_, AssistantState>) -> AppResult<()> {
+    state.agent.cancel_gist_backfill();
+    Ok(())
+}
+
+/// Store an API key in the OS keychain and check it against the server it is for (`base_url`,
+/// for an OpenAI-compatible provider). A rejected key is an error and is not kept. `Some(note)`
+/// means the key is saved but could not be checked just now.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_provider_key(state: State<'_, AssistantState>, kind: ProviderKind, base_url: Option<String>, key: String) -> AppResult<Option<String>> {
     let key = key.trim().to_string();
     if key.is_empty() {
         return Err(AppError::invalid("Paste a key first."));
     }
-    KeyStore::set(kind, &key)?;
-    let mut settings = state.providers.ai_settings().await;
-    settings.provider = kind;
-    let mut status = status_for(&state.providers, kind).await;
-    if let Ok(provider) = state.providers.build(&settings) {
-        match tokio::time::timeout(std::time::Duration::from_secs(15), provider.verify()).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e @ LlmError::Auth { .. })) => {
-                // A rejected key is not kept.
-                KeyStore::clear(kind)?;
-                return Err(e.into());
-            }
-            Ok(Err(e)) => status.problem = Some(format!("Saved. {}", e)),
-            Err(_) => status.problem = Some("Saved. Cilica could not check the key just now.".into()),
+    let server = base_url.as_deref();
+    KeyStore::set(kind, server, &key)?;
+    let Ok(provider) = state.providers.build(&AiModel::new(kind, "", base_url.clone())) else { return Ok(None) };
+    Ok(match tokio::time::timeout(std::time::Duration::from_secs(15), provider.verify()).await {
+        Ok(Ok(())) => None,
+        Ok(Err(e @ LlmError::Auth { .. })) => {
+            // A rejected key is not kept.
+            KeyStore::clear(kind, server)?;
+            return Err(e.into());
         }
-    }
-    Ok(status)
+        Ok(Err(e)) => Some(format!("Saved. {e}")),
+        Err(_) => Some("Saved. Cilica could not check the key just now.".into()),
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_provider_key(kind: ProviderKind) -> AppResult<()> {
-    KeyStore::clear(kind)
+pub async fn clear_provider_key(kind: ProviderKind, base_url: Option<String>) -> AppResult<()> {
+    KeyStore::clear(kind, base_url.as_deref())
 }
 
 #[tauri::command]
@@ -479,7 +592,23 @@ pub async fn detect_claude_code() -> AppResult<ClaudeCodeStatus> {
 mod tests {
     use std::cell::Cell;
 
-    use super::KeyCache;
+    use cilica_domain::ProviderKind;
+
+    use super::{KeyCache, KeyStore, host_of};
+
+    /// OpenAI-compatible keys are kept per server host; other providers ignore the server.
+    #[test]
+    fn keeps_a_key_account_per_server() {
+        let account = |kind, url| KeyStore::account(kind, url);
+        assert_eq!(account(ProviderKind::OpenaiCompat, Some("https://OpenRouter.ai/api/v1")).as_deref(), Some("openai_compat:openrouter.ai"));
+        assert_eq!(account(ProviderKind::OpenaiCompat, Some("https://api.groq.com/openai/v1/")).as_deref(), Some("openai_compat:api.groq.com"));
+        assert_eq!(account(ProviderKind::OpenaiCompat, Some("localhost:1234/v1")).as_deref(), Some("openai_compat:localhost:1234"));
+        assert_eq!(account(ProviderKind::OpenaiCompat, None).as_deref(), Some("openai_compat"));
+        assert_eq!(account(ProviderKind::OpenaiCompat, Some("  ")).as_deref(), Some("openai_compat"));
+        assert_eq!(account(ProviderKind::Anthropic, Some("https://example.com")).as_deref(), Some("anthropic"));
+        assert_eq!(account(ProviderKind::Ollama, None), None);
+        assert_eq!(host_of("https://user:pw@Host.example:8080/v1?x=1").as_deref(), Some("host.example:8080"));
+    }
 
     /// A found key is read once and then served from memory.
     #[test]

@@ -9,7 +9,6 @@ import type {
   Permissions,
   Person,
   Proposal,
-  ProviderKind,
   RecordingState,
   Settings,
   SpeakerModel,
@@ -48,8 +47,8 @@ export interface MockState {
   sttModels: SttModel[];
   speakerModels: SpeakerModel[];
   permissions: Permissions;
-  /** Providers with a key "in the keychain". The key itself is never kept. */
-  providerKeys: ProviderKind[];
+  /** Keychain accounts with a key (see `keyAccount`). The key itself is never kept. */
+  providerKeys: string[];
   recording: RecordingState;
 }
 
@@ -100,13 +99,18 @@ export function defaultSettings(onboardingDone: boolean): Settings {
       cloud: { base_url: null, model: null },
     },
     ai: {
-      provider: "anthropic",
-      model: "claude-sonnet-5-5",
-      fast_model: "claude-haiku-5-5",
-      base_url: null,
+      // Three models, one of them local, so the composer's model picker has something to show.
+      models: [
+        { id: "standard", provider: "anthropic", model: "claude-sonnet-5-5", base_url: null },
+        { id: "small", provider: "anthropic", model: "claude-haiku-5-5", base_url: null },
+        { id: "local", provider: "ollama", model: "qwen3:8b", base_url: null },
+      ],
+      model_id: "standard",
+      small_model_id: "small",
       auto_apply_edits: false,
       conversation_retention_days: 7,
       suggestions: true,
+      note_summaries: true,
     },
     sounds: {
       enabled: true,

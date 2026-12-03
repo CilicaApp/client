@@ -22,6 +22,13 @@ pub struct RecordingArea {
     pub models: Arc<ModelManager>,
 }
 
+impl RecordingArea {
+    /// The speech models and cloud keys, as a recording uses them.
+    pub(super) fn speech(&self) -> LocalModels {
+        LocalModels { models: self.models.clone(), keys: stt_keys() }
+    }
+}
+
 /// Routes toasts through the shell, which holds them until the UI is listening (an interrupted
 /// recording is finished at launch, before the window has painted). Everything else goes
 /// straight to the UI.
@@ -94,6 +101,7 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
         tauri::async_runtime::handle().inner().clone(),
     );
     app.manage(RecordingArea { service: service.clone(), models });
+    app.manage(super::dictation::Dictation::default());
 
     let settings = tauri::async_runtime::block_on(core.db.get_settings())?;
     service.apply_settings(&settings);
@@ -111,7 +119,7 @@ fn people_changed(core: &Core) {
     core.events.emit(AppEvent::DataChanged { scopes: vec![DataScope::People, DataScope::Transcript], note_id: None });
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::internal(format!("Cilica could not finish that: {e}")))
 }
 
@@ -353,7 +361,7 @@ pub async fn test_transcription(core: State<'_, Core>, area: State<'_, Recording
     }
     let settings = core.db.get_settings().await?;
     let engine = settings.transcription.engine;
-    let speech = LocalModels { models: area.models.clone(), keys: stt_keys() };
+    let speech = area.speech();
     let events = core.events.clone();
     blocking(move || {
         let transcriber = speech.transcriber(&settings)?;

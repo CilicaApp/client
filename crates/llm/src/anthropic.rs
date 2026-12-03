@@ -251,6 +251,7 @@ fn to_wire_block(block: &ContentBlock) -> Option<Value> {
             }
             v
         }
+        ContentBlock::Image { image } => image_part(image),
         ContentBlock::Thinking { thinking, signature } => json!({"type": "thinking", "thinking": thinking, "signature": signature}),
         ContentBlock::RedactedThinking { data } => json!({"type": "redacted_thinking", "data": data}),
         ContentBlock::Opaque { provider, block } if provider == PROVIDER_TAG => block.clone(),
@@ -261,13 +262,16 @@ fn to_wire_block(block: &ContentBlock) -> Option<Value> {
 /// A tool result's text followed by its images. Images without loaded bytes become a short note.
 fn tool_result_with_images(text: &str, images: &[crate::ToolImage]) -> Value {
     let mut parts = vec![json!({"type": "text", "text": text})];
-    for image in images {
-        parts.push(match &image.data {
-            Some(data) => json!({"type": "image", "source": {"type": "base64", "media_type": image.media_type, "data": data.as_ref()}}),
-            None => json!({"type": "text", "text": format!("{} {}", image.path, crate::IMAGE_NOT_LOADED)}),
-        });
-    }
+    parts.extend(images.iter().map(image_part));
     Value::Array(parts)
+}
+
+/// One image as a content part. Without loaded bytes it becomes a short note.
+fn image_part(image: &crate::ToolImage) -> Value {
+    match &image.data {
+        Some(data) => json!({"type": "image", "source": {"type": "base64", "media_type": image.media_type, "data": data.as_ref()}}),
+        None => json!({"type": "text", "text": format!("{} {}", image.path, crate::IMAGE_NOT_LOADED)}),
+    }
 }
 
 /// A name people recognise for a Claude model id: `claude-sonnet-5-5` → "Claude Sonnet 5.5",
@@ -611,6 +615,15 @@ mod tests {
         let assistant = &body["messages"][1]["content"];
         assert_eq!(assistant.as_array().unwrap().len(), 2, "empty text and foreign opaque blocks are skipped");
         assert_eq!(assistant[0]["signature"], "sig");
+    }
+
+    #[test]
+    fn an_attached_image_follows_the_users_text() {
+        let image = |data: Option<&str>| crate::ToolImage { path: "attachments/a.png".into(), media_type: "image/png".into(), data: data.map(Into::into) };
+        let block = |data| to_wire_block(&ContentBlock::Image { image: image(data) }).unwrap();
+        assert_eq!(block(Some("iVBORw0K")), json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}}));
+        // Bytes that could not be loaded become a short note instead.
+        assert_eq!(block(None), json!({"type": "text", "text": "attachments/a.png [image not loaded]"}));
     }
 
     #[test]

@@ -41,8 +41,8 @@ const MAX_INVENTORY: usize = 300;
 impl Agent {
     /// Run a scheduled task once. Every write becomes a proposal linked to `task_run_id`.
     pub async fn run_task(&self, task: &Task, task_run_id: Id, cancel: CancellationToken) -> AppResult<TaskOutcome> {
-        let (settings, provider) = self.provider().await?;
-        if Agent::is_bridge(&settings) {
+        let (_, model, provider) = self.provider().await?;
+        if Agent::is_bridge(&model) {
             return Err(AppError::unavailable(
                 "Scheduled tasks need an API key or a local model; the Claude Code bridge only runs chats. Add one in Settings › AI.",
             ));
@@ -89,9 +89,9 @@ impl Agent {
         }
 
         let ctx = CallContext::propose_only(task_run_id);
-        let sees_images = self.sees_images(&settings, provider.as_ref()).await;
+        let sees_images = self.sees_images(&model, provider.as_ref()).await;
         let request = LoopRequest {
-            model: settings.model.clone(),
+            model: model.model.clone(),
             system: TASK_SYSTEM_PROMPT.to_string(),
             tools: tools::specs(true, sees_images),
             max_tokens: self.inner.limits.max_tokens,

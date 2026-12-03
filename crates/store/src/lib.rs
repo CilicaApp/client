@@ -33,6 +33,7 @@ mod about;
 mod achievements;
 mod assistant;
 mod attachments;
+pub mod gists;
 mod home;
 mod image_text;
 mod imports;

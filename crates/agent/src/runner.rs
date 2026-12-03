@@ -67,6 +67,8 @@ pub struct CallContext {
     pub turn_id: Id,
     pub mode: RunMode,
     pub auto_apply_edits: bool,
+    /// The user turned on Read only for this turn: every tool that changes something is refused.
+    pub read_only: bool,
     pub emit: Option<ChatEmit>,
     writes: AtomicU32,
     /// Notes changed without confirmation this turn (for the "more than 5 notes" rule).
@@ -86,6 +88,7 @@ impl CallContext {
             turn_id,
             mode: RunMode::Chat,
             auto_apply_edits,
+            read_only: false,
             emit,
             writes: AtomicU32::new(0),
             touched: Mutex::default(),
@@ -95,12 +98,19 @@ impl CallContext {
         }
     }
 
+    /// Refuse every tool above the Read tier for this turn.
+    pub fn read_only(mut self, on: bool) -> Self {
+        self.read_only = on;
+        self
+    }
+
     pub fn propose_only(task_run_id: Id) -> Self {
         Self {
             thread_id: None,
             turn_id: task_run_id,
             mode: RunMode::ProposeOnly { task_run_id },
             auto_apply_edits: false,
+            read_only: false,
             emit: None,
             writes: AtomicU32::new(0),
             touched: Mutex::default(),
@@ -242,6 +252,9 @@ impl ToolRunner {
             let def = def.ok_or_else(|| format!("There is no tool called {name}."))?;
             if matches!(ctx.mode, RunMode::ProposeOnly { .. }) && !def.in_tasks {
                 return Err(format!("{name} is not available in scheduled tasks."));
+            }
+            if def.tier > ToolTier::Read && ctx.read_only {
+                return Err("Read only is on for this message, so nothing was changed. Tell the user what you would change; they can switch read only off under the message box.".to_string());
             }
             if def.tier > ToolTier::Read {
                 let used = ctx.writes.fetch_add(1, Ordering::SeqCst);

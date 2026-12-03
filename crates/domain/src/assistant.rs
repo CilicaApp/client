@@ -28,12 +28,76 @@ pub struct ViewContext {
     pub open_tabs: Vec<NoteRef>,
 }
 
+/// How much Cilica may do in one turn (the composer's "Ask first" control).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Hands {
+    /// Only read tools are offered: nothing in the notes can change.
+    ReadOnly,
+    /// Edits become diff cards (the default).
+    AskFirst,
+    /// Edits apply at once, still versioned. Destructive changes always ask.
+    ApplyEdits,
+}
+
+/// What a mention (`@` in the composer) points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatMentionKind {
+    Note,
+    Person,
+    Category,
+    /// The transcript of a meeting note; `id` is the note's.
+    Transcript,
+}
+
+/// Something already in Cilica that a message points at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ChatMention {
+    pub kind: ChatMentionKind,
+    pub id: Option<Id>,
+    /// The name as the user saw it when they picked it.
+    pub label: String,
+}
+
+/// A text file brought into a message from outside Cilica.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TurnFile {
+    pub name: String,
+    pub text: String,
+}
+
+/// An image brought into a message: saved to the attachments folder first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TurnImage {
+    pub name: String,
+    /// `attachments/<hash>.<ext>`, as `save_image` returned it.
+    pub path: String,
+}
+
+/// What goes with one message besides its words and the view.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct TurnOptions {
+    /// `None` follows Settings › AI › Apply edits without asking.
+    pub hands: Option<Hands>,
+    pub mentions: Vec<ChatMention>,
+    pub files: Vec<TurnFile>,
+    pub images: Vec<TurnImage>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct Thread {
     pub id: Id,
     pub title: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Messages in it, yours and Cilica's.
+    pub message_count: u32,
+    /// The start of Cilica's newest reply, on one line. Empty before the first reply.
+    pub last_reply: String,
+    /// It holds a kept answer, so the retention setting never clears it.
+    pub kept: bool,
 }
 
 /// A conversation with Cilica that matched a search. `excerpt` marks matches with `<mark>…</mark>`.
@@ -113,6 +177,14 @@ pub enum MessagePart {
     Error {
         message: String,
     },
+    /// What one of your messages pointed at, shown above its words: the text selected in the
+    /// note, mentions, and the names of attached files and images.
+    Refs {
+        quote: Option<String>,
+        mentions: Vec<ChatMention>,
+        files: Vec<String>,
+        images: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -122,6 +194,8 @@ pub struct Message {
     pub turn_id: Id,
     pub role: Role,
     pub parts: Vec<MessagePart>,
+    /// You kept this answer: its conversation is never cleared by the retention setting.
+    pub kept: bool,
     pub created_at: Timestamp,
 }
 
@@ -290,9 +364,47 @@ pub enum ProviderKind {
     ClaudeCode,
 }
 
+/// What a locally chosen model is used for, beyond being added to the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelUse {
+    /// The assistant and meeting summaries.
+    Standard,
+    /// Titles, suggestions and note summaries.
+    Small,
+    /// Only added: both choices stay as they are.
+    Neither,
+}
+
+/// Where summarising existing notes stands (Settings › AI › Summarise existing notes).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct GistStatus {
+    /// Notes that would be sent to the small model: long enough, no description, and no summary
+    /// or one that no longer fits.
+    pub waiting: u32,
+    /// A run is going now.
+    pub running: bool,
+    /// Notes summarised so far in this run.
+    pub done: u32,
+    /// Notes this run set out to summarise.
+    pub total: u32,
+    /// Why the last run stopped early, written for people. `None` when it finished or was stopped.
+    pub error: Option<String>,
+}
+
+/// An added model as Settings and the composer show it: what it is and whether it can answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub struct ProviderStatus {
-    pub kind: ProviderKind,
+pub struct AiModelStatus {
+    pub id: String,
+    pub provider: ProviderKind,
+    pub model: String,
+    pub base_url: Option<String>,
+    /// The model as people know it: "Sonnet 5.5", "Qwen3 8B", "Claude Code", or the model id.
+    pub name: String,
+    /// Who serves it: "Anthropic", "OpenRouter", "Ollama", "Claude Code".
+    pub provider_name: String,
+    /// It runs on this computer, so nothing is sent anywhere.
+    pub on_device: bool,
     /// A key is stored in the OS keychain (the key itself never crosses IPC).
     pub has_key: bool,
     /// Ready to answer: key present, server reachable or CLI signed in.

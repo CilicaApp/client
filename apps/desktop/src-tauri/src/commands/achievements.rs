@@ -42,8 +42,8 @@ pub async fn transcription_totals(core: State<'_, Core>) -> AppResult<Transcript
 }
 
 /// Every achievement with its earned date or how far along it is. Counting records the ones
-/// newly earned; those come back `unseen` until [`mark_achievements_seen`]. Clean week is left
-/// out while the swear jar is off or Safe for work is on.
+/// newly earned; those come back `unseen` until [`mark_achievements_seen`]. Clean week and Clean
+/// month are left out while the swear jar is off or Safe for work is on.
 #[tauri::command]
 #[specta::specta]
 pub async fn list_achievements(core: State<'_, Core>) -> AppResult<Vec<Achievement>> {

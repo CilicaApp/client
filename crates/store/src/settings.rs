@@ -21,13 +21,10 @@ pub const SETTINGS_KEY: &str = "settings";
 impl Db {
     /// The settings, with defaults for anything missing or unreadable.
     pub async fn get_settings(&self) -> StoreResult<Settings> {
-        let mut settings = match self.get_value(SETTINGS_KEY).await? {
+        Ok(match self.get_value(SETTINGS_KEY).await? {
             Some(stored) => settings_from_value(&stored),
             None => Settings::default(),
-        };
-        // Models left over from another provider would make every request fail.
-        settings.ai.fit_models_to_provider();
-        Ok(settings)
+        })
     }
 
     /// Replace the settings. Unknown fields already stored are kept.

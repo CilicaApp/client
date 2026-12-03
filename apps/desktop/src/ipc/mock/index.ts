@@ -10,6 +10,7 @@ import { aboutCommands } from "./about";
 import { achievementCommands } from "./achievements";
 import { assistantCommands } from "./assistant";
 import { attachmentsCommands } from "./attachments";
+import { gistCommands, resetGists, seedGists } from "./gists";
 import { homeCommands } from "./home";
 import { importsCommands } from "./imports";
 import { linksCommands } from "./links";
@@ -60,11 +61,14 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     for (const handler of [...subscribers]) handler(clone(event));
   };
   const ctx: MockContext = { state: createState(options.seed ?? "demo"), emit };
+  resetGists();
+  seedGists(ctx);
 
   const { dispose: disposeRecording, simulate, ...recording } = recordingCommands(ctx);
   const { dispose: disposeAssistant, ...assistant } = assistantCommands(ctx);
   const { dispose: disposeTasks, ...tasks } = tasksCommands(ctx);
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
+  const { dispose: disposeGists, ...gists } = gistCommands(ctx);
   const impl: Impl = {
     ...notesCommands(ctx),
     ...attachmentsCommands(ctx),
@@ -80,6 +84,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     ...assistant,
     ...tasks,
     ...imports,
+    ...gists,
     ...windowCommands(),
     ...updatesCommands(ctx),
     getSynonyms: (text: string) => mockSynonyms(text),
@@ -115,6 +120,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       disposeAssistant();
       disposeTasks();
       disposeImports();
+      disposeGists();
     },
   };
 }

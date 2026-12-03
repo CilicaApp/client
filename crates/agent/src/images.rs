@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use cilica_attachments::{ImageStore, MODEL_MAX_SIDE};
 use cilica_domain::{AppError, AppResult};
-use cilica_llm::{ChatMessage, ContentBlock};
+use cilica_llm::{ChatMessage, ContentBlock, ToolImage};
 
 /// Images kept decoded in memory (each is at most a few hundred KB of base64).
 const CACHE_ENTRIES: usize = 24;
@@ -89,8 +89,7 @@ impl ModelImages {
     pub async fn hydrate(&self, messages: &mut [ChatMessage]) {
         for message in messages.iter_mut() {
             for block in message.content.iter_mut() {
-                let ContentBlock::ToolResult { images, .. } = block else { continue };
-                for image in images.iter_mut().filter(|i| i.data.is_none()) {
+                for image in block_images(block).iter_mut().filter(|i| i.data.is_none()) {
                     match self.load(&image.path).await {
                         Ok(loaded) => {
                             image.media_type = loaded.media_type.to_string();
@@ -104,9 +103,19 @@ impl ModelImages {
     }
 }
 
+/// The images a block carries: a tool result's, or the one a user attached.
+fn block_images(block: &mut ContentBlock) -> &mut [ToolImage] {
+    match block {
+        ContentBlock::ToolResult { images, .. } => images,
+        ContentBlock::Image { image } => std::slice::from_mut(image),
+        _ => &mut [],
+    }
+}
+
 /// Remove every image from `messages` (for a model that can't see them), keeping the text.
 pub(crate) fn strip_images(messages: &mut [ChatMessage]) {
     for message in messages.iter_mut() {
+        message.content.retain(|block| !matches!(block, ContentBlock::Image { .. }));
         for block in message.content.iter_mut() {
             if let ContentBlock::ToolResult { images, .. } = block {
                 images.clear();

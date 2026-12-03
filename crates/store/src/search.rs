@@ -8,10 +8,11 @@
 
 use cilica_domain::{
     DateField, Message, MessagePart, NoteKind, NoteQuery, SearchFacets, SearchHit, SearchSource,
-    Thread, ThreadHit, TrashScope,
+    ThreadHit, TrashScope,
 };
 use sqlx::{QueryBuilder, Row, Sqlite};
 
+use crate::assistant::{SELECT_THREADS, thread_from};
 use crate::links::link_key;
 use crate::notes::{MARK_START, MAX_SEARCH_RESULTS, excerpt_html, fts_query, summary_from_row};
 use crate::{Db, StoreResult, codec};
@@ -41,7 +42,7 @@ impl Db {
 
         // Columns
         let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT n.id, n.title, n.aliases, n.snippet, n.category_id, n.kind, n.meeting_app, n.position, n.created_at, n.updated_at, n.deleted_at, ",
+            "SELECT n.id, n.title, n.aliases, n.snippet, CASE WHEN n.gist_stale = 0 THEN n.gist END AS gist, n.gist_by_cilica, n.category_id, n.kind, n.meeting_app, n.position, n.created_at, n.updated_at, n.deleted_at, ",
         );
         if match_expr.is_some() {
             b.push(concat!(
@@ -155,7 +156,7 @@ impl Db {
     async fn find_by_image_text(&self, q: &NoteQuery, expr: &str, dated: bool, limit: usize) -> StoreResult<Vec<SearchHit>> {
         // Columns
         let mut b: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT n.id, n.title, n.aliases, n.snippet, n.category_id, n.kind, n.meeting_app, n.position, n.created_at, n.updated_at, n.deleted_at, \
+            "SELECT n.id, n.title, n.aliases, n.snippet, CASE WHEN n.gist_stale = 0 THEN n.gist END AS gist, n.gist_by_cilica, n.category_id, n.kind, n.meeting_app, n.position, n.created_at, n.updated_at, n.deleted_at, \
              image_text_fts.path AS image_path, snippet(image_text_fts, 2, '\u{E000}', '\u{E001}', '…', 16) AS hit_image, ",
         );
         if dated {
@@ -251,11 +252,11 @@ impl Db {
 
         // Candidates: the first word in the title or anywhere in a message.
         let pattern = format!("%{}%", like_escape(first));
-        let candidates = sqlx::query(
-            "SELECT id, title, created_at, updated_at FROM threads t WHERE t.title LIKE ?1 ESCAPE '\\' \
+        let candidates = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{SELECT_THREADS} WHERE t.title LIKE ?1 ESCAPE '\\' \
              OR EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.parts_json LIKE ?1 ESCAPE '\\') \
-             ORDER BY t.updated_at DESC",
-        )
+             ORDER BY t.updated_at DESC"
+        )))
         .bind(&pattern)
         .fetch_all(self.pool())
         .await?;
@@ -266,12 +267,7 @@ impl Db {
             if hits.len() >= limit as usize {
                 break;
             }
-            let thread = Thread {
-                id: codec::parse_id(&row.try_get::<String, _>("id")?)?,
-                title: row.try_get("title")?,
-                created_at: codec::parse_ts(&row.try_get::<String, _>("created_at")?)?,
-                updated_at: codec::parse_ts(&row.try_get::<String, _>("updated_at")?)?,
-            };
+            let thread = thread_from(row)?;
             let texts: Vec<String> = self
                 .list_messages(thread.id)
                 .await?
@@ -1107,6 +1103,7 @@ mod tests {
             parts: vec![MessagePart::Text {
                 text: "What did Sam say about the pricing page?".into(),
             }],
+            kept: false,
             created_at: now(),
         };
         db.save_message(&message, None).await.unwrap();

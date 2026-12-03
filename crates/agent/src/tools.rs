@@ -109,6 +109,11 @@ pub fn names() -> Vec<String> {
     TOOLS.iter().map(|t| t.name.to_string()).collect()
 }
 
+/// The names of the tools that change nothing, for a read-only turn through Claude Code.
+pub fn read_only_names() -> Vec<String> {
+    TOOLS.iter().filter(|t| t.tier == ToolTier::Read).map(|t| t.name.to_string()).collect()
+}
+
 fn obj(properties: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
 }
@@ -248,10 +253,18 @@ pub fn schema(name: &str) -> Value {
 /// `sees_images` adds `view_images`, for models that can see images. For one provider and model
 /// the list never changes, so the prompt cache holds.
 pub fn specs(tasks_only: bool, sees_images: bool) -> Vec<ToolSpec> {
+    specs_where(|t| (!tasks_only || t.in_tasks) && (sees_images || t.name != VIEW_IMAGES))
+}
+
+/// The tools of a read-only turn: nothing that can change a note is offered.
+pub fn read_only_specs(sees_images: bool) -> Vec<ToolSpec> {
+    specs_where(|t| t.tier == ToolTier::Read && (sees_images || t.name != VIEW_IMAGES))
+}
+
+fn specs_where(offered: impl Fn(&ToolDef) -> bool) -> Vec<ToolSpec> {
     TOOLS
         .iter()
-        .filter(|t| !tasks_only || t.in_tasks)
-        .filter(|t| sees_images || t.name != VIEW_IMAGES)
+        .filter(|t| offered(t))
         .map(|t| ToolSpec { name: t.name.to_string(), description: t.description.to_string(), input_schema: schema(t.name) })
         .collect()
 }

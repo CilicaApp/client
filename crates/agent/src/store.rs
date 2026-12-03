@@ -30,6 +30,7 @@ pub trait NoteStore: Send + Sync {
     async fn create_category(&self, name: &str) -> AppResult<Category>;
     async fn rename_category(&self, id: Id, name: &str) -> AppResult<Category>;
     async fn reorder_category(&self, id: Id, position: f64) -> AppResult<Category>;
+    async fn set_category_color(&self, id: Id, color_index: Option<u8>) -> AppResult<Category>;
     async fn delete_category(&self, id: Id) -> AppResult<()>;
     async fn list_note_versions(&self, note_id: Id) -> AppResult<Vec<NoteVersion>>;
     async fn search_notes(&self, query: &str, limit: u32) -> AppResult<Vec<SearchHit>>;
@@ -104,6 +105,9 @@ impl NoteStore for DbNoteStore {
     async fn reorder_category(&self, id: Id, position: f64) -> AppResult<Category> {
         Ok(self.0.reorder_category(id, position).await?)
     }
+    async fn set_category_color(&self, id: Id, color_index: Option<u8>) -> AppResult<Category> {
+        Ok(self.0.set_category_color(id, color_index).await?)
+    }
     async fn delete_category(&self, id: Id) -> AppResult<()> {
         Ok(self.0.delete_category(id).await?)
     }
@@ -167,6 +171,8 @@ fn summary(n: &Note) -> NoteSummary {
         title: n.title.clone(),
         aliases: cilica_domain::properties::aliases(&n.body_md),
         snippet: n.snippet.clone(),
+        gist: None,
+        gist_by_cilica: false,
         category_id: n.category_id,
         kind: n.kind,
         meeting_app: n.meeting_app.clone(),
@@ -344,7 +350,7 @@ impl NoteStore for FakeNotes {
     }
     async fn create_category(&self, name: &str) -> AppResult<Category> {
         let mut s = self.state.lock().unwrap();
-        let c = Category { id: new_id(), name: name.into(), position: s.categories.len() as f64, collapsed: false };
+        let c = Category { id: new_id(), name: name.into(), position: s.categories.len() as f64, collapsed: false, color_index: None };
         s.categories.push(c.clone());
         Ok(c)
     }
@@ -358,6 +364,12 @@ impl NoteStore for FakeNotes {
         let mut s = self.state.lock().unwrap();
         let c = s.categories.iter_mut().find(|c| c.id == id).ok_or_else(|| missing("That category"))?;
         c.position = position;
+        Ok(c.clone())
+    }
+    async fn set_category_color(&self, id: Id, color_index: Option<u8>) -> AppResult<Category> {
+        let mut s = self.state.lock().unwrap();
+        let c = s.categories.iter_mut().find(|c| c.id == id).ok_or_else(|| missing("That category"))?;
+        c.color_index = color_index;
         Ok(c.clone())
     }
     async fn delete_category(&self, id: Id) -> AppResult<()> {

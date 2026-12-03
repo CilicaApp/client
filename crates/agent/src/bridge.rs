@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use futures::StreamExt;
-use cilica_domain::{AiSettings, AppEvent, AssistantEvent, DataScope, Id, MessagePart, TurnEnd};
+use cilica_domain::{AiModel, AppEvent, AssistantEvent, DataScope, Id, MessagePart, TurnEnd};
 use cilica_llm::claude_code::{self, BridgeEvent, ClaudeCodeRequest};
 use cilica_llm::{CancellationToken, ChatMessage, LlmError};
 
@@ -17,7 +17,9 @@ use crate::turn::{AssistantMessage, LoopState};
 use crate::{Agent, tools};
 
 impl Agent {
-    pub(crate) async fn run_bridge_turn(&self, settings: &AiSettings, message: AssistantMessage, prompt_text: &str, cancel: CancellationToken) -> TurnEnd {
+    /// `read_only` allows the CLI Cilica's read tools only. Whether edits ask first follows
+    /// Settings here: the MCP process applies the tiers and does not see this turn's choice.
+    pub(crate) async fn run_bridge_turn(&self, model: &AiModel, message: AssistantMessage, prompt_text: &str, read_only: bool, cancel: CancellationToken) -> TurnEnd {
         let mut state = LoopState::default();
         let fail = |state: &mut LoopState, msg: String| {
             state.parts.push(MessagePart::Error { message: msg.clone() });
@@ -41,10 +43,10 @@ impl Agent {
             prompt: prompt_text.to_string(),
             system_append: SYSTEM_PROMPT.to_string(),
             resume,
-            model: settings.model.starts_with("claude-").then(|| settings.model.clone()),
+            model: model.model.starts_with("claude-").then(|| model.model.clone()),
             mcp_command: config.mcp_command.clone(),
             mcp_args,
-            tool_names: tools::names(),
+            tool_names: if read_only { tools::read_only_names() } else { tools::names() },
             cwd: config.cwd.clone(),
         };
 

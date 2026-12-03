@@ -85,6 +85,12 @@ export function attachmentsCommands(ctx: MockContext) {
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       return store(bytes, name);
     },
+    captureWindow(): SavedImage | null {
+      throw appError(
+        "unavailable",
+        "The browser preview can't take screenshots. Attach an image file instead.",
+      );
+    },
     importImageFile(_path: string): SavedImage {
       throw appError(
         "unavailable",

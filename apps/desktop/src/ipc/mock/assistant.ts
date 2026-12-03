@@ -14,21 +14,25 @@
  */
 import type {
   AiAction,
+  AiModel,
+  AiModelStatus,
   AssistantImageSupport,
   ClaudeCodeStatus,
   DataScope,
   LocalLlmModel,
   Message,
   MessagePart,
+  ModelUse,
   OllamaStatus,
   PromptChip,
   Proposal,
   ProposalStatus,
   ProviderKind,
-  ProviderStatus,
   Thread,
+  TurnOptions,
   ViewContext,
 } from "@/ipc/types";
+import { withModel } from "@/lib/aiModels";
 import { requireLiveNote, snapshot, writeBody } from "./notes";
 import type { MockContext } from "./state";
 import { Timers } from "./timers";
@@ -83,12 +87,43 @@ function appliedSummary(kind: Proposal["kind"]): string {
   }
 }
 
+/** The keychain account a key is kept under: one per provider, or per server for OpenAI-compatible. */
+export function keyAccount(kind: ProviderKind, baseUrl: string | null): string {
+  if (kind !== "openai_compat" || !baseUrl?.trim()) return kind;
+  const host = baseUrl
+    .trim()
+    .replace(/^[a-z]+:\/\//i, "")
+    .split(/[/?#]/)[0]
+    ?.toLowerCase();
+  return host ? `${kind}:${host}` : kind;
+}
+
+/** A readable name for an OpenAI-compatible server. */
+function compatName(baseUrl: string): string {
+  const u = baseUrl.toLowerCase();
+  if (u.includes("openrouter")) return "OpenRouter";
+  if (u.includes("groq")) return "Groq";
+  if (u.includes("api.openai.com")) return "OpenAI";
+  if (u.includes(":1234")) return "LM Studio";
+  return "Your provider";
+}
+
 /** "claude-sonnet-5-5" → "Claude Sonnet 5.5", as the app names Claude models. */
 function claudeName(model: string): string {
   const match = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(model);
   const [, family = "", major, minor] = match ?? [];
   if (!family) return model;
   return `Claude ${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}.${minor}`;
+}
+
+/** What a message pointed at, for its bubble (as the agent's `refs_part`). */
+function refsPart(view: ViewContext, options: TurnOptions): MessagePart[] {
+  const quote = view.selected_text?.replace(/\s+/g, " ").trim() || null;
+  const mentions = (options.mentions ?? []).map((m) => ({ ...m, id: m.id ?? null }));
+  const files = (options.files ?? []).map((f) => f.name);
+  const images = (options.images ?? []).map((i) => i.name);
+  if (!quote && mentions.length + files.length + images.length === 0) return [];
+  return [{ type: "refs", quote, mentions, files, images }];
 }
 
 export function assistantCommands({ state, emit }: MockContext) {
@@ -143,6 +178,12 @@ export function assistantCommands({ state, emit }: MockContext) {
       },
     ] as LocalLlmModel[],
   };
+  // Local models in the seeded list are already downloaded, with Ollama running.
+  const seededLocal = state.settings.ai.models.filter((m) => m.provider === "ollama");
+  ollama.running = seededLocal.length > 0;
+  for (const model of ollama.models) {
+    model.downloaded = seededLocal.some((m) => m.model === model.id);
+  }
   const turns = new Map<string, { threadId: string; timers: Timers }>();
 
   const requireThread = (threadId: string): Thread => {
@@ -161,41 +202,51 @@ export function assistantCommands({ state, emit }: MockContext) {
     return action;
   };
 
-  const providerStatus = (kind: ProviderKind): ProviderStatus => {
-    const hasKey = state.providerKeys.includes(kind);
-    switch (kind) {
+  const standard = (): AiModel | undefined => {
+    const ai = state.settings.ai;
+    return ai.models.find((m) => m.id === ai.model_id) ?? ai.models[0];
+  };
+  const localName = (tag: string) => ollama.models.find((m) => m.id === tag)?.name ?? tag;
+
+  /** An added model as the app reports it: its names and whether it can answer. */
+  const modelStatus = (model: AiModel): AiModelStatus => {
+    const hasKey = state.providerKeys.includes(keyAccount(model.provider, model.base_url));
+    const local = /localhost|127\.0\.0\.1/.test(model.base_url ?? "");
+    let problem: string | null = null;
+    let name = model.model;
+    let providerName = "Your provider";
+    switch (model.provider) {
       case "anthropic":
-        return {
-          kind,
-          has_key: hasKey,
-          ready: hasKey,
-          problem: hasKey ? null : "Add an Anthropic API key in Settings › AI.",
-        };
+        name = claudeName(model.model).replace(/^Claude /, "");
+        providerName = "Anthropic";
+        if (!hasKey) problem = "Add your Anthropic API key to use this model.";
+        break;
       case "openai_compat":
-        return {
-          kind,
-          has_key: hasKey,
-          ready: hasKey,
-          problem: hasKey ? null : "Add a base URL and an API key in Settings › AI.",
-        };
-      case "ollama": {
-        const hasModel = ollama.models.some(
-          (m) => m.downloaded && m.id === state.settings.ai.model,
-        );
-        return {
-          kind,
-          has_key: false,
-          ready: ollama.running && hasModel,
-          problem: !ollama.running
-            ? "Ollama is not running yet. Set it up below."
-            : hasModel
-              ? null
-              : "Download a local model below, then choose it.",
-        };
-      }
+        providerName = compatName(model.base_url ?? "");
+        if (!model.base_url) problem = "Add the server address for this model.";
+        else if (!hasKey && !local) problem = `Add your ${providerName} API key to use this model.`;
+        break;
+      case "ollama":
+        name = localName(model.model);
+        providerName = "Ollama";
+        if (!ollama.running) problem = "Ollama is not running. Start it, then try again.";
+        else if (!ollama.models.some((m) => m.downloaded && m.id === model.model))
+          problem = "This model is not downloaded. Download it under Local models.";
+        break;
       case "claude_code":
-        return { kind, has_key: false, ready: true, problem: null };
+        name = "Claude Code";
+        providerName = "Claude Code";
+        break;
     }
+    return {
+      ...model,
+      name,
+      provider_name: providerName,
+      on_device: model.provider === "ollama" ? !model.base_url || local : local,
+      has_key: hasKey,
+      ready: problem === null,
+      problem,
+    };
   };
 
   const replyFor = (text: string, view: ViewContext): string => {
@@ -331,9 +382,27 @@ export function assistantCommands({ state, emit }: MockContext) {
     }
   };
 
+  /** A thread with what the conversations menu shows beside its title. */
+  const withMessages = (thread: Thread): Thread => {
+    const messages = state.messages.filter((m) => m.thread_id === thread.id);
+    const reply = [...messages]
+      .reverse()
+      .find((m) => m.role === "assistant")
+      ?.parts.findLast((p) => p.type === "text");
+    const line = reply?.type === "text" ? reply.text.replace(/\s+/g, " ").trim() : "";
+    return {
+      ...thread,
+      message_count: messages.length,
+      last_reply: line.length > 160 ? `${line.slice(0, 160).trimEnd()}…` : line,
+      kept: messages.some((m) => m.kept),
+    };
+  };
+
   return {
     listThreads(): Thread[] {
-      return [...state.threads].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      return state.threads
+        .map(withMessages)
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     },
 
     createThread(): Thread {
@@ -343,6 +412,9 @@ export function assistantCommands({ state, emit }: MockContext) {
         title: "New chat",
         created_at: now,
         updated_at: now,
+        message_count: 0,
+        last_reply: "",
+        kept: false,
       };
       state.threads.unshift(thread);
       return thread;
@@ -362,7 +434,24 @@ export function assistantCommands({ state, emit }: MockContext) {
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
     },
 
-    sendMessage(threadId: string, text: string, view: ViewContext): string {
+    setMessageKept(messageId: string, kept: boolean): null {
+      const message = state.messages.find((m) => m.id === messageId);
+      if (!message) throw appError("not_found", "That answer no longer exists.");
+      message.kept = kept;
+      emit({ type: "data_changed", scopes: ["threads"], note_id: null });
+      return null;
+    },
+
+    getFollowUps(threadId: string): string[] {
+      requireThread(threadId);
+      if (!state.settings.ai.suggestions) return [];
+      const answered = state.messages.some(
+        (m) => m.thread_id === threadId && m.role === "assistant" && m.parts.length > 0,
+      );
+      return answered ? ["Who owns each of these?", "Draft a follow-up email"] : [];
+    },
+
+    sendMessage(threadId: string, text: string, view: ViewContext, options: TurnOptions): string {
       const thread = requireThread(threadId);
       const trimmed = text.trim();
       if (!trimmed) throw appError("invalid", "Type a question or an instruction first.");
@@ -375,7 +464,8 @@ export function assistantCommands({ state, emit }: MockContext) {
         thread_id: threadId,
         turn_id: turnId,
         role: "user",
-        parts: [{ type: "text", text: trimmed }],
+        parts: [...refsPart(view, options), { type: "text", text: trimmed }],
+        kept: false,
         created_at: now,
       };
       state.messages.push(userMessage);
@@ -389,6 +479,7 @@ export function assistantCommands({ state, emit }: MockContext) {
         turn_id: turnId,
         role: "assistant",
         parts: [],
+        kept: false,
         created_at: now,
       };
       const ids = { thread_id: threadId, turn_id: turnId, message_id: reply.id };
@@ -409,7 +500,9 @@ export function assistantCommands({ state, emit }: MockContext) {
       const toolPart: MessagePart = { type: "tool", action };
       const textPart = { type: "text" as const, text: "" };
       const chunks = wordChunks(replyFor(trimmed, view), 1);
-      const intent = intentOf(trimmed, Boolean(view.note_id));
+      // Read only: Cilica answers and changes nothing, whatever was asked.
+      const intent =
+        options.hands === "read_only" ? "answer" : intentOf(trimmed, Boolean(view.note_id));
 
       timers.later(50, () => {
         emit({
@@ -942,30 +1035,32 @@ export function assistantCommands({ state, emit }: MockContext) {
 
     // ── Providers ──
 
-    getProviderStatus(): ProviderStatus {
-      return providerStatus(state.settings.ai.provider);
+    getAiModels(): AiModelStatus[] {
+      return state.settings.ai.models.map(modelStatus);
     },
 
-    /** Keys starting "sk-" verify; anything else is stored but rejected, like a revoked key. */
-    setProviderKey(kind: ProviderKind, key: string): ProviderStatus {
+    /**
+     * Keys starting "sk-" verify; anything else is rejected and not kept, like a revoked key.
+     * Returns null: the mock always manages to check.
+     */
+    setProviderKey(kind: ProviderKind, baseUrl: string | null, key: string): string | null {
       if (key.trim().length < 8) {
         throw appError("invalid", "That key looks too short. Check it and paste it again.");
       }
-      if (!state.providerKeys.includes(kind)) state.providerKeys.push(kind);
       if (!key.trim().startsWith("sk-")) {
-        state.providerKeys = state.providerKeys.filter((k) => k !== kind);
-        return {
-          kind,
-          has_key: false,
-          ready: false,
-          problem: "That key was rejected by the provider. Check it and paste it again.",
-        };
+        throw appError(
+          "invalid",
+          "That key was rejected by the provider. Check it and paste it again.",
+        );
       }
-      return providerStatus(kind);
+      const account = keyAccount(kind, baseUrl);
+      if (!state.providerKeys.includes(account)) state.providerKeys.push(account);
+      return null;
     },
 
-    clearProviderKey(kind: ProviderKind): null {
-      state.providerKeys = state.providerKeys.filter((k) => k !== kind);
+    clearProviderKey(kind: ProviderKind, baseUrl: string | null): null {
+      const account = keyAccount(kind, baseUrl);
+      state.providerKeys = state.providerKeys.filter((k) => k !== account);
       return null;
     },
 
@@ -979,16 +1074,14 @@ export function assistantCommands({ state, emit }: MockContext) {
      * indicator, pick Ollama with Qwen3 8B.
      */
     assistantImageSupport(): AssistantImageSupport {
-      const { provider, model } = state.settings.ai;
+      const { provider, model } = standard() ?? { provider: "anthropic", model: "" };
       switch (provider) {
         case "anthropic":
           return { sees_images: true, model_name: claudeName(model) };
         case "claude_code":
           return { sees_images: true, model_name: "Claude Code" };
-        case "ollama": {
-          const known = ollama.models.find((m) => m.id === model);
-          return { sees_images: model.includes("-vl"), model_name: known?.name ?? model };
-        }
+        case "ollama":
+          return { sees_images: model.includes("-vl"), model_name: localName(model) };
         default:
           return {
             sees_images: /gpt-4o|gpt-4\.1|gpt-5|claude-|gemini|vision|-vl/i.test(model),
@@ -1063,8 +1156,18 @@ export function assistantCommands({ state, emit }: MockContext) {
       return null;
     },
 
-    selectLocalModel(modelId: string): null {
-      chooseLocal(modelId);
+    selectLocalModel(modelId: string, useAs: ModelUse): null {
+      const next = withModel(state.settings.ai, {
+        provider: "ollama",
+        model: modelId,
+        base_url: null,
+      });
+      state.settings.ai = {
+        ...next.ai,
+        model_id: useAs === "standard" ? next.id : next.ai.model_id,
+        small_model_id: useAs === "small" ? next.id : next.ai.small_model_id,
+      };
+      emit({ type: "settings_changed", settings: JSON.parse(JSON.stringify(state.settings)) });
       return null;
     },
 
@@ -1073,16 +1176,6 @@ export function assistantCommands({ state, emit }: MockContext) {
       turns.clear();
     },
   };
-
-  function chooseLocal(modelId: string) {
-    state.settings.ai = {
-      ...state.settings.ai,
-      provider: "ollama",
-      model: modelId,
-      fast_model: modelId,
-    };
-    emit({ type: "settings_changed", settings: JSON.parse(JSON.stringify(state.settings)) });
-  }
 
   function pull(modelId: string) {
     const model = ollama.models.find((m) => m.id === modelId);

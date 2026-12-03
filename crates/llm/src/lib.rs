@@ -54,6 +54,10 @@ pub enum ContentBlock {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ToolImage>,
     },
+    /// An image the user attached to their message. Stored and loaded like a tool result's.
+    Image {
+        image: ToolImage,
+    },
     /// Anthropic thinking. Replayed unchanged (signature included) to the provider that made it.
     Thinking {
         thinking: String,
@@ -86,7 +90,7 @@ impl ContentBlock {
     }
 }
 
-/// An image attached to a tool result.
+/// An image attached to a tool result or to a user message.
 ///
 /// History stores `path` and `media_type` only. `data` (base64 of the bytes as sent: downscaled and
 /// re-encoded) is filled in just before a request and never serialised, so stored rows stay small

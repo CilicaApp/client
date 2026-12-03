@@ -369,16 +369,44 @@ impl Default for TranscriptionSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(default)]
-pub struct AiSettings {
+/// A model the user added in Settings › AI: where it runs and what the provider calls it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AiModel {
+    /// Stable id the standard and small choices point at. Never shown.
+    pub id: String,
     pub provider: ProviderKind,
-    /// Model for the assistant and summaries.
+    /// The name as the provider lists it. Empty for Claude Code, which picks its own.
     pub model: String,
-    /// Model for titles, snippets and prompt chips.
-    pub fast_model: String,
-    /// For OpenAI-compatible and Ollama providers.
+    /// The server, for OpenAI-compatible and Ollama providers. `None` is the provider's default.
     pub base_url: Option<String>,
+}
+
+impl AiModel {
+    /// A model with a fresh id.
+    pub fn new(provider: ProviderKind, model: impl Into<String>, base_url: Option<String>) -> Self {
+        Self { id: uuid::Uuid::now_v7().to_string(), provider, model: model.into(), base_url }
+    }
+
+    /// The server address, when one is set.
+    pub fn server(&self) -> Option<&str> {
+        self.base_url.as_deref().map(str::trim).filter(|u| !u.is_empty())
+    }
+
+    /// Whether this is the same model on the same server as `other`, whatever their ids.
+    pub fn same_as(&self, other: &AiModel) -> bool {
+        self.provider == other.provider && self.model == other.model && self.server() == other.server()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+pub struct AiSettings {
+    /// Every model the user added. Never empty once loaded.
+    pub models: Vec<AiModel>,
+    /// The standard model: the assistant and meeting notes. An id in [`Self::models`].
+    pub model_id: String,
+    /// The small model: titles, snippets, prompt chips and note summaries. An id in
+    /// [`Self::models`].
+    pub small_model_id: String,
     /// Promote the Edit tier to auto-apply (still versioned). Destructive can never be promoted.
     pub auto_apply_edits: bool,
     /// Conversations with no new message for this many days are deleted. 0 keeps them for ever.
@@ -386,44 +414,136 @@ pub struct AiSettings {
     /// Suggest up to 3 things to do with the open note while Cilica is idle (prompt chips).
     /// Off: Cilica only calls the model when you ask it something.
     pub suggestions: bool,
+    /// When you leave a note you changed, the small model writes a one-line summary for its
+    /// hover preview. Off: no summaries are written unless you ask for them in Settings › AI.
+    pub note_summaries: bool,
 }
+
+const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+const DEFAULT_SMALL_MODEL: &str = "claude-haiku-5-5";
 
 impl Default for AiSettings {
     fn default() -> Self {
+        let model = |id: &str, name: &str| AiModel { id: id.into(), provider: ProviderKind::Anthropic, model: name.into(), base_url: None };
         Self {
-            provider: ProviderKind::Anthropic,
-            model: "claude-sonnet-5-5".into(),
-            fast_model: "claude-haiku-5-5".into(),
-            base_url: None,
+            models: vec![model("standard", DEFAULT_MODEL), model("small", DEFAULT_SMALL_MODEL)],
+            model_id: "standard".into(),
+            small_model_id: "small".into(),
             auto_apply_edits: false,
             conversation_retention_days: 7,
             suggestions: true,
+            note_summaries: true,
         }
     }
 }
 
 impl AiSettings {
-    /// Swap in the default Claude models when the provider serves only Claude models but the stored
-    /// ones came from another provider (for example "qwen3:8b" left over after switching from Ollama).
-    /// Returns whether anything changed.
-    pub fn fit_models_to_provider(&mut self) -> bool {
-        if !matches!(
-            self.provider,
-            ProviderKind::Anthropic | ProviderKind::ClaudeCode
-        ) {
-            return false;
+    /// The model for the assistant and meeting notes: the chosen one, or the first added when the
+    /// choice no longer exists. `None` only when no model is added at all.
+    pub fn standard(&self) -> Option<&AiModel> {
+        self.find(&self.model_id).or_else(|| self.models.first())
+    }
+
+    /// The model for small tasks. Follows the standard model when its own choice no longer exists.
+    pub fn small(&self) -> Option<&AiModel> {
+        self.find(&self.small_model_id).or_else(|| self.standard())
+    }
+
+    fn find(&self, id: &str) -> Option<&AiModel> {
+        self.models.iter().find(|m| m.id == id)
+    }
+
+    /// Add `model` unless the same model on the same server is already there. Returns the id to
+    /// point a choice at.
+    pub fn add(&mut self, model: AiModel) -> String {
+        if let Some(existing) = self.models.iter().find(|m| m.same_as(&model)) {
+            return existing.id.clone();
         }
-        let defaults = Self::default();
-        let mut changed = false;
-        if !is_claude_model(&self.model) {
-            self.model = defaults.model;
-            changed = true;
+        let id = model.id.clone();
+        self.models.push(model);
+        id
+    }
+
+    /// The Ollama server Cilica manages local models on: the first added Ollama model's, or
+    /// `None` for the default one on this computer.
+    pub fn ollama_server(&self) -> Option<&str> {
+        self.models.iter().filter(|m| m.provider == ProviderKind::Ollama).find_map(AiModel::server)
+    }
+}
+
+/// Settings as stored: the current shape, or the one from before models were a list (one
+/// provider and model for the assistant, `fast_*` for small tasks).
+#[derive(Deserialize)]
+#[serde(default)]
+struct StoredAiSettings {
+    models: Vec<AiModel>,
+    model_id: String,
+    small_model_id: String,
+    auto_apply_edits: bool,
+    conversation_retention_days: u32,
+    suggestions: bool,
+    note_summaries: bool,
+    provider: ProviderKind,
+    model: String,
+    fast_model: String,
+    base_url: Option<String>,
+    fast_provider: Option<ProviderKind>,
+    fast_base_url: Option<String>,
+}
+
+impl Default for StoredAiSettings {
+    fn default() -> Self {
+        let d = AiSettings::default();
+        Self {
+            models: Vec::new(),
+            model_id: d.model_id,
+            small_model_id: d.small_model_id,
+            auto_apply_edits: d.auto_apply_edits,
+            conversation_retention_days: d.conversation_retention_days,
+            suggestions: d.suggestions,
+            note_summaries: d.note_summaries,
+            provider: ProviderKind::Anthropic,
+            model: DEFAULT_MODEL.into(),
+            fast_model: DEFAULT_SMALL_MODEL.into(),
+            base_url: None,
+            fast_provider: None,
+            fast_base_url: None,
         }
-        if !is_claude_model(&self.fast_model) {
-            self.fast_model = defaults.fast_model;
-            changed = true;
+    }
+}
+
+impl From<StoredAiSettings> for AiSettings {
+    fn from(s: StoredAiSettings) -> Self {
+        let mut ai = AiSettings {
+            models: s.models,
+            model_id: s.model_id,
+            small_model_id: s.small_model_id,
+            auto_apply_edits: s.auto_apply_edits,
+            conversation_retention_days: s.conversation_retention_days,
+            suggestions: s.suggestions,
+            note_summaries: s.note_summaries,
+        };
+        if ai.models.is_empty() {
+            // The old shape. A Claude-only provider with a model left over from another provider
+            // (for example "qwen3:8b" after switching from Ollama) gets the default Claude model.
+            let fitted = |provider: ProviderKind, model: String, default: &str| {
+                let claude_only = matches!(provider, ProviderKind::Anthropic | ProviderKind::ClaudeCode);
+                if claude_only && !is_claude_model(&model) { default.to_string() } else { model }
+            };
+            let small_provider = s.fast_provider.unwrap_or(s.provider);
+            let small_url = if s.fast_provider.is_some() { s.fast_base_url } else { s.base_url.clone() };
+            let standard = AiModel { id: "standard".into(), provider: s.provider, model: fitted(s.provider, s.model, DEFAULT_MODEL), base_url: s.base_url };
+            let small = AiModel { id: "small".into(), provider: small_provider, model: fitted(small_provider, s.fast_model, DEFAULT_SMALL_MODEL), base_url: small_url };
+            ai.model_id = ai.add(standard);
+            ai.small_model_id = ai.add(small);
         }
-        changed
+        ai
+    }
+}
+
+impl<'de> Deserialize<'de> for AiSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        StoredAiSettings::deserialize(deserializer).map(Into::into)
     }
 }
 
@@ -683,31 +803,91 @@ mod tests {
 mod ai_model_tests {
     use super::*;
 
-    #[test]
-    fn ollama_models_are_replaced_for_anthropic() {
-        let mut ai = AiSettings {
-            model: "qwen3:8b".into(),
-            fast_model: "qwen3:8b".into(),
-            ..AiSettings::default()
-        };
-        assert!(ai.fit_models_to_provider());
-        assert_eq!(ai.model, AiSettings::default().model);
-        assert_eq!(ai.fast_model, AiSettings::default().fast_model);
+    fn old(json: &str) -> AiSettings {
+        serde_json::from_str(json).unwrap()
     }
 
     #[test]
-    fn claude_models_and_other_providers_are_left_alone() {
-        let mut ai = AiSettings {
-            model: "claude-opus-5-5".into(),
-            ..AiSettings::default()
-        };
-        assert!(!ai.fit_models_to_provider());
-        let mut ai = AiSettings {
-            provider: ProviderKind::Ollama,
-            model: "qwen3:8b".into(),
-            ..AiSettings::default()
-        };
-        assert!(!ai.fit_models_to_provider());
-        assert_eq!(ai.model, "qwen3:8b");
+    fn the_defaults_are_two_claude_models() {
+        let ai = AiSettings::default();
+        assert_eq!(ai.standard().unwrap().model, "claude-sonnet-5-5");
+        assert_eq!(ai.small().unwrap().model, "claude-haiku-5-5");
+        assert_eq!(serde_json::from_str::<AiSettings>("{}").unwrap(), ai);
+    }
+
+    #[test]
+    fn settings_from_before_the_model_list_become_models() {
+        let ai = old(r#"{"provider":"anthropic","model":"claude-opus-5-5","fast_model":"claude-haiku-5-5","auto_apply_edits":true}"#);
+        assert_eq!(ai.models.len(), 2);
+        assert_eq!(ai.standard().unwrap().model, "claude-opus-5-5");
+        assert_eq!(ai.small().unwrap().provider, ProviderKind::Anthropic);
+        assert!(ai.auto_apply_edits);
+        assert!(ai.note_summaries);
+    }
+
+    #[test]
+    fn an_old_small_model_keeps_its_own_provider_and_server() {
+        let ai = old(
+            r#"{"provider":"openai_compat","model":"gpt-5","base_url":"https://openrouter.ai/api/v1","fast_provider":"ollama","fast_model":"qwen3:4b","fast_base_url":null}"#,
+        );
+        let standard = ai.standard().unwrap();
+        assert_eq!((standard.provider, standard.server()), (ProviderKind::OpenaiCompat, Some("https://openrouter.ai/api/v1")));
+        let small = ai.small().unwrap();
+        assert_eq!((small.provider, small.model.as_str(), small.server()), (ProviderKind::Ollama, "qwen3:4b", None));
+
+        // Without a provider of its own, the small model ran on the assistant's server.
+        let ai = old(r#"{"provider":"openai_compat","model":"gpt-5","base_url":"https://openrouter.ai/api/v1","fast_model":"gpt-5-mini"}"#);
+        assert_eq!(ai.small().unwrap().server(), Some("https://openrouter.ai/api/v1"));
+    }
+
+    #[test]
+    fn one_old_model_for_both_jobs_is_added_once() {
+        let ai = old(r#"{"provider":"ollama","model":"qwen3:8b","fast_model":"qwen3:8b"}"#);
+        assert_eq!(ai.models.len(), 1);
+        assert_eq!(ai.model_id, ai.small_model_id);
+    }
+
+    #[test]
+    fn old_models_left_over_from_another_provider_are_replaced_for_anthropic() {
+        let ai = old(r#"{"provider":"anthropic","model":"qwen3:8b","fast_model":"qwen3:8b"}"#);
+        assert_eq!(ai, AiSettings::default());
+        // A local small model beside Anthropic stays.
+        let ai = old(r#"{"provider":"anthropic","model":"claude-sonnet-5-5","fast_provider":"ollama","fast_model":"qwen3:4b"}"#);
+        assert_eq!(ai.small().unwrap().model, "qwen3:4b");
+    }
+
+    #[test]
+    fn the_new_shape_wins_over_leftover_old_fields_and_round_trips() {
+        let mut ai = AiSettings::default();
+        let id = ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", None));
+        ai.model_id = id.clone();
+        let mut json = serde_json::to_value(&ai).unwrap();
+        assert!(json.get("provider").is_none() && json.get("fast_model").is_none());
+        json["provider"] = "claude_code".into();
+        assert_eq!(serde_json::from_value::<AiSettings>(json).unwrap(), ai);
+        assert_eq!(ai.standard().unwrap().id, id);
+    }
+
+    #[test]
+    fn a_choice_that_no_longer_exists_falls_back() {
+        let mut ai = AiSettings::default();
+        ai.small_model_id = "gone".into();
+        assert_eq!(ai.small().unwrap().id, "standard");
+        ai.model_id = "gone".into();
+        assert_eq!(ai.standard().unwrap().id, "standard");
+        ai.models.clear();
+        assert!(ai.standard().is_none() && ai.small().is_none());
+    }
+
+    #[test]
+    fn adding_the_same_model_twice_keeps_one() {
+        let mut ai = AiSettings::default();
+        let first = ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", None));
+        let again = ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", Some("  ".into())));
+        assert_eq!(first, again);
+        assert_eq!(ai.models.len(), 3);
+        assert_eq!(ai.ollama_server(), None);
+        ai.add(AiModel::new(ProviderKind::Ollama, "qwen3:8b", Some("http://box:11434".into())));
+        assert_eq!(ai.ollama_server(), Some("http://box:11434"));
     }
 }

@@ -26,7 +26,7 @@ pub fn setup(app: &AppHandle, core: &Core) -> AppResult<()> {
 
 async fn root(core: &Core) -> String {
     let ai = core.db.ai_settings().await.unwrap_or_default();
-    ollama::root_url(ai.base_url.as_deref())
+    ollama::root_url(ai.ollama_server())
 }
 
 // ── Finding and starting Ollama ───────────────────────────────────────────
@@ -127,12 +127,18 @@ async fn ensure_running(manager: &OllamaManager, core: &Core, root: &str) -> App
     }
 }
 
-/// Point Cilica at Ollama and the given model, for both the assistant and quick tasks.
-async fn use_model(core: &Core, model: &str) -> AppResult<()> {
+/// Add the local model to the user's models (once), on the Ollama server Cilica manages, and make
+/// it the standard or small model when asked.
+async fn use_model(core: &Core, model: &str, use_as: ModelUse) -> AppResult<()> {
     let mut settings = core.db.get_settings().await?;
-    settings.ai.provider = ProviderKind::Ollama;
-    settings.ai.model = model.to_string();
-    settings.ai.fast_model = model.to_string();
+    let ai = &mut settings.ai;
+    let server = ai.ollama_server().map(str::to_string);
+    let id = ai.add(AiModel::new(ProviderKind::Ollama, model, server));
+    match use_as {
+        ModelUse::Standard => ai.model_id = id,
+        ModelUse::Small => ai.small_model_id = id,
+        ModelUse::Neither => {}
+    }
     core.db.set_settings(&settings).await?;
     let saved = core.db.get_settings().await?;
     core.events.emit(AppEvent::SettingsChanged { settings: saved });
@@ -198,9 +204,9 @@ pub async fn delete_local_model(core: State<'_, Core>, state: State<'_, OllamaSt
     state.manager.delete(&root(&core).await, &model_id).await
 }
 
-/// Use a pulled model for the assistant and quick tasks.
+/// Add a pulled model to the user's models, and use it as the standard or small model when asked.
 #[tauri::command]
 #[specta::specta]
-pub async fn select_local_model(core: State<'_, Core>, model_id: String) -> AppResult<()> {
-    use_model(&core, &model_id).await
+pub async fn select_local_model(core: State<'_, Core>, model_id: String, use_as: ModelUse) -> AppResult<()> {
+    use_model(&core, &model_id, use_as).await
 }

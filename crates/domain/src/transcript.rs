@@ -3,6 +3,9 @@ use specta::Type;
 
 use crate::{Id, Timestamp};
 
+/// Number of `speaker-N` colour tokens. People, speakers and categories pick from 1..=8.
+pub const COLOR_COUNT: u8 = 8;
+
 /// Which capture stream a segment came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]

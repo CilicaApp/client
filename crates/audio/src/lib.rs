@@ -9,6 +9,7 @@
 //!   ([`WavWriter`]; mic left, system right), meters levels and hands frames to the caller.
 //! - [`encode_ogg_opus`] turns the finished WAV into the compact file that is kept.
 //! - [`permissions`] and [`list_input_devices`] back the onboarding and Settings screens.
+//! - [`MicClip`] is a short microphone take held in memory, for dictation.
 //! - [`ClipSource`] plays a clip in real time as if it were a device, for tests.
 //!
 //! Platform `cfg` lives only in this crate (and `cilica-detect`).
@@ -18,6 +19,7 @@ mod clip;
 mod error;
 mod level;
 mod mic;
+mod mic_clip;
 #[cfg(feature = "opus")]
 mod opus_file;
 pub mod permissions;
@@ -33,6 +35,7 @@ pub use clip::ClipSource;
 pub use error::{AudioError, AudioResult};
 pub use level::LevelMeter;
 pub use mic::{MicSource, list_input_devices};
+pub use mic_clip::MicClip;
 #[cfg(feature = "opus")]
 pub use opus_file::{decode_ogg_opus, encode_ogg_opus};
 
