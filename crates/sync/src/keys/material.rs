@@ -79,6 +79,15 @@ pub(crate) trait KeySource: Send + Sync + 'static {
     fn devices<'a>(&'a self, session: &'a Session) -> BoxFuture<'a, SyncResult<AccountDevices>>;
 }
 
+impl Keys {
+    /// The account's devices as this computer trusts them, from a key directory that must lead
+    /// from the pinned keys (see [`AccountDevices::from_directory`]).
+    pub(super) async fn account_devices(&self, session: &Session, directory: &KeyStatusWire) -> SyncResult<AccountDevices> {
+        let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
+        AccountDevices::from_directory(crypto_id(account_id(session)?), directory, &pinned).ok_or_else(|| unverified(session))
+    }
+}
+
 impl KeySource for Keys {
     fn personal<'a>(&'a self, session: &'a Session) -> BoxFuture<'a, SyncResult<PersonalKey>> {
         Box::pin(async move {
@@ -94,24 +103,23 @@ impl KeySource for Keys {
 
     fn devices<'a>(&'a self, session: &'a Session) -> BoxFuture<'a, SyncResult<AccountDevices>> {
         Box::pin(async move {
-            let identity = self.identity()?;
+            // Only while unlocked
+            self.identity()?;
             let directory = session.client.key_status(Caller::session(&session.token)).await?;
-            let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
-            Ok(AccountDevices::from_directory(identity.account(), &directory, &pinned))
+            self.account_devices(session, &directory).await
         })
     }
 }
 
 impl AccountDevices {
-    /// The devices in a key directory whose certificates verify under `pinned`, the account's
-    /// signing key. A device listed both ways counts as removed.
-    /// Certificates verify under the generation they name, on the account's verified path through
-    /// its rotations, which must pass through `pinned`; otherwise none count.
-    pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys) -> Self {
-        let Some(history) = directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, pinned)) else { return Self::default() };
+    /// The devices in a key directory whose certificates verify under the generation they name, on
+    /// the account's verified path through its rotations, which must pass through `pinned`; `None`
+    /// when it doesn't. A device listed both ways counts as removed.
+    pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys) -> Option<Self> {
+        let history = directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, pinned))?;
         let known = |id: Uuid, name: &str, listed| certified_keys(account, listed, &history).map(|keys| (id, KnownDevice { name: name.to_string(), keys }));
         let removed: HashMap<Uuid, KnownDevice> = directory.removed_devices.iter().filter_map(|device| known(device.id, &device.name, device.listed())).collect();
         let current = directory.devices.iter().filter(|device| !removed.contains_key(&device.id)).filter_map(|device| known(device.id, &device.name, device.listed())).collect();
-        Self { current, removed }
+        Some(Self { current, removed })
     }
 }
