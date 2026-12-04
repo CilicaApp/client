@@ -68,6 +68,7 @@ import type {
   Overheard_Serialize,
   Pace_Serialize,
   PasskeyAdding_Serialize,
+  PasswordSignIn_Serialize,
   Person_Serialize,
   PersonMeeting_Serialize,
   PersonSuggestion,
@@ -143,7 +144,6 @@ export type {
   DateField,
   DetectedLocation,
   DetectMode,
-  DeviceApprovalRequest,
   EntitlementState,
   ErrorCode,
   GatewayProtocol,
@@ -335,6 +335,7 @@ export type Entitlements = Entitlements_Serialize;
 export type PlanQuotas = PlanQuotas_Serialize;
 export type BrowserSignIn = BrowserSignIn_Serialize;
 export type EncryptionStatus = EncryptionStatus_Serialize;
+export type PasswordSignIn = PasswordSignIn_Serialize;
 export type AccountPasskey = AccountPasskey_Serialize;
 export type PasskeyAdding = PasskeyAdding_Serialize;
 export type SyncStatus = SyncStatus_Serialize;

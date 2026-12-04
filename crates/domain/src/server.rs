@@ -40,11 +40,11 @@ pub enum SignUpPolicy {
     Closed,
 }
 
-/// The ways a server lets people sign in (on its own web page; the app only sees the result).
+/// The ways a server lets people sign in. The app signs in with a password itself; passkeys and
+/// social providers go through the server's page in the browser.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct SignInMethods {
     pub password: bool,
-    pub magic_link: bool,
     pub passkey: bool,
     /// Social providers by name ("google", "apple").
     pub social: Vec<String>,
@@ -251,6 +251,17 @@ pub struct BrowserSignIn {
     pub server: ServerInfo,
 }
 
+/// How signing in with a password came out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PasswordSignIn {
+    /// Signed in.
+    SignedIn { status: AccountStatus },
+    /// The account uses two-step verification: a code from the person's authenticator app, or one
+    /// of their backup codes, finishes signing in (`account_verify_code`) within 10 minutes.
+    NeedsCode { server: ServerInfo },
+}
+
 // ---------- Encryption and devices ---------- //
 
 /// Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
@@ -266,18 +277,18 @@ pub enum EncryptionStatus {
     Unavailable { problem: String },
     /// The account has no keys yet: this is its first device, and setting up creates them.
     NeedsSetUp,
-    /// The account has keys but this computer doesn't. A passkey, another device's approval or
-    /// the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
-    /// unlock it here. `problem` says why an earlier attempt did not work.
-    NeedsUnlock { has_recovery_key: bool, has_passkey: bool, problem: Option<String> },
+    /// The account has keys but this computer doesn't. The password, a passkey or the recovery key
+    /// unlocks it. `has_password` is true when the account's password can unlock it (signing in
+    /// with the password usually already did), `has_passkey` when one of its passkeys can.
+    /// `problem` says why an earlier attempt did not work.
+    NeedsUnlock { has_recovery_key: bool, has_passkey: bool, has_password: bool, problem: Option<String> },
     /// Waiting for the person to touch their passkey on the page the app opened in their browser
     /// (desktop only). The page stops working at `expires_at`.
     AwaitingPasskey { expires_at: Timestamp },
-    /// Waiting for another device to approve this one. Both show `pairing_code`.
-    AwaitingApproval { pairing_code: String, expires_at: Timestamp },
     /// This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
-    /// made here hasn't been confirmed as saved.
-    Ready { recovery_key_saved: bool },
+    /// made here hasn't been confirmed as saved. `password_unlock` says whether the account's
+    /// password unlocks its notes on a new device.
+    Ready { recovery_key_saved: bool, password_unlock: bool },
     /// The server's keys for the account differ from the ones this computer saw before. Nothing is
     /// encrypted or unlocked until that is resolved.
     KeysChanged { server_name: String },
@@ -332,18 +343,6 @@ pub struct AccountPasskey {
 pub enum PasskeyAdding {
     Added { passkeys: Vec<AccountPasskey> },
     InBrowser,
-}
-
-/// A new device asking to join the account, waiting for one of its devices to approve it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub struct DeviceApprovalRequest {
-    pub id: String,
-    pub name: String,
-    pub platform: String,
-    /// The code the new device shows, computed here from its keys. Approve only when they match.
-    pub pairing_code: String,
-    pub requested_at: Timestamp,
-    pub expires_at: Timestamp,
 }
 
 // ---------- Sync ---------- //

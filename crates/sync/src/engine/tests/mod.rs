@@ -1,6 +1,6 @@
 //! The engine against a fake server ([`server`]), with two or three simulated computers on one
 //! account. Each computer has its own in-memory database, keychain and folders, and holds the
-//! account's keys the way an approved device does (its own device keys, the account's keys and
+//! account's keys the way an unlocked device does (its own device keys, the account's keys and
 //! the personal space's key), so everything that goes up is really sealed and everything that
 //! comes down is really verified and opened.
 
@@ -64,7 +64,7 @@ impl Account_ {
     }
 }
 
-/// Keys as an approved computer holds them.
+/// Keys as an unlocked computer holds them.
 struct FakeKeys {
     identity: Arc<Identity>,
     space: Uuid,
@@ -591,6 +591,7 @@ async fn the_engine_runs_on_its_own_and_honours_retry_after() {
     a.write("Hello", "world").await;
     a.engine.encryption_changed(&EncryptionStatus::Ready {
         recovery_key_saved: true,
+        password_unlock: false,
     });
 
     // It syncs by itself, waiting at least the second the server asked for

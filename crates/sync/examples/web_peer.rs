@@ -5,14 +5,13 @@
 //! cargo run -p cilica-sync --example web_peer -- http://localhost:8091 ada@example.com 'password'
 //! ```
 //!
-//! It signs in through device authorization, approving the code itself with the account's
-//! password (as a person would in the browser), then reads commands:
+//! It signs in with the account's password, as the app does (which also unlocks it when password
+//! unlock is on), then reads commands:
 //!
-//! - `setup`: set up encryption as the account's first device; prints `RECOVERY <key>`
-//! - `join`: asks the account's devices to approve this one; prints `PAIRING <code>`, then `JOINED`
+//! - `setup`: set up encryption as the account's first device, which turns password unlock on;
+//!   prints `RECOVERY <key>`
 //! - `recover <key>`: unlocks with the recovery key; prints `RECOVERED`
 //! - `status`: prints `STATUS <encryption status as JSON>`
-//! - `approve`: approves every device waiting; prints `APPROVED <name> <pairing code>`
 //! - `note <title>|<body>`: creates a note; `edit <title>|<body>` replaces its body
 //! - `append <title>|<text>`: adds a paragraph at the end of its body
 //! - `show <title>`: prints `BODY <body as JSON>`
@@ -135,39 +134,6 @@ impl EventSink for Wiring {
     }
 }
 
-/// Signs in as the person in the browser would, allows the app's sign-in on the server's page,
-/// and follows the redirect back to the app's listener.
-async fn approve_sign_in(server: &str, email: &str, password: &str, sign_in_url: &str) -> Result<(), String> {
-    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
-    let signed_in = http
-        .post(format!("{server}/api/auth/sign-in/email"))
-        .header("origin", server)
-        .json(&serde_json::json!({ "email": email, "password": password }))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !signed_in.status().is_success() {
-        return Err(format!("sign-in failed: {}", signed_in.text().await.unwrap_or_default()));
-    }
-    let cookie: String = signed_in.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()).filter_map(|v| v.split(';').next()).collect::<Vec<_>>().join("; ");
-
-    // What the page posts: the fields of its own address, and the answer
-    let page = url::Url::parse(sign_in_url).map_err(|e| e.to_string())?;
-    let mut fields: serde_json::Map<String, serde_json::Value> =
-        page.query_pairs().filter(|(key, _)| key != "device_name").map(|(key, value)| (key.into_owned(), serde_json::Value::String(value.into_owned()))).collect();
-    fields.insert("answer".into(), serde_json::json!("allow"));
-    let allowed = http.post(format!("{server}/api/auth/desktop/authorize")).header("cookie", &cookie).header("origin", server).json(&fields).send().await.map_err(|e| e.to_string())?;
-    if !allowed.status().is_success() {
-        return Err(format!("allowing the sign-in failed: {}", allowed.text().await.unwrap_or_default()));
-    }
-    let redirect: serde_json::Value = allowed.json().await.map_err(|e| e.to_string())?;
-    let back = http.get(redirect["redirect"].as_str().unwrap_or_default()).send().await.map_err(|e| e.to_string())?;
-    if !back.status().is_redirection() {
-        return Err(format!("going back to the app failed: {}", back.status()));
-    }
-    Ok(())
-}
-
 /// The live note with this title.
 async fn find_note(db: &Db, title: &str) -> Option<cilica_domain::NoteSummary> {
     db.list_notes().await.ok()?.into_iter().find(|note| note.title == title)
@@ -199,23 +165,25 @@ async fn main() {
     let _ = wiring.sharing.set(Arc::clone(&sharing));
     let remote = RemoteTasks::new(Arc::clone(&account), Arc::clone(&keys), db.clone(), wiring.clone());
 
-    // Sign in through the browser flow, playing the browser
-    let started = account.start_sign_in(server, &name).await.expect("start sign-in");
-    // The server limits sign-ins; a busy test run waits its turn
+    // Sign in with the password, as the app does. The server limits sign-ins; a busy test run
+    // waits its turn
     let mut attempt = 0;
-    while let Err(error) = approve_sign_in(server, email, password, &started.url).await {
-        attempt += 1;
-        if attempt >= 6 || !error.contains("Too many requests") {
-            println!("ERROR {error}");
-            std::process::exit(1);
+    loop {
+        match account.sign_in_with_password(server, email, password).await {
+            Ok(cilica_domain::PasswordSignIn::SignedIn { .. }) => break,
+            Ok(cilica_domain::PasswordSignIn::NeedsCode { .. }) => {
+                println!("ERROR the account uses two-factor, which the peer can't answer");
+                std::process::exit(1);
+            }
+            Err(cilica_sync::SyncError::Busy { .. } | cilica_sync::SyncError::Server { status: 429, .. }) if attempt < 6 => {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_secs(20)).await;
+            }
+            Err(error) => {
+                println!("ERROR {error}");
+                std::process::exit(1);
+            }
         }
-        tokio::time::sleep(Duration::from_secs(20)).await;
-    }
-    for _ in 0..60 {
-        if matches!(account.status().await, Ok(cilica_domain::AccountStatus::SignedIn { .. })) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
     }
     println!("SIGNED_IN");
 
@@ -230,25 +198,6 @@ async fn main() {
                 Ok(key) => println!("RECOVERY {}", key.code),
                 Err(error) => println!("ERROR {error}"),
             },
-            "join" => {
-                let _ = keys.refresh().await;
-                match keys.request_approval().await {
-                    Ok(EncryptionStatus::AwaitingApproval { pairing_code, .. }) => {
-                        println!("PAIRING {pairing_code}");
-                        let mut joined = false;
-                        for _ in 0..240 {
-                            if matches!(keys.status(), EncryptionStatus::Ready { .. }) {
-                                joined = true;
-                                break;
-                            }
-                            tokio::time::sleep(Duration::from_millis(500)).await;
-                        }
-                        println!("{}", if joined { "JOINED" } else { "ERROR nobody approved this device" });
-                    }
-                    Ok(other) => println!("ERROR not waiting for approval: {}", serde_json::to_string(&other).unwrap_or_default()),
-                    Err(error) => println!("ERROR {error}"),
-                }
-            }
             "recover" => {
                 let _ = keys.refresh().await;
                 match keys.recover(rest.trim()).await {
@@ -257,17 +206,6 @@ async fn main() {
                 }
             }
             "status" => println!("STATUS {}", serde_json::to_string(&keys.status()).unwrap_or_default()),
-            "approve" => {
-                let _ = keys.refresh().await;
-                let waiting = keys.approvals();
-                for request in waiting {
-                    match keys.approve(&request.id).await {
-                        Ok(_) => println!("APPROVED {} {}", request.name, request.pairing_code),
-                        Err(error) => println!("ERROR {error}"),
-                    }
-                }
-                println!("APPROVE_DONE");
-            }
             "note" => {
                 let new = NewNote { title: parts[0].into(), body_md: parts.get(1).copied().unwrap_or("").into(), kind: NoteKind::Manual, ..NewNote::default() };
                 match db.create_note(new).await {

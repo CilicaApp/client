@@ -1,5 +1,6 @@
 //! Settings › Account and sync, and the setup step "How do you want to use Cilica?": which server
-//! the app is signed in to, signing in through the browser, and signing out. The work lives in
+//! the app is signed in to, signing in (with a password in the app, or a passkey through the
+//! browser), and signing out. Passwords cross IPC once, into the sign-in, and are never kept. The work lives in
 //! `cilica-sync`; this module wires it to commands, the keychain, the system browser and the
 //! window that comes back to the front when the browser is done.
 //!
@@ -12,6 +13,7 @@ use cilica_domain::*;
 use cilica_sync::{Account, SessionToken, SessionVault, VaultError};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
+use zeroize::Zeroizing;
 
 use crate::commands::recording::AreaSink;
 use crate::core::Core;
@@ -134,6 +136,31 @@ pub async fn account_start_sign_in(app: AppHandle, window: WebviewWindow, accoun
         tracing::warn!(%error, "could not open the sign-in page");
     }
     Ok(started)
+}
+
+/// Sign in to the server at `address` with an email and password, in the app. The password never
+/// leaves this computer. Either signs in (and, when the account allows it, unlocks its notes), or
+/// asks for a two-factor code next.
+#[tauri::command]
+#[specta::specta]
+pub async fn account_sign_in_with_password(account: Svc<'_>, address: String, email: String, password: String) -> AppResult<PasswordSignIn> {
+    let password = Zeroizing::new(password);
+    Ok(account.sign_in_with_password(&address, &email, &password).await?)
+}
+
+/// Finish a password sign-in with a code from the authenticator app, or a backup code.
+#[tauri::command]
+#[specta::specta]
+pub async fn account_verify_code(account: Svc<'_>, code: String, backup: bool) -> AppResult<AccountStatus> {
+    Ok(account.verify_code(&code, backup).await?)
+}
+
+/// Drop a password sign-in waiting for its code.
+#[tauri::command]
+#[specta::specta]
+pub async fn account_cancel_code(account: Svc<'_>) -> AppResult<()> {
+    account.cancel_code();
+    Ok(())
 }
 
 /// Stop waiting for a browser sign-in.

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    AccountStatus, AppError, AssistantEvent, AudioLevels, DeviceApprovalRequest, EncryptionStatus, GistStatus, Id,
+    AccountStatus, AppError, AssistantEvent, AudioLevels, EncryptionStatus, GistStatus, Id,
     ImageTextStatus, ImportProgress, MeetingDetected, ModelDownloadProgress, RecordingState, Segment, Settings, SyncStatus, TaskRun,
 };
 
@@ -166,10 +166,6 @@ pub enum AppEvent {
     /// End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped.
     EncryptionChanged {
         status: EncryptionStatus,
-    },
-    /// The new devices waiting for this one to approve them changed. Empty when none are.
-    DeviceApprovalsChanged {
-        requests: Vec<DeviceApprovalRequest>,
     },
     /// Where sync stands changed (the quiet indicator follows it).
     SyncChanged {

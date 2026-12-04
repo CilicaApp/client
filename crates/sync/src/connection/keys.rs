@@ -68,6 +68,9 @@ pub(crate) struct KeyStatusWire {
     /// How many passkeys can unlock the account (crypto.md §11).
     #[serde(default)]
     pub passkeys: u32,
+    /// Whether the password unlocks the account (crypto.md §20).
+    #[serde(default)]
+    pub password_unlock: bool,
     /// A passkey that unlocked was removed where the keys couldn't be rotated: the next desktop
     /// device online moves the account to new keys.
     #[serde(default)]
@@ -211,54 +214,6 @@ pub(crate) struct SealedGrantWire {
     pub signature: Bytes,
 }
 
-/// An approval request the server opened: `POST /api/v1/devices/approvals`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ApprovalTicketWire {
-    pub id: Uuid,
-    pub expires_at: Timestamp,
-}
-
-/// `GET /api/v1/devices/approvals/{id}/result`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "status", rename_all = "lowercase")]
-pub(crate) enum ApprovalResultWire {
-    Pending,
-    Denied,
-    Expired,
-    #[serde(rename_all = "camelCase")]
-    Approved { sealed_account_keys: Bytes, certificate: Bytes, certified_at_ms: u64 },
-}
-
-/// A request an existing device can approve.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct PendingApprovalWire {
-    pub id: Uuid,
-    pub device_id: Uuid,
-    pub name: String,
-    pub platform: String,
-    pub sign_pk: Bytes,
-    pub enc_pk: Bytes,
-    pub expires_at: Timestamp,
-    pub created_at: Timestamp,
-}
-
-/// `GET /api/v1/devices/approvals`.
-#[derive(Debug, Deserialize)]
-struct PendingApprovalsWire {
-    approvals: Vec<PendingApprovalWire>,
-}
-
-/// `POST /api/v1/devices/approvals/{id}/approve`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ApproveWire {
-    pub sealed_account_keys: Bytes,
-    pub certificate: Bytes,
-    pub certified_at_ms: u64,
-}
-
 /// `{ wrapped }`: the recovery wrap, with its version when sent.
 #[derive(Debug, Serialize, Deserialize)]
 struct WrappedWire {
@@ -303,6 +258,9 @@ pub(crate) struct RotateAccountWire {
     pub recovery_wrap: Option<Bytes>,
     /// Every passkey that keeps unlocking, re-certified and re-wrapped under the new keys.
     pub passkeys: Vec<PasskeyRewrapWire>,
+    /// The password's certificate and wrap under the new keys, when the password unlocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<PasswordWrapWire>,
     pub personal_space: NextEpochWire,
 }
 
@@ -312,6 +270,30 @@ pub(crate) struct PasskeyRewrapWire {
     pub id: String,
     pub certificate: Bytes,
     pub wrap: Bytes,
+}
+
+/// The password's certificate and the bundle sealed to its key: `PUT /api/v1/keys/password`, and
+/// in `RotateAccountWire`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct PasswordWrapWire {
+    pub certificate: Bytes,
+    pub wrap: Bytes,
+}
+
+/// `GET /api/v1/keys/password`: what lets the password unlock (crypto.md §20).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PasswordUnlockWire {
+    pub certificate: Bytes,
+    pub wrap: Bytes,
+    pub generation: u32,
+}
+
+/// `GET /api/v1/devices/current`.
+#[derive(Debug, Deserialize)]
+struct CurrentDeviceWire {
+    #[allow(dead_code, reason = "read so a malformed answer fails; only the status matters")]
+    id: Uuid,
 }
 
 /// One of the account's passkeys, from `GET /api/v1/keys/passkeys`.
@@ -465,30 +447,37 @@ impl ServerClient {
         self.call::<IgnoredAny>(Method::POST, "/api/v1/keys", caller, Some(body)).await.map(drop)
     }
 
-    /// Asks the account's devices to approve this one.
-    pub(crate) async fn request_approval(&self, caller: Caller<'_>, device: &DeviceWire) -> SyncResult<ApprovalTicketWire> {
-        self.call(Method::POST, "/api/v1/devices/approvals", caller, Some(device)).await
+    /// Answers when `caller`'s device is attached to this session; a 403 means it needs a rebind
+    /// (crypto.md §12), a 404 or 403 for a removed device is settled by the key directory.
+    pub(crate) async fn current_device(&self, caller: Caller<'_>) -> SyncResult<()> {
+        self.call::<CurrentDeviceWire>(Method::GET, "/api/v1/devices/current", caller, None::<&()>).await.map(drop)
     }
 
-    /// Whether the request was answered. Once approved, the answer is handed over only once.
-    pub(crate) async fn approval_result(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<ApprovalResultWire> {
-        self.call(Method::GET, &format!("/api/v1/devices/approvals/{id}/result"), caller, None::<&()>).await
+    /// The password's certificate and wrap, or `None` when the password doesn't unlock.
+    pub(crate) async fn password_unlock(&self, caller: Caller<'_>) -> SyncResult<Option<PasswordUnlockWire>> {
+        match self.call(Method::GET, "/api/v1/keys/password", caller, None::<&()>).await {
+            Ok(wire) => Ok(Some(wire)),
+            Err(error) if error.has_status(404) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
-    /// Requests from new devices waiting for approval.
-    pub(crate) async fn pending_approvals(&self, caller: Caller<'_>) -> SyncResult<Vec<PendingApprovalWire>> {
-        let wire: PendingApprovalsWire = self.call(Method::GET, "/api/v1/devices/approvals", caller, None::<&()>).await?;
-        Ok(wire.approvals)
+    /// Lets the password unlock, or replaces what it unlocks with.
+    pub(crate) async fn set_password_unlock(&self, caller: Caller<'_>, body: &PasswordWrapWire) -> SyncResult<()> {
+        let mut request = self.http.request(Method::PUT, self.address().endpoint("/api/v1/keys/password")).bearer_auth(caller.token.expose()).json(body);
+        if let Some(device) = caller.device {
+            request = request.header("x-cilica-device", device.to_string());
+        }
+        let response = self.send(request).await?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        Err(self.failure(response).await)
     }
 
-    /// Approves a request with the account keys sealed to the new device and its certificate.
-    pub(crate) async fn approve(&self, caller: Caller<'_>, id: Uuid, body: &ApproveWire) -> SyncResult<()> {
-        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/devices/approvals/{id}/approve"), caller, Some(body)).await.map(drop)
-    }
-
-    /// Turns a request down.
-    pub(crate) async fn deny(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<()> {
-        self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/devices/approvals/{id}/deny"), caller, Some(&serde_json::json!({}))).await.map(drop)
+    /// Stops the password unlocking; the server marks the account for a rotation.
+    pub(crate) async fn remove_password_unlock(&self, caller: Caller<'_>) -> SyncResult<()> {
+        self.call_empty(Method::DELETE, "/api/v1/keys/password", caller).await
     }
 
     /// The account keys wrapped by the recovery secret.
@@ -535,19 +524,6 @@ impl ServerClient {
     pub(crate) async fn space_chain(&self, caller: Caller<'_>, space: Uuid) -> SyncResult<Vec<ChainLinkWire>> {
         let wire: ChainWire = self.call(Method::GET, &format!("/api/v1/spaces/{space}/chain"), caller, None::<&()>).await?;
         Ok(wire.chain)
-    }
-
-    /// Ends a request this device made to join the account, so it stops waiting on other devices.
-    pub(crate) async fn cancel_approval(&self, caller: Caller<'_>, id: Uuid) -> SyncResult<()> {
-        let mut request = self.http.request(Method::DELETE, self.address().endpoint(&format!("/api/v1/devices/approvals/{id}"))).bearer_auth(caller.token.expose());
-        if let Some(device) = caller.device {
-            request = request.header("x-cilica-device", device.to_string());
-        }
-        let response = self.send(request).await?;
-        if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(());
-        }
-        Err(self.failure(response).await)
     }
 
     /// Moves the account to new keys after a device was removed.
@@ -646,16 +622,5 @@ mod tests {
         assert_eq!(json, "\"-_8\"");
         assert_eq!(serde_json::from_str::<Bytes>(&json).unwrap(), Bytes(vec![0xfb, 0xff]));
         assert!(serde_json::from_str::<Bytes>("\"+/8=\"").is_err());
-    }
-
-    #[test]
-    fn reads_each_approval_result() {
-        let read = |s: &str| serde_json::from_str::<ApprovalResultWire>(s).unwrap();
-        assert!(matches!(read(r#"{"status":"pending"}"#), ApprovalResultWire::Pending));
-        assert!(matches!(read(r#"{"status":"denied"}"#), ApprovalResultWire::Denied));
-        assert!(matches!(
-            read(r#"{"status":"approved","sealedAccountKeys":"AQ","certificate":"Ag","certifiedAtMs":5}"#),
-            ApprovalResultWire::Approved { certified_at_ms, .. } if certified_at_ms == 5
-        ));
     }
 }

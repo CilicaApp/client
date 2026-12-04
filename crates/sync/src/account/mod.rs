@@ -1,11 +1,13 @@
-//! The app's account on a server: which server it is signed in to, signing in through the
-//! browser (by redirect to a loopback listener, see `browser`), keeping the account's details fresh, and signing out.
+//! The app's account on a server: which server it is signed in to, signing in (with a password in
+//! the app, see `password`, or through the browser by redirect to a loopback listener, see
+//! `browser`), keeping the account's details fresh, and signing out.
 //!
 //! The server address and the account's id and email are kept in the database (nothing secret).
 //! The session token lives only in the [`SessionVault`] (the OS keychain in the app) and is never
 //! logged, returned or emitted.
 
 mod browser;
+mod password;
 mod record;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -60,6 +62,10 @@ struct Live {
     details: Option<Box<AccountDetails>>,
     problem: Option<String>,
     sign_in: Option<PendingSignIn>,
+    /// A password sign-in waiting for its two-factor code.
+    two_factor: Option<password::PendingCode>,
+    /// The password's secret from signing in with it, until the keys use it or this signs out.
+    password: Option<password::HeldPassword>,
 }
 
 /// The account service. One per app; share it behind an `Arc`.
@@ -267,8 +273,7 @@ impl Account {
         result
     }
 
-    /// Swaps the browser's code for a token, checks the token against the account, then keeps it:
-    /// token in the vault, connection in the database.
+    /// Swaps the browser's code for a token, then keeps the session it stands for.
     async fn keep_session(
         &self,
         client: &ServerClient,
@@ -278,11 +283,23 @@ impl Account {
         server: ServerInfo,
         cancel: &CancellationToken,
     ) -> SyncResult<()> {
-        // The token for the code, and proof it works
         let token = tokio::select! {
             _ = cancel.cancelled() => return Err(SyncError::Cancelled),
             token = client.exchange_sign_in_code(code, pkce.verifier(), redirect_uri) => token?,
         };
+        self.keep_token(client, token, server, cancel).await.map(drop)
+    }
+
+    /// Checks a new session's token against the account, then keeps it: token in the vault,
+    /// connection in the database. A sign-in cancelled meanwhile ends the session instead.
+    async fn keep_token(
+        &self,
+        client: &ServerClient,
+        token: SessionToken,
+        server: ServerInfo,
+        cancel: &CancellationToken,
+    ) -> SyncResult<ServerConnection> {
+        // Proof the token works
         let (account, entitlements) = client.me(&token).await?;
 
         // Cancelled while checking: end the new session rather than keep it
@@ -312,7 +329,7 @@ impl Account {
             checked_at: now(),
         }));
         live.problem = None;
-        Ok(())
+        Ok(connection)
     }
 
     /// Clears the finished sign-in and tells the UI how it went.
@@ -386,6 +403,8 @@ impl Account {
             let mut live = self.live();
             live.details = None;
             live.problem = None;
+            live.two_factor = None;
+            live.password = None;
         }
         self.events.emit(AppEvent::AccountChanged {
             status: AccountStatus::Local,

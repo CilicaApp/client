@@ -40,6 +40,25 @@ pub enum SyncError {
     /// The person cancelled the sign-in in the browser.
     #[error("The sign-in was cancelled in your browser. Start again if that was a mistake.")]
     SignInDenied,
+    /// The email and password don't match an account, or the password sign-in couldn't finish.
+    #[error("That email and password don't match. Check them and try again, or reset your password.")]
+    WrongPassword,
+    /// The two-factor or backup code was wrong.
+    #[error("That code didn't work. Check your authenticator app and try again.")]
+    WrongCode,
+    /// The two-factor step waited too long, or there was none to finish.
+    #[error("That sign-in ran out. Enter your email and password again.")]
+    TwoFactorExpired,
+    /// The account's email address isn't confirmed yet, so the password can't sign in.
+    #[error("Confirm your email address first: open the link the server sent you, then sign in again.")]
+    EmailNotConfirmed,
+    /// The password signed in, but what it unlocks doesn't open with it (it was set before a
+    /// reset). The notes stay locked until a passkey or the recovery key unlocks them.
+    #[error("Your password couldn't unlock your notes on this computer. Use a passkey or your recovery key instead.")]
+    PasswordCannotUnlock,
+    /// The server doesn't let people sign in with a password.
+    #[error("{server} doesn't take passwords. Use a passkey instead.")]
+    PasswordsOff { server: String },
     /// The app stopped waiting because the person cancelled.
     #[error("Sign-in cancelled.")]
     Cancelled,
@@ -76,11 +95,8 @@ pub enum SyncError {
     #[error("This computer can't open your notes yet. Unlock it in Settings › Account and sync.")]
     Locked,
     /// Encryption is already set up for the account, so it can't be set up again.
-    #[error("Encryption is already set up for this account. Approve this computer from another device, or use your recovery key.")]
+    #[error("Encryption is already set up for this account. Unlock this computer with your password, a passkey or your recovery key.")]
     AlreadySetUp,
-    /// A device's request to join ended before it was answered.
-    #[error("That request has ended. Ask the new device to try again.")]
-    RequestEnded,
     /// A device that isn't on the account any more.
     #[error("That device isn't on this account any more.")]
     UnknownDevice,
@@ -88,7 +104,7 @@ pub enum SyncError {
     #[error("To remove this computer, sign out here, then remove it from one of your other devices.")]
     ThisDevice,
     /// Another device removed this one from the account.
-    #[error("This computer was removed from your account. Approve it again from another device, or use your recovery key.")]
+    #[error("This computer was removed from your account. Unlock it again with your password, a passkey or your recovery key.")]
     DeviceRemoved,
     /// The recovery key has a typo, caught before anything is sent.
     #[error("The recovery key has a typo. Check it against the one you saved, then try again.")]
@@ -96,17 +112,11 @@ pub enum SyncError {
     /// The recovery key is well formed but doesn't unlock this account.
     #[error("That recovery key doesn't unlock this account. Check it's the one you saved for this account, then try again.")]
     WrongRecoveryKey,
-    /// The other device declined the request.
-    #[error("Your other device declined. If that was a mistake, ask again.")]
-    ApprovalDenied,
-    /// Nobody approved the request in time.
-    #[error("Nobody approved this computer in time. Ask again, then approve it on your other device within 10 minutes.")]
-    ApprovalExpired,
     /// The browser page for a passkey wasn't finished in time.
     #[error("The passkey page in your browser expired. Try again, and touch your passkey within 10 minutes.")]
     PasskeyExpired,
     /// The server doesn't serve the page that asks a browser for a passkey.
-    #[error("{server} doesn't offer passkeys for unlocking. Approve this computer from another device, or use your recovery key.")]
+    #[error("{server} doesn't offer passkeys for unlocking. Use your password or your recovery key instead.")]
     PasskeyUnavailable { server: String },
     /// A passkey that isn't on the account any more.
     #[error("That passkey isn't on this account any more.")]
@@ -152,8 +162,11 @@ impl SyncError {
             | Self::Locked
             | Self::RecoveryKeyTypo
             | Self::WrongRecoveryKey
-            | Self::ApprovalExpired
             | Self::PasskeyExpired
+            | Self::TwoFactorExpired
+            | Self::EmailNotConfirmed
+            | Self::PasswordCannotUnlock
+            | Self::PasswordsOff { .. }
             | Self::PasskeyUnavailable { .. }
             | Self::ThisDevice => ErrorCode::Invalid,
             Self::RemoteTasksUnavailable { .. } => ErrorCode::Unavailable,
@@ -162,9 +175,9 @@ impl SyncError {
             Self::NotOwner { .. } => ErrorCode::PermissionDenied,
             Self::ContactKeysChanged { .. } | Self::WaitingForKey { .. } => ErrorCode::Conflict,
             Self::RunnerChanged { .. } => ErrorCode::Conflict,
-            Self::UnknownDevice | Self::UnknownPasskey | Self::RequestEnded => ErrorCode::NotFound,
+            Self::UnknownDevice | Self::UnknownPasskey => ErrorCode::NotFound,
             Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Busy { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,
-            Self::SessionEnded | Self::SignInDenied | Self::DeviceRemoved | Self::ApprovalDenied => ErrorCode::PermissionDenied,
+            Self::SessionEnded | Self::SignInDenied | Self::DeviceRemoved | Self::WrongPassword | Self::WrongCode => ErrorCode::PermissionDenied,
             Self::KeysChanged { .. } | Self::AlreadySetUp => ErrorCode::Conflict,
             Self::Cancelled => ErrorCode::Cancelled,
             Self::AlreadySignedIn { .. } => ErrorCode::Conflict,

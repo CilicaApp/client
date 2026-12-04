@@ -66,7 +66,6 @@ impl Keys {
         let _op = self.op.lock().await;
         let ways = match &self.live().phase {
             Phase::NeedsUnlock { ways, .. } => *ways,
-            Phase::Awaiting(joining) => joining.ways,
             Phase::AwaitingPasskey(handoff) => return Ok(handoff.url.clone()),
             Phase::Ready => return Err(SyncError::AlreadySetUp),
             Phase::KeysChanged(server) => return Err(SyncError::KeysChanged { server: server.clone() }),
@@ -75,18 +74,6 @@ impl Keys {
         let session = self.session().await?;
         if !ways.passkey {
             return Err(SyncError::PasskeyUnavailable { server: session.connection.server_name.clone() });
-        }
-
-        // An approval request made earlier stops waiting on the other devices
-        let asked = match &self.live().phase {
-            Phase::Awaiting(joining) => Some(joining.approval_id()),
-            _ => None,
-        };
-        if let Some(id) = asked {
-            let caller = Caller::session(&session.token);
-            if let Err(error) = session.client.cancel_approval(caller, id).await {
-                tracing::info!(code = ?error.code(), "could not end the approval request; it expires by itself");
-            }
         }
 
         // An empty relay for the browser to fill, and the page that fills it
@@ -119,6 +106,17 @@ impl Keys {
         }
     }
 
+    /// Stops waiting for the passkey in the browser and ends the relay. Does nothing unless waiting.
+    pub async fn cancel_passkey(&self) -> SyncResult<EncryptionStatus> {
+        let _op = self.op.lock().await;
+        let handoff = match &self.live().phase {
+            Phase::AwaitingPasskey(handoff) => Arc::clone(handoff),
+            _ => return Ok(self.status()),
+        };
+        self.end_passkey_handoff(&handoff, None).await;
+        Ok(self.status())
+    }
+
     /// Stops waiting for the browser and ends the relay. `problem` says why, when it failed.
     pub(super) async fn end_passkey_handoff(&self, handoff: &PasskeyHandoff, problem: Option<String>) {
         self.lock_down(Phase::NeedsUnlock { ways: handoff.ways, problem });
@@ -136,7 +134,7 @@ impl Keys {
             loop {
                 tokio::select! {
                     _ = stop.cancelled() => return,
-                    _ = tokio::time::sleep(keys.timing.result) => {}
+                    _ = tokio::time::sleep(keys.timing.relay) => {}
                 }
                 let answer = keys.look_at_relay(&handoff).await;
                 if matches!(answer, RelayAnswer::Waiting) {

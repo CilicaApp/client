@@ -52,7 +52,7 @@ pub(crate) struct KnownDevice {
 
 /// The account's devices whose certificates verify under the pinned account key, by id.
 ///
-/// Only current devices get keys, new certificates and approvals, and only their grants are
+/// Only current devices get keys and new certificates, and only their grants are
 /// accepted. Removed devices are here so what they wrote while they belonged to the account still
 /// opens: the server ends a removed device's session and refuses anything new from it, so nothing
 /// it signed afterwards can arrive. They are never offered as a choice anywhere.

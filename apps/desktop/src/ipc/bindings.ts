@@ -469,6 +469,16 @@ export const commands = {
 	 *  `account_changed` when it worked), and the calling window comes back to the front.
 	 */
 	accountStartSignIn: (address: string) => __TAURI_INVOKE<BrowserSignIn_Serialize>("account_start_sign_in", { address }),
+	/**
+	 *  Sign in to the server at `address` with an email and password, in the app. The password never
+	 *  leaves this computer. Either signs in (and, when the account allows it, unlocks its notes), or
+	 *  asks for a two-factor code next.
+	 */
+	accountSignInWithPassword: (address: string, email: string, password: string) => __TAURI_INVOKE<PasswordSignIn_Serialize>("account_sign_in_with_password", { address, email, password }),
+	/**  Finish a password sign-in with a code from the authenticator app, or a backup code. */
+	accountVerifyCode: (code: string, backup: boolean) => __TAURI_INVOKE<AccountStatus_Serialize>("account_verify_code", { code, backup }),
+	/**  Drop a password sign-in waiting for its code. */
+	accountCancelCode: () => __TAURI_INVOKE<null>("account_cancel_code"),
 	/**  Stop waiting for a browser sign-in. */
 	accountCancelSignIn: () => __TAURI_INVOKE<null>("account_cancel_sign_in"),
 	/**
@@ -484,10 +494,8 @@ export const commands = {
 	encryptionStartFresh: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_start_fresh"),
 	/**  Set up encryption on the account's first device. Returns the recovery key to show once. */
 	encryptionSetUp: () => __TAURI_INVOKE<RecoveryKey>("encryption_set_up"),
-	/**  Ask the account's other devices to approve this one. The answer arrives as `encryption_changed`. */
-	encryptionRequestApproval: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_request_approval"),
-	/**  Stop waiting for another device to approve this one. */
-	encryptionCancelApproval: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_cancel_approval"),
+	/**  Unlock this computer with the account's password, from the locked screen. */
+	encryptionUnlockWithPassword: (password: string) => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_unlock_with_password", { password }),
 	/**  Unlock this computer with the account's recovery key. */
 	encryptionRecover: (recoveryKey: string) => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_recover", { recoveryKey }),
 	/**  Make a new recovery key; the old one stops working. Returns the new key to show once. */
@@ -501,6 +509,8 @@ export const commands = {
 	 *  for the keys it relays. The answer arrives as `encryption_changed`.
 	 */
 	encryptionUnlockWithPasskey: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_unlock_with_passkey"),
+	/**  Stop waiting for the passkey in the browser. */
+	encryptionCancelPasskey: () => __TAURI_INVOKE<EncryptionStatus_Serialize>("encryption_cancel_passkey"),
 	/**  Open the passkey page again, for someone who closed it. */
 	encryptionOpenPasskeyPage: () => __TAURI_INVOKE<null>("encryption_open_passkey_page"),
 	/**  The account's passkeys, newest first. */
@@ -519,12 +529,6 @@ export const commands = {
 	 *  devices left.
 	 */
 	devicesRemove: (id: string) => __TAURI_INVOKE<AccountDevice[]>("devices_remove", { id }),
-	/**  New devices waiting for this one to approve them. */
-	devicesApprovals: () => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_approvals"),
-	/**  Approve a new device after the person confirmed its pairing code matches. */
-	devicesApprove: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_approve", { id }),
-	/**  Turn a new device down. */
-	devicesDeny: (id: string) => __TAURI_INVOKE<DeviceApprovalRequest[]>("devices_deny", { id }),
 	/**  Where sync stands, for the quiet indicator. No network. */
 	syncStatus: () => __TAURI_INVOKE<SyncStatus_Serialize>("sync_status"),
 	/**  Sync in full for Settings › Account and sync: status, last synced, storage, recordings. */
@@ -1210,8 +1214,6 @@ export type AppEvent_Deserialize =
 { type: "sign_in_finished"; id: string; error?: AppError | null } | 
 /**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
 { type: "encryption_changed"; status: EncryptionStatus_Deserialize } | 
-/**  The new devices waiting for this one to approve them changed. Empty when none are. */
-{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
 /**  Where sync stands changed (the quiet indicator follows it). */
 { type: "sync_changed"; status: SyncStatus_Deserialize } | 
 /**
@@ -1261,8 +1263,6 @@ export type AppEvent_Serialize =
 { type: "sign_in_finished"; id: string; error: AppError | null } | 
 /**  End-to-end encryption on this computer changed: set up, unlocked, waiting, or stopped. */
 { type: "encryption_changed"; status: EncryptionStatus_Serialize } | 
-/**  The new devices waiting for this one to approve them changed. Empty when none are. */
-{ type: "device_approvals_changed"; requests: DeviceApprovalRequest[] } | 
 /**  Where sync stands changed (the quiet indicator follows it). */
 { type: "sync_changed"; status: SyncStatus_Serialize } | 
 /**
@@ -1570,17 +1570,6 @@ export type DetectedLocation = {
 	unsupported: UnsupportedItem[],
 };
 
-/**  A new device asking to join the account, waiting for one of its devices to approve it. */
-export type DeviceApprovalRequest = {
-	id: string,
-	name: string,
-	platform: string,
-	/**  The code the new device shows, computed here from its keys. Approve only when they match. */
-	pairing_code: string,
-	requested_at: string,
-	expires_at: string,
-};
-
 /**
  *  Where end-to-end encryption stands on this computer for the signed-in account (plan §6).
  *  Signing in is not unlocking: an account's notes open only on devices that hold its keys.
@@ -1601,23 +1590,23 @@ export type EncryptionStatus_Deserialize =
 /**  The account has no keys yet: this is its first device, and setting up creates them. */
 { type: "needs_set_up" } | 
 /**
- *  The account has keys but this computer doesn't. A passkey, another device's approval or
- *  the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
- *  unlock it here. `problem` says why an earlier attempt did not work.
+ *  The account has keys but this computer doesn't. The password, a passkey or the recovery key
+ *  unlocks it. `has_password` is true when the account's password can unlock it (signing in
+ *  with the password usually already did), `has_passkey` when one of its passkeys can.
+ *  `problem` says why an earlier attempt did not work.
  */
-{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; problem?: string | null } | 
+{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; has_password: boolean; problem?: string | null } | 
 /**
  *  Waiting for the person to touch their passkey on the page the app opened in their browser
  *  (desktop only). The page stops working at `expires_at`.
  */
 { type: "awaiting_passkey"; expires_at: string } | 
-/**  Waiting for another device to approve this one. Both show `pairing_code`. */
-{ type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
 /**
  *  This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
- *  made here hasn't been confirmed as saved.
+ *  made here hasn't been confirmed as saved. `password_unlock` says whether the account's
+ *  password unlocks its notes on a new device.
  */
-{ type: "ready"; recovery_key_saved: boolean } | 
+{ type: "ready"; recovery_key_saved: boolean; password_unlock: boolean } | 
 /**
  *  The server's keys for the account differ from the ones this computer saw before. Nothing is
  *  encrypted or unlocked until that is resolved.
@@ -1644,23 +1633,23 @@ export type EncryptionStatus_Serialize =
 /**  The account has no keys yet: this is its first device, and setting up creates them. */
 { type: "needs_set_up" } | 
 /**
- *  The account has keys but this computer doesn't. A passkey, another device's approval or
- *  the recovery key unlocks it. `has_passkey` is true when one of the account's passkeys can
- *  unlock it here. `problem` says why an earlier attempt did not work.
+ *  The account has keys but this computer doesn't. The password, a passkey or the recovery key
+ *  unlocks it. `has_password` is true when the account's password can unlock it (signing in
+ *  with the password usually already did), `has_passkey` when one of its passkeys can.
+ *  `problem` says why an earlier attempt did not work.
  */
-{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; problem: string | null } | 
+{ type: "needs_unlock"; has_recovery_key: boolean; has_passkey: boolean; has_password: boolean; problem: string | null } | 
 /**
  *  Waiting for the person to touch their passkey on the page the app opened in their browser
  *  (desktop only). The page stops working at `expires_at`.
  */
 { type: "awaiting_passkey"; expires_at: string } | 
-/**  Waiting for another device to approve this one. Both show `pairing_code`. */
-{ type: "awaiting_approval"; pairing_code: string; expires_at: string } | 
 /**
  *  This computer holds the account's keys. `recovery_key_saved` is false while a recovery key
- *  made here hasn't been confirmed as saved.
+ *  made here hasn't been confirmed as saved. `password_unlock` says whether the account's
+ *  password unlocks its notes on a new device.
  */
-{ type: "ready"; recovery_key_saved: boolean } | 
+{ type: "ready"; recovery_key_saved: boolean; password_unlock: boolean } | 
 /**
  *  The server's keys for the account differ from the ones this computer saw before. Nothing is
  *  encrypted or unlocked until that is resolved.
@@ -3112,6 +3101,29 @@ export type PasskeyAdding_Deserialize = { type: "added"; passkeys: AccountPasske
  */
 export type PasskeyAdding_Serialize = { type: "added"; passkeys: AccountPasskey_Serialize[] } | { type: "in_browser" };
 
+/**  How signing in with a password came out. */
+export type PasswordSignIn = PasswordSignIn_Serialize | PasswordSignIn_Deserialize;
+
+/**  How signing in with a password came out. */
+export type PasswordSignIn_Deserialize = 
+/**  Signed in. */
+{ type: "signed_in"; status: AccountStatus_Deserialize } | 
+/**
+ *  The account uses two-step verification: a code from the person's authenticator app, or one
+ *  of their backup codes, finishes signing in (`account_verify_code`) within 10 minutes.
+ */
+{ type: "needs_code"; server: ServerInfo_Deserialize };
+
+/**  How signing in with a password came out. */
+export type PasswordSignIn_Serialize = 
+/**  Signed in. */
+{ type: "signed_in"; status: AccountStatus_Serialize } | 
+/**
+ *  The account uses two-step verification: a code from the person's authenticator app, or one
+ *  of their backup codes, finishes signing in (`account_verify_code`) within 10 minutes.
+ */
+{ type: "needs_code"; server: ServerInfo_Serialize };
+
 export type PermissionKind = "microphone" | "system_audio" | 
 /**  Optional: only used to spot Meet/Teams running in a browser. */
 "accessibility";
@@ -3916,10 +3928,12 @@ export type SharingOffer_Serialize = {
 	reason: string | null,
 };
 
-/**  The ways a server lets people sign in (on its own web page; the app only sees the result). */
+/**
+ *  The ways a server lets people sign in. The app signs in with a password itself; passkeys and
+ *  social providers go through the server's page in the browser.
+ */
 export type SignInMethods = {
 	password: boolean,
-	magic_link: boolean,
 	passkey: boolean,
 	/**  Social providers by name ("google", "apple"). */
 	social: string[],

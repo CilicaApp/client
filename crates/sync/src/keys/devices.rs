@@ -2,7 +2,7 @@
 //! space key and its rotation after a removal (crypto.md §4, §5, §11, §15), and making a new
 //! recovery key.
 
-use cilica_crypto::{AccountBundle, DeviceKeys, Id, PasskeyCertificate, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
+use cilica_crypto::{AccountBundle, DeviceKeys, Id, PasskeyCertificate, PasswordCertificate, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
 use cilica_domain::{AccountDevice, AccountStatus, EncryptionStatus, RecoveryKey, now};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -11,7 +11,7 @@ use super::material::AccountDevices;
 use super::store::{CachedSpace, Identity, crypto_id};
 use super::{Keys, now_ms, unverified};
 use crate::account::Session;
-use crate::connection::{Caller, HandoffOutWire, NextEpochWire, PasskeyRewrapWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
+use crate::connection::{Caller, HandoffOutWire, NextEpochWire, PasskeyRewrapWire, PasswordWrapWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The kind the server gives each account's own space.
@@ -127,6 +127,10 @@ impl Keys {
             passkeys.push(PasskeyRewrapWire { id: passkey.id, wrap: next.wrap_for_passkey(aid, &certificate).into(), certificate: certificate.to_bytes().into() });
         }
 
+        // The password's key, certified again under the new key and given the new keys (the
+        // server requires it while password unlock is on)
+        let password = if directory.password_unlock { self.reseal_password(session, identity, &next, certified_at_ms).await? } else { None };
+
         // The personal space's next key, granted to the new account key, the old one chained under it
         let epoch = current.epoch + 1;
         let key = SpaceKey::generate();
@@ -139,6 +143,7 @@ impl Keys {
             handoffs,
             recovery_wrap: recovery.clone().map(Into::into),
             passkeys,
+            password,
             personal_space: NextEpochWire {
                 epoch,
                 grant: SealedGrantWire { wrapped: grant.wrapped().into(), signature: grant.signature().as_slice().into() },
@@ -165,6 +170,23 @@ impl Keys {
             self.recovery_saved(false);
         }
         Ok(())
+    }
+
+    /// The password unlock for the next generation: the same password key, certified under the new
+    /// account key, with the new keys sealed to it. The password isn't needed. One whose
+    /// certificate doesn't verify under the current key is turned off instead, so it never gets
+    /// the new keys.
+    async fn reseal_password(&self, session: &Session, identity: &Identity, next: &AccountBundle, certified_at_ms: u64) -> SyncResult<Option<PasswordWrapWire>> {
+        let aid = identity.account();
+        let Some(wire) = self.settle(session.client.password_unlock(Caller::session(&session.token)).await).await? else { return Ok(None) };
+        let Ok(current) = PasswordCertificate::verify(&wire.certificate.0, aid, &identity.bundle.keys.public_keys()) else {
+            tracing::warn!("the password unlock's certificate didn't verify, so it stops unlocking");
+            self.settle(session.client.remove_password_unlock(Caller::device(&session.token, identity.device_id)).await).await?;
+            self.live().password_unlock = false;
+            return Ok(None);
+        };
+        let certificate = next.keys.certify_password(aid, current.public_key(), certified_at_ms);
+        Ok(Some(PasswordWrapWire { wrap: next.wrap_for_password(aid, &certificate).into(), certificate: certificate.to_bytes().into() }))
     }
 
     // ---------- Space keys ---------- //

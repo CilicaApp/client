@@ -198,7 +198,7 @@ pub fn capabilities(current: u32, minimum: u32) -> serde_json::Value {
         "name": "Test server",
         "version": "0.1.0",
         "protocol": { "current": current, "minimum": minimum },
-        "signIn": { "password": true, "magicLink": false, "passkey": true, "social": [] },
+        "signIn": { "password": true, "passkey": true, "social": [] },
         "signUp": "invite",
         "features": { "sync": {} },
         "links": { "upgrade": "https://example.com/upgrade" },

@@ -1,6 +1,6 @@
 //! End-to-end encryption on this computer (docs/proposals/server-plan.md §6, phase 2): setting up
-//! the account's keys on its first device, unlocking a new device by approval or with the
-//! recovery key, approving other devices, removing devices and making a new recovery key.
+//! the account's keys on its first device, unlocking a new device with the password, a passkey or
+//! the recovery key, removing devices and making a new recovery key.
 //!
 //! Signing in is not unlocking. After the [`Account`] signs in, [`Keys`] checks the account's key
 //! directory and lands in one [`EncryptionStatus`]. Secret keys live only in the OS keychain
@@ -9,14 +9,15 @@
 //! ever hands out different ones, everything stops and the person is told plainly.
 
 mod access;
-mod approve;
 mod devices;
 mod history;
 mod join;
 mod material;
 mod passkeys;
+mod password;
 mod store;
 mod trust;
+mod watch;
 
 #[cfg(test)]
 mod tests;
@@ -38,8 +39,6 @@ pub(crate) use self::material::{AccountDevices, KeySource, PersonalKey};
 pub(crate) use self::store::{CachedSpace, Identity, crypto_id};
 pub use self::store::{KeyEntry, KeyVault};
 
-use self::approve::Incoming;
-use self::join::Joining;
 use self::passkeys::PasskeyHandoff;
 use self::store::{KeyStore, SpaceKeys};
 use self::trust::TrustRecord;
@@ -76,30 +75,31 @@ impl ThisDevice {
 /// How often the service asks the server while waiting.
 #[derive(Debug, Clone, Copy)]
 struct Timing {
-    /// Between checks for new devices to approve, while unlocked.
-    approvals: Duration,
-    /// Between checks for the answer, while this device waits for approval.
-    result: Duration,
+    /// Between looks at the account, while unlocked.
+    watch: Duration,
+    /// Between looks at the key relay, while the browser unlocks with a passkey.
+    relay: Duration,
 }
 
 impl Timing {
-    /// The app's pace. Realtime push replaces the approvals poll in phase 4.
+    /// The app's pace. Realtime push replaces the watch in phase 4.
     const APP: Self = Self {
-        approvals: Duration::from_secs(10),
-        result: Duration::from_secs(3),
+        watch: Duration::from_secs(10),
+        relay: Duration::from_secs(3),
     };
 }
 
 // ---------- State ---------- //
 
-/// The ways a locked device can get the account's keys besides another device's approval, which
-/// always works.
+/// The ways a locked device can get the account's keys.
 #[derive(Debug, Clone, Copy, Default)]
 struct Ways {
     /// The account has a recovery wrap.
     recovery_key: bool,
     /// A passkey can unlock it, and the server serves the page that asks for it.
     passkey: bool,
+    /// The account's keys are sealed to its password.
+    password: bool,
 }
 
 /// Where encryption stands, with what each stage needs in memory.
@@ -112,7 +112,6 @@ enum Phase {
         ways: Ways,
         problem: Option<String>,
     },
-    Awaiting(Arc<Joining>),
     /// Waiting for the person to touch their passkey in the browser.
     AwaitingPasskey(Arc<PasskeyHandoff>),
     Ready,
@@ -129,20 +128,20 @@ struct Live {
     identity: Option<Arc<Identity>>,
     /// Newest key per space, while `Ready`.
     spaces: SpaceKeys,
-    /// New devices waiting for this one to approve them, while `Ready`.
-    approvals: Vec<Incoming>,
     /// False while a recovery key shown here hasn't been confirmed as saved.
     recovery_key_saved: bool,
     /// False when `Ready` came from keys on this computer without reaching the server; the
     /// next poll checks the server again.
     verified: bool,
-    /// Stops the approvals poll (while `Ready`) or the approval-result poll (while waiting).
+    /// Stops the watch (while `Ready`) or the relay poll (while the browser unlocks).
     poller: Option<CancellationToken>,
     /// A passkey that unlocked was removed where keys couldn't be rotated: this device moves the
     /// account to new keys at its next chance.
     rotation_owed: bool,
-    /// Approval polls so far, to look at the key directory every few of them.
-    polls: u32,
+    /// Looks at the account so far, to ask the key directory every few of them.
+    looks: u32,
+    /// The account's password unlocks its keys on a new device, as last heard.
+    password_unlock: bool,
 }
 
 // ---------- Keys ---------- //
@@ -186,12 +185,12 @@ impl Keys {
             phase: Phase::Checking,
             identity: None,
             spaces: SpaceKeys::new(),
-            approvals: Vec::new(),
             recovery_key_saved: true,
             verified: false,
             poller: None,
             rotation_owed: false,
-            polls: 0,
+            looks: 0,
+            password_unlock: false,
         };
         Arc::new(Self {
             account,
@@ -220,15 +219,13 @@ impl Keys {
             Phase::NeedsUnlock { ways, problem } => EncryptionStatus::NeedsUnlock {
                 has_recovery_key: ways.recovery_key,
                 has_passkey: ways.passkey,
+                has_password: ways.password,
                 problem: problem.clone(),
-            },
-            Phase::Awaiting(joining) => EncryptionStatus::AwaitingApproval {
-                pairing_code: joining.pairing_code.clone(),
-                expires_at: joining.expires_at,
             },
             Phase::AwaitingPasskey(handoff) => passkeys::awaiting_status(handoff),
             Phase::Ready => EncryptionStatus::Ready {
                 recovery_key_saved: live.recovery_key_saved,
+                password_unlock: live.password_unlock,
             },
             Phase::KeysChanged(server_name) => EncryptionStatus::KeysChanged {
                 server_name: server_name.clone(),
@@ -242,7 +239,7 @@ impl Keys {
 
     /// Checks the account's keys with the server and settles on a status: set up, unlocked,
     /// locked, or stopped because the keys changed. An unreachable server keeps keys already on
-    /// this computer working. A device waiting for approval keeps waiting.
+    /// this computer working. A device waiting for a passkey keeps waiting.
     pub async fn refresh(self: &Arc<Self>) -> SyncResult<EncryptionStatus> {
         let _op = self.op.lock().await;
         self.check().await?;
@@ -302,10 +299,7 @@ impl Keys {
             }
             Err(error) => return Err(error),
         };
-        if matches!(
-            self.live().phase,
-            Phase::Awaiting(_) | Phase::AwaitingPasskey(_)
-        ) {
+        if matches!(self.live().phase, Phase::AwaitingPasskey(_)) {
             return Ok(());
         }
         let account_id = account_id(&session)?;
@@ -340,13 +334,19 @@ impl Keys {
             return Ok(());
         };
 
-        // No keys here: this device still has to be approved or recovered
+        // No keys here: the password just signed in with opens them, or the person picks a way
         let ways = self.ways(&directory).await;
+        self.live().password_unlock = directory.password_unlock;
         let Some((identity, spaces)) = local else {
-            self.lock_down(Phase::NeedsUnlock {
-                ways,
-                problem: None,
-            });
+            let problem = match self.account.password_secret(&session.connection) {
+                Some(secret) if ways.password => match self.unlock_with_secret(&session, &secret).await {
+                    Ok(()) => return Ok(()),
+                    Err(SyncError::SessionEnded) => return Ok(()),
+                    Err(error) => Some(error.to_string()),
+                },
+                _ => None,
+            };
+            self.lock_down(Phase::NeedsUnlock { ways, problem });
             return Ok(());
         };
         // Still on the account, and attached to this session
@@ -382,10 +382,17 @@ impl Keys {
 
         // Unlocked; space keys catch up in the background of this check
         let saved = !self.trust.recovery_key_unsaved(&session.connection).await?;
-        self.become_ready(identity, spaces, saved, true);
+        self.become_ready(Arc::clone(&identity), spaces, saved, true);
         self.live().rotation_owed = directory.rotation_pending;
         if let Err(error) = self.refresh_space_keys(&session).await {
             tracing::warn!(code = ?error.code(), "could not bring the space keys up to date");
+        }
+
+        // Signed in with the password while it doesn't unlock: it does from now on
+        if directory.password_unlock {
+            self.account.forget_password_secret();
+        } else {
+            self.adopt_password(&session, &identity).await;
         }
         Ok(())
     }
@@ -539,11 +546,8 @@ impl Keys {
     async fn bind(&self, session: &Session, identity: &Identity) -> SyncResult<()> {
         // Already attached when a device route answers
         let caller = Caller::device(&session.token, identity.device_id);
-        match session.client.pending_approvals(caller).await {
-            Ok(requests) => {
-                self.set_approvals(identity, requests);
-                return Ok(());
-            }
+        match session.client.current_device(caller).await {
+            Ok(()) => return Ok(()),
             Err(error) if error.has_status(403) => {}
             Err(error) => return Err(error),
         }
@@ -567,8 +571,6 @@ impl Keys {
             result => result?,
         }
         tracing::info!("re-attached this device to the new session");
-        let requests = session.client.pending_approvals(caller).await?;
-        self.set_approvals(identity, requests);
         Ok(())
     }
 
@@ -590,6 +592,7 @@ impl Keys {
         Ways {
             recovery_key: directory.has_recovery,
             passkey: directory.passkeys > 0 && self.offers_passkeys().await,
+            password: directory.password_unlock,
         }
     }
 
@@ -617,10 +620,9 @@ impl Keys {
 
     // ---------- Transitions ---------- //
 
-    /// Enters a stage that holds no keys: stops polling, drops keys from memory, clears the
-    /// approvals list, and tells the UI.
+    /// Enters a stage that holds no keys: stops polling, drops keys from memory, and tells the UI.
     fn lock_down(&self, phase: Phase) {
-        let had_approvals = {
+        {
             let mut live = self.live();
             if let Some(poller) = live.poller.take() {
                 poller.cancel();
@@ -629,17 +631,11 @@ impl Keys {
             live.identity = None;
             live.spaces.clear();
             live.verified = false;
-            !std::mem::take(&mut live.approvals).is_empty()
-        };
-        if had_approvals {
-            self.events.emit(AppEvent::DeviceApprovalsChanged {
-                requests: Vec::new(),
-            });
         }
         self.publish();
     }
 
-    /// Unlocks: keeps the keys in memory, starts polling for devices to approve, tells the UI.
+    /// Unlocks: keeps the keys in memory, starts watching the account, tells the UI.
     fn become_ready(
         self: &Arc<Self>,
         identity: Arc<Identity>,
@@ -659,7 +655,7 @@ impl Keys {
             live.recovery_key_saved = recovery_key_saved;
             live.verified = verified;
         }
-        self.spawn_approvals_poll(poller);
+        self.spawn_watch(poller);
         self.publish();
     }
 

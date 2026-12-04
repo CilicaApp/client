@@ -45,8 +45,6 @@ pub(crate) struct SignInWire {
     #[serde(default)]
     pub password: bool,
     #[serde(default)]
-    pub magic_link: bool,
-    #[serde(default)]
     pub passkey: bool,
     #[serde(default)]
     pub social: Vec<String>,
@@ -82,7 +80,6 @@ impl CapabilitiesDocument {
             version: self.version,
             sign_in: SignInMethods {
                 password: self.sign_in.password,
-                magic_link: self.sign_in.magic_link,
                 passkey: self.sign_in.passkey,
                 social: self.sign_in.social,
             },
@@ -177,7 +174,7 @@ pub(crate) enum ErrorBody {
         _code: String,
         error_description: Option<String>,
     },
-    Auth { message: String },
+    Auth { message: String, code: Option<String> },
 }
 
 /// The inner object of an `/api/v1` error.
@@ -192,7 +189,8 @@ impl ErrorBody {
     pub fn code(&self) -> Option<String> {
         match self {
             Self::Api { error } => error.code.clone(),
-            Self::OAuth { .. } | Self::Auth { .. } => None,
+            Self::Auth { code, .. } => code.clone(),
+            Self::OAuth { .. } => None,
         }
     }
 
@@ -201,7 +199,7 @@ impl ErrorBody {
         let message = match self {
             Self::Api { error } => error.message,
             Self::OAuth { error_description, .. } => error_description?,
-            Self::Auth { message } => message,
+            Self::Auth { message, .. } => message,
         };
         let message = message.trim().to_string();
         (!message.is_empty()).then_some(message)
@@ -347,7 +345,7 @@ mod tests {
     fn reads_a_capabilities_document_and_drops_unsafe_links() {
         let doc: CapabilitiesDocument = serde_json::from_str(
             r#"{"name":"Home server","version":"0.1.0","protocol":{"current":1,"minimum":1},
-            "signIn":{"password":true,"magicLink":false,"passkey":true,"social":[]},
+            "signIn":{"password":true,"passkey":true,"social":[]},
             "signUp":"invite","features":{"sync":{},"ai":{"details":{"models":["x"]}},"teleport":{}},
             "links":{"upgrade":"https://example.com/up","support":"javascript:alert(1)"},
             "limits":{"maxUploadBytes":536870912},"extra":true}"#,

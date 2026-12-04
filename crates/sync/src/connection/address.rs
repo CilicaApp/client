@@ -46,7 +46,7 @@ impl ServerAddress {
             ));
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err(SyncError::InvalidAddress("Leave the user name and password out of the address. You sign in in your browser.".into()));
+            return Err(SyncError::InvalidAddress("Leave the user name and password out of the address. Cilica asks for them next.".into()));
         }
 
         // Normalise: no query, fragment or trailing slash
@@ -68,6 +68,11 @@ impl ServerAddress {
             Some(port) => format!("{}:{port}", self.url.host_str().unwrap_or_default()),
             None => self.url.host_str().unwrap_or_default().to_string(),
         }
+    }
+
+    /// The address's origin, `https://example.com:8443`, as a browser would send it.
+    pub fn origin(&self) -> String {
+        self.url.origin().ascii_serialization()
     }
 
     /// An endpoint under this address: `endpoint("/api/v1/me")`.

@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
-use cilica_crypto::{AccountBundle, AccountKeys, AccountPublicKeys, DeviceCertificate, PasskeySecret, RelayKey, RelayPurpose, DevicePublicKeys, EncryptionPublicKey, RecoverySecret, SigningPublicKey, SpaceEpoch, SpaceKeyGrant};
-use cilica_domain::{AccountStatus, AppEvent, EncryptionStatus, EventSink, RecordingSink};
+use cilica_crypto::{AccountBundle, AccountKeys, AccountPublicKeys, DeviceCertificate, PasskeySecret, PasswordCertificate, PasswordServer, RelayKey, RelayPurpose, DevicePublicKeys, EncryptionPublicKey, RecoverySecret, SigningPublicKey, SpaceEpoch, SpaceKeyGrant};
+use cilica_domain::{AccountStatus, AppEvent, EncryptionStatus, EventSink, PasswordSignIn, RecordingSink};
 use cilica_store::Db;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -19,6 +19,15 @@ use crate::testing::{MemoryKeyVault, MemoryVault, MockServer, Reply, Request, al
 
 /// The account every device signs in to.
 const ACCOUNT: &str = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+
+/// The account's email, as `GET /api/v1/me` gives it.
+const EMAIL: &str = "ada@example.com";
+
+/// The account's password.
+const PASSWORD: &str = "correct horse battery staple";
+
+/// The code the fake authenticator app shows.
+const CODE: &str = "123456";
 
 // ---------- Fake server ---------- //
 
@@ -32,17 +41,6 @@ struct FakeDevice {
     session: Option<String>,
     revoked: bool,
     generation: u32,
-}
-
-/// A request to join.
-struct FakeApproval {
-    id: Uuid,
-    session: String,
-    device_id: Uuid,
-    name: String,
-    keys: DevicePublicKeys,
-    status: &'static str,
-    answer: Option<Value>,
 }
 
 /// A grant in the personal space.
@@ -70,7 +68,13 @@ struct State {
     account: Option<AccountPublicKeys>,
     recovery: Option<Vec<u8>>,
     devices: Vec<FakeDevice>,
-    approvals: Vec<FakeApproval>,
+    /// The server's side of OPAQUE, and the proofs it handed out: (email, proof).
+    opaque: PasswordServer,
+    proofs: Vec<(String, String)>,
+    /// The account uses two-factor.
+    two_factor: bool,
+    /// The keys sealed to the password: certificate, wrap, generation.
+    password: Option<(Vec<u8>, Vec<u8>, u32)>,
     space: Option<FakeSpace>,
     challenges: Vec<(Uuid, String, Vec<u8>)>,
     /// Rotation statements with the keys each moved from, and the generation now.
@@ -139,10 +143,13 @@ impl State {
                 return Reply::json(200, document);
             }
             ("POST", ["api", "auth", "desktop", "token"]) => {
-                self.issued += 1;
-                let token = format!("token-{}", self.issued);
-                self.sessions.insert(token.clone());
+                let token = self.issue();
                 return Reply::json(200, json!({ "access_token": token, "token_type": "Bearer" }));
+            }
+            ("POST", ["api", "auth", ..]) => {
+                if let Some(reply) = self.password_route(&segments[2..], request) {
+                    return reply;
+                }
             }
             _ => {}
         }
@@ -182,54 +189,22 @@ impl State {
                 }
                 None => error(400, "bad_certificate", "This device's certificate isn't signed by the account's key."),
             },
-            ("POST", ["api", "v1", "devices", "approvals"]) => {
-                let id = cilica_domain::new_id();
-                self.approvals.retain(|a| a.session != token);
-                self.approvals.push(FakeApproval {
-                    id,
-                    session: token,
-                    device_id: uuid(&body["id"]),
-                    name: body["name"].as_str().unwrap().into(),
-                    keys: device_keys(&body),
-                    status: "pending",
-                    answer: None,
-                });
-                Reply::json(201, json!({ "id": id, "expiresAt": "2999-01-01T00:00:00.000Z" }))
-            }
-            ("GET", ["api", "v1", "devices", "approvals"]) if bound.is_some() => {
-                let approvals: Vec<Value> = self
-                    .approvals
-                    .iter()
-                    .filter(|a| a.status == "pending")
-                    .map(|a| {
-                        json!({
-                            "id": a.id, "deviceId": a.device_id, "name": a.name, "platform": "macos",
-                            "signPk": b64(&a.keys.sign.to_bytes()), "encPk": b64(&a.keys.enc.to_bytes()),
-                            "expiresAt": "2999-01-01T00:00:00.000Z", "createdAt": "2026-11-26T00:00:00.000Z",
-                        })
-                    })
-                    .collect();
-                Reply::json(200, json!({ "approvals": approvals }))
-            }
-            ("DELETE", ["api", "v1", "devices", "approvals", id]) => {
-                self.approvals.retain(|a| !(a.id.to_string() == *id && a.session == token));
+            ("GET", ["api", "v1", "devices", "current"]) if bound.is_some() => Reply::json(200, json!({ "id": bound })),
+            ("GET", ["api", "v1", "keys", "password"]) => match &self.password {
+                Some((certificate, wrap, generation)) => Reply::json(200, json!({ "publicKey": "", "certificate": b64(certificate), "wrap": b64(wrap), "generation": generation })),
+                None => error(404, "no_password_wrap", "Password unlock isn't on for this account."),
+            },
+            ("PUT", ["api", "v1", "keys", "password"]) => {
+                let certificate = unb64(&body["certificate"]);
+                if PasswordCertificate::verify(&certificate, aid(), &self.account.unwrap()).is_err() {
+                    return error(400, "bad_certificate", "This certificate isn't signed by the account's key.");
+                }
+                self.password = Some((certificate, unb64(&body["wrap"]), self.generation));
                 Reply::with_header(204, "x-done", "1")
             }
-            ("GET", ["api", "v1", "devices", "approvals", id, "result"]) => {
-                let Some(index) = self.approvals.iter().position(|a| a.id.to_string() == *id && a.session == token) else {
-                    return error(404, "not_found", "That request has ended. Start adding this device again.");
-                };
-                match self.approvals[index].status {
-                    "approved" => Reply::json(200, self.approvals.remove(index).answer.unwrap()),
-                    status => Reply::json(200, json!({ "status": status })),
-                }
-            }
-            ("POST", ["api", "v1", "devices", "approvals", id, "approve"]) if bound.is_some() => self.approve(id, &body),
-            ("POST", ["api", "v1", "devices", "approvals", id, "deny"]) if bound.is_some() => {
-                if let Some(approval) = self.approvals.iter_mut().find(|a| a.id.to_string() == *id) {
-                    approval.status = "denied";
-                }
-                ok()
+            ("DELETE", ["api", "v1", "keys", "password"]) if bound.is_some() => {
+                self.rotation_pending |= self.password.take().is_some();
+                Reply::with_header(204, "x-done", "1")
             }
             ("POST", ["api", "v1", "devices", id, "challenge"]) => {
                 let challenge = vec![7u8; 40];
@@ -333,6 +308,7 @@ impl State {
             "hasRecovery": self.recovery.is_some(),
             "passkeys": self.passkeys.iter().filter(|p| p.unlock.is_some()).count(),
             "rotationPending": self.rotation_pending,
+            "passwordUnlock": self.password.is_some(),
             "startedOverAt": self.started_over_at,
             "devices": devices,
             "removedDevices": removed,
@@ -365,22 +341,63 @@ impl State {
         Reply::json(201, json!({ "ok": true }))
     }
 
-    /// `POST …/approve`: the certificate must cover exactly the keys the request came with.
-    fn approve(&mut self, id: &str, body: &Value) -> Reply {
-        let account = self.account.unwrap();
-        let Some(approval) = self.approvals.iter_mut().find(|a| a.id.to_string() == id && a.status == "pending") else {
-            return error(404, "not_found", "That request has ended. Ask the new device to try again.");
+    /// A new session's token.
+    fn issue(&mut self) -> String {
+        self.issued += 1;
+        let token = format!("token-{}", self.issued);
+        self.sessions.insert(token.clone());
+        token
+    }
+
+    /// Better Auth's routes for signing in with a password, as the server runs them with OPAQUE.
+    fn password_route(&mut self, path: &[&str], request: &Request) -> Option<Reply> {
+        let body = request.json();
+        let refused = || Reply::json(401, json!({ "code": "INVALID_EMAIL_OR_PASSWORD", "message": "Invalid email or password" }));
+        let signed_in = |token: String| Reply {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into()), ("set-auth-token".into(), token.clone())],
+            body: json!({ "token": token }).to_string().into_bytes(),
         };
-        let signature = unb64(&body["certificate"]);
-        let certified_at_ms = body["certifiedAtMs"].as_u64().unwrap();
-        if !certificate_verifies(&account, approval.device_id, &approval.keys, certified_at_ms, &signature) {
-            return error(400, "bad_certificate", "This device's certificate isn't signed by the account's key.");
-        }
-        approval.status = "approved";
-        approval.answer = Some(json!({ "status": "approved", "sealedAccountKeys": body["sealedAccountKeys"], "certificate": body["certificate"], "certifiedAtMs": certified_at_ms }));
-        let device = FakeDevice { id: approval.device_id, name: approval.name.clone(), keys: approval.keys, signature, certified_at_ms, session: Some(approval.session.clone()), revoked: false, generation: self.generation };
-        self.devices.push(device);
-        ok()
+        Some(match path {
+            ["opaque", "login"] => match self.opaque.start_login(body["email"].as_str()?, &unb64(&body["startLoginRequest"])) {
+                Ok((id, response)) => Reply::json(200, json!({ "loginId": format!("{}|{id}", body["email"].as_str()?), "loginResponse": b64(&response) })),
+                Err(_) => refused(),
+            },
+            ["opaque", "login", "finish"] => {
+                let (email, id) = body["loginId"].as_str()?.split_once('|')?;
+                if self.opaque.finish_login(id, &unb64(&body["finishLoginRequest"])).is_err() {
+                    return Some(refused());
+                }
+                let proof = format!("proof-{}", self.proofs.len());
+                self.proofs.push((email.into(), proof.clone()));
+                Reply::json(200, json!({ "proof": proof }))
+            }
+            ["sign-in", "email"] => {
+                let proof = (body["email"].as_str()?.to_string(), body["password"].as_str()?.to_string());
+                let Some(index) = self.proofs.iter().position(|p| *p == proof) else { return Some(refused()) };
+                self.proofs.remove(index);
+                if self.two_factor {
+                    // Better Auth names the session it made and deleted, too
+                    return Some(Reply {
+                        status: 200,
+                        headers: vec![
+                            ("content-type".into(), "application/json".into()),
+                            ("set-cookie".into(), "cilica.two_factor=pending; Max-Age=600; Path=/; HttpOnly".into()),
+                            ("set-auth-token".into(), "deleted".into()),
+                        ],
+                        body: json!({ "twoFactorRedirect": true, "twoFactorMethods": ["totp"] }).to_string().into_bytes(),
+                    });
+                }
+                signed_in(self.issue())
+            }
+            ["two-factor", "verify-totp"] if request.header("cookie") == Some("cilica.two_factor=pending") => {
+                if body["code"].as_str()? != CODE {
+                    return Some(Reply::json(401, json!({ "code": "INVALID_CODE", "message": "Invalid code" })));
+                }
+                signed_in(self.issue())
+            }
+            _ => return None,
+        })
     }
 
     /// `POST …/rebind`: a challenge issued for this device and session, signed by the device.
@@ -481,6 +498,17 @@ impl State {
                 (certificate, unb64(&k["wrap"]))
             });
         }
+        // A password unlock goes on only with the new keys sealed to the same password key
+        if let Some((certificate, _, _)) = &self.password {
+            let Some(password) = body.get("password").filter(|p| !p.is_null()) else {
+                return error(400, "bad_rotation", "Password unlock is on: the rotation must reseal it.");
+            };
+            let previous = PasswordCertificate::verify(certificate, aid, &current).unwrap();
+            let renewed = unb64(&password["certificate"]);
+            let verified = PasswordCertificate::verify(&renewed, aid, &next).expect("the new key certified the password");
+            assert_eq!(verified.public_key(), previous.public_key());
+            self.password = Some((renewed, unb64(&password["wrap"]), statement.generation()));
+        }
         self.rotation_pending = false;
         let personal = &body["personalSpace"];
         let space = self.space.as_mut().unwrap();
@@ -575,7 +603,7 @@ impl Device {
         let sink: Arc<dyn EventSink> = events.clone();
         let account = Account::new(db.clone(), sessions.clone(), Arc::clone(&sink));
         let this_device = ThisDevice { name: name.into(), platform: "macos".into() };
-        let timing = Timing { approvals: Duration::from_millis(30), result: Duration::from_millis(20) };
+        let timing = Timing { watch: Duration::from_millis(30), relay: Duration::from_millis(20) };
         let keys = Keys::with_timing(Arc::clone(&account), db.clone(), vault.clone(), sink, this_device, timing);
         Self { account, keys, db, vault, sessions, events }
     }
@@ -599,6 +627,15 @@ impl Device {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         panic!("the sign-in never finished");
+    }
+
+    /// Signs in with the account's email and `password`, in the app, then checks the keys as the
+    /// app does when the account changes.
+    async fn sign_in_with_password(&self, server: &FakeServer, password: &str) -> SyncResult<EncryptionStatus> {
+        let PasswordSignIn::SignedIn { .. } = self.account.sign_in_with_password(&server.server.url, EMAIL, password).await? else {
+            panic!("expected to be signed in");
+        };
+        self.keys.refresh().await
     }
 
     /// How many sign-ins have finished.
@@ -660,7 +697,7 @@ fn account_keys(device: &Device, server: &FakeServer) -> AccountKeys {
 async fn the_first_device_publishes_keys_the_server_accepts() {
     let server = FakeServer::start().await;
     let (device, code) = first_device(&server).await;
-    assert_eq!(device.keys.status(), EncryptionStatus::Ready { recovery_key_saved: false });
+    assert_eq!(device.keys.status(), EncryptionStatus::Ready { recovery_key_saved: false, password_unlock: false });
 
     // The server registered the device: its certificate verified under the account key
     let (identity, spaces) = device.kept(&server).unwrap();
@@ -691,123 +728,188 @@ async fn the_first_device_publishes_keys_the_server_accepts() {
 async fn confirming_the_recovery_key_marks_it_saved() {
     let server = FakeServer::start().await;
     let (device, _) = first_device(&server).await;
-    assert_eq!(device.keys.confirm_recovery_key().await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true });
+    assert_eq!(device.keys.confirm_recovery_key().await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: false });
 
     // A new one replaces the server's wrap and is unsaved until confirmed
     let old = server.state().recovery.clone();
     let code = device.keys.new_recovery_key().await.unwrap().code;
     assert_ne!(server.state().recovery, old);
-    assert_eq!(device.keys.status(), EncryptionStatus::Ready { recovery_key_saved: false });
+    assert_eq!(device.keys.status(), EncryptionStatus::Ready { recovery_key_saved: false, password_unlock: false });
     let account = account_keys(&device, &server);
     let aid = crypto_id(Uuid::parse_str(ACCOUNT).unwrap());
     assert!(RecoverySecret::from_code(&code).unwrap().open_bundle(aid, server.state().recovery.as_ref().unwrap(), &account.public_keys(), 0).is_ok());
     assert!(device.keys.recovery_key_file(&code).await.unwrap().contains(&code));
 }
 
-// ---------- Adding a device ---------- //
+// ---------- Password ---------- //
+
+/// The first device on a fresh server with the account's password set, and password unlock on.
+async fn first_device_with_password(server: &FakeServer) -> Device {
+    server.state().opaque.register(EMAIL, PASSWORD);
+    let (first, _) = first_device(server).await;
+
+    // Signing in again with the password turns it on
+    first.account.sign_out().await.unwrap();
+    first.keys.account_changed(&AccountStatus::Local);
+    let status = first.sign_in_with_password(server, PASSWORD).await.unwrap();
+    assert_eq!(status, EncryptionStatus::Ready { recovery_key_saved: false, password_unlock: true });
+    first
+}
 
 #[tokio::test]
-async fn a_new_device_is_approved_by_the_first() {
+async fn signing_in_with_the_password_unlocks_a_new_device() {
     let server = FakeServer::start().await;
-    let (first, _) = first_device(&server).await;
+    let first = first_device_with_password(&server).await;
 
-    // The new device asks, and shows a pairing code
-    let laptop = Device::signed_in(&server, "Laptop").await;
-    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: None });
-    let EncryptionStatus::AwaitingApproval { pairing_code, .. } = laptop.keys.request_approval().await.unwrap() else { panic!("not waiting") };
-
-    // The first device sees the request with the same code
-    for _ in 0..200 {
-        if !first.keys.approvals().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let requests = first.keys.approvals();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].name, "Laptop");
-    assert_eq!(requests[0].pairing_code, pairing_code);
-    assert!(first.events().iter().any(|e| matches!(e, AppEvent::DeviceApprovalsChanged { requests } if requests.len() == 1)));
-
-    // Approving hands over the account keys, sealed to the laptop
-    assert!(first.keys.approve(&requests[0].id).await.unwrap().is_empty());
-    laptop.wait_for(|s| matches!(s, EncryptionStatus::Ready { recovery_key_saved: true })).await;
+    // Signing in is all it takes: the password opens the keys sealed to it
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    let status = laptop.sign_in_with_password(&server, PASSWORD).await.unwrap();
+    assert_eq!(status, EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: true });
     assert_eq!(*account_keys(&laptop, &server).to_bytes(), *account_keys(&first, &server).to_bytes());
-
-    // The laptop learns the personal space key right after unlocking, and both list each other
-    for _ in 0..200 {
-        if !laptop.kept(&server).unwrap().1.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
     assert_eq!(laptop.kept(&server).unwrap().1.len(), 1);
     let devices = laptop.keys.devices().await.unwrap();
     assert_eq!(devices.len(), 2);
     assert!(devices.iter().all(|d| d.verified));
-    assert!(devices[0].this_device && devices[0].name == "Laptop");
+
+    // The password went to the server only as OPAQUE messages
+    let requests = server.server.requests();
+    assert!(requests.iter().all(|r| !r.body.contains(PASSWORD)));
+    assert!(laptop.events().iter().all(|e| !format!("{e:?}").contains(PASSWORD)));
 }
 
 #[tokio::test]
-async fn a_denied_device_stays_locked_and_says_why() {
+async fn a_wrong_password_signs_nobody_in() {
     let server = FakeServer::start().await;
-    let (first, _) = first_device(&server).await;
-    let laptop = Device::signed_in(&server, "Laptop").await;
-    laptop.keys.refresh().await.unwrap();
-    laptop.keys.request_approval().await.unwrap();
-
-    for _ in 0..200 {
-        if !first.keys.approvals().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    first.keys.deny(&first.keys.approvals()[0].id).await.unwrap();
-    let status = laptop.wait_for(|s| matches!(s, EncryptionStatus::NeedsUnlock { problem: Some(_), .. })).await;
-    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: Some(SyncError::ApprovalDenied.to_string()) });
-    assert!(laptop.kept(&server).is_none());
+    server.state().opaque.register(EMAIL, PASSWORD);
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    let error = laptop.account.sign_in_with_password(&server.server.url, EMAIL, "correct horse battery stapler").await.unwrap_err();
+    assert!(matches!(error, SyncError::WrongPassword), "{error:?}");
+    let error = laptop.account.sign_in_with_password(&server.server.url, "nobody@example.com", PASSWORD).await.unwrap_err();
+    assert!(matches!(error, SyncError::WrongPassword), "{error:?}");
+    assert!(matches!(laptop.account.status().await.unwrap(), AccountStatus::Local));
 }
 
 #[tokio::test]
-async fn cancelling_a_request_ends_it_on_the_server() {
+async fn two_factor_finishes_with_a_code_then_unlocks() {
     let server = FakeServer::start().await;
-    let (first, _) = first_device(&server).await;
-    let laptop = Device::signed_in(&server, "Laptop").await;
-    laptop.keys.refresh().await.unwrap();
-    laptop.keys.request_approval().await.unwrap();
-    assert_eq!(server.state().approvals.len(), 1);
+    let first = first_device_with_password(&server).await;
+    server.state().two_factor = true;
 
-    // The other device stops being offered it
-    let status = laptop.keys.cancel_approval().await.unwrap();
-    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: None });
-    assert!(server.state().approvals.is_empty());
-    assert_eq!(server.server.requests().iter().filter(|r| r.method == "DELETE" && r.path.starts_with("/api/v1/devices/approvals/")).count(), 1);
-    tokio::time::sleep(Duration::from_millis(60)).await;
-    assert!(first.keys.approvals().is_empty());
+    // The password alone asks for a code; the session Better Auth deleted is never kept
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    let started = laptop.account.sign_in_with_password(&server.server.url, EMAIL, PASSWORD).await.unwrap();
+    assert!(matches!(started, PasswordSignIn::NeedsCode { .. }), "{started:?}");
+    assert!(matches!(laptop.account.status().await.unwrap(), AccountStatus::Local));
+
+    // A wrong code can be tried again; the right one signs in, and the keys open
+    assert!(matches!(laptop.account.verify_code("000000", false).await, Err(SyncError::WrongCode)));
+    assert!(matches!(laptop.account.verify_code(CODE, false).await.unwrap(), AccountStatus::SignedIn { .. }));
+    assert!(matches!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::Ready { password_unlock: true, .. }));
+    assert_eq!(*account_keys(&laptop, &server).to_bytes(), *account_keys(&first, &server).to_bytes());
+
+    // Nothing waits any more
+    assert!(matches!(laptop.account.verify_code(CODE, false).await, Err(SyncError::TwoFactorExpired)));
 }
 
 #[tokio::test]
-async fn approved_keys_that_are_not_the_accounts_are_refused() {
+async fn the_password_unlocks_from_the_locked_screen() {
     let server = FakeServer::start().await;
-    let (_first, _) = first_device(&server).await;
-    let laptop = Device::signed_in(&server, "Laptop").await;
-    laptop.keys.refresh().await.unwrap();
-    laptop.keys.request_approval().await.unwrap();
+    let _first = first_device_with_password(&server).await;
 
-    // The server approves on its own, sealing keys of its own choosing
-    let impostor = AccountKeys::generate();
-    {
-        let mut state = server.state();
-        let approval = &mut state.approvals[0];
-        let certificate = impostor.certify_device(crypto_id(Uuid::parse_str(ACCOUNT).unwrap()), crypto_id(approval.device_id), &approval.keys, 1);
-        let sealed = impostor.seal_to_device(&certificate).unwrap();
-        approval.status = "approved";
-        approval.answer = Some(json!({ "status": "approved", "sealedAccountKeys": b64(&sealed), "certificate": b64(&certificate.signature()), "certifiedAtMs": 1 }));
-    }
-    let status = laptop.wait_for(|s| matches!(s, EncryptionStatus::NeedsUnlock { problem: Some(_), .. })).await;
-    let EncryptionStatus::NeedsUnlock { problem: Some(problem), .. } = status else { unreachable!() };
+    // Signed in through the browser: the app never saw the password
+    let laptop = Device::signed_in(&server, "Laptop").await;
+    let status = laptop.keys.refresh().await.unwrap();
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, has_password: true, problem: None });
+    assert!(matches!(laptop.keys.unlock_with_password("not it").await, Err(SyncError::WrongPassword)));
+    assert!(matches!(laptop.keys.unlock_with_password(PASSWORD).await.unwrap(), EncryptionStatus::Ready { .. }));
+}
+
+#[tokio::test]
+async fn the_password_is_held_until_it_is_used_and_forgotten_on_signing_out() {
+    let server = FakeServer::start().await;
+    server.state().opaque.register(EMAIL, PASSWORD);
+    let (_first, code) = first_device(&server).await;
+
+    // A new device signs in while password unlock is off: the secret waits, however many checks
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    let status = laptop.sign_in_with_password(&server, PASSWORD).await.unwrap();
+    assert!(matches!(status, EncryptionStatus::NeedsUnlock { has_password: false, .. }));
+    let connection = laptop.account.session().await.unwrap().connection;
+    laptop.keys.refresh().await.unwrap();
+    assert!(laptop.account.password_secret(&connection).is_some());
+
+    // Signing out forgets it, even unused
+    laptop.account.sign_out().await.unwrap();
+    assert!(laptop.account.password_secret(&connection).is_none());
+
+    // Used once the device unlocks another way, then gone
+    laptop.sign_in_with_password(&server, PASSWORD).await.unwrap();
+    let status = laptop.keys.recover(&code).await.unwrap();
+    assert_eq!(status, EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: true });
+    assert!(laptop.account.password_secret(&connection).is_none());
+}
+
+#[tokio::test]
+async fn signing_in_with_the_password_turns_password_unlock_on() {
+    let server = FakeServer::start().await;
+    server.state().opaque.register(EMAIL, PASSWORD);
+    let (first, code) = first_device(&server).await;
+    assert!(server.state().password.is_none());
+
+    // A device that holds the keys signs in again with the password: it turns password unlock on
+    first.account.sign_out().await.unwrap();
+    first.keys.account_changed(&AccountStatus::Local);
+    let status = first.sign_in_with_password(&server, PASSWORD).await.unwrap();
+    assert_eq!(status, EncryptionStatus::Ready { recovery_key_saved: false, password_unlock: true });
+    assert!(server.state().password.is_some());
+
+    // A new device signing in with it, while it was still off, sets it up after the recovery key
+    server.state().password = None;
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    let status = laptop.sign_in_with_password(&server, PASSWORD).await.unwrap();
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, has_password: false, problem: None });
+    let status = laptop.keys.recover(&code).await.unwrap();
+    assert_eq!(status, EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: true });
+    let (certificate, wrap, _) = server.state().password.clone().unwrap();
+    let keys = account_keys(&first, &server).public_keys();
+    PasswordCertificate::verify(&certificate, aid(), &keys).unwrap();
+    assert_eq!(wrap.len(), 180);
+}
+
+#[tokio::test]
+async fn a_rotation_reseals_the_keys_to_the_password() {
+    let server = FakeServer::start().await;
+    let first = first_device_with_password(&server).await;
+    let spare = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Spare");
+    spare.sign_in_with_password(&server, PASSWORD).await.unwrap();
+    let spare = spare.kept(&server).unwrap().0.device_id;
+
+    // Removing the spare moves the account to new keys; the password still opens them
+    first.keys.remove_device(&spare.to_string()).await.unwrap();
+    assert_eq!(server.state().generation, 1);
+    assert_eq!(server.state().password.as_ref().unwrap().2, 1);
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    assert!(matches!(laptop.sign_in_with_password(&server, PASSWORD).await.unwrap(), EncryptionStatus::Ready { .. }));
+    assert_eq!(laptop.kept(&server).unwrap().0.bundle.generation, 1);
+}
+
+#[tokio::test]
+async fn keys_sealed_to_a_password_the_account_never_certified_are_refused() {
+    let server = FakeServer::start().await;
+    let first = first_device_with_password(&server).await;
+
+    // The server seals keys of its own choosing to the password, under its own certificate
+    let secret = server.state().opaque.register(EMAIL, PASSWORD);
+    let impostor = AccountBundle::first(aid(), AccountKeys::generate(), None);
+    let certificate = impostor.keys.certify_password(aid(), secret.public_key(aid()), 1);
+    server.state().password = Some((certificate.to_bytes(), impostor.wrap_for_password(aid(), &certificate), 0));
+
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    let status = laptop.sign_in_with_password(&server, PASSWORD).await.unwrap();
+    let EncryptionStatus::NeedsUnlock { problem: Some(problem), .. } = status else { panic!("{status:?}") };
     assert!(problem.starts_with("Cilica couldn't verify the keys"), "{problem}");
     assert!(laptop.kept(&server).is_none());
+    drop(first);
 }
 
 // ---------- Recovery ---------- //
@@ -826,7 +928,7 @@ async fn the_recovery_key_unlocks_a_new_device() {
 
     // The right key, typed loosely, unlocks and registers the device
     let typed = code.to_lowercase().replace('-', " ");
-    assert_eq!(spare.keys.recover(&typed).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true });
+    assert_eq!(spare.keys.recover(&typed).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: false });
     assert_eq!(*account_keys(&spare, &server).to_bytes(), *account_keys(&first, &server).to_bytes());
     assert_eq!(server.state().devices.len(), 2);
     assert_eq!(spare.kept(&server).unwrap().1.len(), 1);
@@ -847,9 +949,9 @@ async fn changed_account_keys_stop_everything() {
     assert_eq!(first.keys.refresh().await.unwrap(), changed);
     assert_eq!(laptop.keys.refresh().await.unwrap(), changed);
 
-    // Nothing that uses keys works, and the laptop can't be talked into sending a request
+    // Nothing that uses keys works, and the laptop can't be talked into unlocking
     assert!(matches!(first.keys.new_recovery_key().await, Err(SyncError::KeysChanged { .. })));
-    assert_eq!(laptop.keys.request_approval().await.unwrap(), changed);
+    assert!(matches!(laptop.keys.unlock_with_password(PASSWORD).await, Err(SyncError::KeysChanged { .. })));
 
     // Forgetting the keys altogether doesn't fool it either
     server.state().account = None;
@@ -990,7 +1092,7 @@ async fn removing_a_device_rotates_the_account_keys_and_the_others_follow() {
     assert!(matches!(spare.account.status().await.unwrap(), AccountStatus::Local));
     spare.sign_in(&server).await;
     let status = spare.keys.refresh().await.unwrap();
-    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: Some(SyncError::DeviceRemoved.to_string()) });
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, has_password: false, problem: Some(SyncError::DeviceRemoved.to_string()) });
     assert!(spare.kept(&server).is_none());
 }
 
@@ -1024,7 +1126,7 @@ async fn a_removed_device_still_verifies_but_is_not_listed_or_trusted_to_grant()
     // A device unlocking now refuses that key
     let third = Device::signed_in(&server, "Laptop").await;
     third.keys.refresh().await.unwrap();
-    assert_eq!(third.keys.recover(&code).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true });
+    assert_eq!(third.keys.recover(&code).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: false });
     assert!(third.kept(&server).unwrap().1.is_empty(), "no key from a removed device");
     let session = third.account.session().await.unwrap();
     assert!(matches!(KeySource::personal(&*third.keys, &session).await, Err(SyncError::Unverified { .. })));
@@ -1067,7 +1169,7 @@ async fn a_rotation_leaves_out_a_removed_device_the_server_still_lists() {
     // generation, so it can't grant anything now
     let laptop = Device::signed_in(&server, "Laptop").await;
     laptop.keys.refresh().await.unwrap();
-    assert_eq!(laptop.keys.recover(&code).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true });
+    assert_eq!(laptop.keys.recover(&code).await.unwrap(), EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: false });
     assert!(laptop.kept(&server).unwrap().1.is_empty(), "no key from a removed device");
     let session = laptop.account.session().await.unwrap();
     assert!(matches!(KeySource::personal(&*laptop.keys, &session).await, Err(SyncError::Unverified { .. })));
@@ -1101,18 +1203,6 @@ async fn a_removed_device_is_never_trusted_again_even_before_the_keys_change() {
     // It grants the personal space's next key to the keys it still holds: refused
     plant_grant(&server, &spare_identity, &spare_identity.bundle.keys.public_keys());
     assert!(matches!(KeySource::personal(&*first.keys, &session).await, Err(SyncError::Unverified { .. })));
-
-    // It asks to join again under its old id: never approved
-    let keys = spare_identity.device.public_keys();
-    server.state().approvals.push(FakeApproval { id: Uuid::now_v7(), session: "elsewhere".into(), device_id: spare_identity.device_id, name: "Spare".into(), keys, status: "pending", answer: None });
-    let request = loop {
-        if let Some(request) = first.keys.approvals().into_iter().next() {
-            break request;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    };
-    assert!(matches!(first.keys.approve(&request.id).await, Err(SyncError::Unverified { .. })));
-    assert!(server.state().approvals.iter().all(|a| a.status == "pending"));
 }
 
 #[tokio::test]
@@ -1236,7 +1326,7 @@ async fn a_new_device_unlocks_with_a_passkey_in_the_browser() {
 
     // The new device offers the passkey and opens the page with a relay waiting
     let laptop = Device::signed_in(&server, "Laptop").await;
-    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: true, problem: None });
+    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: true, has_password: false, problem: None });
     let url = laptop.keys.unlock_with_passkey().await.unwrap();
     assert!(url.starts_with(&format!("{}/unlock#unlock=", server.server.url)));
     assert!(matches!(laptop.keys.status(), EncryptionStatus::AwaitingPasskey { .. }));
@@ -1244,7 +1334,7 @@ async fn a_new_device_unlocks_with_a_passkey_in_the_browser() {
 
     // The browser hands the keys over, and the laptop certifies and registers itself
     browser_unlocks(&server, &url, [1; 32], None);
-    laptop.wait_for(|s| matches!(s, EncryptionStatus::Ready { recovery_key_saved: true })).await;
+    laptop.wait_for(|s| matches!(s, EncryptionStatus::Ready { recovery_key_saved: true, password_unlock: false })).await;
     assert_eq!(*account_keys(&laptop, &server).to_bytes(), *account_keys(&first, &server).to_bytes());
     assert_eq!(server.state().devices.len(), 2);
     assert!(server.state().relays.is_empty());
@@ -1263,7 +1353,7 @@ async fn the_passkey_way_needs_a_passkey_and_the_page() {
 
     // A server without the page doesn't offer it
     let laptop = Device::signed_in(&server, "Laptop").await;
-    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, problem: None });
+    assert_eq!(laptop.keys.refresh().await.unwrap(), EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, has_password: false, problem: None });
     assert!(matches!(laptop.keys.unlock_with_passkey().await, Err(SyncError::PasskeyUnavailable { .. })));
 }
 
@@ -1278,8 +1368,8 @@ async fn cancelling_the_passkey_ends_the_relay() {
     laptop.keys.unlock_with_passkey().await.unwrap();
     assert_eq!(server.state().relays.len(), 1);
 
-    let status = laptop.keys.cancel_approval().await.unwrap();
-    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: true, problem: None });
+    let status = laptop.keys.cancel_passkey().await.unwrap();
+    assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: true, has_password: false, problem: None });
     assert!(server.state().relays.is_empty());
     assert!(laptop.keys.passkey_page().is_none());
 }

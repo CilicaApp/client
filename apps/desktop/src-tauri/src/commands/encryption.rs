@@ -118,18 +118,12 @@ pub async fn encryption_set_up(keys: Svc<'_>) -> AppResult<RecoveryKey> {
     Ok(keys.inner().set_up().await?)
 }
 
-/// Ask the account's other devices to approve this one. The answer arrives as `encryption_changed`.
+/// Unlock this computer with the account's password, from the locked screen.
 #[tauri::command]
 #[specta::specta]
-pub async fn encryption_request_approval(keys: Svc<'_>) -> AppResult<EncryptionStatus> {
-    Ok(keys.inner().request_approval().await?)
-}
-
-/// Stop waiting for another device to approve this one.
-#[tauri::command]
-#[specta::specta]
-pub async fn encryption_cancel_approval(keys: Svc<'_>) -> AppResult<EncryptionStatus> {
-    Ok(keys.cancel_approval().await?)
+pub async fn encryption_unlock_with_password(keys: Svc<'_>, password: String) -> AppResult<EncryptionStatus> {
+    let password = Zeroizing::new(password);
+    Ok(keys.inner().unlock_with_password(&password).await?)
 }
 
 /// Unlock this computer with the account's recovery key.
@@ -192,6 +186,13 @@ pub async fn encryption_unlock_with_passkey(app: AppHandle, keys: Svc<'_>) -> Ap
     Ok(keys.status())
 }
 
+/// Stop waiting for the passkey in the browser.
+#[tauri::command]
+#[specta::specta]
+pub async fn encryption_cancel_passkey(keys: Svc<'_>) -> AppResult<EncryptionStatus> {
+    Ok(keys.cancel_passkey().await?)
+}
+
 /// Open the passkey page again, for someone who closed it.
 #[tauri::command]
 #[specta::specta]
@@ -248,25 +249,4 @@ pub async fn devices_remove(keys: Svc<'_>, engine: State<'_, Arc<SyncEngine>>, i
     // Its scheduled tasks move to this computer on the next round
     engine.devices_changed();
     Ok(devices)
-}
-
-/// New devices waiting for this one to approve them.
-#[tauri::command]
-#[specta::specta]
-pub async fn devices_approvals(keys: Svc<'_>) -> AppResult<Vec<DeviceApprovalRequest>> {
-    Ok(keys.approvals())
-}
-
-/// Approve a new device after the person confirmed its pairing code matches.
-#[tauri::command]
-#[specta::specta]
-pub async fn devices_approve(keys: Svc<'_>, id: String) -> AppResult<Vec<DeviceApprovalRequest>> {
-    Ok(keys.approve(&id).await?)
-}
-
-/// Turn a new device down.
-#[tauri::command]
-#[specta::specta]
-pub async fn devices_deny(keys: Svc<'_>, id: String) -> AppResult<Vec<DeviceApprovalRequest>> {
-    Ok(keys.deny(&id).await?)
 }
