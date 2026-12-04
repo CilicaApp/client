@@ -1,5 +1,5 @@
-import path from "node:path";
 import { execSync } from "node:child_process";
+import path from "node:path";
 import process from "node:process";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -43,6 +43,23 @@ function portInUseHint(): Plugin {
   };
 }
 
+/**
+ * Makes the web editor's first paint wait for the app's script (Vite writes the entry tag itself
+ * and keeps no attribute of its own on it). Without this, Chrome sometimes reveals the empty page
+ * before the app loads and skips the fade in from the account pages, then shows it blank and dark.
+ */
+function renderBlockingEntry(): Plugin {
+  return {
+    name: "render-blocking-entry",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler: (html) =>
+        html.replace('<script type="module" ', '<script type="module" blocking="render" '),
+    },
+  };
+}
+
 const host = process.env.TAURI_DEV_HOST;
 
 /**
@@ -57,7 +74,12 @@ const webEditor = (mode: string) =>
 
 export default defineConfig(({ mode }) => ({
   base: webEditor(mode).base,
-  plugins: [portInUseHint(), react(), tailwindcss()],
+  plugins: [
+    portInUseHint(),
+    react(),
+    tailwindcss(),
+    ...(mode === "web" ? [renderBlockingEntry()] : []),
+  ],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   clearScreen: false,
   server: {

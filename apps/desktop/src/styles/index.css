@@ -47,3 +47,13 @@ body {
 html[data-material="opaque"] body {
   background: var(--bg-window);
 }
+/* In a browser, the server's account pages (signing in, signing out) and the web editor crossfade
+   into each other instead of cutting; they opt in the same way (server: pages.css). */
+@view-transition {
+  navigation: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}
