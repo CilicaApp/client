@@ -8,6 +8,7 @@ import {
   newWalk,
   type SetupFacts,
   setupLines,
+  unlockReason,
 } from "./setup";
 
 const plan = (features: Entitlements["features"]): Entitlements => ({
@@ -38,6 +39,7 @@ const locked: EncryptionStatus = {
   type: "needs_unlock",
   has_passkey: true,
   has_recovery_key: true,
+  has_password: false,
   problem: null,
 };
 
@@ -66,10 +68,16 @@ describe("setting up sync", () => {
     expect(currentStep(walk, facts())).toBe("keys");
     expect(currentStep(walk, facts({ recoveryKeyShown: true }))).toBe("recovery");
     expect(
-      currentStep(walk, facts({ encryption: { type: "ready", recovery_key_saved: false } })),
+      currentStep(
+        walk,
+        facts({ encryption: { type: "ready", recovery_key_saved: false, password_unlock: false } }),
+      ),
     ).toBe("recovery");
     expect(
-      currentStep(walk, facts({ encryption: { type: "ready", recovery_key_saved: true } })),
+      currentStep(
+        walk,
+        facts({ encryption: { type: "ready", recovery_key_saved: true, password_unlock: false } }),
+      ),
     ).toBe("sync");
   });
 
@@ -77,13 +85,19 @@ describe("setting up sync", () => {
     expect(keysPath({ type: "needs_set_up" }, false)).toBe("new");
     expect(keysPath(locked, false)).toBe("existing");
     expect(keysPath({ type: "checking" }, false)).toBeNull();
-    expect(keysPath({ type: "ready", recovery_key_saved: true }, true)).toBe("new");
+    expect(
+      keysPath({ type: "ready", recovery_key_saved: true, password_unlock: false }, true),
+    ).toBe("new");
   });
 
   it("opens the walkthrough by itself only when this device has something to do", () => {
     expect(needsSetup(locked, false)).toBe(true);
-    expect(needsSetup({ type: "ready", recovery_key_saved: false }, false)).toBe(true);
-    expect(needsSetup({ type: "ready", recovery_key_saved: true }, false)).toBe(false);
+    expect(
+      needsSetup({ type: "ready", recovery_key_saved: false, password_unlock: false }, false),
+    ).toBe(true);
+    expect(
+      needsSetup({ type: "ready", recovery_key_saved: true, password_unlock: false }, false),
+    ).toBe(false);
     expect(needsSetup({ type: "unavailable", problem: "Down." }, false)).toBe(false);
   });
 
@@ -116,5 +130,34 @@ describe("setting up sync", () => {
     expect(states.recovery).toBe("now");
     expect(states.sync).toBe("later");
     expect(lineStates(lines, "sync", true).states.sync).toBe("done");
+  });
+});
+
+describe("why a locked device asks for more", () => {
+  const locked = (ways: { password?: boolean; passkey?: boolean; key?: boolean }) =>
+    ({
+      type: "needs_unlock",
+      has_password: ways.password ?? false,
+      has_passkey: ways.passkey ?? false,
+      has_recovery_key: ways.key ?? false,
+      problem: null,
+    }) as const;
+
+  it("points at the password when it can open the notes", () => {
+    expect(unlockReason(locked({ password: true, key: true }))).toContain(
+      "Your password brings them here",
+    );
+  });
+
+  it("says the password can't yet, and names the ways that can", () => {
+    expect(unlockReason(locked({ key: true }))).toBe(
+      "Your password doesn't open your notes yet. Use your recovery key once to bring your keys here.",
+    );
+    expect(unlockReason(locked({ passkey: true, key: true }))).toContain(
+      "Use a passkey or your recovery key once",
+    );
+    expect(unlockReason({ type: "awaiting_passkey", expires_at: 0 } as never)).toContain(
+      "a passkey or your recovery key",
+    );
   });
 });

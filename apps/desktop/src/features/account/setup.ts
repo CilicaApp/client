@@ -53,11 +53,7 @@ export function needsPlan(walk: Walk, facts: SetupFacts): boolean {
 }
 
 /** Statuses where this device can't open the account's notes yet. */
-const LOCKED = new Set<EncryptionStatus["type"]>([
-  "needs_unlock",
-  "awaiting_approval",
-  "awaiting_passkey",
-]);
+const LOCKED = new Set<EncryptionStatus["type"]>(["needs_unlock", "awaiting_passkey"]);
 
 /** Whether the account had keys before this device, when the status says. */
 export function keysPath(
@@ -141,6 +137,24 @@ export function lineStates(
   return { states, index, count: shown.length };
 }
 
+/**
+ * Why a locked device asks for more than the sign-in, in one line. When the password can't open
+ * the notes (the password was reset since, and no device that holds the keys has signed in with the new one yet), it says so and names the
+ * ways that can, since that's the moment people wonder why their password wasn't enough.
+ */
+export function unlockReason(
+  status: Extract<EncryptionStatus, { type: "needs_unlock" | "awaiting_passkey" }>,
+): string {
+  if (status.type === "needs_unlock" && status.has_password) {
+    return "Your notes are encrypted with keys only your devices hold. Your password brings them here.";
+  }
+  const passkey = status.type === "awaiting_passkey" || status.has_passkey;
+  const key = status.type === "awaiting_passkey" || status.has_recovery_key;
+  const ways =
+    passkey && key ? "a passkey or your recovery key" : passkey ? "a passkey" : "your recovery key";
+  return `Your password doesn't open your notes yet. Use ${ways} once to bring your keys here.`;
+}
+
 /** The keys step's title and lead, for where encryption stands. `here` is "this Mac". */
 export function keysStepCopy(
   status: EncryptionStatus | undefined,
@@ -149,13 +163,8 @@ export function keysStepCopy(
 ): { title: string; description: string } {
   switch (status?.type) {
     case "needs_unlock":
-    case "awaiting_approval":
     case "awaiting_passkey":
-      return {
-        title: `Unlock ${here}`,
-        description:
-          "Your account already has keys on your other devices. Bring them here with one of these. Signing in alone doesn't open your notes.",
-      };
+      return { title: `Unlock ${here}`, description: unlockReason(status) };
     case "started_over":
       return {
         title: "Your account started over",

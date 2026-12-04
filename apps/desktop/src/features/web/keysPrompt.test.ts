@@ -7,13 +7,16 @@ const locked: EncryptionStatus = {
   type: "needs_unlock",
   has_recovery_key: true,
   has_passkey: false,
+  has_password: false,
   problem:
-    "Your account moved to new keys and none were left for this browser. Approve it again from another device, or use your recovery key.",
+    "Your account moved to new keys and none were left for this browser. Unlock it again with your password, a passkey or your recovery key.",
 };
 
 describe("keysPrompt", () => {
   it("asks nothing while the keys are fine or being checked", () => {
-    expect(keysPrompt({ type: "ready", recovery_key_saved: true }, open)).toBeNull();
+    expect(
+      keysPrompt({ type: "ready", recovery_key_saved: true, password_unlock: false }, open),
+    ).toBeNull();
     expect(keysPrompt({ type: "checking" }, open)).toBeNull();
   });
 
@@ -23,7 +26,7 @@ describe("keysPrompt", () => {
     expect(prompt?.action).toEqual({ type: "flow" });
     expect(prompt?.signOut).toBe(true);
     const waiting = keysPrompt(
-      { type: "awaiting_approval", pairing_code: "482913", expires_at: "2026-12-03T10:00:00Z" },
+      { type: "awaiting_passkey", expires_at: "2026-12-03T10:00:00Z" },
       open,
     );
     expect(waiting?.title).toBe("Unlock this browser again");
@@ -52,7 +55,7 @@ describe("keysPrompt", () => {
 
   it("stays until a recovery key made in it is saved, without Sign out", () => {
     const prompt = keysPrompt(
-      { type: "ready", recovery_key_saved: false },
+      { type: "ready", recovery_key_saved: false, password_unlock: false },
       { ...open, keyOnScreen: true },
     );
     expect(prompt?.title).toBe("Save your new recovery key");

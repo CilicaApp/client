@@ -43,6 +43,7 @@ describe("the web editor once its notes are open", () => {
       type: "needs_unlock",
       has_recovery_key: true,
       has_passkey: false,
+      has_password: false,
       problem: "Your account moved to new keys and none were left for this browser.",
     });
 

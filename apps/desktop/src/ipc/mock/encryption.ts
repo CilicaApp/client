@@ -1,15 +1,16 @@
 /**
  * End-to-end encryption and devices in the browser preview. Signing in to a self-hosted "Home
  * server" finds an account without keys (set up here, then save the recovery key); Cilica Cloud
- * finds one with keys and another device (approve from it, or use the recovery key). Approval
- * comes by itself after a few seconds (`?fresh`: Cilica Cloud is a new account without keys too).
- * A recovery key starting "0000" is the wrong one.
+ * finds one with keys and another device (unlock with the password, a passkey or the recovery
+ * key; `?fresh`: Cilica Cloud is a new account without keys too). A recovery key starting "0000"
+ * and the password "wrong" are the wrong ones. Password unlock starts on (`&passwordUnlock=off`
+ * starts it off).
  *
  * URL flags with `?signedIn`: `&keys=new` or `&keys=locked` start there instead of unlocked,
  * `&keys=checking` stays on the check (the web editor's loader), `&keys=changed` and `&keys=away`
  * show its two faults, `&keys=alone` is unlocked with this device as the only key holder (no other
- * device, no passkey: the sign-out warning and the backup notice), and `&approval` has a new
- * device ask to join a few seconds after unlocking. `&keysLater=` starts unlocked and moves to one
+ * device, no passkey: the sign-out warning and the backup notice). `&keysLater=` starts unlocked
+ * and moves to one
  * of those a few seconds in (`locked` as after a rotation that left this device out, or `off` as
  * after the session ended), for the web editor's dialog over open notes.
  * Add `&window=web` to see the web editor's unlock screens instead of Settings.
@@ -18,7 +19,6 @@ import type {
   AccountDevice,
   AccountPasskey,
   AccountStatus,
-  DeviceApprovalRequest,
   EncryptionStatus,
   PasskeyAdding,
   RecoveryKey,
@@ -33,6 +33,7 @@ const LOCKED: EncryptionStatus = {
   type: "needs_unlock",
   has_recovery_key: true,
   has_passkey: true,
+  has_password: true,
   problem: null,
 };
 
@@ -52,10 +53,11 @@ function newPasskey(name: string, addedDaysAgo = 0): AccountPasskey {
   };
 }
 
-/** How long the pretend other device takes to approve. */
-const APPROVE_MS = 6000;
-/** How long after unlocking the pretend new device asks to join (with `&approval`). */
-const REQUEST_MS = 5000;
+/** How long the pretend browser takes to finish a passkey unlock. */
+const PASSKEY_UNLOCK_MS = 6000;
+
+/** The password the preview takes as wrong. */
+const WRONG_PASSWORD = "wrong";
 
 /** A fresh, well-formed (but pretend) recovery key. */
 function recoveryKey(): RecoveryKey {
@@ -106,7 +108,16 @@ const LATER_MS = 4000;
 /** The status the preview opens with, from the URL flags. */
 function initialStatus(account: AccountStatus): EncryptionStatus {
   if (account.type === "local") return { type: "off" };
-  return namedStatus(flag("keys")) ?? { type: "ready", recovery_key_saved: true };
+  return namedStatus(flag("keys")) ?? unlocked(true);
+}
+
+/** Unlocked, with password unlock as the URL left it. */
+function unlocked(recoveryKeySaved: boolean): EncryptionStatus {
+  return {
+    type: "ready",
+    recovery_key_saved: recoveryKeySaved,
+    password_unlock: flag("passwordUnlock") !== "off",
+  };
 }
 
 /** The status a `keys` flag names, or `null` for unlocked. */
@@ -137,8 +148,9 @@ function laterStatus(keys: string): EncryptionStatus | null {
       type: "needs_unlock",
       has_recovery_key: true,
       has_passkey: true,
+      has_password: true,
       problem:
-        "Your account moved to new keys and none were left for this browser. Approve it again from another device, or use your recovery key.",
+        "Your account moved to new keys and none were left for this browser. Unlock it again with your password, a passkey or your recovery key.",
     };
   return namedStatus(keys);
 }
@@ -151,34 +163,16 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
     new URLSearchParams(window.location.search).get("keys") === "alone";
   let devices = alone ? seedDevices().filter((device) => device.this_device) : seedDevices();
   let passkeys = alone ? [] : [newPasskey("iCloud Keychain", 30)];
-  let approvals: DeviceApprovalRequest[] = [];
+  const passwordUnlock = flag("passwordUnlock") !== "off";
   let waiting: ReturnType<typeof setTimeout> | null = null;
-  const asksToJoin =
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("approval");
 
   const change = (next: EncryptionStatus) => {
-    status = next;
+    status = next.type === "ready" ? { ...next, password_unlock: passwordUnlock } : next;
     emit({ type: "encryption_changed", status });
-    if (next.type === "ready" && asksToJoin && approvals.length === 0)
-      timers.later(REQUEST_MS, ask);
-    if (next.type !== "ready" && approvals.length > 0) setApprovals([]);
   };
-  const setApprovals = (next: DeviceApprovalRequest[]) => {
-    approvals = next;
-    emit({ type: "device_approvals_changed", requests: approvals });
-  };
-  const ask = () => {
-    if (status.type !== "ready") return;
-    setApprovals([
-      {
-        id: "approval_ipad",
-        name: "Neo's iPad",
-        platform: "ios",
-        pairing_code: "306 158",
-        requested_at: iso(),
-        expires_at: iso(Date.now() + 10 * time.MINUTE),
-      },
-    ]);
+  const checkPassword = (password: string) => {
+    if (password === WRONG_PASSWORD)
+      throw appError("invalid", "That password isn't right. Check it and try again.");
   };
   const stopWaiting = () => {
     timers.stop(waiting);
@@ -191,13 +185,12 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
         "This computer can't open your notes yet. Unlock it in Settings › Account and sync.",
       );
   };
-  if (status.type === "ready" && asksToJoin) timers.later(REQUEST_MS, ask);
   const later = laterStatus(flag("keysLater") ?? "");
   if (status.type === "ready" && later) timers.later(LATER_MS, () => change(later));
 
   return {
     /** Follows signing in and out, like the backend's `account_changed` listener. */
-    follow(next: AccountStatus) {
+    follow(next: AccountStatus, withPassword = false) {
       stopWaiting();
       if (next.type === "local") {
         change({ type: "off" });
@@ -206,7 +199,10 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
       if (status.type !== "off") return;
       change({ type: "checking" });
       const fresh = next.connection.server_name === "Home server" || flag("fresh") !== null;
-      timers.later(600, () => change(fresh ? { type: "needs_set_up" } : LOCKED));
+      // A password sign-in unlocks too when password unlock is on, as the backend does with the
+      // password it just proved
+      const opened = withPassword && passwordUnlock ? unlocked(true) : LOCKED;
+      timers.later(600, () => change(fresh ? { type: "needs_set_up" } : opened));
     },
     encryptionStatus: (): EncryptionStatus => status,
     encryptionRefresh: (): EncryptionStatus => status,
@@ -221,27 +217,25 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
       if (status.type !== "needs_set_up")
         throw appError(
           "conflict",
-          "Encryption is already set up for this account. Approve this computer from another device, or use your recovery key.",
+          "Encryption is already set up for this account. Unlock it with your password, a passkey or your recovery key.",
         );
       devices = devices.filter((d) => d.this_device);
-      change({ type: "ready", recovery_key_saved: false });
+      change(unlocked(false));
       return recoveryKey();
     },
-    encryptionRequestApproval: (): EncryptionStatus => {
+    encryptionUnlockWithPassword: (password: string): EncryptionStatus => {
       if (status.type !== "needs_unlock") return status;
-      change({
-        type: "awaiting_approval",
-        pairing_code: "482 913",
-        expires_at: iso(Date.now() + 10 * time.MINUTE),
-      });
-      waiting = timers.later(APPROVE_MS, () => {
-        waiting = null;
-        change({ type: "ready", recovery_key_saved: true });
-      });
+      if (!passwordUnlock)
+        throw appError(
+          "invalid",
+          "Your password can't unlock this account. Use a passkey or your recovery key.",
+        );
+      checkPassword(password);
+      change(unlocked(true));
       return status;
     },
-    encryptionCancelApproval: (): EncryptionStatus => {
-      if (status.type !== "awaiting_approval" && status.type !== "awaiting_passkey") return status;
+    encryptionCancelPasskey: (): EncryptionStatus => {
+      if (status.type !== "awaiting_passkey") return status;
       stopWaiting();
       change(LOCKED);
       return status;
@@ -252,9 +246,9 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
         type: "awaiting_passkey",
         expires_at: iso(Date.now() + 10 * time.MINUTE),
       });
-      waiting = timers.later(APPROVE_MS, () => {
+      waiting = timers.later(PASSKEY_UNLOCK_MS, () => {
         waiting = null;
-        change({ type: "ready", recovery_key_saved: true });
+        change(unlocked(true));
       });
       return status;
     },
@@ -283,17 +277,17 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
           "That recovery key doesn't unlock this account. Check it's the one you saved for this account, then try again.",
         );
       stopWaiting();
-      change({ type: "ready", recovery_key_saved: true });
+      change(unlocked(true));
       return status;
     },
     encryptionNewRecoveryKey: (): RecoveryKey => {
       ready();
-      change({ type: "ready", recovery_key_saved: false });
+      change(unlocked(false));
       return recoveryKey();
     },
     encryptionConfirmRecoveryKey: (): EncryptionStatus => {
       ready();
-      change({ type: "ready", recovery_key_saved: true });
+      change(unlocked(true));
       return status;
     },
     encryptionSaveRecoveryKey: (_recoveryKey: string, _path: string): null => null,
@@ -307,31 +301,6 @@ export function encryptionCommands({ emit }: Pick<MockContext, "emit">, account:
         );
       devices = devices.filter((d) => d.id !== id);
       return devices;
-    },
-    devicesApprovals: (): DeviceApprovalRequest[] => approvals,
-    devicesApprove: (id: string): DeviceApprovalRequest[] => {
-      ready();
-      const request = approvals.find((a) => a.id === id);
-      if (!request)
-        throw appError("not_found", "That request has ended. Ask the new device to try again.");
-      devices = [
-        ...devices,
-        {
-          id: `device_${id}`,
-          name: request.name,
-          platform: request.platform,
-          added_at: iso(),
-          last_seen_at: iso(),
-          this_device: false,
-          verified: true,
-        },
-      ];
-      setApprovals(approvals.filter((a) => a.id !== id));
-      return approvals;
-    },
-    devicesDeny: (id: string): DeviceApprovalRequest[] => {
-      setApprovals(approvals.filter((a) => a.id !== id));
-      return approvals;
     },
     dispose: () => timers.clear(),
   };

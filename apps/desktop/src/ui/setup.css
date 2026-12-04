@@ -511,65 +511,6 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   gap: var(--space-2);
 }
 
-.nt-setup-howto-body > .nt-signin-code {
-  margin-top: var(--space-2);
-  align-self: flex-start;
-}
-
-/* Where the keys and the notes are: devices, server, here. */
-.nt-setup-keypath {
-  margin: 0;
-  display: flex;
-  align-items: flex-start;
-  padding: var(--space-4) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--bg-raised);
-  box-shadow:
-    0 0 0 0.5px var(--line-strong),
-    var(--shadow-sm);
-}
-.nt-setup-keypath-part {
-  display: contents;
-}
-.nt-setup-keypath-stop {
-  flex: 0 1 150px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  text-align: center;
-}
-.nt-setup-keypath-title {
-  font-size: 13px;
-  font-weight: 560;
-  line-height: 1.3;
-}
-/* A link between stops: a hairline broken by a padlock */
-.nt-setup-keypath-link {
-  flex: 1 1 32px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  position: relative;
-  color: var(--ink-4);
-}
-.nt-setup-keypath-link::before,
-.nt-setup-keypath-link::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  width: calc(50% - 11px);
-  height: 1px;
-  background: var(--line-strong);
-}
-.nt-setup-keypath-link::before {
-  left: 0;
-}
-.nt-setup-keypath-link::after {
-  right: 0;
-}
-
 /* Radio cards: providers, typefaces. */
 .nt-setup-choices {
   display: grid;
@@ -730,6 +671,12 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.nt-setup-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
 }
 .nt-setup-label {
   font-size: 12px;
@@ -1199,39 +1146,6 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   .nt-setup-apps,
   .nt-setup-choices[data-columns="3"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  /* The key path stacks into rows, its links turning upright under the icons */
-  .nt-setup-keypath {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .nt-setup-keypath-stop {
-    flex: none;
-    flex-direction: row;
-    gap: var(--space-3);
-    text-align: left;
-  }
-  .nt-setup-keypath-title {
-    flex: 1;
-  }
-  .nt-setup-keypath-link {
-    flex: none;
-    width: 48px;
-    height: 28px;
-  }
-  .nt-setup-keypath-link::before,
-  .nt-setup-keypath-link::after {
-    left: 50%;
-    right: auto;
-    width: 1px;
-    height: calc(50% - 10px);
-  }
-  .nt-setup-keypath-link::before {
-    top: 0;
-  }
-  .nt-setup-keypath-link::after {
-    top: auto;
-    bottom: 0;
   }
   .nt-pixel-loader[data-kind="assemble"] {
     width: 240px;

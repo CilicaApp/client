@@ -1,7 +1,8 @@
 /**
  * Step 1: how Cilica is used. Just this computer is the default and changes nothing. Sign in to
  * Cilica uses Cilica Cloud; Use my own server looks up an address and shows the server's name and
- * what it offers first. Both sign in through the browser while the code waits here. Once signed
+ * what it offers first. Both sign in here with an email and password (or a passkey, in the
+ * browser). On a new device, signing in with the password also unlocks the notes. Once signed
  * in, the same step goes straight on to encryption: set it up on the account's first device, or
  * unlock this one, and save the recovery key. Then the plan's services (Cilica Cloud
  * transcription, Cilica's own models) are offered as choices. Nothing is switched on unasked.
@@ -16,6 +17,7 @@ import {
   useAccountStatus,
   useServerSignIn,
 } from "@/features/account/hooks";
+import { PasswordSignIn } from "@/features/account/PasswordSignIn";
 import { featureList, signUpLine } from "@/features/account/plan";
 import { isBusy, shownServer } from "@/features/account/signIn";
 import { useEncryptionFlow, useEncryptionStatus } from "@/features/account/useEncryption";
@@ -76,13 +78,10 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
   }
 
   const waiting = state.phase === "waiting" ? state.signIn : null;
+  const typing = state.phase === "password" || state.phase === "code";
   const signInButton = (
-    <Button
-      variant="primary"
-      loading={state.phase === "starting"}
-      onClick={() => void flow.start(target)}
-    >
-      Sign in with your browser
+    <Button variant="primary" onClick={() => flow.begin(target)}>
+      Sign in
     </Button>
   );
 
@@ -106,7 +105,7 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
       }
       description={`Cilica works fully on ${THIS_DEVICE}. A server is optional, and your notes stay here either way.`}
       actions={
-        waiting ? null : mode === "local" ? (
+        waiting || typing ? null : mode === "local" ? (
           <Button variant="primary" onClick={() => onNext(false)}>
             Continue
           </Button>
@@ -136,7 +135,7 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
         />
       </SetupChoices>
 
-      {mode === "own" && !waiting && (
+      {mode === "own" && !waiting && !typing && (
         <SetupFields>
           <SetupField label="Server address" htmlFor={addressId}>
             <SetupFieldRow>
@@ -173,12 +172,13 @@ export function AccountStep({ status, skipped, onNext, onReopen }: StepProps) {
         </SetupFields>
       )}
 
-      {mode === "cloud" && !waiting && (
+      {mode === "cloud" && !waiting && !typing && (
         <SetupNote>
-          You sign in, or create an account, in your browser. Nothing else changes until you choose
-          it.
+          Sign in with your Cilica account, or create one. Nothing else changes until you choose it.
         </SetupNote>
       )}
+
+      <PasswordSignIn flow={flow} />
 
       {waiting && (
         <BrowserSignInPanel
@@ -245,10 +245,7 @@ function SignedIn({
   const keys = encryption ? encryptionSummary(encryption, THIS_DEVICE) : null;
   // Keys being made aren't skippable: the recovery key comes right after
   const making = encryption?.type === "needs_set_up";
-  const pending =
-    encryption?.type === "needs_unlock" ||
-    encryption?.type === "awaiting_approval" ||
-    encryption?.type === "started_over";
+  const pending = encryption?.type === "needs_unlock" || encryption?.type === "started_over";
 
   return (
     <SetupStep

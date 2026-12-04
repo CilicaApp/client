@@ -1,11 +1,11 @@
 /**
- * The ways into a locked account, as large choices: a passkey (when the account has one), another
- * device's approval, or the recovery key. Shared by the web editor's gate and the app's setup step.
+ * The ways into a locked account, as large choices: the password (when it unlocks the account), a
+ * passkey (when the account has one), or the recovery key. Shared by the web editor's gate and the app's setup step.
  * In the app a passkey is touched in the browser it opens; `WaitingForPasskey` is that moment. In
  * the browser the choices carry pixel illustrations, like the rest of the browser pages. Under the
  * choices, `StartOverLink` is the way out for someone who has none of them.
  */
-import { Fingerprint, KeyRound, Laptop, SquareArrowOutUpRight } from "lucide-react";
+import { Fingerprint, KeyRound, LockKeyhole, SquareArrowOutUpRight } from "lucide-react";
 import { isWeb } from "@/app/platform";
 import { toAppError } from "@/ipc/client";
 import type { EncryptionStatus } from "@/ipc/types";
@@ -19,24 +19,35 @@ export function UnlockChoices({
   status,
   flow,
   onRecoveryKey,
+  onPassword,
 }: {
   status: Extract<EncryptionStatus, { type: "needs_unlock" }>;
   flow: EncryptionFlow;
   onRecoveryKey: () => void;
+  onPassword: () => void;
 }) {
-  const failed = [flow.unlockWithPasskey, flow.requestApproval]
-    .map((mutation) => (mutation.isError ? toAppError(mutation.error) : null))
-    .find((error) => error && error.code !== "cancelled");
+  const failed = flow.unlockWithPasskey.isError ? toAppError(flow.unlockWithPasskey.error) : null;
   return (
     <>
       <div className="nt-setup-perms">
-        {status.has_passkey && (
+        {status.has_password && (
           <SetupOption
             primary
+            icon={LockKeyhole}
+            art={isWeb ? "lock" : undefined}
+            title="Use your password"
+            tag="Quickest"
+            description="The password you sign in to your account with."
+            onClick={onPassword}
+          />
+        )}
+        {status.has_passkey && (
+          <SetupOption
+            primary={!status.has_password}
             icon={Fingerprint}
             art={isWeb ? "touch" : undefined}
             title="Use your passkey"
-            tag="Quickest"
+            tag={status.has_password ? undefined : "Quickest"}
             description={
               isWeb
                 ? "Touch ID, Windows Hello, your phone or a security key."
@@ -46,18 +57,9 @@ export function UnlockChoices({
             onClick={() => flow.unlockWithPasskey.mutate()}
           />
         )}
-        <SetupOption
-          primary={!status.has_passkey}
-          icon={Laptop}
-          art={isWeb ? "laptopCheck" : undefined}
-          title="Approve from another device"
-          tag={status.has_passkey ? undefined : "Quickest"}
-          description="Open Cilica on a computer where your notes already open, check a code and choose Allow."
-          busy={flow.requestApproval.isPending}
-          onClick={() => flow.requestApproval.mutate()}
-        />
         {status.has_recovery_key && (
           <SetupOption
+            primary={!status.has_password && !status.has_passkey}
             icon={KeyRound}
             art={isWeb ? "key" : undefined}
             title="Use your recovery key"
@@ -67,7 +69,9 @@ export function UnlockChoices({
         )}
       </div>
       {status.problem && <EncryptionProblem>{status.problem}</EncryptionProblem>}
-      {failed && <EncryptionProblem>{failed.message}</EncryptionProblem>}
+      {failed && failed.code !== "cancelled" && (
+        <EncryptionProblem>{failed.message}</EncryptionProblem>
+      )}
       <StartOverLink />
     </>
   );
@@ -122,8 +126,8 @@ export function WaitingForPasskey({ flow }: { flow: EncryptionFlow }) {
         </Button>
         <Button
           variant="ghost"
-          loading={flow.cancelApproval.isPending}
-          onClick={() => flow.cancelApproval.mutate()}
+          loading={flow.cancelPasskey.isPending}
+          onClick={() => flow.cancelPasskey.mutate()}
         >
           Cancel
         </Button>

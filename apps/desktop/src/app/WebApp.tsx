@@ -1,6 +1,5 @@
 import { setNonce } from "get-nonce";
 import { useEffect } from "react";
-import { DeviceApprovalPrompt } from "@/features/account/DeviceApprovalPrompt";
 import { Shell } from "@/features/shell/Shell";
 import { WebGate } from "@/features/web/WebGate";
 import { toast } from "@/lib/toast";
@@ -18,7 +17,6 @@ export function WebApp() {
       <Providers>
         <WebGate>
           <Shell />
-          <DeviceApprovalPrompt />
           {webScope.onlyShared && <SharedOnlyNotice />}
         </WebGate>
       </Providers>

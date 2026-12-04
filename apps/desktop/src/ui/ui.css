@@ -6517,7 +6517,7 @@ fieldset.nt-import-speakers {
 
 /* ───────── Signing in to a server (ui/Account.tsx) ───────── */
 
-/* The browser sign-in code: large, spaced, monospaced, so it can be compared at a glance. */
+/* The sign-in panel: the form in the app, or the browser sign-in while it waits */
 .nt-signin {
   display: flex;
   flex-direction: column;
@@ -6537,13 +6537,6 @@ fieldset.nt-import-speakers {
     transform: translateY(6px) scale(0.98);
   }
 }
-.nt-signin-code {
-  font: 500 28px / 34px var(--font-mono);
-  letter-spacing: 0.12em;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  user-select: all;
-}
 .nt-signin-hint {
   margin: 0;
   font-size: 13px;
@@ -6561,6 +6554,74 @@ fieldset.nt-import-speakers {
 .nt-signin-wait .nt-spinner {
   width: 12px;
   height: 12px;
+}
+/* The form in the app: fields full width, actions below */
+/* Signing in in the app: unframed, flush in whatever holds it. */
+.nt-signin-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  animation: nt-signin-in var(--spring-smooth-dur) var(--spring-smooth) both;
+}
+.nt-signin-submit {
+  display: flex;
+  flex-direction: column;
+}
+.nt-signin-submit > .nt-btn {
+  width: 100%;
+}
+.nt-signin-form > .nt-setup-fields + .nt-signin-submit,
+.nt-signin-form > .nt-connect-problem + .nt-signin-submit {
+  margin-top: var(--space-1);
+}
+.nt-signin-or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.nt-signin-or::before,
+.nt-signin-or::after {
+  content: "";
+  flex: 1;
+  height: 0.5px;
+  background: var(--line-strong);
+}
+.nt-signin-footer {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.nt-signin-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--accent-text);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.nt-signin-footer .nt-signin-link {
+  font-size: inherit;
+}
+.nt-signin-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.nt-signin-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+.nt-signin-link:disabled {
+  color: var(--ink-4);
+  cursor: default;
+  text-decoration: none;
 }
 .nt-signin-actions {
   display: flex;
@@ -6595,11 +6656,6 @@ fieldset.nt-import-speakers {
 .nt-connect-problem > .nt-ico {
   margin-top: 1px;
   color: var(--danger);
-}
-/* A pairing code inside a dialog, with room to compare it */
-.nt-dialog .nt-signin-code {
-  display: block;
-  margin: var(--space-3) 0 var(--space-2);
 }
 /* A recovery key: groups of four in a grid that wraps, selectable as one string */
 .nt-recovery {
@@ -7327,6 +7383,16 @@ fieldset.nt-import-speakers {
   align-items: center;
   gap: var(--space-3);
 }
+.nt-server-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
 .nt-server-who {
   flex: 1;
   min-width: 0;
@@ -7386,21 +7452,6 @@ fieldset.nt-import-speakers {
   }
 }
 /* The trust note above Sign in */
-.nt-server-trust {
-  margin-bottom: var(--space-3);
-}
-.nt-server-join {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-.nt-server-join p {
-  flex: 1 1 220px;
-  margin: 0;
-  font: 450 13px / 18px var(--font-sans);
-  color: var(--ink-2);
-}
 @container settings (max-width: 560px) {
   .nt-offers ul {
     grid-template-columns: 1fr;

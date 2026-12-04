@@ -110,7 +110,7 @@ export function startOverScreen(state: StartOverState, visit: StartOverVisit): S
         title: stillUnlocksTitle(state),
         line:
           state.devices.length > 0
-            ? "Approve this browser or computer from it, and all your notes come back. Nothing is deleted."
+            ? "Unlock here with your password, a passkey or your recovery key, and all your notes come back. If you've lost those, make a new recovery key on that device. Nothing is deleted."
             : "Choose Use your passkey to unlock, and all your notes come back. Nothing is deleted.",
       };
     case "sign_in_again":

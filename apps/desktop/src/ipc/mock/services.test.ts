@@ -19,7 +19,7 @@ function signedIn(ai: boolean): AccountStatus {
         url: "https://cloud.cilica.si",
         name: "Cilica Cloud",
         version: "1",
-        sign_in: { password: true, magic_link: false, passkey: true, social: [] },
+        sign_in: { password: true, passkey: true, social: [] },
         sign_up: "open",
         features: ["transcription", "ai"],
         links: {
@@ -67,7 +67,11 @@ function setup(status: AccountStatus) {
   const events: BackendEvent[] = [];
   const state = createState("empty");
   let account = status;
-  const ready: EncryptionStatus = { type: "ready", recovery_key_saved: true };
+  const ready: EncryptionStatus = {
+    type: "ready",
+    recovery_key_saved: true,
+    password_unlock: false,
+  };
   const services = servicesCommands(
     { state, emit: (e) => events.push(e) },
     () => account,

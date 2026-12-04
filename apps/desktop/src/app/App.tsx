@@ -1,4 +1,3 @@
-import { DeviceApprovalPrompt } from "@/features/account/DeviceApprovalPrompt";
 import { ImportWatcher } from "@/features/import/ImportPage";
 import { Shell } from "@/features/shell/Shell";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -11,7 +10,6 @@ export function App() {
       <Providers>
         <Shell />
         <ImportWatcher />
-        <DeviceApprovalPrompt />
       </Providers>
     </ErrorBoundary>
   );

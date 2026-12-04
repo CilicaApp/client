@@ -40,21 +40,13 @@ export function encryptionSummary(status: EncryptionStatus, here: string): Encry
       return {
         label: "Locked",
         tone: "warning",
-        description: status.has_passkey
-          ? `Your account is encrypted. Unlock it on ${here} with a passkey, another of your devices or your recovery key.`
-          : `Your account is encrypted. Unlock it on ${here} with another of your devices or your recovery key.`,
+        description: `Your account is encrypted. Unlock it on ${here} with ${unlockWays(status)}.`,
       };
     case "awaiting_passkey":
       return {
         label: "Waiting",
         tone: "accent",
         description: "Waiting for you to touch your passkey in your browser.",
-      };
-    case "awaiting_approval":
-      return {
-        label: "Waiting",
-        tone: "accent",
-        description: "Waiting for one of your other devices to approve this one.",
       };
     case "ready":
       return status.recovery_key_saved
@@ -131,4 +123,16 @@ function seenWhen(seen: string): string {
   if (seen === "Yesterday") return "yesterday";
   if (/^\d+[mh]$/.test(seen)) return `${seen} ago`;
   return `on ${seen}`;
+}
+
+/** "your password, a passkey or your recovery key": the ways a locked account offers, in a line. */
+export function unlockWays(status: Extract<EncryptionStatus, { type: "needs_unlock" }>): string {
+  const ways = [
+    status.has_password && "your password",
+    status.has_passkey && "a passkey",
+    status.has_recovery_key && "your recovery key",
+  ].filter((way): way is string => Boolean(way));
+  if (ways.length === 0) return "your recovery key";
+  const last = ways[ways.length - 1] ?? "your recovery key";
+  return ways.length === 1 ? last : `${ways.slice(0, -1).join(", ")} or ${last}`;
 }

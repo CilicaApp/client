@@ -3,22 +3,25 @@
  * includes it, but signing in is not unlocking: notes are encrypted with keys only the person's
  * devices hold, so until this browser has them it explains that and asks for them. On an account's
  * first device it makes the keys by itself (encryption isn't optional) and shows the recovery key
- * until the person confirms they saved it; otherwise it unlocks with a passkey, approval from
- * another device or the recovery key. After the account started over somewhere else, it says so
+ * until the person confirms they saved it; otherwise it unlocks with the password, a passkey or the
+ * recovery key (signing in with the password or a passkey usually unlocks before this shows).
+ * After the account started over somewhere else, it says so
  * before making new keys. Then the notes open, and stay open: when the keys need the person after
  * that, a dialog over them asks (`KeysDialog`), so the page never has to load again.
  *
  * Each screen is a browser page of one kind (ScenePage): a wait while the keys are checked, asks
  * for every step, and faults when the server can't be reached or its keys don't match.
  */
-import { KeyRound, Lock, LogOut, RotateCw } from "lucide-react";
+import { KeyRound, LogOut, RotateCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   EncryptionProblem,
+  EnterPassword,
   EnterRecoveryKey,
   SaveRecoveryKey,
 } from "@/features/account/EncryptionFlow";
 import { encryptionSummary, startedOverLine } from "@/features/account/encryption";
+import { unlockReason } from "@/features/account/setup";
 import { useAccountStatus, useSignOut } from "@/features/account/hooks";
 import { UnlockChoices } from "@/features/account/UnlockChoices";
 import {
@@ -33,22 +36,15 @@ import { RECOVERY_KEY_LENGTH } from "@/lib/recoveryKey";
 import {
   AssembleLoader,
   Button,
-  Chip,
   faultDetails,
   SceneDetails,
   SceneMessage,
   ScenePage,
   SceneTrack,
   SceneWait,
-  SetupHowTo,
-  SetupHowToStep,
-  SetupKeyPath,
-  SetupLabel,
-  SetupNote,
   SetupStep,
-  Spinner,
 } from "@/ui";
-import { gatePage, gateStage } from "./gateStage";
+import { gatePage, gateStage, type Typing } from "./gateStage";
 import { KeysDialog } from "./KeysDialog";
 
 export function WebGate({ children }: { children: ReactNode }) {
@@ -170,10 +166,10 @@ function Gate({ status }: { status: EncryptionStatus }) {
   const account = useAccountStatus().data;
   const connection = account?.type === "signed_in" ? account.connection : null;
   const server = connection?.server_name ?? "the server";
-  const [usingKey, setUsingKey] = useState(false);
+  const [typing, setTyping] = useState<Typing>(null);
   const stage = gateStage(status, {
     keyOnScreen: Boolean(flow.recoveryKey),
-    usingKey,
+    typing,
   });
   const page = gatePage(stage);
 
@@ -204,15 +200,12 @@ function Gate({ status }: { status: EncryptionStatus }) {
         <Choose
           status={status}
           flow={flow}
-          server={server}
-          email={connection?.account_email ?? null}
-          onRecoveryKey={() => setUsingKey(true)}
+          onPassword={() => setTyping("password")}
+          onRecoveryKey={() => setTyping("recovery_key")}
         />
       )}
-      {stage === "approving" && status.type === "awaiting_approval" && (
-        <Approving code={status.pairing_code} flow={flow} onRecoveryKey={() => setUsingKey(true)} />
-      )}
-      {stage === "recovery_key" && <RecoveryKey flow={flow} onBack={() => setUsingKey(false)} />}
+      {stage === "password" && <Password flow={flow} onBack={() => setTyping(null)} />}
+      {stage === "recovery_key" && <RecoveryKey flow={flow} onBack={() => setTyping(null)} />}
       {stage === "keys_changed" && (
         <SceneMessage
           art="keyCross"
@@ -239,108 +232,39 @@ function Gate({ status }: { status: EncryptionStatus }) {
 
 // ───────── Locked ─────────
 
-/** A locked account: why signing in wasn't enough, the ways to unlock, and what this browser keeps. */
+/** A locked account: why signing in wasn't enough, in a line, and the ways to unlock. */
 function Choose({
   status,
   flow,
-  server,
-  email,
+  onPassword,
   onRecoveryKey,
 }: {
   status: Extract<EncryptionStatus, { type: "needs_unlock" }>;
   flow: EncryptionFlow;
-  server: string;
-  email: string | null;
+  onPassword: () => void;
   onRecoveryKey: () => void;
 }) {
   return (
-    <Screen
-      id="choose"
-      title="Unlock your notes"
-      description={
-        <>
-          You're signed in{email ? ` as ${email}` : ""}, but your notes are still locked. They're
-          encrypted with keys that only your devices hold, so this browser needs a copy of them.
-        </>
-      }
-    >
-      <SetupKeyPath
-        label="Where your keys are"
-        link={Lock}
-        stops={[
-          {
-            art: "laptop",
-            title: "Your devices",
-            state: <Chip tone="success">Have the keys</Chip>,
-          },
-          {
-            art: "server",
-            title: server,
-            state: <Chip>Can't read your notes</Chip>,
-          },
-          {
-            art: "browser",
-            title: "This browser",
-            state: <Chip tone="warning">Needs the keys</Chip>,
-          },
-        ]}
+    <Screen id="choose" title="Unlock your notes" description={unlockReason(status)}>
+      <UnlockChoices
+        status={status}
+        flow={flow}
+        onPassword={onPassword}
+        onRecoveryKey={onRecoveryKey}
       />
-      <SetupLabel>How do you want to unlock?</SetupLabel>
-      <UnlockChoices status={status} flow={flow} onRecoveryKey={onRecoveryKey} />
-      <SetupNote>
-        Once unlocked, this browser keeps your keys and an encrypted copy of your notes. Signing out
-        deletes both from it.
-      </SetupNote>
     </Screen>
   );
 }
 
-/** Waiting for another device: what to do there, step by step, with the code to compare. */
-function Approving({
-  code,
-  flow,
-  onRecoveryKey,
-}: {
-  code: string;
-  flow: EncryptionFlow;
-  onRecoveryKey: () => void;
-}) {
+/** Unlocking with the account's password. */
+function Password({ flow, onBack }: { flow: EncryptionFlow; onBack: () => void }) {
   return (
     <Screen
-      id="approving"
-      title="Approve this browser"
-      description="Your other device sends the keys straight to this browser, sealed so only it can open them. The server passes them on without being able to read them."
-      actions={
-        <>
-          <Button variant="secondary" icon={KeyRound} onClick={onRecoveryKey}>
-            Use your recovery key instead
-          </Button>
-          <Button
-            variant="ghost"
-            loading={flow.cancelApproval.isPending}
-            onClick={() => flow.cancelApproval.mutate()}
-          >
-            Cancel
-          </Button>
-        </>
-      }
+      id="password"
+      title="Enter your password"
+      description="Your password opens the copy of your keys sealed to it. It never leaves this browser: the server only learns that it was right."
     >
-      <SetupHowTo>
-        <SetupHowToStep
-          title="Open Cilica on another of your devices"
-          text="Any computer where your notes already open. A request to allow this browser appears there."
-        />
-        <SetupHowToStep title="Check it shows this code" text="If the code is different, deny it.">
-          <output className="nt-signin-code" aria-label={`Code ${code.split("").join(" ")}`}>
-            {code}
-          </output>
-        </SetupHowToStep>
-        <SetupHowToStep title="Choose Allow" text="Your notes open here on their own." />
-      </SetupHowTo>
-      <p className="nt-signin-wait" aria-live="polite">
-        <Spinner />
-        Waiting for approval…
-      </p>
+      <EnterPassword flow={flow} size="md" onBack={onBack} />
     </Screen>
   );
 }

@@ -8,7 +8,7 @@
  */
 import { Check, CircleAlert, ExternalLink, TriangleAlert, WifiOff } from "lucide-react";
 import { useReducedMotion } from "motion/react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { can, isWeb } from "@/app/platform";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { OFFERS_FOOTER, ServiceOfferRows } from "@/features/services/ServiceOffers";
@@ -18,19 +18,13 @@ import { toast } from "@/lib/toast";
 import {
   Button,
   Chip,
-  Collapse,
   ConfirmDialog,
-  ConnectProblem,
   GainList,
   type LookupCheckState,
   LookupChecks,
-  Notice,
-  OfferGrid,
   PlaceChoice,
   PlaceChoices,
   ServerAddressField,
-  ServerHeader,
-  ServerJoin,
   SettingsActions,
   SettingsFacts,
   SettingsGroup,
@@ -56,15 +50,7 @@ import {
   useServerSignIn,
   useSignOut,
 } from "./hooks";
-import {
-  FEATURE_LABELS,
-  operatorLinks,
-  planLines,
-  planState,
-  SERVER_FEATURES,
-  seatsLine,
-  signUpLine,
-} from "./plan";
+import { operatorLinks, planLines, planState, seatsLine } from "./plan";
 import { SetupWalkthrough } from "./SetupWalkthrough";
 import { SYNC_FOOTER, SyncRows } from "./SyncSettings";
 import { keysPath, needsSetup, newWalk, type Walk } from "./setup";
@@ -82,6 +68,8 @@ export function AccountPage() {
   const flow = useEncryptionFlow();
   const { data: encryption } = useEncryptionStatus(Boolean(signedIn));
   const [walk, setWalk] = useState<Walk | null>(null);
+  // The own server last looked up, so coming back from its sign-in keeps the address typed
+  const [lastOwn, setLastOwn] = useState<string | null>(null);
 
   // A signed-in device with setup still to do opens on the walkthrough by itself
   const shown: Walk | null =
@@ -107,29 +95,38 @@ export function AccountPage() {
       </SettingsPage>
     );
   }
-  if (active) {
-    return (
-      <SetupWalkthrough
-        account={status}
-        walk={active}
-        onWalk={setWalk}
-        signIn={signIn}
-        encryption={encryption}
-        flow={flow}
-        onLeave={() => setWalk(null)}
-      />
-    );
-  }
-  return signedIn ? (
-    <SignedIn status={signedIn} encryption={encryption} flow={flow} />
-  ) : (
-    <NotSignedIn
-      signIn={signIn}
-      onStart={(where, url) => {
-        setWalk(newWalk(where, url));
-        void signIn.start(url);
-      }}
-    />
+  // The page slides between where to sync, the walkthrough and the signed-in groups
+  const view = active ? "walk" : signedIn ? "signed-in" : "start";
+  return (
+    <WalkSteps step={view} direction={view === "start" ? -1 : 1}>
+      {active ? (
+        <SetupWalkthrough
+          account={status}
+          walk={active}
+          onWalk={setWalk}
+          signIn={signIn}
+          encryption={encryption}
+          flow={flow}
+          onLeave={() => {
+            setWalk(null);
+            // Back to choosing a server: start from its address, not the server it found
+            if (!signedIn) signIn.reset();
+          }}
+        />
+      ) : signedIn ? (
+        <SignedIn status={signedIn} encryption={encryption} flow={flow} />
+      ) : (
+        <NotSignedIn
+          signIn={signIn}
+          lastOwn={lastOwn}
+          onStart={(where, url) => {
+            if (where === "own") setLastOwn(url);
+            setWalk(newWalk(where, url));
+            signIn.begin(url);
+          }}
+        />
+      )}
+    </WalkSteps>
   );
 }
 
@@ -357,12 +354,17 @@ type Where = "cloud" | "own";
  */
 function NotSignedIn({
   signIn,
+  lastOwn,
   onStart,
 }: {
   signIn: ReturnType<typeof useServerSignIn>;
+  /** The own server last signed in to from here, to start from again. */
+  lastOwn: string | null;
   onStart: (where: Where, url: string) => void;
 }) {
-  const [where, setWhere] = useState<Where>(() => (shownServer(signIn.state) ? "own" : "cloud"));
+  const [where, setWhere] = useState<Where>(() =>
+    shownServer(signIn.state) || lastOwn ? "own" : "cloud",
+  );
   return (
     <SettingsPage
       title={TITLE}
@@ -395,7 +397,7 @@ function NotSignedIn({
         {where === "cloud" ? (
           <SettingsGroup
             title="Cilica Cloud"
-            footer={`Sign-in opens in your browser. Nothing changes on ${THIS_DEVICE} until you're signed in.`}
+            footer={`Nothing changes on ${THIS_DEVICE} until you're signed in.`}
           >
             <SettingsRow
               label="Sign in or create an account"
@@ -408,7 +410,7 @@ function NotSignedIn({
             />
           </SettingsGroup>
         ) : (
-          <OwnServer signIn={signIn} onSignIn={(url) => onStart("own", url)} />
+          <OwnServer signIn={signIn} initialUrl={lastOwn} onSignIn={(url) => onStart("own", url)} />
         )}
       </WalkSteps>
     </SettingsPage>
@@ -420,20 +422,25 @@ const TICK_MS = 140;
 
 /**
  * A server you or your team runs. Its address, then while it's looked up the checks that makes
- * (reaching it, that it's a Cilica server, what it offers), ticking by once it answers; then the
- * checks fold into the server found: who it is, everything Cilica can do with a tick or a dash,
- * and who can join beside Sign in.
+ * (reaching it, that it's a Cilica server, what it offers), ticking by once it answers; then
+ * straight on to signing in, where the server found (who it is, what it offers, who can join) is
+ * shown beside the form.
  */
 function OwnServer({
   signIn,
+  initialUrl,
   onSignIn,
 }: {
   signIn: ReturnType<typeof useServerSignIn>;
+  /** An address to start from, coming back from its sign-in. */
+  initialUrl: string | null;
   onSignIn: (url: string) => void;
 }) {
   const { state } = signIn;
   const addressId = useId();
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(() =>
+    initialUrl ? initialUrl.replace(/^https?:\/\//, "").replace(/\/$/, "") : "",
+  );
   const server = shownServer(state);
   const checking = state.phase === "checking";
   const failed = state.phase === "failed" ? state.message : null;
@@ -455,6 +462,13 @@ function OwnServer({
     return () => timers.forEach(clearTimeout);
   }, [url, reduced]);
   const shown = server && ticked >= 4 ? server : null;
+  // Once every check has ticked, go straight on to signing in (once per server found)
+  const found = state.phase === "found" && shown ? shown.url : null;
+  const advance = useRef(onSignIn);
+  advance.current = onSignIn;
+  useEffect(() => {
+    if (found) advance.current(found);
+  }, [found]);
   const host = (server?.url ?? address).replace(/^https?:\/\//, "").replace(/\/$/, "");
   // Done once ticked; the next one runs, while waiting for the server or as the ticks go by
   const checkState = (n: number): LookupCheckState =>
@@ -502,7 +516,7 @@ function OwnServer({
           }
         />
         <LookupChecks
-          open={checking || (server !== null && !shown)}
+          open={checking || server !== null}
           checks={[
             {
               label: (
@@ -517,50 +531,6 @@ function OwnServer({
           ]}
         />
       </SettingsRow>
-      <Collapse open={shown !== null}>
-        {shown && (
-          <>
-            <SettingsRow
-              label={
-                <ServerHeader
-                  name={shown.name}
-                  meta={
-                    <>
-                      <span className="t-mono">{host}</span> · version {shown.version}
-                    </>
-                  }
-                />
-              }
-            >
-              <OfferGrid
-                title="What it offers"
-                items={SERVER_FEATURES.map((feature) => ({
-                  label: FEATURE_LABELS[feature],
-                  on: shown.features.includes(feature),
-                }))}
-              />
-            </SettingsRow>
-            <div className="nt-settings-row">
-              <Notice className="nt-server-trust">
-                Only connect to a server you trust. It can't read your notes, but whoever runs it
-                sees who you share with and when, can stop your notes syncing, and could get a copy
-                of a note you share with someone new. Its web editor runs code the server sends, so
-                notes you open in a browser are only as safe as the server.
-              </Notice>
-              <ServerJoin
-                action={
-                  <Button variant="primary" onClick={() => onSignIn(shown.url)}>
-                    Sign in
-                  </Button>
-                }
-              >
-                {signUpLine(shown.sign_up)}
-              </ServerJoin>
-              {failed && <ConnectProblem title="Sign-in didn't work.">{failed}</ConnectProblem>}
-            </div>
-          </>
-        )}
-      </Collapse>
     </SettingsGroup>
   );
 }

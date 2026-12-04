@@ -1,6 +1,7 @@
 /**
  * The account on a server: its status (kept fresh by `account_changed` events in
- * app/backendEvents.ts), signing in through the browser, refreshing and signing out.
+ * app/backendEvents.ts), signing in (with a password, or a passkey through the browser),
+ * refreshing and signing out.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useReducer, useRef } from "react";
@@ -70,14 +71,16 @@ export function openInBrowser(url: string) {
 }
 
 /**
- * The sign-in flow on screen: look up a server, start signing in (the backend opens the browser),
- * wait for `sign_in_finished`, cancel. Leaving the screen while waiting cancels the sign-in.
+ * The sign-in flow on screen: look up a server, sign in with a password (and a two-factor code),
+ * or start signing in with a passkey (the backend opens the browser) and wait for
+ * `sign_in_finished`; cancel. Leaving the screen while waiting cancels the sign-in.
  */
 export function useServerSignIn() {
   const queryClient = useQueryClient();
   const [state, dispatch] = useReducer(signInReducer, initialSignIn);
   const waiting = useRef(false);
-  waiting.current = state.phase === "waiting" || state.phase === "starting";
+  waiting.current =
+    state.phase === "waiting" || state.phase === "starting" || state.phase === "code";
 
   useBackendEvent("sign_in_finished", (event) =>
     dispatch({ type: "finished", id: event.id, error: event.error }),
@@ -86,7 +89,7 @@ export function useServerSignIn() {
   // Stop waiting when the person leaves the screen
   useEffect(
     () => () => {
-      if (waiting.current) void api.accountCancelSignIn().catch(() => undefined);
+      if (waiting.current) cancelBoth();
     },
     [],
   );
@@ -116,12 +119,56 @@ export function useServerSignIn() {
     [queryClient],
   );
 
+  const begin = useCallback((url: string) => dispatch({ type: "begin", url }), []);
+
+  /** Signs in with the password; the account then shows as signed in, or a code is asked for. */
+  const signInWithPassword = useCallback(
+    async (url: string, email: string, password: string) => {
+      dispatch({ type: "submit" });
+      try {
+        const result = await api.accountSignInWithPassword(url, email, password);
+        if (result.type === "needs_code") {
+          dispatch({ type: "needs_code", server: result.server });
+          return;
+        }
+        queryClient.setQueryData(qk.account, result.status);
+        dispatch({ type: "signed_in" });
+      } catch (error) {
+        const appError = toAppError(error);
+        dispatch({ type: "refused", message: appError.message });
+        if (appError.code === "conflict")
+          void queryClient.invalidateQueries({ queryKey: qk.account });
+      }
+    },
+    [queryClient],
+  );
+
+  /** Finishes a password sign-in with a code from the authenticator app, or a backup code. */
+  const verifyCode = useCallback(
+    async (code: string, backup: boolean) => {
+      dispatch({ type: "submit" });
+      try {
+        queryClient.setQueryData(qk.account, await api.accountVerifyCode(code, backup));
+        dispatch({ type: "signed_in" });
+      } catch (error) {
+        dispatch({ type: "refused", message: toAppError(error).message });
+      }
+    },
+    [queryClient],
+  );
+
   const cancel = useCallback(() => {
     dispatch({ type: "cancel" });
-    void api.accountCancelSignIn().catch(() => undefined);
+    cancelBoth();
   }, []);
 
   const reset = useCallback(() => dispatch({ type: "reset" }), []);
 
-  return { state, check, start, cancel, reset };
+  return { state, check, begin, signInWithPassword, verifyCode, start, cancel, reset };
+}
+
+/** Drops whatever sign-in is waiting: one in the browser, or one waiting for its code. */
+function cancelBoth() {
+  void api.accountCancelSignIn().catch(() => undefined);
+  void api.accountCancelCode().catch(() => undefined);
 }

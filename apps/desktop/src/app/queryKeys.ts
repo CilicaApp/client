@@ -27,7 +27,6 @@ export const qk = {
   encryption: ["account", "encryption"] as const,
   devices: ["account", "devices"] as const,
   passkeys: ["account", "passkeys"] as const,
-  deviceApprovals: ["account", "device_approvals"] as const,
   sync: ["account", "sync"] as const,
   syncOverview: ["account", "sync", "overview"] as const,
   imageText: ["image_text"] as const,

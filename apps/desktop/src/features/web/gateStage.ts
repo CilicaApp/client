@@ -11,18 +11,21 @@ export type GateStage =
   | "started_over"
   | "save_key"
   | "choose"
-  | "approving"
+  | "password"
   | "recovery_key"
   | "keys_changed"
   | "unavailable";
 
+/** Which way in the person is typing on the unlock screen, if any. */
+export type Typing = "password" | "recovery_key" | null;
+
 /**
  * Where encryption stands, plus what the person chose here: `keyOnScreen` while a recovery key
- * made here is showing, `usingKey` once they picked the recovery key over approval.
+ * made here is showing, `typing` once they picked the password or the recovery key.
  */
 export function gateStage(
   status: EncryptionStatus,
-  { keyOnScreen, usingKey }: { keyOnScreen: boolean; usingKey: boolean },
+  { keyOnScreen, typing }: { keyOnScreen: boolean; typing: Typing },
 ): GateStage {
   // A recovery key on screen comes first, whatever else is going on
   if (keyOnScreen || status.type === "ready") return "save_key";
@@ -31,8 +34,7 @@ export function gateStage(
   if (status.type === "started_over") return "started_over";
   if (status.type === "unavailable") return "unavailable";
   if (status.type === "needs_set_up") return "set_up";
-  if (usingKey) return "recovery_key";
-  return status.type === "awaiting_approval" ? "approving" : "choose";
+  return typing ?? "choose";
 }
 
 /** How a stage is shown: its kind of page, the tab's title, and its place in a flow. */
@@ -82,10 +84,10 @@ export function gatePage(stage: GateStage): GatePage {
         track: unlock(1),
         signOut: true,
       };
-    case "approving":
+    case "password":
       return {
         kind: "ask",
-        title: "Approve this browser",
+        title: "Enter your password",
         track: unlock(2),
         signOut: true,
       };

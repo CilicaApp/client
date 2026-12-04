@@ -105,7 +105,7 @@ function actionsFor(
         <div className="nt-start-over-choice">
           {back && (
             <Button variant="primary" size="lg" onClick={back}>
-              {state.devices.length > 0 ? "Approve from that device" : "Use your passkey"}
+              {state.devices.length > 0 ? "Unlock another way" : "Use your passkey"}
             </Button>
           )}
           <Button variant="ghost" onClick={goOn}>

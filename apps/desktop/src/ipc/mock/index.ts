@@ -101,8 +101,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
   );
   const { dispose: disposeImports, ...imports } = importsCommands(ctx);
-  const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status) => {
-    follow(status);
+  const { dispose: disposeAccount, ...account } = accountCommands(ctx, (status, withPassword) => {
+    follow(status, withPassword);
     followServices(status);
   });
   const {

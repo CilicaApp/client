@@ -56,7 +56,6 @@ export function keysPrompt(
         signOut: false,
       };
     case "needs_unlock":
-    case "awaiting_approval":
     case "awaiting_passkey":
       return {
         art: "browserKey",

@@ -1,18 +1,16 @@
 /**
- * Waiting panels for signing in and for approving a device: the browser sign-in shared by the
- * setup step and Settings › Account and sync, the code another device compares, and the waiting
- * and problem lines inside a step. Setting up sync's steps and choices are in Walkthrough.tsx.
+ * Panels for signing in: the form in the app and the browser sign-in, shared by the setup step and
+ * Settings › Account and sync, and the waiting and problem lines inside a step. Setting up sync's steps and choices are in Walkthrough.tsx.
  * Presentational only; the account feature owns the flows and talks to the backend.
  */
 import { CircleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Icon } from "./Icon";
 import { Spinner } from "./Spinner";
 
 /**
  * A browser sign-in in progress: what to do in the browser, a quiet "waiting" line and the
- * actions (open the page again, cancel). Same frame as the code panel, without a code to compare:
- * the browser comes back to this app on its own. Springs in when it appears.
+ * actions (open the page again, cancel). The browser comes back to this app on its own. Springs in when it appears.
  */
 export function BrowserSignInPanel({
   hint,
@@ -38,34 +36,67 @@ export function BrowserSignInPanel({
 }
 
 /**
- * A code to compare with another screen, large enough to compare at a glance, with what to check, a
- * quiet "waiting" line and the actions (open the page again, cancel). Springs in when it appears.
+ * Signing in in the app. Unframed, so it sits flush in whatever holds it (a settings group, the
+ * first-run step) instead of drawing a card of its own: the fields, a problem line when the last
+ * try didn't work, the submit button across the full width, then an "or" rule and the other way
+ * in (a passkey), and a quiet footer line (Create an account). Springs in when it appears.
  */
-export function SignInCodePanel({
-  code,
-  hint,
-  waiting,
-  actions,
+export function SignInForm({
+  label,
+  onSubmit,
+  problem,
+  submit,
+  alternative,
+  footer,
+  children,
 }: {
-  code: string;
-  /** "Check that your browser shows this code." */
-  hint: ReactNode;
-  /** "Waiting for you to approve it in your browser…" */
-  waiting: string;
-  actions: ReactNode;
+  /** "Sign in", "Two-step verification". */
+  label: string;
+  onSubmit: (event: FormEvent) => void;
+  problem?: ReactNode;
+  /** The one primary button, stretched across the form. */
+  submit: ReactNode;
+  /** Another way in, under an "or" rule, stretched the same way. */
+  alternative?: ReactNode;
+  /** "No account? Create one", "Cancel". */
+  footer?: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <section className="nt-signin" aria-label="Sign-in code">
-      <output className="nt-signin-code" aria-label={`Code ${code.split("").join(" ")}`}>
-        {code}
-      </output>
-      <p className="nt-signin-hint">{hint}</p>
-      <p className="nt-signin-wait" aria-live="polite">
-        <Spinner />
-        {waiting}
-      </p>
-      <div className="nt-signin-actions">{actions}</div>
-    </section>
+    <form className="nt-signin-form" aria-label={label} onSubmit={onSubmit}>
+      {children}
+      {problem}
+      <div className="nt-signin-submit">{submit}</div>
+      {alternative && (
+        <>
+          <div className="nt-signin-or" aria-hidden="true">
+            or
+          </div>
+          <div className="nt-signin-submit">{alternative}</div>
+        </>
+      )}
+      {footer && <div className="nt-signin-footer">{footer}</div>}
+    </form>
+  );
+}
+
+/**
+ * A small text button inside the sign-in form: Forgot password? beside the password label, Create
+ * one in the footer. Reads as a link, does one thing.
+ */
+export function SignInLink({
+  onClick,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" className="nt-signin-link" onClick={onClick} disabled={disabled}>
+      {children}
+    </button>
   );
 }
 

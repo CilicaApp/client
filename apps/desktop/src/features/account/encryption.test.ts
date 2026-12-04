@@ -15,10 +15,16 @@ const device = (over: Partial<AccountDevice>): AccountDevice => ({
 
 describe("encryption summary", () => {
   it("asks for the recovery key until it is saved", () => {
-    expect(encryptionSummary({ type: "ready", recovery_key_saved: true }, "this Mac").label).toBe(
-      "On",
+    expect(
+      encryptionSummary(
+        { type: "ready", recovery_key_saved: true, password_unlock: false },
+        "this Mac",
+      ).label,
+    ).toBe("On");
+    const unsaved = encryptionSummary(
+      { type: "ready", recovery_key_saved: false, password_unlock: false },
+      "this Mac",
     );
-    const unsaved = encryptionSummary({ type: "ready", recovery_key_saved: false }, "this Mac");
     expect(unsaved.tone).toBe("warning");
     expect(unsaved.description).toContain("can't be recovered");
   });

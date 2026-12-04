@@ -28,13 +28,9 @@ export function signOutRisk(
   return { type: "elsewhere", device: other?.name ?? null, passkey };
 }
 
-/** The plain confirm's line: what signing out does, and the way back in. */
+/** The plain confirm's line: what signing out does, the way back in, and where the keys stay. */
 export function signOutLine(risk: Extract<SignOutRisk, { type: "elsewhere" }>): string {
-  const way =
-    risk.device && risk.passkey
-      ? `approve it from ${risk.device} or use your passkey`
-      : risk.device
-        ? `approve it from ${risk.device}`
-        : "use your passkey";
-  return `Your keys and notes are deleted from this browser. To come back, sign in and ${way}.`;
+  const way = risk.passkey ? "use your passkey" : "unlock with your password or your recovery key";
+  const kept = risk.device ? ` ${risk.device} keeps your keys.` : "";
+  return `Your keys and notes are deleted from this browser. To come back, sign in and ${way}.${kept}`;
 }

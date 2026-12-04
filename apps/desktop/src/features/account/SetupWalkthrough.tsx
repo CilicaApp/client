@@ -1,16 +1,16 @@
 /**
- * Setting up sync, as a walkthrough with a line per step: sign in in the browser, choose a plan (a
+ * Setting up sync, as a walkthrough with a line per step: sign in, choose a plan (a
  * new Cilica Cloud account), make this device's keys or unlock it, save the recovery key (a new
  * account), then the first sync. Which step is on screen comes from the account and encryption
  * status (setup.ts), so leaving and coming back lands on the right one. The page owns the sign-in
  * and encryption flows and passes them in, so nothing is lost as the account signs in.
  */
-import { ArrowLeft, Check, ExternalLink, RotateCw } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, RotateCw, Server } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { can } from "@/app/platform";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { toAppError } from "@/ipc/client";
-import type { AccountStatus, EncryptionStatus } from "@/ipc/types";
+import type { AccountStatus, EncryptionStatus, ServerInfo } from "@/ipc/types";
 import {
   AddressPill,
   Button,
@@ -19,10 +19,13 @@ import {
   ConnectProblem,
   ConnectWaiting,
   Icon,
+  Notice,
+  OfferGrid,
   PlanOption,
   PlanOptions,
   Progress,
   RollingNumber,
+  ServerHeader,
   SettingsGroup,
   SettingsRow,
   Spinner,
@@ -34,8 +37,12 @@ import {
   WalkSteps,
 } from "@/ui";
 import { CILICA_PLAN, TEAM_INCLUDES } from "./cloudPlans";
-import { EncryptionFlow, EncryptionProblem, EnterRecoveryKey } from "./EncryptionFlow";
-import { UNLOCK_FOOTER } from "./EncryptionSettings";
+import {
+  EncryptionFlow,
+  EncryptionProblem,
+  EnterPassword,
+  EnterRecoveryKey,
+} from "./EncryptionFlow";
 import {
   CILICA_PLANS_URL,
   openInBrowser,
@@ -43,6 +50,8 @@ import {
   type useServerSignIn,
   useSignOut,
 } from "./hooks";
+import { PasswordSignIn } from "./PasswordSignIn";
+import { FEATURE_LABELS, SERVER_FEATURES, signUpLine } from "./plan";
 import {
   currentStep,
   keysStepCopy,
@@ -184,13 +193,64 @@ function SignInStep({
 }) {
   const { state } = signIn;
   const url = state.phase === "waiting" ? state.signIn.server.url : walk.url;
-  const restart = () => void signIn.start(url);
+  const restart = () => signIn.begin(url);
+  const back = (
+    <Button
+      variant="ghost"
+      icon={ArrowLeft}
+      onClick={() => {
+        signIn.cancel();
+        onBack();
+      }}
+    >
+      Back
+    </Button>
+  );
+
+  // Email and password (and a code) in the app, in one card under the server being signed in to
+  if (state.phase === "password" || state.phase === "code") {
+    const leave = () => {
+      signIn.cancel();
+      onBack();
+    };
+    const server = state.phase === "password" ? state.server : null;
+    const privacy =
+      "Your password never leaves this device. Nothing from your notes is sent until encryption is set up.";
+    return (
+      <>
+        <WalkHead
+          count={count}
+          title={state.phase === "code" ? "Enter your code" : "Sign in to Cilica"}
+          description={
+            state.phase === "code"
+              ? "Your account uses two-step verification. Enter the code from your authenticator app."
+              : "On a new device, your email and password are all it takes to open your notes."
+          }
+        />
+        <SettingsGroup footer={server ? `${signUpLine(server.sign_up)} ${privacy}` : privacy}>
+          {state.phase === "password" && (
+            <SignInServer
+              url={url}
+              name={server?.name ?? (walk.where === "cloud" ? "Cilica Cloud" : host(url))}
+              server={server}
+              onChange={leave}
+            />
+          )}
+          <div className="nt-settings-row">
+            <PasswordSignIn flow={signIn} />
+          </div>
+        </SettingsGroup>
+      </>
+    );
+  }
+
+  // A passkey, in the browser
   return (
     <>
       <WalkHead
         count={count}
         title="Sign in with your browser"
-        description={`${host(url)} opens in your browser. Sign in or create an account there, and this page moves on by itself.`}
+        description={`${host(url)} opens in your browser. Sign in with your passkey there, and this page moves on by itself.`}
       />
       <SettingsGroup footer="Nothing from your notes is sent yet. That happens once encryption is set up.">
         <div className="nt-settings-row nt-walk-signin">
@@ -211,20 +271,7 @@ function SignInStep({
           )}
         </div>
       </SettingsGroup>
-      <WalkActions
-        note={
-          <Button
-            variant="ghost"
-            icon={ArrowLeft}
-            onClick={() => {
-              signIn.cancel();
-              onBack();
-            }}
-          >
-            Back
-          </Button>
-        }
-      >
+      <WalkActions note={back}>
         {state.phase === "waiting" ? (
           <Button
             icon={ExternalLink}
@@ -246,6 +293,66 @@ function SignInStep({
           )
         )}
       </WalkActions>
+    </>
+  );
+}
+
+/**
+ * The server being signed in to, as the first rows of the sign-in card: its name beside a server
+ * mark, its address and version, and Change to pick another. Then, when it was looked up,
+ * everything Cilica can do there with a tick or a dash, and a word on trusting it.
+ */
+function SignInServer({
+  url,
+  name,
+  server,
+  onChange,
+}: {
+  url: string;
+  name: string;
+  /** What the lookup found; null for Cilica Cloud, which isn't looked up. */
+  server: ServerInfo | null;
+  onChange: () => void;
+}) {
+  return (
+    <>
+      <SettingsRow
+        label={
+          <ServerHeader
+            icon={Server}
+            name={name}
+            meta={
+              <>
+                <span className="t-mono">{host(url)}</span>
+                {server && <> · version {server.version}</>}
+              </>
+            }
+            action={
+              <Button size="sm" variant="ghost" onClick={onChange}>
+                Change
+              </Button>
+            }
+          />
+        }
+      >
+        {server && (
+          <OfferGrid
+            title="What it supports"
+            items={SERVER_FEATURES.map((feature) => ({
+              label: FEATURE_LABELS[feature],
+              on: server.features.includes(feature),
+            }))}
+          />
+        )}
+      </SettingsRow>
+      {server && (
+        <div className="nt-settings-row">
+          <Notice>
+            Only connect to a server you trust. It can't read your notes, but it does see who you
+            share with.
+          </Notice>
+        </div>
+      )}
     </>
   );
 }
@@ -366,15 +473,12 @@ function KeysStep({
   server: string;
 }) {
   const copy = keysStepCopy(status, THIS_DEVICE, server);
-  const locked =
-    status?.type === "needs_unlock" ||
-    status?.type === "awaiting_approval" ||
-    status?.type === "awaiting_passkey";
+  const locked = status?.type === "needs_unlock" || status?.type === "awaiting_passkey";
   return (
     <>
       <WalkHead count={count} title={copy.title} description={copy.description} />
       {locked ? (
-        <SettingsGroup footer={UNLOCK_FOOTER}>
+        <SettingsGroup>
           <UnlockRows status={status} flow={flow} />
         </SettingsGroup>
       ) : status?.type === "needs_set_up" ? (
@@ -420,39 +524,42 @@ function KeysStep({
   );
 }
 
-type LockedStatus = Extract<
-  EncryptionStatus,
-  { type: "needs_unlock" | "awaiting_approval" | "awaiting_passkey" }
->;
-type Way = "passkey" | "device" | "key";
+type LockedStatus = Extract<EncryptionStatus, { type: "needs_unlock" | "awaiting_passkey" }>;
+type Way = "password" | "passkey" | "key";
 
 /** The ways into a locked account as rows; picking one opens what it needs under it. */
 function UnlockRows({ status, flow }: { status: LockedStatus; flow: Flow }) {
+  const hasPassword = status.type === "needs_unlock" && status.has_password;
   const hasPasskey = status.type !== "needs_unlock" || status.has_passkey;
   const hasKey = status.type !== "needs_unlock" || status.has_recovery_key;
-  const [picked, setPicked] = useState<Way>(hasPasskey ? "passkey" : "device");
+  const first: Way = hasPassword ? "password" : hasPasskey ? "passkey" : "key";
+  const [picked, setPicked] = useState<Way>(first);
   // A wait that's under way shows under its own row
-  const way: Way =
-    status.type === "awaiting_approval"
-      ? "device"
-      : status.type === "awaiting_passkey"
-        ? "passkey"
-        : picked;
+  const way: Way = status.type === "awaiting_passkey" ? "passkey" : picked;
   const pick = (next: Way) => {
-    if (status.type !== "needs_unlock" && next !== way) flow.cancelApproval.mutate();
+    if (status.type === "awaiting_passkey" && next !== way) flow.cancelPasskey.mutate();
     setPicked(next);
   };
-  const failed = [flow.unlockWithPasskey, flow.requestApproval]
-    .map((mutation) => (mutation.isError ? toAppError(mutation.error) : null))
-    .find((error) => error && error.code !== "cancelled");
+  const failed = flow.unlockWithPasskey.isError ? toAppError(flow.unlockWithPasskey.error) : null;
 
   return (
     <>
       <ChoiceRows label="Ways to unlock">
+        {hasPassword && (
+          <ChoiceRow
+            label="Use your password"
+            tag="Quickest"
+            description="The password you sign in to your account with."
+            checked={way === "password"}
+            onSelect={() => pick("password")}
+          >
+            <EnterPassword flow={flow} size="sm" onBack={() => setPicked(first)} />
+          </ChoiceRow>
+        )}
         {hasPasskey && (
           <ChoiceRow
             label="Use your passkey"
-            tag="Quickest"
+            tag={hasPassword ? undefined : "Quickest"}
             description="Your browser opens. Touch your passkey there and you're in."
             checked={way === "passkey"}
             onSelect={() => pick("passkey")}
@@ -471,7 +578,7 @@ function UnlockRows({ status, flow }: { status: LockedStatus; flow: Flow }) {
                   >
                     Open the page again
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => flow.cancelApproval.mutate()}>
+                  <Button size="sm" variant="ghost" onClick={() => flow.cancelPasskey.mutate()}>
                     Cancel
                   </Button>
                 </span>
@@ -488,42 +595,6 @@ function UnlockRows({ status, flow }: { status: LockedStatus; flow: Flow }) {
             )}
           </ChoiceRow>
         )}
-        <ChoiceRow
-          label="Approve from another device"
-          tag={hasPasskey ? undefined : "Quickest"}
-          description="Open Cilica on a computer where your notes already open, check a code and choose Allow."
-          checked={way === "device"}
-          onSelect={() => pick("device")}
-        >
-          {status.type === "awaiting_approval" ? (
-            <>
-              <p>
-                On your other device, check that Cilica shows this code, then allow {THIS_DEVICE}.
-              </p>
-              <output
-                className="nt-signin-code"
-                aria-label={`Code ${status.pairing_code.split("").join(" ")}`}
-              >
-                {status.pairing_code}
-              </output>
-              <span className="nt-signin-actions">
-                <ConnectWaiting working={false}>Waiting for your other device.</ConnectWaiting>
-                <Button size="sm" variant="ghost" onClick={() => flow.cancelApproval.mutate()}>
-                  Cancel
-                </Button>
-              </span>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              variant="primary"
-              loading={flow.requestApproval.isPending}
-              onClick={() => flow.requestApproval.mutate()}
-            >
-              Ask another device
-            </Button>
-          )}
-        </ChoiceRow>
         {hasKey && (
           <ChoiceRow
             label="Use your recovery key"
@@ -536,17 +607,20 @@ function UnlockRows({ status, flow }: { status: LockedStatus; flow: Flow }) {
               size="sm"
               label="Hyphens and capitals don't matter."
               backLabel="Cancel"
-              onBack={() => setPicked(hasPasskey ? "passkey" : "device")}
+              onBack={() => setPicked(first)}
             />
           </ChoiceRow>
         )}
       </ChoiceRows>
-      {(status.type === "needs_unlock" && status.problem) || failed ? (
+      {(status.type === "needs_unlock" && status.problem) ||
+      (failed && failed.code !== "cancelled") ? (
         <div className="nt-settings-row">
           {status.type === "needs_unlock" && status.problem && (
             <EncryptionProblem>{status.problem}</EncryptionProblem>
           )}
-          {failed && <EncryptionProblem>{failed.message}</EncryptionProblem>}
+          {failed && failed.code !== "cancelled" && (
+            <EncryptionProblem>{failed.message}</EncryptionProblem>
+          )}
           <StartOverLink />
         </div>
       ) : null}

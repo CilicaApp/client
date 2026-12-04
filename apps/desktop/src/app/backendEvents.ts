@@ -206,9 +206,6 @@ function handle(queryClient: QueryClient, event: BackendEvent) {
       queryClient.setQueryData(qk.sync, event.status);
       void queryClient.invalidateQueries({ queryKey: qk.syncOverview });
       break;
-    case "device_approvals_changed":
-      queryClient.setQueryData(qk.deviceApprovals, event.requests);
-      break;
     case "sharing_changed":
       // The note's share dialog (or every one) and Shared with me
       void queryClient.invalidateQueries({

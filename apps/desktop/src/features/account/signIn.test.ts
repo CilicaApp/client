@@ -13,7 +13,7 @@ const server: ServerInfo = {
   url: "https://notes.example.com",
   name: "Home server",
   version: "0.1.0",
-  sign_in: { password: true, magic_link: false, passkey: true, social: [] },
+  sign_in: { password: true, passkey: true, social: [] },
   sign_up: "invite",
   features: ["sync"],
   links: { upgrade: null, billing: null, privacy: null, support: null },

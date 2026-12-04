@@ -1,8 +1,10 @@
 /**
  * Servers and accounts in the browser preview. Any address finds a server: `cloud.cilica.si` is
  * Cilica Cloud with a paid plan and operator links, anything else a self-hosted "Home server".
- * An address with "offline" in it can't be reached and one with "old" is too old. Sign-in is
- * approved by itself after a few seconds (declined when the address has "decline" in it).
+ * An address with "offline" in it can't be reached and one with "old" is too old. A password
+ * sign-in takes any email and password but "wrong"; an email with "2fa" in it then asks for a
+ * code, which takes anything but "000000". A browser (passkey) sign-in is approved by itself
+ * after a few seconds (declined when the address has "decline" in it).
  *
  * URL flags: `?signedIn` starts signed in to Cilica Cloud; `&plan=grace` or `&plan=lapsed`
  * shows a plan that has ended. `?fresh` makes signing in to Cilica Cloud create a new account: no
@@ -17,6 +19,7 @@ import type {
   AppError,
   BrowserSignIn,
   EntitlementState,
+  PasswordSignIn,
   ServerInfo,
 } from "@/ipc/types";
 import type { MockContext } from "./state";
@@ -67,7 +70,7 @@ function serverAt(url: string): ServerInfo {
     url,
     name: cloud ? "Cilica Cloud" : "Home server",
     version: "0.1.0",
-    sign_in: { password: true, magic_link: cloud, passkey: true, social: cloud ? ["google"] : [] },
+    sign_in: { password: true, passkey: true, social: cloud ? ["google"] : [] },
     sign_up: cloud ? "open" : "invite",
     features: cloud
       ? ["sync", "backup", "web_editor", "sharing", "transcription", "ai", "remote_tasks"]
@@ -211,18 +214,31 @@ function initialStatus(): AccountStatus {
 
 export function accountCommands(
   { emit }: Pick<MockContext, "emit">,
-  onChange: (status: AccountStatus) => void = () => {},
+  onChange: (status: AccountStatus, withPassword: boolean) => void = () => {},
 ) {
   const timers = new Timers();
   let status = initialStatus();
   let pending: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  let awaitingCode: ServerInfo | null = null;
 
   const finish = (id: string, error: AppError | null) =>
     emit({ type: "sign_in_finished", id, error });
-  const change = (next: AccountStatus) => {
+  const change = (next: AccountStatus, withPassword = false) => {
     status = next;
     emit({ type: "account_changed", status });
-    onChange(status);
+    onChange(status, withPassword);
+  };
+  const signInTo = (server: ServerInfo): AccountStatus => {
+    awaitingCode = null;
+    change(signedIn(detailsFor(server, "active", flag("fresh") !== null)), true);
+    return status;
+  };
+  const notSignedIn = () => {
+    if (status.type === "signed_in")
+      throw appError(
+        "conflict",
+        `You're signed in to ${status.connection.server_name}. Sign out first to use another server.`,
+      );
   };
 
   return {
@@ -242,12 +258,34 @@ export function accountCommands(
       return status;
     },
     accountInspectServer: (address: string): ServerInfo => serverAt(normalise(address)),
+    accountSignInWithPassword: (
+      address: string,
+      email: string,
+      password: string,
+    ): PasswordSignIn => {
+      notSignedIn();
+      const server = serverAt(normalise(address));
+      if (password === "wrong")
+        throw appError("permission_denied", "That email and password don't match.");
+      if (email.includes("2fa")) {
+        awaitingCode = server;
+        return { type: "needs_code", server };
+      }
+      return { type: "signed_in", status: signInTo(server) };
+    },
+    accountVerifyCode: (code: string, _backup: boolean): AccountStatus => {
+      if (!awaitingCode)
+        throw appError("invalid", "That sign-in has ended. Sign in again with your password.");
+      if (code.trim() === "000000")
+        throw appError("invalid", "That code isn't right. Check it and try again.");
+      return signInTo(awaitingCode);
+    },
+    accountCancelCode: (): null => {
+      awaitingCode = null;
+      return null;
+    },
     accountStartSignIn: (address: string): BrowserSignIn => {
-      if (status.type === "signed_in")
-        throw appError(
-          "conflict",
-          `You're signed in to ${status.connection.server_name}. Sign out first to use another server.`,
-        );
+      notSignedIn();
       const server = serverAt(normalise(address));
       if (pending) {
         timers.stop(pending.timer);

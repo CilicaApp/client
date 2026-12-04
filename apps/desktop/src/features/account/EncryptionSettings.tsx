@@ -1,9 +1,9 @@
 /**
  * Settings › Account and sync, signed in: the end-to-end encryption row (with the flow to set it
  * up or unlock this computer) that opens the Sync group, a notice while this device holds the
- * only copy of the keys, the ways to unlock (passkeys with Add and Remove, and the recovery key
- * with Make a new one) and the account's devices with Remove. The page arranges them; the
- * encryption flow's state is shared, so the page owns it and passes it in.
+ * only copy of the keys, the ways to unlock besides the password (passkeys with Add and Remove,
+ * and the recovery key with Make a new one) and the account's devices with Remove. The page
+ * arranges them; the encryption flow's state is shared, so the page owns it and passes it in.
  */
 import {
   CircleCheck,
@@ -40,9 +40,9 @@ import {
   useRemovePasskey,
 } from "./useEncryption";
 
-/** What signing in without unlocking means, under the Sync group until this computer unlocks. */
+/** What opens notes on a new device, under the Sync group until this computer unlocks. */
 export const UNLOCK_FOOTER =
-  "Signing in is not unlocking: your password never opens your notes, only your passkeys, your devices and your recovery key do.";
+  "Your password opens your notes when password unlock is on. Your passkeys and your recovery key always can. The server never sees any of them.";
 
 /** End-to-end encryption: its state, and the flow to set it up or unlock while it isn't ready. */
 export function EncryptionRow({ status, flow }: { status: EncryptionStatus; flow: Flow }) {
@@ -82,14 +82,15 @@ export function EncryptionRow({ status, flow }: { status: EncryptionStatus; flow
 }
 
 /**
- * Passkeys and the recovery key, the ways to unlock notes on a new computer or browser. The
- * recovery key row waits while a new key is being saved (the flow shows it in the Sync group).
+ * Passkeys and the recovery key, the ways besides the password to unlock notes on a new computer
+ * or browser. The password always unlocks, so it has no row. The recovery key row waits while a
+ * new key is being saved (the flow shows it in the Sync group).
  */
 export function UnlockGroup({ flow, recovery }: { flow: Flow; recovery: boolean }) {
   return (
     <SettingsGroup
-      title="Passkeys and recovery key"
-      footer="Both unlock your notes on a new computer or browser. A passkey takes one touch: Touch ID, Windows Hello, your phone or a security key."
+      title="Ways to unlock"
+      footer="Signing in with your password opens your notes on a new computer or browser. A passkey or your recovery key does too. A passkey takes one touch: Touch ID, Windows Hello, your phone or a security key."
     >
       <PasskeyRows />
       {recovery && <RecoveryKeyRow flow={flow} />}
@@ -191,7 +192,7 @@ export function Devices() {
                 {device.this_device && <Chip>This device</Chip>}
                 {!device.verified && (
                   <Chip tone="danger" icon={ShieldAlert}>
-                    Not approved by you
+                    Not added by you
                   </Chip>
                 )}
               </span>
@@ -199,7 +200,7 @@ export function Devices() {
             description={
               device.verified
                 ? deviceLine(device)
-                : `${deviceLine(device)} None of your devices approved it. Remove it unless you know why it's here.`
+                : `${deviceLine(device)} None of your devices added it. Remove it unless you know why it's here.`
             }
             control={
               // The web editor removes only itself, by signing out
@@ -221,7 +222,7 @@ export function Devices() {
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
         title={`Remove ${removing?.name ?? "this device"}?`}
-        body={`${removing?.name ?? "It"} is signed out and can't read anything new. Notes already on it stay there. To use it again, approve it from one of your devices or use your recovery key.`}
+        body={`${removing?.name ?? "It"} is signed out and can't read anything new. Notes already on it stay there. To use it again, sign in on it and unlock it with your password, a passkey or your recovery key.`}
         confirmLabel="Remove"
         destructive
         onConfirm={() => {

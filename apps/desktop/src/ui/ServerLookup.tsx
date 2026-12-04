@@ -1,10 +1,10 @@
 /**
  * Looking up a server by its address (Settings › Account and sync › Your own server): one tall
- * field with the button inside it, the checks a lookup makes ticking by, and the server it found
- * laid out in order: who it is, everything it could offer with a tick or a dash, then who can join
- * beside Sign in. Presentational only; the account feature owns the lookup.
+ * field with the button inside it and the checks a lookup makes ticking by; then, on the sign-in
+ * step, the server it found: who it is and everything it could offer with a tick or a dash.
+ * Presentational only; the account feature owns the lookup.
  */
-import { Check, CircleAlert, Minus } from "lucide-react";
+import { Check, CircleAlert, type LucideIcon, Minus } from "lucide-react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { Button } from "./Button";
 import { Collapse } from "./Collapse";
@@ -103,18 +103,28 @@ export function LookupChecks({
   );
 }
 
-/** Who the server is: its name large, its address and version under it, and a way back. */
+/**
+ * Who the server is: its name large, its address and version under it, and a way back. With
+ * `icon`, a tinted mark leads it, so the server stands out at the top of a step (signing in).
+ */
 export function ServerHeader({
   name,
   meta,
+  icon,
   action,
 }: {
   name: string;
   meta: ReactNode;
+  icon?: LucideIcon;
   action?: ReactNode;
 }) {
   return (
     <div className="nt-server-head">
+      {icon && (
+        <span className="nt-server-mark" aria-hidden="true">
+          <Icon icon={icon} size="md" />
+        </span>
+      )}
       <div className="nt-server-who">
         <strong>{name}</strong>
         <span>{meta}</span>
@@ -148,16 +158,6 @@ export function OfferGrid({
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-/** The last line of a found server: who can join, and the way in beside it. */
-export function ServerJoin({ children, action }: { children: ReactNode; action: ReactNode }) {
-  return (
-    <div className="nt-server-join">
-      <p>{children}</p>
-      {action}
     </div>
   );
 }

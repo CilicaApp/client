@@ -1,18 +1,16 @@
 /**
  * The encryption flow after signing in, shared by the setup step and Settings › Account and
  * sync: make the account's keys on its first device (by itself: encryption isn't optional, so
- * there's nothing to ask), unlock a new device (a passkey, approval from another device, or the
- * recovery key), continue after the account started over, and show a recovery key until the
+ * there's nothing to ask), unlock a new device (the password, a passkey, or the recovery key), continue after the account started over, and show a recovery key until the
  * person confirms they saved it. Renders nothing when there is nothing to do.
  */
 import { CircleAlert, Copy, Download, KeyRound, RotateCw } from "lucide-react";
 import { useId, useState } from "react";
-import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { errorMessage, toAppError } from "@/ipc/client";
 import type { EncryptionStatus } from "@/ipc/types";
 import { matchesLastGroup, recoveryKeyGroups, recoveryKeyShape } from "@/lib/recoveryKey";
 import { toast } from "@/lib/toast";
-import { Button, Field, Icon, RecoveryKeyPanel, SignInCodePanel, Spinner } from "@/ui";
+import { Button, Field, Icon, RecoveryKeyPanel, Spinner } from "@/ui";
 import { StartOverLink, UnlockChoices, WaitingForPasskey } from "./UnlockChoices";
 import { type EncryptionFlow as Flow, saveRecoveryKeyFile, useAutoSetUp } from "./useEncryption";
 
@@ -41,7 +39,6 @@ export function EncryptionFlow({
     case "started_over":
       return <StartedOver flow={flow} size={size} />;
     case "needs_unlock":
-    case "awaiting_approval":
     case "awaiting_passkey":
       return <Unlock status={status} flow={flow} size={size} />;
     case "ready":
@@ -228,57 +225,90 @@ export function SaveRecoveryKey({
 
 // ───────── A new device ─────────
 
-/** Unlocks this device: a passkey, approval from another device, or the recovery key. */
+/** Unlocks this device: the password, a passkey, or the recovery key. */
 function Unlock({
   status,
   flow,
   size,
 }: {
-  status: Extract<
-    EncryptionStatus,
-    { type: "needs_unlock" | "awaiting_approval" | "awaiting_passkey" }
-  >;
+  status: Extract<EncryptionStatus, { type: "needs_unlock" | "awaiting_passkey" }>;
   flow: Flow;
   size: "sm" | "md";
 }) {
-  const [usingKey, setUsingKey] = useState(false);
+  const [typing, setTyping] = useState<"recovery_key" | "password" | null>(null);
+  const back = () => setTyping(null);
 
-  if (usingKey)
-    return <EnterRecoveryKey flow={flow} size={size} onBack={() => setUsingKey(false)} />;
-
+  if (typing === "recovery_key") return <EnterRecoveryKey flow={flow} size={size} onBack={back} />;
+  if (typing === "password") return <EnterPassword flow={flow} size={size} onBack={back} />;
   if (status.type === "awaiting_passkey") return <WaitingForPasskey flow={flow} />;
 
-  if (status.type === "awaiting_approval") {
-    return (
-      <SignInCodePanel
-        code={status.pairing_code}
-        hint={`On one of your other devices, open Cilica and check it shows this code, then allow ${THIS_DEVICE}.`}
-        waiting="Waiting for approval…"
-        actions={
-          <>
-            <Button
-              size={size}
-              variant="secondary"
-              icon={KeyRound}
-              onClick={() => setUsingKey(true)}
-            >
-              Use your recovery key instead
-            </Button>
-            <Button
-              size={size}
-              variant="ghost"
-              loading={flow.cancelApproval.isPending}
-              onClick={() => flow.cancelApproval.mutate()}
-            >
-              Cancel
-            </Button>
-          </>
-        }
-      />
-    );
-  }
+  return (
+    <UnlockChoices
+      status={status}
+      flow={flow}
+      onRecoveryKey={() => setTyping("recovery_key")}
+      onPassword={() => setTyping("password")}
+    />
+  );
+}
 
-  return <UnlockChoices status={status} flow={flow} onRecoveryKey={() => setUsingKey(true)} />;
+/** The account's password, to unlock without signing in again. */
+export function EnterPassword({
+  flow,
+  size,
+  onBack,
+}: {
+  flow: Flow;
+  size: "sm" | "md";
+  onBack: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const fieldId = useId();
+  const failed = flow.unlockWithPassword.isError
+    ? toAppError(flow.unlockWithPassword.error).message
+    : null;
+  const unlock = () => {
+    if (typed) flow.unlockWithPassword.mutate(typed);
+  };
+
+  return (
+    <div className="nt-recovery-form">
+      <label htmlFor={fieldId} className="nt-signin-hint">
+        Enter the password you sign in to your account with.
+      </label>
+      <Field
+        id={fieldId}
+        size={size}
+        type="password"
+        autoComplete="current-password"
+        icon={KeyRound}
+        value={typed}
+        autoFocus
+        error={failed}
+        onChange={(e) => {
+          setTyped(e.target.value);
+          if (flow.unlockWithPassword.isError) flow.unlockWithPassword.reset();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") unlock();
+        }}
+      />
+      <div className="nt-signin-actions">
+        <Button
+          size={size}
+          variant="primary"
+          disabled={!typed}
+          loading={flow.unlockWithPassword.isPending}
+          onClick={unlock}
+        >
+          Unlock
+        </Button>
+        <Button size={size} variant="ghost" onClick={onBack}>
+          Back
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 /** The recovery key field: says what's missing as the person types, then unlocks. */
@@ -322,7 +352,7 @@ export function EnterRecoveryKey({
         value={typed}
         autoFocus
         error={hint ?? failed}
-        placeholder="7K3M-Q9WD-2HXR-…"
+        placeholder="XXXX-XXXX-XXXX-…"
         onChange={(e) => {
           setTyped(e.target.value);
           if (flow.recover.isError) flow.recover.reset();

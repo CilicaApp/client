@@ -1,7 +1,6 @@
 /**
- * End-to-end encryption and devices on screen. The status, the devices and the requests to
- * approve are kept fresh by `encryption_changed` and `device_approvals_changed` (see
- * app/backendEvents.ts). A recovery key lives only in the state of the flow that asked for it,
+ * End-to-end encryption and devices on screen. The status is kept fresh by `encryption_changed`
+ * (see app/backendEvents.ts). A recovery key lives only in the state of the flow that asked for it,
  * until the person confirms they saved it.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,8 +29,9 @@ export function useEncryptionStatus(check = false) {
 }
 
 /**
- * Everything the encryption flow does, shared by the setup step and Settings: set up, unlock by
- * approval or recovery key, show a recovery key until it is confirmed, and check the keys again.
+ * Everything the encryption flow does, shared by the setup step and Settings: set up, unlock with
+ * the password, a passkey or the recovery key, show a recovery key until it is confirmed, and
+ * check the keys again.
  */
 export function useEncryptionFlow() {
   const queryClient = useQueryClient();
@@ -60,12 +60,12 @@ export function useEncryptionFlow() {
       setRecoveryKey(null);
     },
   });
-  const requestApproval = useMutation({
-    mutationFn: () => api.encryptionRequestApproval(),
+  const unlockWithPassword = useMutation({
+    mutationFn: (password: string) => api.encryptionUnlockWithPassword(password),
     onSuccess: settle,
   });
-  const cancelApproval = useMutation({
-    mutationFn: () => api.encryptionCancelApproval(),
+  const cancelPasskey = useMutation({
+    mutationFn: () => api.encryptionCancelPasskey(),
     onSuccess: settle,
   });
   const recover = useMutation({
@@ -98,8 +98,8 @@ export function useEncryptionFlow() {
     setUp,
     newRecoveryKey,
     confirmRecoveryKey,
-    requestApproval,
-    cancelApproval,
+    unlockWithPassword,
+    cancelPasskey,
     recover,
     unlockWithPasskey,
     startFresh,
@@ -214,32 +214,4 @@ export function useRemovePasskey() {
         description: errorMessage(error),
       }),
   });
-}
-
-/** New devices waiting for this one to approve them. */
-export function useDeviceApprovals() {
-  return useQuery({
-    queryKey: qk.deviceApprovals,
-    queryFn: () => api.devicesApprovals(),
-    staleTime: Infinity,
-  });
-}
-
-/** Approve or deny a new device; the list comes back without it. */
-export function useAnswerDevice() {
-  const queryClient = useQueryClient();
-  const onSuccess = (requests: Awaited<ReturnType<typeof api.devicesApprovals>>) =>
-    queryClient.setQueryData(qk.deviceApprovals, requests);
-  const approve = useMutation({
-    mutationFn: (id: string) => api.devicesApprove(id),
-    onSuccess: (requests) => {
-      onSuccess(requests);
-      void queryClient.invalidateQueries({ queryKey: qk.devices });
-    },
-  });
-  const deny = useMutation({
-    mutationFn: (id: string) => api.devicesDeny(id),
-    onSuccess,
-  });
-  return { approve, deny };
 }

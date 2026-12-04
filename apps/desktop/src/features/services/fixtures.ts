@@ -13,7 +13,11 @@ export const SONIOX: TranscriptionService = {
   live_speakers: true,
 };
 
-export const READY: EncryptionStatus = { type: "ready", recovery_key_saved: true };
+export const READY: EncryptionStatus = {
+  type: "ready",
+  recovery_key_saved: true,
+  password_unlock: false,
+};
 
 /** Signed in to a server offering both services, on a plan with `included`. */
 export function signedIn(
@@ -25,7 +29,7 @@ export function signedIn(
       url: "https://cloud.cilica.si",
       name: "Cilica Cloud",
       version: "1",
-      sign_in: { password: true, magic_link: false, passkey: true, social: [] },
+      sign_in: { password: true, passkey: true, social: [] },
       sign_up: "open",
       features: ["sync", "transcription", "ai"],
       links: { upgrade: "https://cilica.si/pricing", billing: null, privacy: null, support: null },

@@ -437,17 +437,29 @@ export function SetupApp({
 export function SetupField({
   label,
   htmlFor,
+  aside,
   children,
 }: {
   label: string;
   htmlFor: string;
+  /** Something small at the end of the label's line (Forgot password?). */
+  aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className="nt-setup-field">
-      <label className="nt-setup-label" htmlFor={htmlFor}>
-        {label}
-      </label>
+      {aside ? (
+        <div className="nt-setup-label-row">
+          <label className="nt-setup-label" htmlFor={htmlFor}>
+            {label}
+          </label>
+          {aside}
+        </div>
+      ) : (
+        <label className="nt-setup-label" htmlFor={htmlFor}>
+          {label}
+        </label>
+      )}
       {children}
     </div>
   );
@@ -476,7 +488,7 @@ export function SetupWarning({ icon, children }: { icon: LucideIcon; children: R
 }
 
 /**
- * A way forward the person picks from (Approve from another device, Use your recovery key): the
+ * A way forward the person picks from (Use your password, Use your recovery key): the
  * permission button's shape without its granted state. `primary` takes the accent. `art`, on the
  * browser pages, draws a pixel illustration in place of the icon.
  */
@@ -527,11 +539,6 @@ export function SetupOption({
   );
 }
 
-/** A small heading over a group inside a step ("How do you want to unlock?"). */
-export function SetupLabel({ children }: { children: ReactNode }) {
-  return <h3 className="nt-setup-sublabel">{children}</h3>;
-}
-
 /** Numbered things to do, in order, each with a line under it and room for more (a code). */
 export function SetupHowTo({ children }: { children: ReactNode }) {
   return <ol className="nt-setup-howto">{children}</ol>;
@@ -555,48 +562,6 @@ export function SetupHowToStep({
         {children}
       </span>
     </li>
-  );
-}
-
-/** A place in `SetupKeyPath`: its illustration, what it is, and what it holds (a chip). */
-export interface SetupKeyStop {
-  art: PixelArtName;
-  title: string;
-  state: ReactNode;
-}
-
-/**
- * Where the keys and the notes are, left to right: the devices that hold the keys, the server that
- * stores notes it can't read, and here. Locks between the stops say notes only travel encrypted.
- * Stacks on narrow screens.
- */
-export function SetupKeyPath({
-  label,
-  stops,
-  link,
-}: {
-  label: string;
-  stops: readonly SetupKeyStop[];
-  /** The icon on each link between stops (a padlock). */
-  link: LucideIcon;
-}) {
-  return (
-    <figure className="nt-setup-keypath" aria-label={label}>
-      {stops.map((stop, index) => (
-        <div key={stop.title} className="nt-setup-keypath-part">
-          {index > 0 && (
-            <span className="nt-setup-keypath-link" aria-hidden>
-              <Icon icon={link} size="sm" />
-            </span>
-          )}
-          <div className="nt-setup-keypath-stop">
-            <PixelArt name={stop.art} size="md" />
-            <span className="nt-setup-keypath-title">{stop.title}</span>
-            {stop.state}
-          </div>
-        </div>
-      ))}
-    </figure>
   );
 }
 
