@@ -80,3 +80,31 @@ describe("the web editor once its notes are open", () => {
     expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
   });
 });
+
+describe("the web editor while it opens", () => {
+  it("says it's opening only once the check takes a noticeable moment", () => {
+    vi.useFakeTimers();
+    try {
+      // The check never finishes here, as on a slow connection
+      vi.spyOn(api, "encryptionStatus").mockReturnValue(new Promise(() => {}));
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <WebGate>
+            <p>Your notes</p>
+          </WebGate>
+        </QueryClientProvider>,
+      );
+
+      // A quick check, such as after signing in, finishes before anything shows
+      act(() => vi.advanceTimersByTime(399));
+      expect(screen.queryByText("Opening your notes")).not.toBeInTheDocument();
+
+      // A slow one says what's happening
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByText("Opening your notes")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

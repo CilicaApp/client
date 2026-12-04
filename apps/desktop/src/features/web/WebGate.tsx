@@ -21,8 +21,8 @@ import {
   SaveRecoveryKey,
 } from "@/features/account/EncryptionFlow";
 import { encryptionSummary, startedOverLine } from "@/features/account/encryption";
-import { unlockReason } from "@/features/account/setup";
 import { useAccountStatus, useSignOut } from "@/features/account/hooks";
+import { unlockReason } from "@/features/account/setup";
 import { UnlockChoices } from "@/features/account/UnlockChoices";
 import {
   type EncryptionFlow,
@@ -102,8 +102,21 @@ function Screen({
 /** What the loader builds while the keys are checked: find them, check them, open the notes. */
 const OPENING_SHAPES = ["key", "lock", "note"] as const;
 
-/** While the editor starts and checks this browser's keys. */
+/**
+ * How long the editor may take to start before it says so. Signing in usually hands the keys over,
+ * so the check is done well inside this and a loader would only blink.
+ */
+const OPENING_GRACE_MS = 400;
+
+/** While the editor starts and checks this browser's keys, once that takes a noticeable moment. */
 function Opening() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), OPENING_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!slow) return null;
   return (
     <ScenePage kind="wait" title="Opening…">
       <SceneWait
