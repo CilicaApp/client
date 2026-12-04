@@ -18,10 +18,8 @@ First-run setup is its own small window (560 × 700, fixed size), not a dialog. 
 - `SetupChoice` in `SetupChoices`: radio cards (providers, typefaces); the chosen one gets a 1.5px `accent` ring. `font` sets the preview in that note typeface.
 - `SetupApp` in `SetupApps`: an app found on this computer, its logo and count, with a check that springs in when picked.
 - `SetupField` and `SetupFieldRow`: a label above every field, and a field with its button beside it (Save key, Connect).
-- `SetupOption`: the permission button's shape for a way forward the person picks (Use your passkey, Approve from another device, Use your recovery key), with an optional tag ("Quickest"). The one to suggest takes the accent; the rest are glass. On the browser pages `art` draws a 48×40 pixel illustration in place of the icon.
-- `SetupLabel`: a 12.5px heading in `ink-2` over a group ("How do you want to unlock?").
+- `SetupOption`: the permission button's shape for a way forward the person picks (Use your password, Use your passkey, Use your recovery key), with an optional tag ("Quickest"). The one to suggest takes the accent; the rest are glass. On the browser pages `art` draws a 48×40 pixel illustration in place of the icon.
 - `SetupHowTo` and `SetupHowToStep`: numbered things to do, each number in a 22px `fill-press` circle, with a line under each and room for a code to compare.
-- `SetupKeyPath`: where the keys are, as a raised card: your devices, the server and this browser, each a bare 48×40 pixel illustration (laptop, server, browser) with a chip saying what it holds, linked by hairlines broken by a padlock. Under 520px it stacks into rows, the links upright under the illustrations.
 
 **Background work** (`SetupTask`): pills along the bottom edge for downloads and imports that keep going while you move on, with a ring that fills (spinning while the size is unknown). They spring in on `--spring-bouncy` and leave when the work finishes; the finished toast says so.
 

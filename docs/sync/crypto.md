@@ -36,6 +36,7 @@ X25519 secrets are 32 random bytes, clamped when used (RFC 7748). Public keys ar
 | Recovery secret        | 32 random bytes                               | First device                         | Never. Shown once to the person                                                             |
 | Link secret            | 32 random bytes                               | Owner's device                       | Never in the clear. Lives in the URL fragment; sealed under the space key for members (§16) |
 | Record-id key          | HKDF-Extract of the generation-0 account keys | First device                         | Never. Every device holds it in its bundle (§15)                                            |
+| Password key           | X25519 derived from the OPAQUE export key     | The device that turns it on          | Public half in its certificate (§20); the server never sees the password or the export key |
 
 ## Constructions
 
@@ -57,13 +58,13 @@ Clients trust a device's keys only through a certificate that verifies under the
 
 Version 2 (current) seals the account's **bundle** (§15) instead of the bare keys, with `info = "cilica/account-keys/v2" || account_id || device_id`. Openers try v2, then v1 (which is the bare keys of generation 0). Version 1 is described here:
 
-When a device is approved, an existing device HPKE-seals to the new device's encryption key:
+When a rotation (§15) hands the account's keys to one of its other devices, the rotating device HPKE-seals to that device's encryption key:
 
 - `info = "cilica/account-keys/v1" || account_id || device_id`
 - plaintext = `account_sign_seed(32) || account_enc_secret(32)`
 - output: `enc(32) || ciphertext`
 
-The sending device only seals to a certificate its own account key signed. HPKE base mode doesn't authenticate the sender, so the receiving device checks that the public keys derived from the opened secrets are the account's published (or pinned) keys, and rejects them otherwise. The same check applies after opening the recovery and vault wraps.
+The sending device only seals to a device whose certificate its account key signed. HPKE base mode doesn't authenticate the sender, so the receiving device checks that the public keys derived from the opened secrets are the account's published (or pinned) keys, and rejects them otherwise. The same check applies after opening the recovery and vault wraps.
 
 ### 3. Recovery wrap
 
@@ -181,16 +182,9 @@ When a registered device signs in again (its old session ended), it re-attaches 
 
 Replaying a signature within the five minutes only repeats the same rebind, so the server doesn't track used challenges.
 
-### 13. Pairing code
+### 13. Pairing code (removed)
 
-When a new device asks to join an account (§2), both devices show a pairing code derived from the new device's public keys, and the person checks they match before approving:
-
-```
-digest = SHA-256("cilica/pairing/v1" || account_id || new_device_id || new_device_sign_pk || new_device_enc_pk)
-code   = the first 4 bytes of digest as a big-endian u32, modulo 1,000,000, shown as six digits in two groups of three
-```
-
-The existing device computes it from the request the server relays; the new device computes it from its own keys. A server that swapped in keys of its own would make the codes differ, so approving a matching code means the account keys are sealed to the device the person is holding. The approving device must not offer an Approve button until the person has confirmed the codes match.
+Earlier builds let a new device join by being approved from another device, which both showed a six-digit pairing code. That way in is gone: a new device unlocks with the password (§20), a passkey (§11) or the recovery key (§3), and certifies itself. The number stays unused so the others keep theirs.
 
 ### 14. Record ids
 
@@ -220,7 +214,7 @@ Members reach the epoch-0 key through the epoch chain (§5), so the ids never ch
 
 Removing a device must leave it unable to read anything new or to act as the account, but it holds the account keys. So removing a device moves the account to new keys, generation `g + 1` (generation 0 is set-up's).
 
-**The bundle** every device holds (and §2 v2 and §3 v2 seal): `generation(u32) || sign_seed(32) || enc_secret(32) || record_id_key(32) || recovery_pk(32)`, 132 bytes, `recovery_pk` all zeros when this device doesn't know the recovery public key (devices that set up the account, made a recovery key, recovered with one, or were approved by one that knew it, do).
+**The bundle** every device holds (and §2 v2 and §3 v2 seal): `generation(u32) || sign_seed(32) || enc_secret(32) || record_id_key(32) || recovery_pk(32)`, 132 bytes, `recovery_pk` all zeros when this device doesn't know the recovery public key (devices that set up the account, made a recovery key, recovered with one, or were handed the bundle by one that knew it, do).
 
 **The statement**, signed by the old signing key (which ties it to what was pinned) and by the new one (which proves it's held):
 
@@ -230,13 +224,13 @@ message   = "cilica/account-rotation/v1" || fields
 statement = fields || old_signature(64) || new_signature(64)        212 bytes
 ```
 
-The removing device sends, in one request (`POST /api/v1/keys/rotate`): the statement; a new certificate (§1) under the new key for every current device; the new bundle sealed (§2 v2) to every other current device, which each collects once (`GET /api/v1/keys/handoff`); the bundle sealed for recovery (§3 v2), or nothing when it doesn't know the recovery public key, in which case the server drops the old wrap (it would only open keys the account replaced) and the app asks the person to make a new recovery key; and the personal space's next epoch granted to the new encryption key (§4, §5). The server checks both signatures and every certificate and stores the keys each statement moved from beside it. Every shared space the account belongs to is marked for a new key (§17), because its current key was sealed to keys the removed device holds; its owner's next device online rotates it.
+The removing device sends, in one request (`POST /api/v1/keys/rotate`): the statement; a new certificate (§1) under the new key for every current device; the new bundle sealed (§2 v2) to every other current device, which each collects once (`GET /api/v1/keys/handoff`); the password's key certified again under the new key and the new bundle sealed to it (§20), required while password unlock is on; the bundle sealed for recovery (§3 v2), or nothing when it doesn't know the recovery public key, in which case the server drops the old wrap (it would only open keys the account replaced) and the app asks the person to make a new recovery key; and the personal space's next epoch granted to the new encryption key (§4, §5). The server checks both signatures and every certificate and stores the keys each statement moved from beside it. Every shared space the account belongs to is marked for a new key (§17), because its current key was sealed to keys the removed device holds; its owner's next device online rotates it.
 
 **Following a rotation.** A device or contact that pinned keys at generation `p` follows the statements from there: each must verify under the keys before it, in order, ending at the published keys. A device then opens its handoff and checks the bundle's keys and generation are the ones it reached. Anything else is a key change that didn't verify, and stops everything (§10, Pinned contacts).
 
-**Starting over.** Someone who lost every device, unlocking passkey and recovery key can delete everything encrypted and their keys (`POST /api/v1/keys/start-over`). The key directory then reports `startedOverAt`. A device whose pinned keys are gone or don't follow from the pin, while `startedOverAt` is set, shows `started_over` instead of `keys_changed`: it says the notes were deleted and when, and does nothing until the person continues (`encryption_start_fresh`). Continuing forgets the pin and the keys held there, and checks again: the device makes new keys as the first device, or unlocks when another device already did. A server could claim a start-over it didn't have, so the device never continues by itself: the person sees the claim with its time, and the server emails them every time it really happens. When the account has no keys, the device makes its own, which the server can't read. When another device already made new ones, this one unlocks as any new device does (approval with the pairing code, the recovery key or a passkey). Without `startedOverAt`, a missing or unrelated key is still a key change. The browser that started over wipes its vault, so it goes straight to making new keys.
+**Starting over.** Someone who lost every device, their password unlock, every unlocking passkey and the recovery key can delete everything encrypted and their keys (`POST /api/v1/keys/start-over`). The key directory then reports `startedOverAt`. A device whose pinned keys are gone or don't follow from the pin, while `startedOverAt` is set, shows `started_over` instead of `keys_changed`: it says the notes were deleted and when, and does nothing until the person continues (`encryption_start_fresh`). Continuing forgets the pin and the keys held there, and checks again: the device makes new keys as the first device, or unlocks when another device already did. A server could claim a start-over it didn't have, so the device never continues by itself: the person sees the claim with its time, and the server emails them every time it really happens. When the account has no keys, the device makes its own, which the server can't read. When another device already made new ones, this one unlocks as any new device does (the password, a passkey or the recovery key). Without `startedOverAt`, a missing or unrelated key is still a key change. The browser that started over wipes its vault, so it goes straight to making new keys.
 
-**Which devices are current.** A device is current while its certificate verifies under the account's current generation. Only current devices are certified again and sealed the new bundle at a rotation, approve others, and grant the personal space's keys; the device rotating seals to no other. A certificate of an older generation still verifies under the generation it names, so what that device wrote before still opens, but it makes the device nothing more: every device still on the account was certified again at the last rotation, so a removed device a server goes on listing as current is caught by its certificate. Until the rotation after a removal goes through, though, the removed device's certificate is still of the current generation. So each device also keeps the ids of the devices it saw removed (removed there, or listed under `removedDevices`) and never takes one as current again, whatever its certificate. The removing device records the removal before asking the server, so a rotation that failed and is tried later, even after a restart, still leaves it out. A device rejoining gets a new id, so this never stands in the way of adding a computer back.
+**Which devices are current.** A device is current while its certificate verifies under the account's current generation. Only current devices are certified again and sealed the new bundle at a rotation, and grant the personal space's keys; the device rotating seals to no other. A certificate of an older generation still verifies under the generation it names, so what that device wrote before still opens, but it makes the device nothing more: every device still on the account was certified again at the last rotation, so a removed device a server goes on listing as current is caught by its certificate. Until the rotation after a removal goes through, though, the removed device's certificate is still of the current generation. So each device also keeps the ids of the devices it saw removed (removed there, or listed under `removedDevices`) and never takes one as current again, whatever its certificate. The removing device records the removal before asking the server, so a rotation that failed and is tried later, even after a restart, still leaves it out. A device rejoining gets a new id, so this never stands in the way of adding a computer back.
 
 **What the removed device can still do.** It keeps what it could already read. It can't open grants at new epochs (sealed to the new key), can't certify devices anyone accepts (certificates must verify under the generation they name, and new ones under the current one), and can't rotate (the server only takes statements signed by the current key). Certificates of older generations still verify, so what removed devices wrote before still opens. With a server that colludes with it, it could still write content under epochs it holds the key for; clients verify signatures, not the server's clock, so that limit is inherent to any system that keeps history readable.
 
@@ -293,6 +287,33 @@ An owner's device hands the key to someone waiting (§4), whom the roster still 
 
 - the statement verifies under the certified signing key (§1) of a device of an account that has owned the space (so statements outlive a transfer), for this space, the email the entry lists and the role it asks for: the key goes at that role; or
 - the verified roster (§17) shows them with a grant at an earlier epoch (a re-grant after their keys changed and the owner confirmed them, say): the key goes at no more than the role of their latest such grant, the role the entry asks for, and editor.
+
+### 20. Password unlock
+
+Signing in with the account's password on a new browser or computer also unlocks it, without another device, a passkey or the recovery key. The password never leaves the device, and the server can't use what it stores to try passwords offline or to open the keys.
+
+**OPAQUE.** Servers sign people in with OPAQUE (RFC 9807), and clients run its client side: `crates/crypto` (`opaque.rs`, on opaque-ke 4) natively and in the web core, the server's sign-in pages through `@serenity-kit/opaque` 1.1.0, which wraps the same library. Every side uses this suite, byte for byte:
+
+- OPRF and key exchange on Ristretto255, triple Diffie-Hellman with SHA-512
+- key stretching with Argon2id v0x13, `t = 3`, `m = 65536` KiB, `p = 4` (RFC 9106 §4, the second recommendation), over the OPRF output with an all-zero 16-byte salt and an output as long as its input
+- no custom identifiers (both default to the public keys)
+- messages are opaque-ke's serialization, sent as unpadded base64url; the export key is 64 bytes
+
+A sign-in is `POST /api/auth/opaque/login` then `/opaque/login/finish` (server-api.md). The client finishes the login itself and gets the **export key**, which only the right password produces and the server never sees; the server answers a proof, which signs in once.
+
+**The password key and the wrap**, like a passkey's (§11):
+
+- `password_kem_secret = HKDF-SHA256(ikm = export_key(64), salt = account_id, info = "cilica/password-kem/v1")`; its X25519 public key is the **password key**
+- **Password certificate**, signed by the account signing key: `account_id(16) || password_pk(32) || created_at_ms(u64) || signature(64)`, 120 bytes, the signature over `"cilica/password-cert/v1" ||` the fields before it
+- **Wrap**: the account bundle (§15) HPKE-sealed to the password key, `info = "cilica/password/v1" || account_id`, 180 bytes for the 132-byte bundle
+
+The server keeps one certificate and wrap per account (`/api/v1/keys/password`). A device only opens the wrap, or seals a new bundle to the password key, once the certificate verifies under the account keys it pinned (or followed, §15), so a server can't put in a key of its own. Opening checks the bundle holds the account's keys at the published generation, as for §2. The device that opened it then certifies its own keys (§1) and registers.
+
+**Always on.** Every account has a password, and it always unlocks; there is no setting to turn it off. A device that holds the keys turns password unlock on by itself with the secret of a password sign-in (as above), sending the certificate and wrap: when it sets the account up, when it unlocks another way, or when it signs in while there's none. A rotation re-certifies the password key under the new key and seals the new bundle to it, without the password. Resetting the password by email removes it for a while: the new password's export key is different, so the old wrap can't open, and the server deletes it and marks the account for a rotation, since whoever knew the old password could have opened the bundle. The next password sign-in on a device that holds the keys seals them to the new password. A device about to rotate that finds a password certificate that doesn't verify under the account keys removes it rather than seal new keys to it.
+
+**In the browser.** The web editor runs the same client in its core (`password_login_start`, `password_login_finish`, `password_open`, `password_add`). When someone signs in with their password on the server's sign-in page, the page leaves `{ exportKey, at }` in `sessionStorage` under `cilica.password-unlock` for the editor; the editor moves it into memory as it starts and ignores one more than two minutes old, as with a passkey's touch. From there the editor, like the desktop app, holds the secret in memory only, until it has used it once: to unlock, or to turn password unlock on after the person sets up or unlocks another way, however long that takes. Locking or signing out forgets it.
+
+**What it trusts.** Whoever knows the password can open the account's keys, so the password is as strong as the recovery key; servers enforce their password rules (`signIn.passwordRules`) and limit attempts. A server that learned the password some other way (a phishing page, say) could open the wrap it stores. That is the same trust the web editor already places in the server that serves its code, and the trade most password-based end-to-end encrypted services make.
 
 ## Plaintexts
 

@@ -109,7 +109,7 @@ The same binary runs in different **roles** (§15): all of them in one process f
 Every server publishes a public **capabilities document** at a well-known address:
 
 - server name, version and **protocol version** (the client refuses a server it can't speak to and says why)
-- the sign-in methods it offers (email and password, magic link, passkeys, which social providers) and its sign-up policy (open, invite only, or closed)
+- the sign-in methods it offers (email and password, passkeys, which social providers, and the password rules) and its sign-up policy (open, invite only, or closed)
 - the features it offers: sync, backup, web editor, sharing, link sharing, collaboration, cloud transcription (and which provider), AI (which models), remote tasks
 - the plans it offers, by name and description, if any
 - optional **operator links** set by the admin: where to upgrade, where to manage billing, the privacy page, support. Cilica Cloud points these at Cilica's billing service. A self-hosted server usually leaves them empty, and the app then shows no upgrade buttons at all.
@@ -133,7 +133,7 @@ A device is connected to **one server at a time**. Multiple accounts are out of 
 
 **Plugins and options**
 
-- Email and password, **magic link**, **passkeys**, and **two-factor** (TOTP). Passwords are hashed with `Bun.password` (Argon2id).
+- Email and password with **OPAQUE** (the server never sees the password; crypto.md §20), **passkeys**, and **two-factor** (TOTP). Password rules (length, character types, common passwords) are server settings. Forgot password sends a link that sets a new password; there are no sign-in links.
 - Social sign-in (Google, Apple, GitHub) on Cilica Cloud. Self-hosters set up their own or turn it off.
 - **Redirect sign-in** for the desktop app (below; see `desktop-redirect-sign-in.md`).
 - **Bearer** tokens for desktop and API calls, and **JWT** for short-lived WebSocket and service tokens that the realtime and transcription paths check without a database lookup.
@@ -148,7 +148,7 @@ There is no payment plugin in the server. Payments live outside it (§14).
 
 **Desktop sign-in.** The app listens on a loopback address, opens the server's sign-in page in the system browser and waits (OAuth authorization code with PKCE for native apps). The person signs in there, with passkeys and social providers working as usual, and allows "Sign in to Cilica on Neo's MacBook"; the browser comes back to the app with a one-use code, and the app swaps it with its PKCE verifier for a session token, which it stores in the OS keychain. There is no code to compare: a link someone else made sends its code to the computer it's opened on, and the code is useless without the verifier. The token never appears in SQLite, logs or IPC payloads. This flow works the same for self-hosted servers and needs no deep-link registration.
 
-**Signing in is not unlocking.** The account password goes to the server, so it must never be able to decrypt anything. Encryption keys are separate (§6). Signing in on a new device gets you an account. Unlocking your notes there takes an approval from another device or your recovery key.
+**Signing in unlocks, without the server learning the password.** Passwords sign in with OPAQUE (RFC 9807): the password never leaves the device, and the server stores nothing it can test passwords against offline. Signing in gives the device an export key the server never sees, which opens the account keys sealed to it (crypto.md §20), so adding a device is just signing in. Passkeys do the same with their PRF output (§11), and the recovery key always works. Password unlock is always on.
 
 **Account lifecycle:** email verification, password reset (which never touches encryption keys), session list and revocation, account deletion (deletes everything on the server after a short grace period), and data export.
 
@@ -165,7 +165,7 @@ Keys are **always created on people's devices**. Nothing on the server side, inc
 
 ### Devices and recovery
 
-- **Adding a device:** the new device shows a short code. An existing device shows "Allow Neo's iPad?" with the same code, and when approved it sends the account keys over the server, encrypted to the new device's key. The server only relays.
+- **Adding a device:** sign in on it. The password (crypto.md §20) or a passkey (§11) opens the account keys sealed to it, or the recovery key does; the device then certifies its own keys. There is no approval from another device.
 - **Recovery key:** created at encryption setup and shown once ("Save this somewhere safe. Without it and without your devices, your notes can't be recovered."). The server stores the account keys wrapped by it. Entering it on a new device unlocks the account.
 - **Passkeys:** a passkey unlocks the account on a new browser or computer without another device. The account keys are sealed to a key the passkey's PRF output derives, which never leaves the browser, so the server holds nothing it can open or guess at (crypto.md §11, §18). The same passkey signs in, so a new browser signs in and unlocks with one touch.
 - **Removing a device** revokes its session, deletes its wrapped keys and rotates the personal space key. Old content stays readable to remaining devices. A device that is gone can no longer get new updates.
@@ -503,7 +503,7 @@ Each phase ends in something usable and tested. **Every phase ships its own admi
 
 **Phase 7: web editor**
 
-- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening. Every server serves it at `/app` (Cilica Cloud routes cilica.si/app to its server); the admin can turn it off. Unlocking is by a passkey, device approval or the recovery key.
+- The web backend, WASM core, unlock flows, the capability-trimmed UI, and hardening. Every server serves it at `/app` (Cilica Cloud routes cilica.si/app to its server); the admin can turn it off. Unlocking is by the password, a passkey or the recovery key.
 - Exit: a plan holder signs in, unlocks, and edits notes that show up on their desktop.
 
 **Phase 8: sharing and realtime collaboration**
@@ -526,7 +526,7 @@ Each phase ends in something usable and tested. **Every phase ships its own admi
 1. **AI pricing:** prepaid credits, a monthly add-on with a cap, or pure usage.
 2. **Transcription allowance** in the base plan (hours per month) and the price beyond it.
 3. **Storage quota** per plan, and whether recordings count fully.
-4. ~~**Vault passphrase**~~ Decided: no passphrase. Passkeys unlock new browsers and computers (crypto.md §11), with device approval and the recovery key as the other ways in.
+4. ~~**Vault passphrase**~~ Decided: no passphrase. Passkeys unlock new browsers and computers (crypto.md §11), with the password (§20) and the recovery key as the other ways in.
 5. **Comments** on shared notes: a new feature, and needed before _can comment_ exists.
 6. **Shared categories** (sharing a whole folder as one space) at launch or after.
 7. **Hosting provider and region** for Cilica Cloud.
