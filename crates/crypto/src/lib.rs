@@ -1,9 +1,10 @@
 //! Cilica's end-to-end encryption, format v1.
 //!
 //! Implements every construction in `docs/sync/crypto.md`: device certificates, account keys
-//! sealed to a device, recovery and passkey wraps, the key relay, space-key grants, the epoch chain, link wraps
+//! sealed to a device, recovery, passkey and password wraps, the client side of OPAQUE password
+//! sign-in, the key relay, space-key grants, the epoch chain, link wraps
 //! and link-session proofs, the content envelope, streaming blob encryption, task keys, safety codes,
-//! device rebind signatures, pairing codes and record ids, account key rotation and the bundle
+//! device rebind signatures and record ids, account key rotation and the bundle
 //! devices hold, shared spaces' record ids, link and guest certificates, and the statements an
 //! owner's device signs for the people it adds, plus the plaintext framing inside envelopes.
 //!
@@ -21,8 +22,10 @@ mod error;
 mod id;
 mod keys;
 mod link;
-mod pairing;
+mod opaque;
+mod rebind;
 mod passkey;
+mod password;
 pub mod plaintext;
 mod primitives;
 mod record;
@@ -47,8 +50,12 @@ pub use keys::{
     SigningPublicKey,
 };
 pub use link::LinkSecret;
+pub use opaque::{PasswordLogin, PasswordRegistration};
+#[cfg(any(test, feature = "test-server"))]
+pub use opaque::PasswordServer;
 pub use passkey::{PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, passkey_prf_salt};
-pub use pairing::{PairingCode, REBIND_CHALLENGE_LEN};
+pub use rebind::REBIND_CHALLENGE_LEN;
+pub use password::{EXPORT_KEY_LEN, PasswordCertificate, PasswordSecret};
 pub use recovery::RecoverySecret;
 pub use roster::{AccountHistory, Author, Roster, RosterPerson};
 pub use rotation::{AccountBundle, AccountRotation, RecordIdKey};

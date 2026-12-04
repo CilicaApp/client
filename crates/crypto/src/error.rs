@@ -59,6 +59,10 @@ pub enum Error {
     /// A statement that an owner's device added someone to a shared space didn't verify.
     #[error("Who was added to the shared note couldn't be verified.")]
     MemberStatement,
+    /// An OPAQUE password sign-in or registration failed: a wrong password, an account without
+    /// one, or an answer the client couldn't use.
+    #[error("That email and password don't match.")]
+    Password,
     /// A task key couldn't be opened or its contents are invalid.
     #[error("The task key couldn't be opened.")]
     TaskKey,

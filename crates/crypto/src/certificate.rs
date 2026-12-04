@@ -106,8 +106,9 @@ impl DeviceCertificate {
 }
 
 impl AccountKeys {
-    /// Certifies a device's keys as belonging to this account. Done when a device is approved,
-    /// after the person has compared the pairing code.
+    /// Certifies a device's keys as belonging to this account. Done by a device itself once it
+    /// opened the account keys (with the password, a passkey or the recovery key), and again for
+    /// every device at a rotation.
     pub fn certify_device(
         &self,
         account_id: Id,

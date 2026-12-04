@@ -1,4 +1,4 @@
-//! §2 Account keys sealed to a newly approved device.
+//! §2 Account keys sealed to one of the account's certified devices, as a rotation hands them over.
 
 use zeroize::Zeroizing;
 

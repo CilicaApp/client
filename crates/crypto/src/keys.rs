@@ -99,7 +99,7 @@ pub struct AccountPublicKeys {
 pub struct DevicePublicKeys {
     /// Verifies the device's envelopes and grants.
     pub sign: SigningPublicKey,
-    /// Receives account keys when the device is approved.
+    /// Receives the account keys a rotation hands over.
     pub enc: EncryptionPublicKey,
 }
 

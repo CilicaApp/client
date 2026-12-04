@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     AccountBundle, AccountRotation, GuestCertificate, LinkCertificate, MemberStatement, SpaceRecordKey, email_hash, link_session_message,
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
-    EnvelopeHeader, Id, Kind, LinkSecret, PairingCode, PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, passkey_prf_salt, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
+    EnvelopeHeader, Id, Kind, LinkSecret, PasskeyCertificate, PasskeySecret, PasswordCertificate, PasswordSecret, RelayKey, RelayPurpose, passkey_prf_salt, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
     RunnerIdentity, RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
 };
 
@@ -106,10 +106,6 @@ const FILES: &[(&str, &str)] = &[
         "device_rebind",
         include_str!("../tests/vectors/device_rebind.json"),
     ),
-    (
-        "pairing_code",
-        include_str!("../tests/vectors/pairing_code.json"),
-    ),
     ("record_id", include_str!("../tests/vectors/record_id.json")),
     ("account_bundle", include_str!("../tests/vectors/account_bundle.json")),
     ("account_rotation", include_str!("../tests/vectors/account_rotation.json")),
@@ -118,6 +114,7 @@ const FILES: &[(&str, &str)] = &[
     ("link_identity", include_str!("../tests/vectors/link_identity.json")),
     ("passkey", include_str!("../tests/vectors/passkey.json")),
     ("relay", include_str!("../tests/vectors/relay.json")),
+    ("password", include_str!("../tests/vectors/password.json")),
     ("member_statement", include_str!("../tests/vectors/member_statement.json")),
 ];
 
@@ -411,16 +408,6 @@ fn generate(name: &str) -> Value {
                 "signature": hex(device.sign_rebind(id(2), &challenge)),
             })
         }
-        "pairing_code" => {
-            let device = DeviceKeys::generate().public_keys();
-            json!({
-                "account_id": hex(id(1).as_bytes()),
-                "device_id": hex(id(2).as_bytes()),
-                "device_sign_pk": hex(device.sign.to_bytes()),
-                "device_enc_pk": hex(device.enc.to_bytes()),
-                "code": PairingCode::new(id(1), id(2), &device).to_string(),
-            })
-        }
         "record_id" => {
             let account = AccountKeys::generate();
             json!({
@@ -491,6 +478,19 @@ fn generate(name: &str) -> Value {
                 "certificate": hex(cert.to_bytes()),
                 "bundle": hex(&*bundle.to_bytes()),
                 "wrap": hex(bundle.wrap_for_passkey(id(1), &cert)),
+            })
+        }
+        "password" => {
+            let secret = PasswordSecret::from_export_key(&[5; 64]).expect("64 bytes");
+            let bundle = AccountBundle::first(id(1), AccountKeys::generate(), None);
+            let cert = bundle.keys.certify_password(id(1), secret.public_key(id(1)), 1_700_000_000_000);
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "export_key": hex([5u8; 64]),
+                "password_pk": hex(secret.public_key(id(1)).to_bytes()),
+                "certificate": hex(cert.to_bytes()),
+                "bundle": hex(&*bundle.to_bytes()),
+                "wrap": hex(bundle.wrap_for_password(id(1), &cert)),
             })
         }
         "relay" => {
@@ -721,15 +721,6 @@ fn check(name: &str, v: &Value) {
                 &array(v, "signature"),
             ));
         }
-        "pairing_code" => {
-            let device = crate::DevicePublicKeys {
-                sign: crate::SigningPublicKey::from_bytes(&array(v, "device_sign_pk")).unwrap(),
-                enc: crate::EncryptionPublicKey::from_bytes(&array(v, "device_enc_pk")).unwrap(),
-            };
-            let code =
-                PairingCode::new(id_field(v, "account_id"), id_field(v, "device_id"), &device);
-            assert_eq!(code.to_string(), v["code"].as_str().unwrap());
-        }
         "record_id" => {
             let account = AccountKeys::from_bytes(&array(v, "account_keys"));
             let id = account.record_id(
@@ -778,6 +769,17 @@ fn check(name: &str, v: &Value) {
             let cert = PasskeyCertificate::verify(&bytes(v, "certificate"), account, v["credential_id"].as_str().unwrap(), &expected).expect("certificate verifies");
             assert_eq!(cert.public_key(), prf.public_key(account));
             let opened = prf.open_bundle(account, &bytes(v, "wrap"), &expected, bundle.generation).expect("wrap opens");
+            assert_eq!(hex(&*opened.to_bytes()), v["bundle"].as_str().unwrap());
+        }
+        "password" => {
+            let account = id_field(v, "account_id");
+            let secret = PasswordSecret::from_export_key(&bytes(v, "export_key")).expect("64 bytes");
+            assert_eq!(hex(secret.public_key(account).to_bytes()), v["password_pk"].as_str().unwrap());
+            let bundle = AccountBundle::from_bytes(&bytes(v, "bundle")).expect("bundle parses");
+            let expected = bundle.keys.public_keys();
+            let cert = PasswordCertificate::verify(&bytes(v, "certificate"), account, &expected).expect("certificate verifies");
+            assert_eq!(cert.public_key(), secret.public_key(account));
+            let opened = secret.open_bundle(account, &bytes(v, "wrap"), &expected, bundle.generation).expect("wrap opens");
             assert_eq!(hex(&*opened.to_bytes()), v["bundle"].as_str().unwrap());
         }
         "relay" => {
