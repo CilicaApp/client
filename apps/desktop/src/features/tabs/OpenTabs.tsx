@@ -34,6 +34,7 @@ import { useCilicaActivity } from "@/features/assistant/activity";
 import { useNotes } from "@/features/notes/hooks";
 import { NotePeekBody } from "@/features/notes/NotePeek";
 import { isLive, useRecordingState } from "@/features/recorder/hooks";
+import { CONTROLS_DELAY_MS, useHoldIntro, useIntro } from "@/features/shell/intro";
 import { useOverlays } from "@/features/shell/overlays";
 import { plural, relativeDate } from "@/lib/format";
 import { toast } from "@/lib/toast";
@@ -110,6 +111,13 @@ export function OpenTabs() {
   const view = useRouter((s) => s.view);
   const items = useTabView();
   const [lifting, setLifting] = useState<string | null>(null);
+  // At launch the bar stays out, its space included, until the intro reveals the controls; then it
+  // slides up with the band. A bar whose settings arrive later slides up by itself.
+  const phase = useIntro((s) => s.phase);
+  // At launch the bar comes in with its tabs named, so the intro waits for its settings and the
+  // notes the tabs are titled from
+  const notesLoading = useNotes().isLoading;
+  useHoldIntro(!settings || (settings.enabled && notesLoading));
   useTabsHousekeeping();
 
   // The bar shows the selection only while the canvas shows the selected tab (not Settings…).
@@ -122,12 +130,14 @@ export function OpenTabs() {
       }
     : undefined;
 
+  if (!settings) return null;
   return (
     <>
-      <AnimatePresence initial={false}>
-        {settings?.enabled && (
+      <AnimatePresence>
+        {settings.enabled && phase !== "hold" && (
           <TabBar
             key="tabs"
+            arriveDelayMs={phase === "reveal" ? CONTROLS_DELAY_MS : 0}
             tabs={items}
             activeId={activeId}
             onHome={() => selectTab(null)}

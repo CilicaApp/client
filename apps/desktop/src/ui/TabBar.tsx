@@ -110,6 +110,8 @@ export interface TabBarProps {
   tools?: ReactNode;
   homeLabel?: string;
   className?: string;
+  /** How long to wait before sliding in when it appears, to arrive with something else. */
+  arriveDelayMs?: number;
 }
 
 export function TabBar({
@@ -128,6 +130,7 @@ export function TabBar({
   onCompact,
   tools,
   homeLabel = "Home",
+  arriveDelayMs = 0,
   className,
 }: TabBarProps) {
   const reduced = useReducedMotion() ?? false;
@@ -466,7 +469,10 @@ export function TabBar({
       // Agreed exception to "transform and opacity only" (motion.md): the canvas above must
       // grow into the space the bar leaves, which a transform can't do.
       initial={{ height: 0 }}
-      animate={{ height: TAB_BAR_HEIGHT, transition: reduced ? { duration: 0 } : springs.smooth }}
+      animate={{
+        height: TAB_BAR_HEIGHT,
+        transition: reduced ? { duration: 0 } : { ...springs.smooth, delay: arriveDelayMs / 1000 },
+      }}
       exit={{ height: 0, transition: reduced ? { duration: 0 } : springs.smooth }}
       onPointerLeave={() => {
         setHovered(null);

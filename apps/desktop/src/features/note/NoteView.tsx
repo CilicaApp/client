@@ -51,6 +51,7 @@ import { useNoteSharing } from "@/features/sharing/hooks";
 import { canEdit } from "@/features/sharing/model";
 import { ShareButton } from "@/features/sharing/ShareButton";
 import { CanvasBand } from "@/features/shell/CanvasBand";
+import { useHoldIntro } from "@/features/shell/intro";
 import { usePanels } from "@/features/shell/panels";
 import { rememberPanel } from "@/features/tabs/store";
 import { useTranscript } from "@/features/transcript/hooks";
@@ -139,6 +140,8 @@ export function NoteView({
 }
 
 function NoteSkeleton() {
+  // At launch, the band and controls wait for the note rather than come in over its skeleton
+  useHoldIntro(true);
   return (
     <ViewLayer>
       <CanvasBand />

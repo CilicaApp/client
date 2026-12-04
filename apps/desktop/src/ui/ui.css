@@ -4965,15 +4965,28 @@ button.nt-searchbar:focus-visible {
 }
 /* ───────── Launch intro (features/shell/intro.ts) ─────────
    `hold`: the empty page stands alone; the band and floating controls wait unseen.
-   `reveal`: they come in after the panels start to slide, the band from above, the rest from below. */
+   `reveal`: they come in after the panels start to slide, the band from above and the tab bar from
+   below together, then the face's footer. */
 /* The opening plays a little slower than everyday motion (LAUNCH_SLOWDOWN in intro.ts): the
    gentle spring is stretched for everything that starts while the intro runs. */
 .nt-window[data-intro] {
   --spring-gentle-dur: 910ms;
 }
 
+/* The tab bar isn't there at all while the page holds (OpenTabs), so its space opens as it arrives. */
+.nt-window[data-intro="hold"] :is(.nt-band-canvas, .nt-glance-footer) {
+  opacity: 0;
+  pointer-events: none;
+}
+/* The band and the tab bar arrive together; the face's footer follows. */
 .nt-window[data-intro="reveal"] .nt-band-canvas {
   animation: nt-intro-down var(--spring-gentle-dur) var(--spring-gentle) 120ms both;
+}
+.nt-window[data-intro="reveal"] .nt-tabbar {
+  animation: nt-intro-up var(--spring-gentle-dur) var(--spring-gentle) 120ms both;
+}
+.nt-window[data-intro="reveal"] .nt-glance-footer {
+  animation: nt-intro-up var(--spring-gentle-dur) var(--spring-gentle) 280ms both;
 }
 
 @keyframes nt-intro-down {
@@ -4990,6 +5003,10 @@ button.nt-searchbar:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   /* No travel: a short crossfade (beats the global 1ms animation cap). */
+  .nt-window[data-intro="reveal"] :is(.nt-band-canvas, .nt-glance-footer, .nt-tabbar) {
+    /* biome-ignore lint/complexity/noImportantStyles: the global reduced-motion cap is !important too. */
+    animation: nt-fade-in var(--dur-fast) linear both !important;
+  }
 }
 
 /* ───────── Scaled preview: a live miniature of a screen ───────── */

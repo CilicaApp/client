@@ -11,7 +11,7 @@ import { can } from "@/app/platform";
 import { useKnownNotes } from "@/features/notes/hooks";
 import { jarOn, useSettings } from "@/features/settings/hooks";
 import { CanvasBand } from "@/features/shell/CanvasBand";
-import { useIntro } from "@/features/shell/intro";
+import { useHoldIntro, useIntro } from "@/features/shell/intro";
 import { Button, EmptyState, GlanceFooter, ScrollArea, ViewLayer } from "@/ui";
 import { FaceView } from "./faces";
 import { availableFaces, type GlanceFace, openingFace, pickFace, useHomeGlance } from "./glance";
@@ -45,7 +45,9 @@ export function HomeView() {
     lastFace = f;
     setFace(f);
   }, [ready, fresh, face, faces, roll, kept]);
-  // The launch intro holds on this page from the moment there is something to read.
+  // The launch intro holds on this page from the moment there is something to read, and keeps
+  // the controls back until then.
+  useHoldIntro(!ready);
   const showFace = useIntro((s) => s.showFace);
   useEffect(() => {
     if (fresh || face) showFace();
