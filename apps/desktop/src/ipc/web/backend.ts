@@ -29,6 +29,7 @@ import type {
   ServerInfo,
   SettingsInput,
   SyncOverview,
+  SyncStatus,
 } from "@/ipc/types";
 import { findUnlinked, linkKey, withoutAddedLink } from "@/lib/links";
 import { linkTarget, listProperty, RELATED, setListProperty, UNRELATED } from "@/lib/properties";
@@ -214,6 +215,15 @@ class WebBackendService {
     unlocked.sharing.close();
     if (this.unlocked === unlocked) this.unlocked = null;
     await unlocked.store.flush();
+  }
+
+  /**
+   * Where sync stands. While the notes open after unlocking it's already syncing: the keys are
+   * here, and the notes list is empty only until the synced copy loads.
+   */
+  private syncStatus(): SyncStatus {
+    if (this.unlocked) return this.unlocked.engine.status();
+    return this.opening ? { type: "syncing", done: null } : { type: "off" };
   }
 
   /** Opens the synced copy and starts syncing it. */
@@ -593,9 +603,9 @@ class WebBackendService {
       },
 
       // Sync
-      syncStatus: () => (this.unlocked ? this.unlocked.engine.status() : { type: "off" }),
+      syncStatus: () => this.syncStatus(),
       syncOverview: (): SyncOverview => ({
-        status: this.unlocked ? this.unlocked.engine.status() : { type: "off" },
+        status: this.syncStatus(),
         last_synced_at: this.unlocked?.engine.lastSyncedAt() ?? null,
         storage_used_bytes: this.me.usage?.storageBytes ?? null,
         storage_quota_bytes: this.me.entitlements.quotas?.storageBytes ?? null,

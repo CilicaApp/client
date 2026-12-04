@@ -8,8 +8,8 @@ import {
   groupNotes,
   useCategories,
   useCreateCategory,
+  useKnownNotes,
   useMoveNote,
-  useNotes,
 } from "@/features/notes/hooks";
 import { positionForInsert } from "@/features/notes/positions";
 import {
@@ -119,7 +119,7 @@ function DragPreview({
 
 /** Uncategorised notes first with no heading, then each category as a heading with its notes. Drag to file or reorder. Notes others shared stay under Shared with me until filed. */
 export function NoteTree() {
-  const { data: allNotes = [], isLoading: notesLoading } = useNotes();
+  const { notes: allNotes = [], isLoading: notesLoading } = useKnownNotes();
   const { data: categories = [], isLoading: categoriesLoading } = useCategories();
   // Notes shared with this person live under Shared with me until they file them in a category
   const sharedIds = useSharedNoteIds();

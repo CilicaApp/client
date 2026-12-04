@@ -8,7 +8,7 @@ import { Shuffle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ShortcutTip } from "@/app/keybinds";
 import { can } from "@/app/platform";
-import { useNotes } from "@/features/notes/hooks";
+import { useKnownNotes } from "@/features/notes/hooks";
 import { jarOn, useSettings } from "@/features/settings/hooks";
 import { CanvasBand } from "@/features/shell/CanvasBand";
 import { useIntro } from "@/features/shell/intro";
@@ -20,7 +20,7 @@ import { availableFaces, type GlanceFace, openingFace, pickFace, useHomeGlance }
 let lastFace: GlanceFace | null = null;
 
 export function HomeView() {
-  const { data: notes, isLoading } = useNotes();
+  const { notes, isLoading } = useKnownNotes();
   const fresh = !isLoading && (notes?.length ?? 0) === 0;
   const glance = useHomeGlance(!isLoading && !fresh);
   const [roll] = useState(Math.random);

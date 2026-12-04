@@ -14,6 +14,21 @@ export function useSyncStatus() {
   return useQuery({ queryKey: qk.sync, queryFn: () => api.syncStatus(), staleTime: Infinity });
 }
 
+/** Latched by `useSyncSettledOnce`: once sync has settled, later rounds never take it back. */
+let settledOnce = false;
+
+/**
+ * Whether sync has settled (synced, offline, a problem or off) at least once since the app
+ * started. False only while its first round runs: on a new device, until then the local store
+ * can be empty however many notes the account has. A status being fetched again doesn't count:
+ * unlocking refetches it, and until then the cached one still says off.
+ */
+export function useSyncSettledOnce(): boolean {
+  const { data, isFetching } = useSyncStatus();
+  if (data && !isFetching && data.type !== "syncing") settledOnce = true;
+  return settledOnce;
+}
+
 /** Sync in full, for Settings. */
 export function useSyncOverview() {
   return useQuery({

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { qk } from "@/app/queryKeys";
 import { navigate, openNote, useRouter } from "@/app/router";
+import { useSyncSettledOnce } from "@/features/account/useSync";
 import { touchNote } from "@/features/tabs/store";
 import { api, errorMessage } from "@/ipc/client";
 import type { Category, Note, NoteSummary } from "@/ipc/types";
@@ -31,6 +32,18 @@ export function toSummary(
 
 export function useNotes() {
   return useQuery({ queryKey: qk.notes, queryFn: () => api.listNotes() });
+}
+
+/**
+ * The notes for views that say when there are none: still loading while the list is empty and
+ * sync's first round hasn't settled, so a new device never says "No notes yet" to an account
+ * whose notes are on their way.
+ */
+export function useKnownNotes() {
+  const { data: notes, isLoading } = useNotes();
+  const syncSettled = useSyncSettledOnce();
+  const arriving = !syncSettled && notes?.length === 0;
+  return { notes, isLoading: isLoading || arriving };
 }
 
 export function useCategories() {
