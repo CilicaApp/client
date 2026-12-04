@@ -52,6 +52,7 @@ export class ServerError extends Error {
 }
 
 const OFFLINE = "Can't reach the server. Check your connection; changes wait here until it's back.";
+const WRONG_PASSWORD = "That password isn't right. Check it and try again.";
 
 // ---------- Wire types ---------- //
 
@@ -86,7 +87,6 @@ export interface CapabilitiesWire {
   protocol: { current: number; minimum: number };
   signIn: {
     password: boolean;
-    magicLink: boolean;
     passkey: boolean;
     social: string[];
   };
@@ -140,6 +140,8 @@ export interface KeyStatusWire {
   passkeys?: number;
   /** When the account last started over, so keys pinned before it are known to be gone. */
   startedOverAt?: string | null;
+  /** Whether signing in with the password unlocks the account (crypto.md §20). */
+  passwordUnlock?: boolean;
   devices: ListedDeviceWire[];
   removedDevices: ListedDeviceWire[];
 }
@@ -178,29 +180,12 @@ export interface DeviceWire {
   encPk: string;
 }
 
-/** `GET /api/v1/devices/approvals/{id}/result`. */
-export type ApprovalResultWire =
-  | { status: "pending" | "denied" | "expired" }
-  | {
-      status: "approved";
-      sealedAccountKeys: string;
-      certificate: string;
-      certifiedAtMs: number;
-    };
-
-/** A request waiting for this device to approve it. */
-export interface PendingApprovalWire {
-  /** The request's id, which approving and denying name. */
-  id: string;
-  /** The new device's id, which its pairing code and certificate are for. */
-  deviceId: string;
-  name: string;
-  platform: string;
-  signPk: string;
-  encPk: string;
-  createdAt?: string;
-  requestedAt?: string;
-  expiresAt: string;
+/** `GET /api/v1/keys/password`: what lets the password unlock (crypto.md §20). */
+export interface PasswordUnlockWire {
+  publicKey: string;
+  certificate: string;
+  wrap: string;
+  generation: number;
 }
 
 /** A space the account belongs to, with its newest grant. */
@@ -448,24 +433,48 @@ export class ServerClient {
     });
   }
 
-  /** Asks the account's devices to approve this one. */
-  requestApproval(device: DeviceWire): Promise<{ id: string; expiresAt: string }> {
-    return this.json("POST", "/api/v1/devices/approvals", { json: device });
-  }
-
-  /** The answer to this browser's approval request. */
-  approvalResult(id: string): Promise<ApprovalResultWire> {
-    return this.json("GET", `/api/v1/devices/approvals/${encodeURIComponent(id)}/result`);
-  }
-
-  /** Ends this browser's approval request. */
-  async cancelApproval(id: string): Promise<void> {
-    await this.json("DELETE", `/api/v1/devices/approvals/${encodeURIComponent(id)}`);
-  }
-
   /** The account keys wrapped by the recovery key. */
   recoveryWrap(): Promise<{ wrapped: string }> {
     return this.json("GET", "/api/v1/keys/recovery");
+  }
+
+  // ---------- Password ---------- //
+
+  /** Starts an OPAQUE sign-in for `email` (unknown emails get an answer that can't finish). */
+  opaqueLogin(
+    email: string,
+    startLoginRequest: string,
+  ): Promise<{ loginId: string; loginResponse: string }> {
+    return this.json("POST", "/api/auth/opaque/login", {
+      json: { email, startLoginRequest },
+    });
+  }
+
+  /**
+   * Finishes an OPAQUE sign-in. A wrong password is a 403 `wrong_password`, never the 401 that
+   * would read as the session ending.
+   */
+  async opaqueLoginFinish(loginId: string, finishLoginRequest: string): Promise<void> {
+    try {
+      await this.json("POST", "/api/auth/opaque/login/finish", {
+        json: { loginId, finishLoginRequest },
+      });
+    } catch (error) {
+      if (error instanceof ServerError && error.status === 401) {
+        throw new ServerError(403, "wrong_password", WRONG_PASSWORD);
+      }
+      throw error;
+    }
+  }
+
+  /** The bundle sealed to the password's key, or a 404 `no_password_wrap`. */
+  passwordUnlock(): Promise<PasswordUnlockWire> {
+    return this.json("GET", "/api/v1/keys/password");
+  }
+
+  /** Lets the password unlock, or replaces what it unlocks with. */
+  async setPasswordUnlock(body: { certificate: string; wrap: string }): Promise<void> {
+    await this.json("PUT", "/api/v1/keys/password", { json: body });
   }
 
   // ---------- Passkeys and relays ---------- //
@@ -572,34 +581,6 @@ export class ServerClient {
   async rebind(deviceId: string, challenge: string, signature: string): Promise<void> {
     await this.json("POST", `/api/v1/devices/${encodeURIComponent(deviceId)}/rebind`, {
       json: { challenge, signature },
-    });
-  }
-
-  /** New devices waiting for approval. */
-  pendingApprovals(): Promise<{ approvals: PendingApprovalWire[] }> {
-    return this.json("GET", "/api/v1/devices/approvals", { device: true });
-  }
-
-  /** Approves a new device with the account keys sealed to it and its certificate. */
-  async approve(
-    id: string,
-    body: {
-      sealedAccountKeys: string;
-      certificate: string;
-      certifiedAtMs: number;
-    },
-  ): Promise<void> {
-    await this.json("POST", `/api/v1/devices/approvals/${encodeURIComponent(id)}/approve`, {
-      device: true,
-      json: body,
-    });
-  }
-
-  /** Turns a new device down. */
-  async deny(id: string): Promise<void> {
-    await this.json("POST", `/api/v1/devices/approvals/${encodeURIComponent(id)}/deny`, {
-      device: true,
-      json: {},
     });
   }
 

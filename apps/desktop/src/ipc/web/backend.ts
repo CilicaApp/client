@@ -5,7 +5,8 @@
  * preview gets the mock.
  *
  * Signing in is the server's (the page only opens with a session). Unlocking is this browser's:
- * `Keys` gets the account's keys from another device's approval or the recovery key. Once
+ * `Keys` gets the account's keys from the password or passkey just signed in with, or from the
+ * password, a passkey or the recovery key on its unlock screen. Once
  * unlocked, `SyncEngine` keeps `SyncStore` in step with the server and `WebNotes` reads and edits
  * it. What a browser can't do (recording, local models, imports, the tray, files, updates) answers
  * plainly that it isn't available here, and the UI hides it (`app/platform.ts`).
@@ -23,7 +24,6 @@ import type {
   BackendEvent,
   Commands,
   DataScope,
-  DeviceApprovalRequest,
   Entitlements,
   ServerFeature,
   ServerInfo,
@@ -48,8 +48,6 @@ import { SyncStore } from "./sync/store";
 import { UNAVAILABLE_HERE, unavailableCommands } from "./unavailable";
 import { Vault } from "./vault/vault";
 
-/** How often to look for new devices waiting for approval while the page is visible. */
-const APPROVALS_MS = 30_000;
 /** How long signing out waits for local changes to reach the server. */
 const DRAIN_MS = 10_000;
 
@@ -90,8 +88,6 @@ class WebBackendService {
   private readonly subscribers = new Set<(event: BackendEvent) => void>();
   private unlocked: Unlocked | null = null;
   private opening: Promise<void> | null = null;
-  private approvals: DeviceApprovalRequest[] = [];
-  private approvalsTimer: ReturnType<typeof setInterval> | null = null;
   private lastSettings = "";
   /** The encryption status last followed. */
   private encryption: AccountEncryption["type"] | null = null;
@@ -216,8 +212,6 @@ class WebBackendService {
   private async close(unlocked: Unlocked): Promise<void> {
     unlocked.engine.stop();
     unlocked.sharing.close();
-    if (this.approvalsTimer) clearInterval(this.approvalsTimer);
-    this.approvalsTimer = null;
     if (this.unlocked === unlocked) this.unlocked = null;
     await unlocked.store.flush();
   }
@@ -284,7 +278,6 @@ class WebBackendService {
     engine.extend(sharing);
     engine.start();
     void sharing.start(engine);
-    this.watchApprovals();
     this.emit({
       type: "data_changed",
       scopes: ["notes", "categories", "trash"],
@@ -322,26 +315,6 @@ class WebBackendService {
       sharing: has("sharing"),
       links: has("sharing") && has("linkSharing"),
     };
-  }
-
-  /** Looks for devices waiting for approval while the page is visible. */
-  private watchApprovals(): void {
-    const look = () => {
-      if (globalThis.document?.visibilityState === "hidden") return;
-      this.keys.approvals().then(
-        (requests) => {
-          if (JSON.stringify(requests) === JSON.stringify(this.approvals)) return;
-          this.approvals = requests;
-          this.emit({ type: "device_approvals_changed", requests });
-        },
-        () => {
-          // Offline: look again next time
-        },
-      );
-    };
-    look();
-    if (this.approvalsTimer) clearInterval(this.approvalsTimer);
-    this.approvalsTimer = setInterval(look, APPROVALS_MS);
   }
 
   /** The notes, or an error saying the browser has to be unlocked first. */
@@ -590,8 +563,8 @@ class WebBackendService {
       encryptionStartFresh: () => this.keys.startFresh(),
       encryptionSetUp: () => this.keys.setUp(),
       encryptionNewRecoveryKey: () => this.keys.newRecoveryKey(),
-      encryptionRequestApproval: () => this.keys.requestApproval(),
-      encryptionCancelApproval: () => this.keys.cancelApproval(),
+      encryptionUnlockWithPassword: (password) => this.keys.unlockWithPassword(password),
+      encryptionCancelPasskey: () => this.keys.current(),
       encryptionRecover: (recoveryKey) => this.keys.recover(recoveryKey),
       encryptionConfirmRecoveryKey: () => this.keys.confirmRecoveryKey(),
       encryptionUnlockWithPasskey: () => this.keys.unlockWithPasskey(),
@@ -618,9 +591,6 @@ class WebBackendService {
         await this.signOut();
         return [];
       },
-      devicesApprovals: () => this.keys.approvals(),
-      devicesApprove: (id) => this.keys.approve(id),
-      devicesDeny: (id) => this.keys.deny(id),
 
       // Sync
       syncStatus: () => (this.unlocked ? this.unlocked.engine.status() : { type: "off" }),
@@ -745,7 +715,6 @@ function serverInfo(caps: CapabilitiesWire): ServerInfo {
     version: caps.version,
     sign_in: {
       password: caps.signIn.password,
-      magic_link: caps.signIn.magicLink,
       passkey: caps.signIn.passkey,
       social: caps.signIn.social,
     },

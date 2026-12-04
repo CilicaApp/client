@@ -62,29 +62,39 @@ describe("the web core against the crypto vectors", () => {
 
   it("opens account keys sealed to this device and checks them against the pinned keys", () => {
     const v = vector("account_keys_to_device");
-    const device = core.publicKeys(hex(v.device_keys));
     const pinned = core.publicKeys(hex(v.account_keys));
-    const at = 1_700_000_000_000;
-    const certificate = core.certify(
-      hex(v.account_keys),
-      uuid(v.account_id),
-      uuid(v.device_id),
-      device,
-      at,
-    );
     const input = {
       deviceSecret: hex(v.device_keys),
       accountId: uuid(v.account_id),
       deviceId: uuid(v.device_id),
       sealed: hex(v.sealed),
-      certificate,
-      certifiedAtMs: at,
-      pinned,
+      expected: pinned,
       generation: 0,
     };
-    expect(core.bundleOpen(core.openApproval(input)).accountSecret).toEqual(hex(v.account_keys));
+    expect(core.bundleOpen(core.openBundle(input)).accountSecret).toEqual(hex(v.account_keys));
     const other = core.deviceNew();
-    expect(() => core.openApproval({ ...input, pinned: other })).toThrow(CoreError);
+    expect(() => core.openBundle({ ...input, expected: other })).toThrow(CoreError);
+  });
+
+  it("opens the bundle sealed to the password's certified key", () => {
+    const v = vector("password");
+    const bundle = hex(v.bundle);
+    const expected = core.publicKeys(core.bundleOpen(bundle).accountSecret);
+    const input = {
+      exportKey: hex(v.export_key),
+      accountId: uuid(v.account_id),
+      certificate: hex(v.certificate),
+      wrap: hex(v.wrap),
+      expected,
+      generation: 0,
+    };
+    expect(core.passwordOpen(input)).toEqual(bundle);
+    expect(() => core.passwordOpen({ ...input, exportKey: new Uint8Array(64).fill(6) })).toThrow(
+      new CoreError("account_keys"),
+    );
+    expect(() => core.passwordOpen({ ...input, expected: core.deviceNew() })).toThrow(
+      new CoreError("certificate"),
+    );
   });
 
   it("opens the recovery wrap and catches a typo before anything else", () => {
@@ -154,7 +164,7 @@ describe("the web core against the crypto vectors", () => {
     expect(() => core.open({ ...open, kind: Kind.Record })).toThrow(CoreError);
   });
 
-  it("derives record ids and pairing codes like the native build", () => {
+  it("derives record ids like the native build", () => {
     const r = vector("record_id");
     expect(
       core.recordId(
@@ -164,10 +174,6 @@ describe("the web core against the crypto vectors", () => {
         String(r.local_id),
       ),
     ).toBe(uuid(r.record_id));
-
-    const p = vector("pairing_code");
-    const keys = { signPk: hex(p.device_sign_pk), encPk: hex(p.device_enc_pk) };
-    expect(core.pairingCode(uuid(p.account_id), uuid(p.device_id), keys)).toBe(p.code);
   });
 
   it("opens blobs", () => {

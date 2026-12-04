@@ -1,17 +1,18 @@
 // @vitest-environment node
 /**
- * Unlocking a browser: approval from another device (with matching pairing codes), the recovery
- * key, keys pinned on first sight, the personal space key opened from a certified device's grant,
- * and removing the browser. A stand-in server answers like the real one; the crypto is the real
+ * Unlocking a browser: the password just signed in with (its export key left by the sign-in page),
+ * the recovery key, keys pinned on first sight, the personal space key opened from a certified
+ * device's grant, turning password unlock on, and removing the browser. A stand-in server answers like the real one; the crypto is the real
  * web core, with crates/crypto's test vectors for the account.
  */
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bytesUuid, fromBase64Url, toBase64Url } from "./bytes";
 import { testCore } from "./core/testing";
 import { Keys } from "./keys";
-import type { ServerClient } from "./server/client";
+import { type KeyStatusWire, type ServerClient, ServerError } from "./server/client";
+import { claimSignInSecret } from "./signInSecret";
 import { hex, rotation, vector } from "./testing";
 import { Vault } from "./vault/vault";
 
@@ -28,6 +29,37 @@ const GRANTER = bytesUuid(hex(grantVector.granter_device_id));
 const granterKeys = core.publicKeys(hex(grantVector.granter_device_keys));
 const grant = hex(grantVector.grant);
 
+/** The export key a password sign-in gives, as the sign-in page leaves it. */
+const EXPORT_KEY = new Uint8Array(64).fill(5);
+
+/** What the server's sign-in page leaves after a password sign-in. */
+function signedInWithPassword(exportKey = EXPORT_KEY): void {
+  sessionStorage.setItem(
+    "cilica.password-unlock",
+    JSON.stringify({ exportKey: toBase64Url(exportKey), at: Date.now() }),
+  );
+}
+
+/** The wire answer for a bundle sealed to `exportKey`'s key by `secret`'s account keys. */
+function passwordWrap(accountId: string, secret: Uint8Array, exportKey = EXPORT_KEY) {
+  const bundle = core.bundleFirst(accountId, secret);
+  const { certificate, wrap } = core.passwordAdd({
+    bundle,
+    exportKey,
+    accountId,
+    createdAtMs: 1,
+  });
+  return {
+    publicKey: "",
+    certificate: toBase64Url(certificate),
+    wrap: toBase64Url(wrap),
+    generation: 0,
+  };
+}
+
+/** The server's answer when the password doesn't unlock. */
+const NO_PASSWORD_WRAP = new ServerError(404, "no_password_wrap", "Not found.");
+
 /** A server holding one account with one computer, answering the routes `Keys` calls. */
 function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
   const devices = [
@@ -41,15 +73,13 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
       certifiedAtMs: 1,
     },
   ];
-  const approvals = new Map<
-    string,
-    { device: Record<string, string>; answer?: Record<string, unknown> }
-  >();
   const server = {
     deviceId: null as string | null,
     removed: [] as string[],
     registered: [] as Record<string, unknown>[],
-    keyStatus: async () => ({
+    /** What the password unlocks, when it does. */
+    password: null as ReturnType<typeof passwordWrap> | null,
+    keyStatus: async (): Promise<KeyStatusWire> => ({
       account:
         options.hasAccountKeys === false
           ? null
@@ -58,18 +88,14 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
               encPk: toBase64Url(accountPublic.encPk),
             },
       hasRecovery: true,
+      passwordUnlock: server.password !== null,
       devices,
       removedDevices: [],
     }),
-    requestApproval: async (device: Record<string, string>) => {
-      approvals.set(device.id as string, { device });
-      return {
-        id: device.id as string,
-        expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      };
+    passwordUnlock: async () => {
+      if (!server.password) throw NO_PASSWORD_WRAP;
+      return server.password;
     },
-    approvalResult: async (id: string) => approvals.get(id)?.answer ?? { status: "pending" },
-    cancelApproval: async (id: string) => void approvals.delete(id),
     spaces: async () => ({
       spaces: [
         {
@@ -90,36 +116,10 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
       devices.push(device as never);
     },
     removeDevice: async (id: string) => void server.removed.push(id),
-    /** The desktop approves a waiting browser: account keys sealed to it, its certificate. */
-    approveAll(secret: Uint8Array = accountSecret, at = 2) {
-      for (const [id, entry] of approvals) {
-        const keys = {
-          signPk: fromBase64Url(String(entry.device.signPk)),
-          encPk: fromBase64Url(String(entry.device.encPk)),
-        };
-        const bundle = core.bundleFirst(ACCOUNT, secret);
-        const { sealed, certificate } = core.sealAccountKeys(bundle, ACCOUNT, id, keys, at);
-        entry.answer = {
-          status: "approved",
-          sealedAccountKeys: toBase64Url(sealed),
-          certificate: toBase64Url(certificate),
-          certifiedAtMs: at,
-        };
-        devices.push({
-          ...entry.device,
-          certificate: toBase64Url(certificate),
-          certifiedAtMs: at,
-        } as never);
-      }
+    /** A computer turns password unlock on with `secret`'s account keys. */
+    sealToPassword(secret: Uint8Array = accountSecret) {
+      server.password = passwordWrap(ACCOUNT, secret);
     },
-    /** What the browser would show on the desktop for each request. */
-    pairingCodes: () =>
-      [...approvals.entries()].map(([id, { device }]) =>
-        core.pairingCode(ACCOUNT, id, {
-          signPk: fromBase64Url(String(device.signPk)),
-          encPk: fromBase64Url(String(device.encPk)),
-        }),
-      ),
   };
   return server;
 }
@@ -127,19 +127,8 @@ function fakeServer(options: { hasAccountKeys?: boolean } = {}) {
 let factory: IDBFactory;
 beforeEach(() => {
   factory = new IDBFactory();
+  sessionStorage.clear();
 });
-
-/** Resolves once the status becomes `type` (the browser looks for an answer every 3 seconds). */
-function settled(keys: Keys, type: string): Promise<void> {
-  return new Promise((resolve) => {
-    if (keys.current().type === type) return resolve();
-    const stop = keys.onChange((status) => {
-      if (status.type !== type) return;
-      stop();
-      resolve();
-    });
-  });
-}
 
 /** Keys for the account against `server`, with a fresh vault. */
 async function keysFor(server: ReturnType<typeof fakeServer>) {
@@ -158,35 +147,68 @@ async function keysFor(server: ReturnType<typeof fakeServer>) {
 }
 
 describe("Keys", { timeout: 10_000 }, () => {
-  it("pins the account's keys and is approved by another device with the same pairing code", async () => {
+  it("unlocks with the password just signed in with and registers a device the account certified", async () => {
     const server = fakeServer();
+    server.sealToPassword();
     const { keys } = await keysFor(server);
-    expect((await keys.check()).type).toBe("needs_unlock");
+    signedInWithPassword();
 
-    const waiting = await keys.requestApproval();
-    expect(waiting.type).toBe("awaiting_approval");
-    const code = waiting.type === "awaiting_approval" ? waiting.pairing_code : "";
-    expect(server.pairingCodes()).toEqual([code]);
-
-    server.approveAll();
-    await settled(keys, "unavailable");
-    const status = keys.current();
+    // The bundle opens and this browser registers; the vector's grant then isn't an owner's
+    const status = await keys.check();
     expect(status.type === "unavailable" && status.problem).toContain("couldn't verify");
+    const device = server.registered[0] as Record<string, string | number>;
+    expect(device.platform).toBe("web");
+    expect(
+      core.verifyCertificate({
+        accountId: ACCOUNT,
+        deviceId: String(device.id),
+        keys: {
+          signPk: fromBase64Url(String(device.signPk)),
+          encPk: fromBase64Url(String(device.encPk)),
+        },
+        certifiedAtMs: Number(device.certifiedAtMs),
+        certificate: fromBase64Url(String(device.certificate)),
+        pinned: accountPublic,
+      }),
+    ).toBe(true);
+    expect(sessionStorage.getItem("cilica.password-unlock")).toBeNull();
+  });
+
+  it("refuses a password wrap the pinned keys didn't certify", async () => {
+    const server = fakeServer();
+    // A server sealing keys of its own to the password
+    server.sealToPassword(new Uint8Array(core.deviceNew().secret));
+    const { keys } = await keysFor(server);
+    signedInWithPassword();
+    const status = await keys.check();
+    expect(status.type).toBe("needs_unlock");
+    expect(status.type === "needs_unlock" && status.problem).toContain("couldn't verify");
+    expect(server.registered).toEqual([]);
     expect(keys.unlocked()).toBeNull();
   });
 
-  it("refuses account keys that aren't the pinned ones", async () => {
+  it("stays locked, saying why, when the password can't unlock", async () => {
     const server = fakeServer();
+    server.sealToPassword();
     const { keys } = await keysFor(server);
-    await keys.check();
-    await keys.requestApproval();
-    // A server sealing keys of its own to the browser
-    server.approveAll(new Uint8Array(core.deviceNew().secret));
-    await settled(keys, "needs_unlock");
-    const status = keys.current();
-    expect(status.type).toBe("needs_unlock");
-    expect(status.type === "needs_unlock" && status.problem).toContain("couldn't verify");
-    expect(keys.unlocked()).toBeNull();
+
+    // Another password's key: it was set before a reset
+    signedInWithPassword(new Uint8Array(64).fill(6));
+    const status = await keys.check();
+    expect(status.type === "needs_unlock" && status.has_password).toBe(true);
+    expect(status.type === "needs_unlock" && status.problem).toContain("couldn't unlock");
+
+    // Password unlock is off: the usual unlock screen, with nothing to say
+    server.password = null;
+    signedInWithPassword();
+    expect(await keys.check()).toEqual({
+      type: "needs_unlock",
+      has_recovery_key: true,
+      has_passkey: false,
+      has_password: false,
+      problem: null,
+    });
+    expect(server.registered).toEqual([]);
   });
 
   it("notices when the server's keys for the account change", async () => {
@@ -297,16 +319,15 @@ describe("Keys", { timeout: 10_000 }, () => {
   it("keeps its keys in the vault only, and forgets them when it's removed", async () => {
     const server = fakeServer();
     const { keys, vault } = await keysFor(server);
-    await keys.check();
-    await keys.requestApproval();
-    server.approveAll();
-    await settled(keys, "unavailable");
+    server.sealToPassword();
+    signedInWithPassword();
+    expect((await keys.check()).type).toBe("unavailable");
     const stored = await vault.get<{ deviceId: string; bundle: string }>("keys:identity");
     expect(core.bundleOpen(fromBase64Url(String(stored?.bundle))).accountSecret).toEqual(
       accountSecret,
     );
 
-    // A second visit finds the keys in the vault without asking for approval again
+    // A second visit finds the keys in the vault without unlocking again
     const again = new Keys(
       core,
       server as unknown as ServerClient,
@@ -334,12 +355,13 @@ function freshServer() {
     accountId: ACCOUNT_ID,
     deviceId: null as string | null,
     init: () => init,
-    approved: [] as Record<string, unknown>[],
-    pending: [] as Record<string, string>[],
     recoveryWraps: [] as string[],
+    /** What the password unlocks, once a device turned it on. */
+    password: null as { certificate: string; wrap: string } | null,
     keyStatus: async () => ({
       account: init ? { signPk: init.signPk, encPk: init.encPk } : null,
       hasRecovery: init !== null,
+      passwordUnlock: server.password !== null,
       devices: init ? [init.device] : [],
       removedDevices: [],
     }),
@@ -363,9 +385,9 @@ function freshServer() {
           ]
         : [],
     }),
-    pendingApprovals: async () => ({ approvals: server.pending }),
-    approve: async (id: string, body: Record<string, unknown>) =>
-      void server.approved.push({ id, ...body }),
+    setPasswordUnlock: async (body: { certificate: string; wrap: string }) => {
+      server.password = body;
+    },
     replaceRecovery: async (wrapped: string) => void server.recoveryWraps.push(wrapped),
   };
   return server;
@@ -389,6 +411,7 @@ describe("Keys as the account's first device", () => {
     expect(keys.current()).toEqual({
       type: "ready",
       recovery_key_saved: false,
+      password_unlock: false,
     });
     const init = server.init();
     if (!init) throw new Error("nothing was published");
@@ -421,7 +444,11 @@ describe("Keys as the account's first device", () => {
 
     // Saved once confirmed, and the keys are in the vault for the next visit
     await keys.confirmRecoveryKey();
-    expect(keys.current()).toEqual({ type: "ready", recovery_key_saved: true });
+    expect(keys.current()).toEqual({
+      type: "ready",
+      recovery_key_saved: true,
+      password_unlock: false,
+    });
     const again = new Keys(
       core,
       server as unknown as ServerClient,
@@ -433,10 +460,38 @@ describe("Keys as the account's first device", () => {
     expect(await again.check()).toEqual({
       type: "ready",
       recovery_key_saved: true,
+      password_unlock: false,
     });
   });
 
-  it("approves a new device with the pairing code of that device's keys", async () => {
+  it("turns password unlock on after setting up, however long setting up took", async () => {
+    const server = freshServer();
+    const keys = new Keys(
+      core,
+      server as unknown as ServerClient,
+      await Vault.open(factory),
+      server.accountId,
+      "Chrome on macOS",
+      "Cilica",
+    );
+    signedInWithPassword();
+    claimSignInSecret();
+    expect((await keys.check()).type).toBe("needs_set_up");
+
+    // An hour on the plan step, then setting up: the password still turns on
+    const later = Date.now() + 60 * 60_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      expect(await keys.check()).toMatchObject({ type: "needs_set_up" });
+      await keys.setUp();
+      expect(keys.current()).toMatchObject({ type: "ready", password_unlock: true });
+      expect(server.password).not.toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("turns password unlock on with the password just signed in with", async () => {
     const server = freshServer();
     const vault = await Vault.open(factory);
     const keys = new Keys(
@@ -451,40 +506,22 @@ describe("Keys as the account's first device", () => {
     await keys.setUp();
     const published = core.publicKeys(keys.unlocked()?.accountSecret ?? new Uint8Array());
 
-    // A computer asks to join: the request has its own id, the device another
-    const computer = core.deviceNew();
-    const deviceId = "019a0000-0000-7000-8000-00000000c0c0";
-    server.pending.push({
-      id: "019a0000-0000-7000-8000-00000000a0a0",
-      deviceId,
-      name: "Ada's Mac",
-      platform: "macos",
-      signPk: toBase64Url(computer.signPk),
-      encPk: toBase64Url(computer.encPk),
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
-    const [request] = await keys.approvals();
-    expect(request?.pairing_code).toBe(core.pairingCode(server.accountId, deviceId, computer));
-
-    await keys.approve("019a0000-0000-7000-8000-00000000a0a0");
-    const answer = server.approved[0] as {
-      id: string;
-      sealedAccountKeys: string;
-      certificate: string;
-      certifiedAtMs: number;
-    };
-    expect(answer.id).toBe("019a0000-0000-7000-8000-00000000a0a0");
-    const opened = core.openApproval({
-      deviceSecret: computer.secret,
-      accountId: server.accountId,
-      deviceId,
-      sealed: fromBase64Url(answer.sealedAccountKeys),
-      certificate: fromBase64Url(answer.certificate),
-      certifiedAtMs: answer.certifiedAtMs,
-      pinned: published,
-      generation: 0,
-    });
-    expect(opened).toEqual(keys.unlocked()?.bundle);
+    // Signing in with the password while it's off turns it on: the bundle sealed to its key,
+    // under a certificate from the account's keys
+    signedInWithPassword();
+    expect(await keys.check()).toMatchObject({ type: "ready", password_unlock: true });
+    const sealed = server.password;
+    if (!sealed) throw new Error("nothing was sealed to the password");
+    expect(
+      core.passwordOpen({
+        exportKey: EXPORT_KEY,
+        accountId: server.accountId,
+        certificate: fromBase64Url(sealed.certificate),
+        wrap: fromBase64Url(sealed.wrap),
+        expected: published,
+        generation: 0,
+      }),
+    ).toEqual(keys.unlocked()?.bundle);
 
     // A new recovery key replaces the wrap and has to be confirmed again
     const { code } = await keys.newRecoveryKey();
@@ -500,13 +537,14 @@ describe("Keys as the account's first device", () => {
     expect(keys.current()).toEqual({
       type: "ready",
       recovery_key_saved: false,
+      password_unlock: true,
     });
   });
 });
 
 describe("Keys following the account's rotations", () => {
   const fixture = rotation(core);
-  const { v, account, next, firstPub, nextPub, DESKTOP, BROWSER, OLD, old, pair, listed } = fixture;
+  const { v, account, next, firstPub, nextPub, DESKTOP, BROWSER, OLD, old, listed } = fixture;
   const rotatedServer = fixture.server;
   const keptBrowser = async (server: ReturnType<typeof rotatedServer>, vault?: Vault) =>
     fixture.keptBrowser(server, vault ?? (await Vault.open(factory)));
@@ -560,20 +598,11 @@ describe("Keys following the account's rotations", () => {
     expect((await keys.check()).type).toBe("ready");
     expect((await keys.trustedDevices()).removed.has(OLD)).toBe(true);
 
-    // Later the server lists it as current again, and relays a request to join under its id
+    // Later the server lists it as current again
     server.removedDevices.length = 0;
     server.devices.push(listed(OLD, old));
-    const request = "019a0000-0000-7000-8000-00000000a0a1";
-    server.pending.push({
-      id: request,
-      deviceId: OLD,
-      name: "Old laptop",
-      platform: "macos",
-      ...pair(old),
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
 
-    // Remembered across visits: never current, never approved
+    // Remembered across visits: never current
     const again = new Keys(
       core,
       server as unknown as ServerClient,
@@ -585,7 +614,5 @@ describe("Keys following the account's rotations", () => {
     expect((await again.check()).type).toBe("ready");
     expect((await again.trustedDevices()).current.has(OLD)).toBe(false);
     expect((await again.devices()).find((device) => device.id === OLD)?.verified).toBe(false);
-    await expect(again.approve(request)).rejects.toThrow("couldn't verify");
-    expect(server.approved).toEqual([]);
   });
 });

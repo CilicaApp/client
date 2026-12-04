@@ -97,8 +97,6 @@ export function rotation(core: WebCore) {
       handoffLeft: true,
       /** Runs as this browser collects the new keys, mid-way through following them. */
       collecting: () => {},
-      pending: [] as Record<string, unknown>[],
-      approved: [] as string[],
       pushed: [] as PushRequest[],
       /** The personal space's key at each epoch. */
       spaceKeys,
@@ -155,8 +153,6 @@ export function rotation(core: WebCore) {
           ],
         };
       },
-      pendingApprovals: async () => ({ approvals: server.pending }),
-      approve: async (id: string) => void server.approved.push(id),
       handoff: async () => {
         server.collecting();
         const left = server.generation === 1 && server.handoffLeft;

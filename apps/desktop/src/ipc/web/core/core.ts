@@ -302,41 +302,6 @@ export class WebCore {
     return { signPk, encPk };
   }
 
-  /** The six-digit pairing code both devices show (crypto.md §13), as `"042 917"`. */
-  pairingCode(accountId: string, deviceId: string, keys: PublicKeys): string {
-    return fromUtf8(
-      this.one("pairing_code", uuidBytes(accountId), uuidBytes(deviceId), keys.signPk, keys.encPk),
-    );
-  }
-
-  /**
-   * Opens the bundle another device sealed to this one (or v1 account keys), checks it holds the
-   * account's keys at `generation`, and checks this device's certificate. Returns the bundle.
-   */
-  openApproval(input: {
-    deviceSecret: Uint8Array;
-    accountId: string;
-    deviceId: string;
-    sealed: Uint8Array;
-    certificate: Uint8Array;
-    certifiedAtMs: number;
-    pinned: PublicKeys;
-    generation: number;
-  }): Uint8Array {
-    return this.one(
-      "open_approval",
-      input.deviceSecret,
-      uuidBytes(input.accountId),
-      uuidBytes(input.deviceId),
-      input.sealed,
-      input.certificate,
-      be64(input.certifiedAtMs),
-      input.pinned.signPk,
-      input.pinned.encPk,
-      be32(input.generation),
-    );
-  }
-
   /**
    * Opens the recovery wrap (v1 or v2) and returns the bundle, which knows the recovery key. Fails
    * with `recovery_typo` or `account_keys`.
@@ -404,6 +369,85 @@ export class WebCore {
       uuidBytes(input.accountId),
       utf8(input.credentialId),
       input.passkeyPk,
+      be64(input.createdAtMs),
+    );
+    if (!certificate || !wrap) throw new CoreError("empty_reply");
+    return { certificate, wrap };
+  }
+
+  // Password sign-in and unlock (crypto.md §20)
+
+  /**
+   * Starts an OPAQUE sign-in: the request for the server's `/opaque/login`, and the state to hand
+   * back with its answer. The state is secret: wipe it once the sign-in finishes.
+   */
+  passwordLoginStart(password: string): { state: Uint8Array; request: Uint8Array } {
+    const secret = utf8(password);
+    try {
+      const [state, request] = this.run("password_login_start", secret);
+      if (!state || !request) throw new CoreError("empty_reply");
+      return { state, request };
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  /**
+   * Finishes an OPAQUE sign-in with the server's answer: the finalization that proves the password
+   * and the 64-byte export key the server never sees. A wrong password fails with `password`.
+   */
+  passwordLoginFinish(
+    password: string,
+    state: Uint8Array,
+    response: Uint8Array,
+  ): { finalization: Uint8Array; exportKey: Uint8Array } {
+    const secret = utf8(password);
+    try {
+      const [finalization, exportKey] = this.run("password_login_finish", secret, state, response);
+      if (!finalization || !exportKey) throw new CoreError("empty_reply");
+      return { finalization, exportKey };
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  /**
+   * Opens the bundle sealed to the password's key, once its certificate verifies under the
+   * expected keys (`certificate` otherwise). Another password, or keys of another generation,
+   * fail with `account_keys`.
+   */
+  passwordOpen(input: {
+    exportKey: Uint8Array;
+    accountId: string;
+    certificate: Uint8Array;
+    wrap: Uint8Array;
+    expected: PublicKeys;
+    generation: number;
+  }): Uint8Array {
+    return this.one(
+      "password_open",
+      input.exportKey,
+      uuidBytes(input.accountId),
+      input.certificate,
+      input.wrap,
+      input.expected.signPk,
+      input.expected.encPk,
+      be32(input.generation),
+    );
+  }
+
+  /** Certifies the password's key with the account key and seals the bundle to it. */
+  passwordAdd(input: {
+    bundle: Uint8Array;
+    exportKey: Uint8Array;
+    accountId: string;
+    createdAtMs: number;
+  }): { certificate: Uint8Array; wrap: Uint8Array } {
+    const [certificate, wrap] = this.run(
+      "password_add",
+      input.bundle,
+      input.exportKey,
+      uuidBytes(input.accountId),
       be64(input.createdAtMs),
     );
     if (!certificate || !wrap) throw new CoreError("empty_reply");
@@ -603,7 +647,7 @@ export class WebCore {
     }
   }
 
-  /** Approves a new device: the bundle sealed to it and its certificate. */
+  /** The bundle sealed to a device and its certificate, as the app hands a rotation over. */
   sealAccountKeys(
     bundle: Uint8Array,
     accountId: string,

@@ -1,7 +1,7 @@
 //! The operations through the same framing the browser uses.
 
 use cilica_crypto::{
-    AccountBundle, AccountHistory, AccountKeys, DeviceKeys, Id, LinkSecret, RecoverySecret, Role, RosterPerson, SpaceEpoch, SpaceKey,
+    AccountBundle, AccountHistory, AccountKeys, DeviceKeys, Id, LinkSecret, PasswordServer, RecoverySecret, Role, RosterPerson, SpaceEpoch, SpaceKey,
 };
 use cilica_notedoc::NoteDoc;
 
@@ -42,42 +42,71 @@ const SPACE: [u8; 16] = [3; 16];
 const NOTE: [u8; 16] = [4; 16];
 
 #[test]
-fn a_new_device_is_approved_and_opens_the_account_keys() {
+fn a_device_the_account_certified_opens_the_bundle_sealed_to_it() {
     let account = AccountKeys::generate();
     let published = account.public_keys();
     let (pin_sign, pin_enc) = (published.sign.to_bytes(), published.enc.to_bytes());
 
-    // The browser makes its keys and both sides compute the same pairing code
+    // The browser makes its keys
     let keys = run("device_new", &[]).unwrap();
     let (secret, sign_pk, enc_pk) = (&keys[0], &keys[1], &keys[2]);
     assert_eq!(run("public_keys", &[secret]).unwrap(), vec![sign_pk.clone(), enc_pk.clone()]);
-    let code = run("pairing_code", &[&ACCOUNT, &DEVICE, sign_pk, enc_pk]).unwrap();
-    let device = DeviceKeys::from_bytes(secret.as_slice().try_into().unwrap());
-    let expected = cilica_crypto::PairingCode::new(Id::from_bytes(ACCOUNT), Id::from_bytes(DEVICE), &device.public_keys());
-    assert_eq!(String::from_utf8(code[0].clone()).unwrap(), expected.to_string());
 
-    // An existing device approves it; the browser opens what it was sent
+    // Another device seals the bundle to it and certifies it; the browser opens what it was sent
     let at = 1_700_000_000_000u64.to_be_bytes();
     let secret_bytes = account.to_bytes();
     let bundle = run("bundle_first", &[&ACCOUNT, secret_bytes.as_slice()]).unwrap().remove(0);
     let gen0 = 0u32.to_be_bytes();
-    let approved = run("seal_account_keys", &[&bundle, &ACCOUNT, &DEVICE, sign_pk, enc_pk, &at]).unwrap();
-    let opened = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &pin_sign, &pin_enc, &gen0]).unwrap();
+    let sealed = run("seal_account_keys", &[&bundle, &ACCOUNT, &DEVICE, sign_pk, enc_pk, &at]).unwrap();
+    let opened = run("open_bundle", &[secret, &ACCOUNT, &DEVICE, &sealed[0], &pin_sign, &pin_enc, &gen0]).unwrap();
     assert_eq!(opened[0], bundle);
     let parts = run("bundle_open", &[&opened[0]]).unwrap();
     assert_eq!(parts[0], gen0.to_vec());
     assert_eq!(parts[1], secret_bytes.to_vec());
     assert!(parts[3].is_empty(), "doesn't know the recovery key");
-    run("verify_certificate", &[&ACCOUNT, &DEVICE, sign_pk, enc_pk, &at, &approved[1], &pin_sign, &pin_enc]).unwrap();
+    run("verify_certificate", &[&ACCOUNT, &DEVICE, sign_pk, enc_pk, &at, &sealed[1], &pin_sign, &pin_enc]).unwrap();
 
-    // Keys that aren't the pinned ones, or a certificate for another time, are refused
+    // Keys that aren't the pinned ones, or another generation, are refused
     let other = AccountKeys::generate().public_keys();
-    let refused = run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &other.sign.to_bytes(), &other.enc.to_bytes(), &gen0]);
+    let refused = run("open_bundle", &[secret, &ACCOUNT, &DEVICE, &sealed[0], &other.sign.to_bytes(), &other.enc.to_bytes(), &gen0]);
     assert_eq!(refused.unwrap_err(), "account_keys");
-    let later = 1_700_000_000_001u64.to_be_bytes();
-    assert_eq!(run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &later, &pin_sign, &pin_enc, &gen0]).unwrap_err(), "certificate");
     let gen1 = 1u32.to_be_bytes();
-    assert_eq!(run("open_approval", &[secret, &ACCOUNT, &DEVICE, &approved[0], &approved[1], &at, &pin_sign, &pin_enc, &gen1]).unwrap_err(), "account_keys");
+    assert_eq!(run("open_bundle", &[secret, &ACCOUNT, &DEVICE, &sealed[0], &pin_sign, &pin_enc, &gen1]).unwrap_err(), "account_keys");
+}
+
+#[test]
+fn the_password_signs_in_and_unlocks() {
+    let mut server = PasswordServer::default();
+    let registered = server.register("ada@example.com", "correct horse battery staple");
+
+    // Sign in in two halves, the state carried between them
+    let started = run("password_login_start", &[b"correct horse battery staple"]).unwrap();
+    let (id, response) = server.start_login("ada@example.com", &started[1]).unwrap();
+    let finished = run("password_login_finish", &[b"correct horse battery staple", &started[0], &response]).unwrap();
+    server.finish_login(&id, &finished[0]).unwrap();
+    assert_eq!(finished[1], registered.export_key().to_vec());
+
+    // A wrong password fails on this side
+    let started = run("password_login_start", &[b"correct horse battery stapler"]).unwrap();
+    let (_, response) = server.start_login("ada@example.com", &started[1]).unwrap();
+    assert_eq!(run("password_login_finish", &[b"correct horse battery stapler", &started[0], &response]).unwrap_err(), "password");
+
+    // Turning it on seals the bundle to the password's key; the password opens it
+    let account = AccountKeys::generate();
+    let published = account.public_keys();
+    let (sign, enc) = (published.sign.to_bytes(), published.enc.to_bytes());
+    let bundle = run("bundle_first", &[&ACCOUNT, account.to_bytes().as_slice()]).unwrap().remove(0);
+    let at = 1_700_000_000_000u64.to_be_bytes();
+    let added = run("password_add", &[&bundle, &finished[1], &ACCOUNT, &at]).unwrap();
+    let gen0 = 0u32.to_be_bytes();
+    let opened = run("password_open", &[&finished[1], &ACCOUNT, &added[0], &added[1], &sign, &enc, &gen0]).unwrap();
+    assert_eq!(opened[0], bundle);
+
+    // Another password's key, or keys that aren't the pinned ones, are refused
+    assert_eq!(run("password_open", &[&[7; 64], &ACCOUNT, &added[0], &added[1], &sign, &enc, &gen0]).unwrap_err(), "account_keys");
+    let other = AccountKeys::generate().public_keys();
+    let refused = run("password_open", &[&finished[1], &ACCOUNT, &added[0], &added[1], &other.sign.to_bytes(), &other.enc.to_bytes(), &gen0]);
+    assert_eq!(refused.unwrap_err(), "certificate");
 }
 
 #[test]
@@ -176,7 +205,7 @@ fn markdown_comes_from_the_document() {
 #[test]
 fn bad_requests_are_refused_without_panicking() {
     assert_eq!(run("open", &[b"short"]).unwrap_err(), "malformed");
-    assert_eq!(run("pairing_code", &[&ACCOUNT]).unwrap_err(), "bad_request");
+    assert_eq!(run("password_open", &[&ACCOUNT]).unwrap_err(), "bad_request");
     assert_eq!(run("nothing", &[]).unwrap_err(), "unknown_op");
     let reply = call(&[200, 1, 2]);
     assert_eq!(reply[0], 1, "a truncated request is an error, not a crash");

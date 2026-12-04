@@ -2,28 +2,22 @@
  * End-to-end encryption in this browser (docs/sync/crypto.md, docs/proposals/server-plan.md §6),
  * the web counterpart of `crates/sync/src/keys`: the account's public keys pinned on first sight,
  * set up from this browser as the account's first device (keys, recovery key, personal space),
- * or this browser unlocked by a passkey, another device's approval (with the pairing code) or the
- * recovery key,
- * the personal space's keys opened from grants by certified devices, approving new devices, and
- * removing this browser. The account's keys move to a new generation when a device is removed
+ * or this browser unlocked by the password, a passkey or the recovery key, the personal space's
+ * keys opened from grants by certified devices, and removing this browser. The account's keys move to a new generation when a device is removed
  * (crypto.md §15): this browser follows the signed statements from the keys it pinned, collects
  * the new bundle sealed to it, and checks every device certificate under the generation it names.
  * Only a device certified under the current generation, and never one this browser saw removed,
- * counts as current: approved, and trusted to grant the personal space's keys. An open page
+ * counts as current: certified, and trusted to grant the personal space's keys. An open page
  * follows a rotation as soon as it meets one (`directory`): the sync engine and the shared notes
  * read the identity through `requireUnlocked`, so they carry on with the new keys.
  *
- * Signing in is not unlocking: the browser only ever gets the account's keys from a device that
- * already holds them, or from the recovery wrap. Secret keys live in the `Vault`, and in memory
- * while the page is open; they're never sent anywhere and never cross IPC.
+ * Signing in unlocks when it can: a password or passkey sign-in on the server's page leaves its
+ * secret for this page (`signInSecret`), which opens the bundle sealed to it. Otherwise the
+ * browser gets the account's keys from what the password, a passkey or the recovery key opens,
+ * or from a device that already holds them (a rotation's handoff). Secret keys live in the
+ * `Vault`, and in memory while the page is open; they're never sent anywhere and never cross IPC.
  */
-import type {
-  AccountDevice,
-  AccountPasskey,
-  DeviceApprovalRequest,
-  EncryptionStatus,
-  RecoveryKey,
-} from "@/ipc/types";
+import type { AccountDevice, AccountPasskey, EncryptionStatus, RecoveryKey } from "@/ipc/types";
 import {
   be32,
   concat,
@@ -39,17 +33,14 @@ import { allowPasskey, Passkeys } from "./passkeys";
 import {
   type KeyStatusWire,
   type ListedDeviceWire,
+  type PasswordUnlockWire,
   type ServerClient,
   ServerError,
   type SpaceWire,
 } from "./server/client";
-import { takeSignInSecret } from "./signInSecret";
+import { takePasswordSecret, takeSignInSecret } from "./signInSecret";
 import type { Vault } from "./vault/vault";
 
-/** How often to look for the answer to an approval request. */
-const POLL_MS = 3000;
-/** How long past its expiry to keep asking about a request the server stopped answering. */
-const EXPIRY_GRACE_MS = 30_000;
 /** The personal space's kind in `/api/v1/spaces`. */
 const PERSONAL = "personal";
 /** Role byte of a space owner (crypto.md §4). */
@@ -118,16 +109,6 @@ export interface TrustedDevices {
   removed: Map<string, PublicKeys & { name: string }>;
 }
 
-/** A device waiting in the background for approval. */
-interface Joining {
-  approvalId: string;
-  deviceId: string;
-  secret: Uint8Array;
-  keys: PublicKeys;
-  pairingCode: string;
-  expiresAt: string;
-}
-
 /** Errors with messages for people, as `encryption_*` commands reject with them. */
 export class KeysError extends Error {
   constructor(
@@ -142,7 +123,9 @@ export class KeysError extends Error {
 const UNVERIFIED =
   "Cilica couldn't verify the keys the server sent, so it didn't use them. Try again, and if it keeps happening, ask whoever runs the server.";
 const REMOVED =
-  "This browser was removed from your account. Approve it again from another device, or use your recovery key.";
+  "This browser was removed from your account. Unlock it again with your password, a passkey or your recovery key.";
+const PASSWORD_CANNOT_UNLOCK =
+  "Your password couldn't unlock your notes in this browser. Use a passkey or your recovery key instead.";
 
 // ---------- Keys ---------- //
 
@@ -158,16 +141,21 @@ export class Keys {
   private history: PublicKeys[] = [];
   /** Devices this browser saw removed from the account: never current again (crypto.md §15). */
   private removed = new Set<string>();
-  private joining: Joining | null = null;
+  /**
+   * The password's secret from signing in, kept in memory until this browser is unlocked: it
+   * unlocks, or turns password unlock on once another way has. Locking or signing out forgets it.
+   */
+  private password: Uint8Array | null = null;
+  /** Whether signing in with the password unlocks the account, from the key directory. */
+  private passwordUnlock = false;
   /** A recovery key made here hasn't been confirmed as saved yet. */
   private recoveryUnsaved = false;
-  private poll: ReturnType<typeof setTimeout> | null = null;
   /** The key check in flight; everyone who asks meanwhile waits for the same one. */
   private checking: Promise<EncryptionStatus> | null = null;
   private readonly listeners = new Set<(status: EncryptionStatus) => void>();
 
-  /** The ways in besides another device's approval, from the key directory. */
-  private ways = { recoveryKey: false, passkey: false };
+  /** The ways in, from the key directory. */
+  private ways = { recoveryKey: false, passkey: false, password: false };
   private readonly passkeys: Passkeys;
 
   constructor(
@@ -230,7 +218,6 @@ export class Keys {
 
   /** The work of `check`. */
   private async checkNow(): Promise<EncryptionStatus> {
-    if (this.joining) return this.status;
     await this.loadStored();
 
     // Ask the server; when it can't be reached, keys already here keep working
@@ -285,13 +272,22 @@ export class Keys {
       return this.goneOrChanged(startedOverAt);
     }
     if (!this.pinned || this.pinnedGeneration !== generation) await this.pin(published, generation);
+    this.passwordUnlock = directory.passwordUnlock ?? false;
     this.ways = {
       recoveryKey: directory.hasRecovery,
       passkey: (directory.passkeys ?? 0) > 0 && Passkeys.supported(),
+      password: this.passwordUnlock,
     };
+    this.holdPassword();
 
-    // No keys here: a passkey touched while signing in unlocks straight away
+    // No keys here: the password or a passkey from signing in unlocks straight away
     if (!this.identity) {
+      if (this.ways.password && this.password) {
+        return this.unlockWithHeldPassword().catch((error: unknown) => {
+          if (sessionEnded(error)) throw error;
+          return this.set(this.locked(messageOf(error)));
+        });
+      }
       const touch = this.ways.passkey ? takeSignInSecret() : null;
       if (!touch) return this.set(this.locked(null));
       return this.unlockWithTouch(touch).catch((error: unknown) =>
@@ -321,7 +317,9 @@ export class Keys {
       }
       return this.set({ type: "unavailable", problem: messageOf(error) });
     }
-    return this.set(this.ready());
+    this.set(this.ready());
+    await this.adoptPassword();
+    return this.status;
   }
 
   /**
@@ -354,7 +352,7 @@ export class Keys {
     if (this.status.type !== "needs_set_up") {
       throw new KeysError(
         "conflict",
-        "Encryption is already set up for this account. Approve this browser from another device, or use your recovery key.",
+        "Encryption is already set up for this account. Unlock this browser with your password, a passkey or your recovery key.",
       );
     }
     const deviceId = newId();
@@ -413,6 +411,10 @@ export class Keys {
     this.history = [made.account];
     this.client.deviceId = deviceId;
     this.set(this.ready());
+
+    // Signed up with a password: from now on it unlocks the new keys too
+    this.holdPassword();
+    await this.adoptPassword();
     return { code: made.recoveryCode };
   }
 
@@ -435,119 +437,154 @@ export class Keys {
     return this.status;
   }
 
-  // ---------- Approval from another device ---------- //
+  // ---------- Password ---------- //
 
-  /** Asks the account's devices to approve this browser and waits in the background. */
-  async requestApproval(): Promise<EncryptionStatus> {
-    if (this.status.type !== "needs_unlock") return this.status;
-    const device = this.core.deviceNew();
-    const deviceId = newId();
-    const ticket = await this.client.requestApproval(this.introduce(deviceId, device));
-    const pairingCode = this.core.pairingCode(this.accountId, deviceId, device);
-    this.joining = {
-      approvalId: ticket.id,
-      deviceId,
-      secret: device.secret,
-      keys: device,
-      pairingCode,
-      expiresAt: ticket.expiresAt,
-    };
-    this.schedulePoll();
-    return this.set({
-      type: "awaiting_approval",
-      pairing_code: pairingCode,
-      expires_at: ticket.expiresAt,
-    });
-  }
-
-  /** Stops waiting and ends the request, so other devices stop offering to approve it. */
-  async cancelApproval(): Promise<EncryptionStatus> {
-    const joining = this.joining;
-    if (!joining) return this.status;
-    this.stopJoining();
-    this.client.cancelApproval(joining.approvalId).catch(() => {
-      // It expires by itself
-    });
-    return this.set(this.locked(null));
-  }
-
-  /** Looks for the answer every few seconds until it comes. */
-  private schedulePoll(): void {
-    this.poll = setTimeout(() => {
-      void this.lookForAnswer();
-    }, POLL_MS);
-  }
-
-  /** One look at the approval request. */
-  private async lookForAnswer(): Promise<void> {
-    const joining = this.joining;
-    if (!joining) return;
-    const expired = Date.now() - Date.parse(joining.expiresAt) > EXPIRY_GRACE_MS;
-    let answer: Awaited<ReturnType<ServerClient["approvalResult"]>>;
+  /** Unlocks this browser with the account's password, from the locked screen (crypto.md §20). */
+  async unlockWithPassword(password: string): Promise<EncryptionStatus> {
+    if (this.status.type === "ready") return this.status;
+    if (this.status.type === "keys_changed")
+      throw new KeysError("conflict", keysChangedMessage(this.status.server_name));
+    const exportKey = await this.provePassword(password);
     try {
-      answer = await this.client.approvalResult(joining.approvalId);
-    } catch (error) {
-      if (this.joining !== joining) return;
-      if (error instanceof ServerError && error.transient && !expired) return this.schedulePoll();
-      const ended = error instanceof ServerError && error.status === 404;
-      return this.endJoining(ended ? "That request has ended. Ask again." : messageOf(error));
+      await this.openWithPassword(exportKey);
+    } finally {
+      wipe(exportKey);
     }
-    if (this.joining !== joining) return;
-    switch (answer.status) {
-      case "pending":
-        if (expired) return this.endJoining(NOBODY_APPROVED);
-        return this.schedulePoll();
-      case "denied":
-        return this.endJoining("Your other device declined. If that was a mistake, ask again.");
-      case "expired":
-        return this.endJoining(NOBODY_APPROVED);
-      case "approved":
-        return this.finishApproval(joining, answer);
+    return this.status;
+  }
+
+  /**
+   * Signs in with the password again (OPAQUE: the password never leaves this browser) and returns
+   * its 64-byte export key. A wrong password fails with a `KeysError` that says so.
+   */
+  private async provePassword(password: string): Promise<Uint8Array> {
+    const session = await this.client.session();
+    if (!session) throw new KeysError("permission_denied", SIGNED_OUT);
+    const { state, request } = this.core.passwordLoginStart(password);
+    try {
+      const { loginId, loginResponse } = await this.client.opaqueLogin(
+        session.user.email,
+        toBase64Url(request),
+      );
+      let finished: { finalization: Uint8Array; exportKey: Uint8Array };
+      try {
+        finished = this.core.passwordLoginFinish(password, state, fromBase64Url(loginResponse));
+      } catch (error) {
+        if (error instanceof CoreError) throw new KeysError("invalid", WRONG_PASSWORD);
+        throw error;
+      }
+      try {
+        await this.client.opaqueLoginFinish(loginId, toBase64Url(finished.finalization));
+      } catch (error) {
+        wipe(finished.exportKey);
+        if (error instanceof ServerError && error.code === "wrong_password")
+          throw new KeysError("invalid", WRONG_PASSWORD);
+        throw error;
+      }
+      return finished.exportKey;
+    } finally {
+      wipe(state);
     }
   }
 
-  /** Opens the account keys sealed to this browser, checks them and the certificate, keeps them. */
-  private async finishApproval(
-    joining: Joining,
-    answer: {
-      sealedAccountKeys: string;
-      certificate: string;
-      certifiedAtMs: number;
-    },
-  ): Promise<void> {
+  /** Unlocks with the password's secret from signing in, which is then forgotten. */
+  private async unlockWithHeldPassword(): Promise<EncryptionStatus> {
+    const held = this.password;
+    this.password = null;
+    if (!held) return this.set(this.locked(null));
+    try {
+      await this.openWithPassword(held);
+    } finally {
+      wipe(held);
+    }
+    return this.status;
+  }
+
+  /**
+   * Opens the bundle sealed to the password's key, after checking the account certified that key,
+   * then registers this browser with it. When the password can't unlock (it's off, or the password
+   * changed since it was set up) says so, and the other ways still work.
+   */
+  private async openWithPassword(exportKey: Uint8Array): Promise<void> {
     const pinned = this.pinned;
-    if (!pinned) return this.endJoining(UNVERIFIED);
+    if (!pinned) throw new KeysError("unavailable", UNVERIFIED);
+    let wire: PasswordUnlockWire;
+    try {
+      wire = await this.client.passwordUnlock();
+    } catch (error) {
+      if (error instanceof ServerError && error.status === 404)
+        throw new KeysError("invalid", PASSWORD_CANNOT_UNLOCK);
+      throw error;
+    }
+    if (wire.generation !== this.pinnedGeneration)
+      throw new KeysError("invalid", PASSWORD_CANNOT_UNLOCK);
     let bundle: Uint8Array;
     try {
-      bundle = this.core.openApproval({
-        deviceSecret: joining.secret,
+      bundle = this.core.passwordOpen({
+        exportKey,
         accountId: this.accountId,
-        deviceId: joining.deviceId,
-        sealed: fromBase64Url(answer.sealedAccountKeys),
-        certificate: fromBase64Url(answer.certificate),
-        certifiedAtMs: answer.certifiedAtMs,
-        pinned,
+        certificate: fromBase64Url(wire.certificate),
+        wrap: fromBase64Url(wire.wrap),
+        expected: pinned,
         generation: this.pinnedGeneration,
       });
-    } catch {
-      return this.endJoining(UNVERIFIED);
+    } catch (error) {
+      if (error instanceof CoreError && error.code === "certificate")
+        throw new KeysError("unavailable", UNVERIFIED);
+      throw new KeysError("invalid", PASSWORD_CANNOT_UNLOCK);
     }
-    this.stopJoining(false);
-    await this.unlock(this.identityFrom(joining.deviceId, joining.secret, bundle));
+    this.forgetPassword();
+    this.passwordUnlock = true;
+    await this.registerSelfCertified(bundle);
   }
 
-  /** The request ended without approval: back to locked, saying why. */
-  private endJoining(problem: string): void {
-    this.stopJoining();
-    this.set(this.locked(problem));
+  /**
+   * Turns password unlock on with the password just signed in with, if there is one and it's off:
+   * done quietly once this browser is unlocked.
+   */
+  private async adoptPassword(): Promise<void> {
+    const held = this.password;
+    if (!held) return;
+    this.password = null;
+    try {
+      if (!this.passwordUnlock && this.unlocked()) await this.sealToPassword(held);
+    } catch {
+      // It stays off; Settings can turn it on
+    } finally {
+      wipe(held);
+    }
   }
 
-  /** Forgets the request; its new keys are wiped unless they were kept. */
-  private stopJoining(wipeKeys = true): void {
-    if (this.poll) clearTimeout(this.poll);
-    this.poll = null;
-    if (wipeKeys) wipe(this.joining?.secret);
-    this.joining = null;
+  /** Certifies the password's key with the account key and seals the bundle to it. */
+  private async sealToPassword(exportKey: Uint8Array): Promise<void> {
+    const identity = this.requireUnlocked();
+    const { certificate, wrap } = this.core.passwordAdd({
+      bundle: identity.bundle,
+      exportKey,
+      accountId: this.accountId,
+      createdAtMs: Date.now(),
+    });
+    await this.client.setPasswordUnlock({
+      certificate: toBase64Url(certificate),
+      wrap: toBase64Url(wrap),
+    });
+    this.passwordUnlock = true;
+    this.ways = { ...this.ways, password: true };
+    if (this.status.type === "ready") this.set(this.ready());
+  }
+
+  /** Takes the password's secret the sign-in page left, if any, in place of one held before. */
+  private holdPassword(): void {
+    const left = takePasswordSecret();
+    if (!left) return;
+    this.forgetPassword();
+    this.password = left;
+  }
+
+  /** Forgets the password's secret from signing in. */
+  private forgetPassword(): void {
+    wipe(this.password);
+    this.password = null;
   }
 
   // ---------- Recovery key ---------- //
@@ -702,7 +739,6 @@ export class Keys {
    */
   private async registerSelfCertified(bundle: Uint8Array): Promise<void> {
     const { accountSecret } = this.core.bundleOpen(bundle);
-    if (this.joining) await this.cancelApproval();
     const device = this.core.deviceNew();
     const deviceId = newId();
     const certifiedAtMs = Date.now();
@@ -725,6 +761,7 @@ export class Keys {
     }
     wipe(accountSecret);
     await this.unlock(this.identityFrom(deviceId, device.secret, bundle));
+    await this.adoptPassword();
   }
 
   // ---------- Devices ---------- //
@@ -802,55 +839,6 @@ export class Keys {
     for (const id of fresh) this.removed.add(id);
     const stored: StoredRemoved = { accountId: this.accountId, ids: [...this.removed] };
     await this.vault.write([["keys:removed", stored]]);
-  }
-
-  /** New devices waiting for this browser to approve them, with their pairing codes. */
-  async approvals(): Promise<DeviceApprovalRequest[]> {
-    if (!this.unlocked()) return [];
-    const { approvals } = await this.client.pendingApprovals();
-    return approvals.map((request) => ({
-      id: request.id,
-      name: request.name,
-      platform: request.platform,
-      pairing_code: this.core.pairingCode(this.accountId, request.deviceId, listedKeys(request)),
-      requested_at: request.requestedAt ?? request.createdAt ?? new Date().toISOString(),
-      expires_at: request.expiresAt,
-    }));
-  }
-
-  /** Approves a new device the person checked the pairing code of: the account keys sealed to it. */
-  async approve(id: string): Promise<DeviceApprovalRequest[]> {
-    this.requireUnlocked();
-    const { approvals } = await this.client.pendingApprovals();
-    const request = approvals.find((candidate) => candidate.id === id);
-    if (!request)
-      throw new KeysError("invalid", "That request has ended. Ask the new device to try again.");
-    // With the account's current keys, and never to a device it removed, even asking again under
-    // its old id
-    await this.trustedIn(await this.directory());
-    if (this.removed.has(request.deviceId)) throw new KeysError("unavailable", UNVERIFIED);
-    const identity = this.requireUnlocked();
-    const certifiedAtMs = Date.now();
-    const { sealed, certificate } = this.core.sealAccountKeys(
-      identity.bundle,
-      this.accountId,
-      request.deviceId,
-      listedKeys(request),
-      certifiedAtMs,
-    );
-    await this.client.approve(id, {
-      sealedAccountKeys: toBase64Url(sealed),
-      certificate: toBase64Url(certificate),
-      certifiedAtMs,
-    });
-    return this.approvals();
-  }
-
-  /** Turns a new device down. */
-  async deny(id: string): Promise<DeviceApprovalRequest[]> {
-    this.requireUnlocked();
-    await this.client.deny(id);
-    return this.approvals();
   }
 
   /**
@@ -950,7 +938,7 @@ export class Keys {
 
   /** Forgets every key in memory (the caller wipes the vault). */
   lockDown(): void {
-    this.stopJoining();
+    this.forgetPassword();
     if (this.identity) wipeIdentity(this.identity);
     for (const key of this.space?.keys.values() ?? []) wipe(key);
     this.identity = null;
@@ -982,13 +970,18 @@ export class Keys {
       type: "needs_unlock",
       has_recovery_key: this.ways.recoveryKey,
       has_passkey: this.ways.passkey,
+      has_password: this.ways.password,
       problem,
     };
   }
 
   /** Ready, saying whether a recovery key made here still has to be confirmed as saved. */
   private ready(): EncryptionStatus {
-    return { type: "ready", recovery_key_saved: !this.recoveryUnsaved };
+    return {
+      type: "ready",
+      recovery_key_saved: !this.recoveryUnsaved,
+      password_unlock: this.passwordUnlock,
+    };
   }
 
   /** Keeps whether a recovery key made here is unsaved, and says so while ready. */
@@ -1242,15 +1235,14 @@ export class Keys {
 // ---------- Helpers ---------- //
 
 const MISSED_KEYS =
-  "Your account moved to new keys and none were left for this browser. Approve it again from another device, or use your recovery key.";
+  "Your account moved to new keys and none were left for this browser. Unlock it again with your password, a passkey or your recovery key.";
+const WRONG_PASSWORD = "That password isn't right. Check it and try again.";
+const SIGNED_OUT = "You've been signed out. Sign in again to keep going.";
 
 /** Wipes an identity's secrets from memory. */
 function wipeIdentity(identity: Identity): void {
   wipe(identity.deviceSecret, identity.accountSecret, identity.bundle, identity.recordKey);
 }
-
-const NOBODY_APPROVED =
-  "Nobody approved this browser in time. Ask again, then approve it on your other device within 10 minutes.";
 
 /** What to say when the server's keys for the account changed. */
 function keysChangedMessage(server: string): string {

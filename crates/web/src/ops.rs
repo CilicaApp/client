@@ -8,7 +8,7 @@
 use cilica_crypto::plaintext::{frame, unframe};
 use cilica_crypto::{
     AccountBundle, AccountKeys, AccountPublicKeys, BlobKey, DeviceCertificate, DeviceKeys,
-    DevicePublicKeys, EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind, PairingCode,
+    DevicePublicKeys, EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind,
     RecoverySecret, Role, SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant,
 };
 use cilica_notedoc::NoteDoc;
@@ -31,8 +31,6 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "set_up" => set_up(args),
         "new_recovery" => new_recovery(args),
         "public_keys" => public_keys(args),
-        "pairing_code" => pairing_code(args),
-        "open_approval" => open_approval(args),
         "recovery_open" => recovery_open(args),
         "certify" => certify(args),
         "verify_certificate" => verify_certificate(args),
@@ -55,6 +53,12 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "passkey_verify" => passkey::passkey_verify(args),
         "relay_seal" => passkey::relay_seal(args),
         "relay_open" => passkey::relay_open(args),
+
+        // Password sign-in and unlock (§20)
+        "password_login_start" => password::password_login_start(args),
+        "password_login_finish" => password::password_login_finish(args),
+        "password_open" => password::password_open(args),
+        "password_add" => password::password_add(args),
 
         // Space keys
         "open_grant" => open_grant(args),
@@ -163,35 +167,6 @@ fn public_keys(args: &mut Args) -> OpResult {
     Ok(vec![public.sign.to_bytes().to_vec(), public.enc.to_bytes().to_vec()])
 }
 
-/// `(account_id, device_id, sign_pk, enc_pk)` → the six-digit pairing code as `"042 917"`
-/// (crypto.md §13).
-fn pairing_code(args: &mut Args) -> OpResult {
-    let (account, device) = (id(args)?, id(args)?);
-    let keys = device_public_keys(args)?;
-    Ok(vec![PairingCode::new(account, device, &keys).to_string().into_bytes()])
-}
-
-/// `(device_secret, account_id, device_id, sealed, certificate, certified_at_ms, pinned_sign,
-/// pinned_enc, generation)` → the bundle. Opens the bundle (or v1 account keys) another device
-/// sealed to this one (§2), checks they are the account's keys at `generation` (pinned, or
-/// followed through verified rotations) and that the certificate it was given verifies under them
-/// (§1).
-fn open_approval(args: &mut Args) -> OpResult {
-    let device = device_keys(args)?;
-    let (account, device_id) = (id(args)?, id(args)?);
-    let sealed = args.bytes()?.to_vec();
-    let signature = args.array::<64>()?;
-    let certified_at_ms = args.u64()?;
-    let pinned = account_public_keys(args)?;
-    let generation = args.u32()?;
-
-    // HPKE doesn't say who sealed it: the opened keys must be the expected ones
-    let bundle = device.open_account_bundle(account, device_id, &sealed, &pinned, generation)?;
-    let certificate = certificate_bytes(account, device_id, &device.public_keys(), certified_at_ms, &signature);
-    DeviceCertificate::verify(&certificate, account, &pinned)?;
-    Ok(vec![bundle.to_bytes().to_vec()])
-}
-
 /// `(recovery_code, account_id, wrap, pinned_sign, pinned_enc, generation)` → the bundle (§3, v1
 /// or v2), knowing the recovery key. A typo fails with `recovery_typo` before anything is opened;
 /// the wrong key, or keys of another generation, with `account_keys`.
@@ -228,8 +203,9 @@ fn verify_certificate(args: &mut Args) -> OpResult {
 }
 
 /// `(bundle, account_id, device_id, sign_pk, enc_pk, certified_at_ms)` → `[sealed,
-/// certificate]`: approving a new device after the person compared pairing codes. The bundle is
-/// sealed to the device (§2 v2) and its certificate signed by the current account keys (§1).
+/// certificate]`: the bundle sealed to a device (§2 v2) and its certificate signed by the account
+/// keys (§1), as the app hands a rotation over to the account's other devices. The web build's
+/// tests stand in for the app with it.
 fn seal_account_keys(args: &mut Args) -> OpResult {
     let bundle = bundle::bundle(args)?;
     let (account_id, device_id) = (id(args)?, id(args)?);
@@ -421,6 +397,7 @@ fn certificate_bytes(account: Id, device: Id, keys: &DevicePublicKeys, at: u64, 
 
 mod bundle;
 mod passkey;
+mod password;
 mod shared;
 
 #[cfg(test)]
