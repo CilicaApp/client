@@ -28,7 +28,7 @@ import type {
 import { displayTitle } from "@/lib/format";
 import { fromBase64Url, newId, toBase64Url } from "../bytes";
 import type { PublicKeys, VerifiedRoster, WebCore } from "../core/core";
-import type { Identity, Keys } from "../keys";
+import { type Identity, type Keys, lineageOf } from "../keys";
 import { SHARED_NOTE_FIELDS, type SharedNoteSource } from "../notes";
 import {
   type AccountKeysWire,
@@ -333,7 +333,12 @@ export class WebSharing implements RealtimeExtension {
 
   /** A space object with its store, reading its roster and chain as this account. */
   private async makeSpace(spaceId: string): Promise<SharedSpace> {
-    const store = await SyncStore.load(this.vault, this.identity.deviceId, `shared/${spaceId}/`);
+    const store = await SyncStore.load(
+      this.vault,
+      this.identity.deviceId,
+      `shared/${spaceId}/`,
+      lineageOf(this.core, this.identity),
+    );
     return new SharedSpace(
       this.core,
       this.client,

@@ -36,7 +36,7 @@ import { linkTarget, listProperty, RELATED, setListProperty, UNRELATED } from "@
 import { fromBase64Url } from "./bytes";
 import { CoreError, loadWebCore, type WebCore } from "./core/core";
 import { browserOs, deviceName } from "./device";
-import { Keys, KeysError } from "./keys";
+import { Keys, KeysError, lineageOf } from "./keys";
 import { NotesError, WebNotes } from "./notes";
 import { PasskeyError } from "./passkeys";
 import { type CapabilitiesWire, type MeWire, ServerClient, ServerError } from "./server/client";
@@ -230,7 +230,8 @@ class WebBackendService {
   private async open(): Promise<void> {
     const identity = this.keys.unlocked();
     if (!identity) return;
-    const store = await SyncStore.load(this.vault, identity.deviceId);
+    const lineage = lineageOf(this.core, identity);
+    const store = await SyncStore.load(this.vault, identity.deviceId, "", lineage);
     const prefs = (await this.vault.get<LocalPrefs>("prefs")) ?? {
       collapsed: [],
       settings: {},

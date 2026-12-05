@@ -8,6 +8,11 @@
  *
  * The personal space has one store; each shared space has its own under a prefix of its own, and
  * the share page keeps its one in memory only (`MemoryVault`).
+ *
+ * A copy belongs to the account's line of keys (`Keys.lineage`), not to one device: when this
+ * browser is registered again as a new device (it was removed, or unlocked afresh), the copy and
+ * its unsent edits carry on, and the edits go out under the new device. A copy made under other
+ * keys (the account started over) is dropped.
  */
 import * as Y from "yjs";
 import { fromBase64Url, toBase64Url } from "../bytes";
@@ -47,6 +52,16 @@ export interface StoredDoc {
   headSeq: number;
   /** Local updates (v2) not on the server yet, oldest first. */
   pending: Uint8Array[];
+}
+
+/** Where a copy stands, as kept in the vault. */
+interface StoredMeta {
+  cursor: number;
+  clock: string;
+  /** The device that last saved it. */
+  deviceId: string;
+  /** The account's line of keys it was made under; missing on copies kept before lineages. */
+  lineage?: string;
 }
 
 /** A doc as serialised in the vault. */
@@ -108,21 +123,41 @@ export class SyncStore {
     lastClock: string,
     /** Put before every name this store keeps: empty for the personal space. */
     private readonly prefix: string,
+    /** The account's line of keys this copy was made under, if known. */
+    private readonly lineage: string | undefined,
   ) {
     this.clock = new Clock(deviceId, lastClock);
   }
 
-  /** Loads what the vault holds for this browser's device (under `prefix`, for a shared space). */
-  static async load(vault: StoreVault, deviceId: string, prefix = ""): Promise<SyncStore> {
+  /**
+   * Loads what the vault holds (under `prefix`, for a shared space) for this browser as
+   * `deviceId`. With `lineage`, a copy made under the same line of keys carries on whichever device
+   * made it; without one (or for a copy kept before lineages), only this device's does. Anything
+   * else is dropped.
+   */
+  static async load(
+    vault: StoreVault,
+    deviceId: string,
+    prefix = "",
+    lineage?: string,
+  ): Promise<SyncStore> {
     const [meta, records, docs] = await Promise.all([
-      vault.get<{ cursor: number; clock: string; deviceId: string }>(`${prefix}sync:meta`),
+      vault.get<StoredMeta>(`${prefix}sync:meta`),
       vault.entries<StoredRecord>(`${prefix}record:`),
       vault.entries<SerialDoc>(`${prefix}doc:`),
     ]);
-    // A copy made for another device id starts over
-    const same = meta?.deviceId === deviceId;
-    const store = new SyncStore(vault, deviceId, same ? meta.clock : "", prefix);
-    if (!same) return store;
+    const same =
+      meta !== undefined &&
+      (lineage !== undefined && meta.lineage !== undefined
+        ? meta.lineage === lineage
+        : meta.deviceId === deviceId);
+    const store = new SyncStore(vault, deviceId, same ? meta.clock : "", prefix, lineage);
+    if (!same) {
+      // Gone for good, so a later load doesn't find it again
+      const left = [...records.keys(), ...docs.keys(), ...(meta ? [`${prefix}sync:meta`] : [])];
+      if (left.length) await vault.write(left.map((name) => [name, null] as [string, unknown]));
+      return store;
+    }
     store.cursor = meta.cursor;
     for (const record of records.values()) store.putRecord(record, false);
     for (const doc of docs.values()) {
@@ -282,7 +317,13 @@ export class SyncStore {
 
   /** Saves where the feed and the clock are. */
   saveMeta(deviceId: string): void {
-    this.queue("sync:meta", { cursor: this.cursor, clock: this.clock.latest(), deviceId });
+    const meta: StoredMeta = {
+      cursor: this.cursor,
+      clock: this.clock.latest(),
+      deviceId,
+      lineage: this.lineage,
+    };
+    this.queue("sync:meta", meta);
   }
 
   /** Writes everything queued now. */

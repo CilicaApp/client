@@ -1296,6 +1296,16 @@ const MISSED_KEYS =
 const WRONG_PASSWORD = "That password isn't right. Check it and try again.";
 const SIGNED_OUT = "You've been signed out. Sign in again to keep going.";
 
+/**
+ * A name for the line of account keys `identity` belongs to: the same through rotations and for
+ * every device, different once the account starts over. The synced copy is kept under it, so it
+ * outlives this browser registering again as a new device. Derived one way from the record-id key
+ * (crypto.md §14).
+ */
+export function lineageOf(core: WebCore, identity: Identity): string {
+  return core.recordIdKey(identity.recordKey, "sync", "lineage");
+}
+
 /** Wipes an identity's secrets from memory. */
 function wipeIdentity(identity: Identity): void {
   wipe(identity.deviceSecret, identity.accountSecret, identity.bundle, identity.recordKey);
