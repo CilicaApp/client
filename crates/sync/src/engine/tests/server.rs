@@ -60,6 +60,16 @@ pub struct State {
     pub sync_unavailable: bool,
     /// Refuse new blobs: storage is full.
     pub storage_full: bool,
+    /// Every blob id an upload was started for, in order (retries included).
+    pub blob_starts: Vec<String>,
+    /// How many blob uploads arrived whole.
+    pub blob_puts: u32,
+    /// Answer this many blob uploads with 503, keeping nothing.
+    pub failed_puts: u32,
+    /// Answer this many confirmations with 503 without confirming.
+    pub failed_confirmations: u32,
+    /// Confirm this many blobs but answer 503, as if the answer was lost.
+    pub lost_confirmations: u32,
     /// Answer this many pushes with 429 and `retry-after: 1`.
     pub busy_pushes: u32,
     /// Answer everything with 503.
@@ -335,30 +345,56 @@ impl State {
         let Ok(upload) = proto::BlobUpload::decode(body) else {
             return error(400, "bad_request", "The request couldn't be read.");
         };
-        self.blobs.insert(upload.blob_id.clone(), StoredBlob { size: upload.size, bytes: None, stored: false });
+        self.blob_starts.push(upload.blob_id.clone());
+
+        // A retry keeps its reservation; a stored blob or a different size is refused
+        match self.blobs.get(&upload.blob_id) {
+            Some(existing) if existing.stored => return error(409, "blob_exists", "That file is already uploaded."),
+            Some(existing) if existing.size != upload.size => return error(409, "blob_changed", "That file changed since its upload started."),
+            Some(_) => {}
+            None => {
+                self.blobs.insert(upload.blob_id.clone(), StoredBlob { size: upload.size, bytes: None, stored: false });
+            }
+        }
         let ticket = proto::BlobTicket { blob_id: upload.blob_id.clone(), url: format!("/blob-data/{}", upload.blob_id), method: "PUT".into(), headers: Default::default(), size: upload.size };
         let mut reply = protobuf(&ticket);
         reply.status = 201;
         reply
     }
 
-    /// `PUT /blob-data/{blob}`: no larger than declared.
+    /// `PUT /blob-data/{blob}`: no larger than declared, and never replacing bytes that arrived.
     fn receive_blob(&mut self, blob: &str, bytes: &[u8]) -> Reply {
+        if self.failed_puts > 0 {
+            self.failed_puts -= 1;
+            return error(503, "unavailable", "The server is restarting.");
+        }
         let Some(stored) = self.blobs.get_mut(blob) else {
             return error(403, "forbidden", "This upload link has expired.");
         };
         if bytes.len() as u64 > stored.size {
             return error(413, "too_large", "The file is larger than declared.");
         }
+        if stored.bytes.is_some() {
+            return error(409, "blob_exists", "That file is already uploaded. Confirm the upload instead.");
+        }
+        self.blob_puts += 1;
         stored.bytes = Some(bytes.to_vec());
         Reply::with_header(204, "x-done", "1")
     }
 
     /// `POST /blobs/{blob}/complete`.
     fn finish_blob(&mut self, blob: &str) -> Reply {
+        if self.failed_confirmations > 0 {
+            self.failed_confirmations -= 1;
+            return error(503, "unavailable", "The server is restarting.");
+        }
         match self.blobs.get_mut(blob) {
             Some(stored) if stored.bytes.is_some() => {
                 stored.stored = true;
+                if self.lost_confirmations > 0 {
+                    self.lost_confirmations -= 1;
+                    return error(503, "unavailable", "The server is restarting.");
+                }
                 Reply::with_header(204, "x-done", "1")
             }
             Some(_) => error(409, "blob_missing", "The file hasn't finished uploading. Try again."),

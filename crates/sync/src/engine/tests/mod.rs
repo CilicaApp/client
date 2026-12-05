@@ -555,6 +555,76 @@ async fn a_full_account_pauses_files_and_text_keeps_syncing() {
 }
 
 #[tokio::test]
+async fn a_failed_upload_is_retried_as_the_same_blob() {
+    let (server, account) = setup().await;
+    let a = Computer::new(&server, &account).await;
+    std::fs::write(a.attachments().join("cafe.png"), vec![1u8; 1000]).unwrap();
+
+    // The upload fails; the next round asks for the same blob, so the server holds room once
+    server.state().failed_puts = 1;
+    assert!(a.engine.round().await.is_err());
+    assert!(a.db.sync_upload("attachment", "cafe.png").await.unwrap().is_some(), "kept for the retry");
+    a.sync().await;
+    {
+        let state = server.state();
+        assert_eq!(state.blob_starts.len(), 2);
+        assert_eq!(state.blob_starts[0], state.blob_starts[1]);
+        assert_eq!(state.blobs.len(), 1);
+        assert!(state.blobs.values().all(|blob| blob.stored));
+    }
+    assert!(a.db.sync_record("attachment", "cafe.png").await.unwrap().is_some());
+    assert!(a.db.sync_upload("attachment", "cafe.png").await.unwrap().is_none(), "forgotten once recorded");
+}
+
+#[tokio::test]
+async fn a_retry_after_the_server_swept_the_upload_starts_afresh() {
+    let (server, account) = setup().await;
+    let a = Computer::new(&server, &account).await;
+    std::fs::write(a.attachments().join("cafe.png"), vec![1u8; 1000]).unwrap();
+    server.state().failed_puts = 1;
+    assert!(a.engine.round().await.is_err());
+
+    // The server sweeps the unfinished upload; the same blob id is started again and lands
+    server.state().blobs.clear();
+    a.sync().await;
+    let state = server.state();
+    assert_eq!(state.blob_starts[0], state.blob_starts[1]);
+    assert!(state.blobs.get(&state.blob_starts[0]).is_some_and(|blob| blob.stored));
+}
+
+#[tokio::test]
+async fn bytes_that_arrived_are_confirmed_rather_than_sent_again() {
+    let (server, account) = setup().await;
+    let a = Computer::new(&server, &account).await;
+    std::fs::write(a.attachments().join("cafe.png"), vec![1u8; 1000]).unwrap();
+
+    // The bytes arrived but the confirmation failed: the retry's upload is refused as a
+    // duplicate, and the bytes already there are confirmed
+    server.state().failed_confirmations = 1;
+    assert!(a.engine.round().await.is_err());
+    a.sync().await;
+    {
+        let state = server.state();
+        assert_eq!(state.blob_puts, 1);
+        assert!(state.blobs.values().all(|blob| blob.stored));
+    }
+
+    // A confirmation whose answer was lost: the retry finds the blob stored and only records it
+    std::fs::write(a.attachments().join("tea.png"), vec![2u8; 1000]).unwrap();
+    server.state().lost_confirmations = 1;
+    assert!(a.engine.round().await.is_err());
+    a.sync().await;
+    assert_eq!(server.state().blob_puts, 2);
+    assert!(a.db.sync_record("attachment", "tea.png").await.unwrap().is_some());
+
+    // Another computer opens both
+    let b = Computer::new(&server, &account).await;
+    b.sync().await;
+    assert_eq!(std::fs::read(b.attachments().join("cafe.png")).unwrap(), vec![1u8; 1000]);
+    assert_eq!(std::fs::read(b.attachments().join("tea.png")).unwrap(), vec![2u8; 1000]);
+}
+
+#[tokio::test]
 async fn a_plan_without_sync_reads_but_does_not_write() {
     let (server, account) = setup().await;
     let a = Computer::new(&server, &account).await;
