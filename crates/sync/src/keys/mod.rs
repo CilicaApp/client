@@ -437,7 +437,7 @@ impl Keys {
                     .and_then(|wire| {
                         history::account_history(crypto_id(account_id(session).ok()?), wire)
                     })
-                    .is_some_and(|history| history::on_path(&history, &pinned)) =>
+                    .is_some_and(|history| history.reaches(&pinned)) =>
             {
                 self.trust.pin(&session.connection, &published).await?;
                 Ok(Some(published))

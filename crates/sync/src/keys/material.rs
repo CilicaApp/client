@@ -10,7 +10,7 @@ use cilica_crypto::{AccountHistory, AccountPublicKeys, DevicePublicKeys, DeviceR
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
-use super::history::{account_history, certified_keys, on_path};
+use super::history::{account_history, certified_keys};
 use super::store::{Identity, crypto_id};
 use super::{Keys, account_id, unverified};
 use crate::account::Session;
@@ -130,7 +130,7 @@ impl AccountDevices {
     /// this computer saw removed (crypto.md §15, §21). Every other device whose certificate
     /// verifies counts as removed, whatever the server says.
     pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys, removed_here: &BTreeSet<Uuid>) -> Option<Self> {
-        let history = directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, pinned))?;
+        let history = directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| history.reaches(pinned))?;
         let (_, generation) = history.current();
         let known = |name: &str, listed| certified_keys(account, listed, &history).map(|keys| KnownDevice { name: name.to_string(), keys });
 
