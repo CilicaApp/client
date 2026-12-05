@@ -653,6 +653,42 @@ describe("Keys following the account's rotations", () => {
     expect((await keys.trustedDevices()).current.has(OLD)).toBe(true);
   });
 
+  it("signs only the old removals it remembers, never a current device", async () => {
+    // Removed before statements existed: the old laptop, which this browser remembers, and a
+    // tablet it doesn't. It also remembers a laptop the server lists as current
+    const TABLET = "019a0000-0000-7000-8000-0000000000e1";
+    const LAPTOP = "019a0000-0000-7000-8000-0000000000e2";
+    const server = rotatedServer();
+    server.removedDevices.push(listed(OLD, old), listed(TABLET, old));
+    server.devices.push(listed(LAPTOP, old));
+    const vault = await Vault.open(factory);
+    await vault.write([["keys:removed", { accountId: account, ids: [OLD, LAPTOP] }]]);
+    const keys = await keptBrowser(server, vault);
+    expect((await keys.check()).type).toBe("ready");
+
+    // Only the old laptop's removal is signed, by this browser
+    expect(server.removals.map((removal) => removal.id)).toEqual([OLD]);
+    const [{ removal }] = server.removals as [(typeof server.removals)[number]];
+    const verified = core.verifyRemoval({
+      accountId: account,
+      removedId: OLD,
+      signerId: BROWSER,
+      signedAtMs: removal.atMs,
+      signature: fromBase64Url(removal.signature),
+      signerSignPk: browser.signPk,
+    });
+    expect(verified).toBe(true);
+  });
+
+  it("never signs a removal on the server's word alone", async () => {
+    // Listed as removed with no statement, and never seen removed here
+    const server = rotatedServer();
+    server.removedDevices.push(listed(OLD, old));
+    const keys = await keptBrowser(server);
+    expect((await keys.check()).type).toBe("ready");
+    expect(server.removals).toEqual([]);
+  });
+
   it("never trusts a device it saw removed again, even with a current certificate", async () => {
     const server = rotatedServer();
     server.removedDevices.push(removedBy(OLD, old));

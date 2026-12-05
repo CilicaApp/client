@@ -34,6 +34,7 @@ import {
   type KeyStatusWire,
   type ListedDeviceWire,
   type PasswordUnlockWire,
+  type RemovalWire,
   type ServerClient,
   ServerError,
   type SpaceWire,
@@ -325,6 +326,7 @@ export class Keys {
       return this.set({ type: "unavailable", problem: messageOf(error) });
     }
     this.set(this.ready());
+    await this.signOldRemovals(this.identity, directory);
     await this.adoptPassword();
     return this.status;
   }
@@ -939,21 +941,48 @@ export class Keys {
    */
   async removeThisBrowser(): Promise<void> {
     const identity = this.identity;
-    if (identity) {
-      const atMs = Date.now();
-      const signature = this.core.removalSign({
-        deviceSecret: identity.deviceSecret,
-        deviceId: identity.deviceId,
-        accountId: this.accountId,
-        removedId: identity.deviceId,
-        signedAtMs: atMs,
-      });
-      await this.client.removeDevice(identity.deviceId, {
-        atMs,
-        signature: toBase64Url(signature),
-      });
-    }
+    if (identity)
+      await this.client.removeDevice(identity.deviceId, this.removal(identity, identity.deviceId));
     this.lockDown();
+  }
+
+  /**
+   * Signs the removal of devices this browser remembers as removed from before removals were
+   * signed (crypto.md §21), so the account's other devices believe them too. Only devices in this
+   * browser's own record (which takes in only removals a device of the account signed, or ones it
+   * saw before statements existed) that the server lists as removed without a statement: never one
+   * it lists as current, never this browser, and never on the server's word alone. One that fails
+   * waits for the next check.
+   */
+  private async signOldRemovals(identity: Identity, directory: KeyStatusWire): Promise<void> {
+    const current = new Set(directory.devices.map((device) => device.id));
+    const unsigned = directory.removedDevices.filter(
+      (device) =>
+        !device.removal &&
+        this.removed.has(device.id) &&
+        device.id !== identity.deviceId &&
+        !current.has(device.id),
+    );
+    for (const device of unsigned) {
+      try {
+        await this.client.removeDevice(device.id, this.removal(identity, device.id));
+      } catch (error) {
+        if (sessionEnded(error)) throw error;
+      }
+    }
+  }
+
+  /** This browser's signed statement that it removed `removedId` (crypto.md §21). */
+  private removal(identity: Identity, removedId: string): RemovalWire {
+    const atMs = Date.now();
+    const signature = this.core.removalSign({
+      deviceSecret: identity.deviceSecret,
+      deviceId: identity.deviceId,
+      accountId: this.accountId,
+      removedId,
+      signedAtMs: atMs,
+    });
+    return { atMs, signature: toBase64Url(signature) };
   }
 
   // ---------- Space keys ---------- //
