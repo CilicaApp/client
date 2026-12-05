@@ -9,6 +9,17 @@
 import { Maximize, Minus, Play, Plus, Search, SlidersHorizontal, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { navigate, openNote } from "@/app/router";
+import {
+  CategoryColorPicker,
+  type ScreenPoint,
+  useCustomColor,
+} from "@/features/notes/CategoryColorPicker";
+import {
+  categoryColorCss,
+  categorySwatchValue,
+  customColorsInUse,
+  swatchPick,
+} from "@/features/notes/categoryColor";
 import { useCategories, useCreateNamedNote, useSetCategoryColor } from "@/features/notes/hooks";
 import { useNotePeek } from "@/features/notes/NotePeek";
 import { CanvasBand } from "@/features/shell/CanvasBand";
@@ -32,7 +43,6 @@ import {
   PopoverContent,
   PopoverTrigger,
   Switch,
-  swatchColor,
   ViewLayer,
 } from "@/ui";
 import { growthOrder, OPEN_ACTION, searchNodes, toView } from "./graphModel";
@@ -100,6 +110,11 @@ export function GraphView({ focus }: { focus?: string }) {
     }
   };
 
+  // A node's menu can open the custom colour picker; it opens where the menu was.
+  const nodeCustom = useCustomColor();
+  const [menuAt, setMenuAt] = useState<ScreenPoint | null>(null);
+  const [menuCategory, setMenuCategory] = useState<Category | null>(null);
+
   const nodeMenu = (key: string) => {
     const node = byKey.get(key);
     if (!node) return null;
@@ -116,7 +131,14 @@ export function GraphView({ focus }: { focus?: string }) {
         {category && (
           <>
             <ContextMenuSeparator />
-            <CategoryColor category={category} swatches={ContextMenuSwatches} />
+            <CategoryColor
+              category={category}
+              swatches={ContextMenuSwatches}
+              onCustom={() => {
+                setMenuCategory(category);
+                nodeCustom.onCustom();
+              }}
+            />
           </>
         )}
       </>
@@ -211,7 +233,10 @@ export function GraphView({ focus }: { focus?: string }) {
           </>
         }
       />
-      <div className="nt-graph-stage">
+      <div
+        className="nt-graph-stage"
+        onContextMenuCapture={(e) => setMenuAt({ x: e.clientX, y: e.clientY })}
+      >
         {!isLoading && noteCount === 0 ? (
           <EmptyState art="search" title="Nothing to show yet">
             Your notes and the links between them appear here. Type [[ in a note to link it to
@@ -219,6 +244,14 @@ export function GraphView({ focus }: { focus?: string }) {
           </EmptyState>
         ) : (
           <>
+            {menuCategory && (
+              <CategoryColorPicker
+                category={categories.find((c) => c.id === menuCategory.id) ?? menuCategory}
+                open={nodeCustom.open}
+                onOpenChange={nodeCustom.setOpen}
+                at={menuAt}
+              />
+            )}
             <Graph
               ref={graphRef}
               layoutKey="global"
@@ -228,6 +261,7 @@ export function GraphView({ focus }: { focus?: string }) {
               highlight={matches}
               onOpen={open}
               nodeMenu={nodeMenu}
+              onNodeMenuCloseAutoFocus={nodeCustom.onCloseAutoFocus}
               peek={peek}
               onGrowStep={setGrowStep}
               label={`Graph of ${plural(noteCount, "note", "notes")} and ${plural(linkCount, "link", "links")}. Use Find in graph to look for a note.`}
@@ -320,7 +354,7 @@ function Legend({
   let colouredNotes = 0;
   for (const c of categories) {
     const count = counts[`cat:${c.id}`] ?? 0;
-    if (!count || !c.color_index) continue;
+    if (!count || !categoryColorCss(c)) continue;
     colouredNotes += count;
     items.push({ key: c.id, label: c.name, swatch: "group", count, category: c });
   }
@@ -382,35 +416,36 @@ function CategoryKey({
   index: number;
 }) {
   const [open, setOpen] = useState(false);
+  const custom = useCustomColor();
   return (
     <li style={{ "--i": index } as React.CSSProperties}>
       <Menu open={open} onOpenChange={setOpen}>
-        <MenuTrigger asChild>
-          <button
-            type="button"
-            className="nt-graph-legend-pick"
-            aria-label={`${category.name}: change colour`}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setOpen(true);
-            }}
-          >
-            <span
-              className="nt-graph-swatch nt-dot-pop"
-              data-swatch="group"
-              style={
-                category.color_index
-                  ? ({ "--swatch": swatchColor(category.color_index) } as React.CSSProperties)
-                  : undefined
-              }
-              aria-hidden
-            />
-            {category.name}
-            <Count n={count} />
-          </button>
-        </MenuTrigger>
-        <MenuContent side="top" align="start">
-          <CategoryColor category={category} swatches={MenuSwatches} />
+        <CategoryColorPicker category={category} open={custom.open} onOpenChange={custom.setOpen}>
+          <MenuTrigger asChild>
+            <button
+              type="button"
+              className="nt-graph-legend-pick"
+              aria-label={`${category.name}: change colour`}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setOpen(true);
+              }}
+            >
+              <span
+                className="nt-graph-swatch nt-dot-pop"
+                data-swatch="group"
+                style={
+                  { "--swatch": categoryColorCss(category) ?? undefined } as React.CSSProperties
+                }
+                aria-hidden
+              />
+              {category.name}
+              <Count n={count} />
+            </button>
+          </MenuTrigger>
+        </CategoryColorPicker>
+        <MenuContent side="top" align="start" onCloseAutoFocus={custom.onCloseAutoFocus}>
+          <CategoryColor category={category} swatches={MenuSwatches} onCustom={custom.onCustom} />
         </MenuContent>
       </Menu>
     </li>
@@ -421,16 +456,21 @@ function CategoryKey({
 function CategoryColor({
   category,
   swatches: Swatches,
+  onCustom,
 }: {
   category: Category;
   swatches: typeof ContextMenuSwatches;
+  onCustom?: () => void;
 }) {
   const setColor = useSetCategoryColor();
+  const { data: categories = NO_CATEGORIES } = useCategories();
   return (
     <Swatches
       label={`${category.name} colour`}
-      value={category.color_index}
-      onChange={(color) => setColor.mutate({ categoryId: category.id, color })}
+      value={categorySwatchValue(category)}
+      customs={customColorsInUse(categories, category.id)}
+      onChange={(value) => setColor.mutate({ categoryId: category.id, color: swatchPick(value) })}
+      onCustom={onCustom}
     />
   );
 }

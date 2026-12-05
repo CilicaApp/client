@@ -8,7 +8,16 @@ import {
   useState,
 } from "react";
 import { can } from "@/app/platform";
+import { CategoryColorPicker, useCustomColor } from "@/features/notes/CategoryColorPicker";
 import {
+  categoryColorCss,
+  categoryColorName,
+  categorySwatchValue,
+  customColorsInUse,
+  swatchPick,
+} from "@/features/notes/categoryColor";
+import {
+  useCategories,
   useCreateNote,
   useDeleteCategory,
   useRenameCategory,
@@ -28,8 +37,6 @@ import {
   ContextMenuTrigger,
   cn,
   Row,
-  swatchColor,
-  swatchName,
 } from "@/ui";
 import { InlineName } from "./InlineName";
 import { focusSibling } from "./rows";
@@ -67,6 +74,9 @@ export function CategoryBlock({
   const remove = useDeleteCategory();
   const createNote = useCreateNote();
   const [confirming, setConfirming] = useState(false);
+  const custom = useCustomColor();
+  const { data: categories = [] } = useCategories();
+  const color = categoryColorCss(category);
   const open = !category.collapsed;
   const panelId = `cat-${category.id}`;
 
@@ -108,63 +118,62 @@ export function CategoryBlock({
   return (
     <div className="nt-sidebar-section">
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <Row
-            {...dragAttributes}
-            {...draggable.listeners}
-            ref={setRef}
-            data-nav-row
-            role="button"
-            tabIndex={0}
-            aria-expanded={open}
-            aria-controls={panelId}
-            dropTarget={dropTarget}
-            dropLine={dropLine}
-            dimmed={dragging}
-            className={cn("nt-row-heading", renaming && "nt-row-editing")}
-            label={
-              renaming ? (
-                <InlineName
-                  initial={category.name}
-                  placeholder="Category name"
-                  label="Category name"
-                  onCommit={(name) => {
-                    rename.mutate({ categoryId: category.id, name });
-                    setRenaming(null);
-                  }}
-                  onCancel={() => setRenaming(null)}
-                />
-              ) : (
-                <span className="nt-heading-label">
-                  <span>{category.name}</span>
-                  {category.color_index && (
-                    <i
-                      // Keyed on the colour so a new pick pops in again.
-                      key={category.color_index}
-                      className="nt-heading-dot"
-                      style={
-                        {
-                          background: swatchColor(category.color_index),
-                          "--i": launchOrder,
-                        } as CSSProperties
-                      }
-                      role="img"
-                      aria-label={swatchName(category.color_index) ?? undefined}
-                    />
-                  )}
-                  <Chevron />
-                </span>
-              )
-            }
-            onClick={() => !renaming && toggle()}
-            onDoubleClick={(e) => {
-              e.preventDefault();
-              setRenaming({ kind: "category", id: category.id });
-            }}
-            onKeyDown={onKeyDown}
-          />
-        </ContextMenuTrigger>
-        <ContextMenuContent>
+        <CategoryColorPicker category={category} open={custom.open} onOpenChange={custom.setOpen}>
+          <ContextMenuTrigger asChild>
+            <Row
+              {...dragAttributes}
+              {...draggable.listeners}
+              ref={setRef}
+              data-nav-row
+              role="button"
+              tabIndex={0}
+              aria-expanded={open}
+              aria-controls={panelId}
+              dropTarget={dropTarget}
+              dropLine={dropLine}
+              dimmed={dragging}
+              className={cn("nt-row-heading", renaming && "nt-row-editing")}
+              label={
+                renaming ? (
+                  <InlineName
+                    initial={category.name}
+                    placeholder="Category name"
+                    label="Category name"
+                    onCommit={(name) => {
+                      rename.mutate({ categoryId: category.id, name });
+                      setRenaming(null);
+                    }}
+                    onCancel={() => setRenaming(null)}
+                  />
+                ) : (
+                  <span className="nt-heading-label">
+                    <span>{category.name}</span>
+                    {color && (
+                      <i
+                        // Keyed on the kind of colour, so a new pick pops in again but dragging
+                        // through the custom picker only recolours it.
+                        key={category.color_hex ? "custom" : category.color_index}
+                        className="nt-heading-dot"
+                        data-custom={category.color_hex ? true : undefined}
+                        style={{ background: color, "--i": launchOrder } as CSSProperties}
+                        role="img"
+                        aria-label={categoryColorName(category) ?? undefined}
+                      />
+                    )}
+                    <Chevron />
+                  </span>
+                )
+              }
+              onClick={() => !renaming && toggle()}
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                setRenaming({ kind: "category", id: category.id });
+              }}
+              onKeyDown={onKeyDown}
+            />
+          </ContextMenuTrigger>
+        </CategoryColorPicker>
+        <ContextMenuContent onCloseAutoFocus={custom.onCloseAutoFocus}>
           {can.ownNotes && (
             <ContextMenuItem
               icon={Plus}
@@ -184,8 +193,12 @@ export function CategoryBlock({
           <ContextMenuSeparator />
           <ContextMenuSwatches
             label="Colour"
-            value={category.color_index}
-            onChange={(color) => setColor.mutate({ categoryId: category.id, color })}
+            value={categorySwatchValue(category)}
+            customs={customColorsInUse(categories, category.id)}
+            onChange={(value) =>
+              setColor.mutate({ categoryId: category.id, color: swatchPick(value) })
+            }
+            onCustom={custom.onCustom}
           />
           <ContextMenuSeparator />
           <ContextMenuItem

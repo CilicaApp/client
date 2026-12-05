@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cilica_domain::{
-    AiActionStatus, AppEvent, AssistantEvent, ChatMention, ChatMentionKind, DataScope, ErrorCode, Hands, MessagePart, NotePanel,
+    AiActionStatus, AppEvent, AssistantEvent, CategoryColor, ChatMention, ChatMentionKind, DataScope, ErrorCode, Hands, MessagePart, NotePanel,
     ProposalKind, ProposalSource, ProposalStatus, RecordingSink, Role, TaskDraft, TaskRun, TaskRunStatus, TaskSchedule, TaskScope,
     ToastAction, ToolTier, TurnEnd, TurnImage, TurnOptions, ViewContext, new_id, now,
 };
@@ -308,7 +308,7 @@ async fn destructive_tools_always_propose_and_apply_with_undo() {
     let b = e.notes.add_note("Acme 2", "beta");
     let c = e.notes.add_note("Old draft", "");
     let cat = e.notes.create_category("Clients").await.unwrap();
-    e.notes.set_category_color(cat.id, Some(3)).await.unwrap();
+    e.notes.set_category_color(cat.id, Some(CategoryColor::Custom { hex: "#3b82f6".into() })).await.unwrap();
     e.notes.move_note(a.id, Some(cat.id), 0.0).await.unwrap();
     let sam = e.notes.add_person("Sam");
 
@@ -339,7 +339,7 @@ async fn destructive_tools_always_propose_and_apply_with_undo() {
     assert_eq!(e.notes.live_count(), 3);
     e.agent.undo_ai_action(delcat.action.id).await.unwrap();
     assert_eq!(e.notes.categories()[0].name, "Clients");
-    assert_eq!(e.notes.categories()[0].color_index, Some(3), "undo brings the colour back");
+    assert_eq!(e.notes.categories()[0].color_hex.as_deref(), Some("#3b82f6"), "undo brings the colour back");
 }
 
 #[tokio::test]

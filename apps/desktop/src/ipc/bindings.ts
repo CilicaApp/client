@@ -81,8 +81,8 @@ export const commands = {
 	renameCategory: (categoryId: string, name: string) => __TAURI_INVOKE<Category_Serialize>("rename_category", { categoryId, name }),
 	reorderCategory: (categoryId: string, position: number | null) => __TAURI_INVOKE<Category_Serialize>("reorder_category", { categoryId, position }),
 	setCategoryCollapsed: (categoryId: string, collapsed: boolean) => __TAURI_INVOKE<Category_Serialize>("set_category_collapsed", { categoryId, collapsed }),
-	/**  Give the category a colour (1..=8), or take it away with `None`. */
-	setCategoryColor: (categoryId: string, colorIndex: number | null) => __TAURI_INVOKE<Category_Serialize>("set_category_color", { categoryId, colorIndex }),
+	/**  Give the category a palette colour (1..=16) or a custom hex one, or take it away with `None`. */
+	setCategoryColor: (categoryId: string, color: CategoryColor | null) => __TAURI_INVOKE<Category_Serialize>("set_category_color", { categoryId, color }),
 	/**  Deletes the category; its notes move to uncategorised. */
 	deleteCategory: (categoryId: string) => __TAURI_INVOKE<null>("delete_category", { categoryId }),
 	/**  Full-text search over titles, bodies and transcripts. */
@@ -1426,6 +1426,13 @@ export type BrowserSignIn_Serialize = {
 
 export type Category = Category_Serialize | Category_Deserialize;
 
+/**  A category's colour: one of the sixteen palette colours, or any custom colour. */
+export type CategoryColor = 
+/**  1..=16: `speaker-1`…`speaker-8`, then `category-9`…`category-16`; follows the theme. */
+{ kind: "palette"; index: number } | 
+/**  `#rgb` or `#rrggbb`, with or without the `#`; stored as `#rrggbb` in lowercase. */
+{ kind: "custom"; hex: string };
+
 /**  One category inside a `DeleteCategories` card. */
 export type CategoryDeletion = {
 	category_id: string,
@@ -1439,10 +1446,15 @@ export type Category_Deserialize = {
 	position: number | null,
 	collapsed: boolean,
 	/**
-	 *  1..=8, maps to the `speaker-N` colour tokens; shown as a dot in the sidebar and colours the
-	 *  category's notes in the graph. `None` (the default) has no colour.
+	 *  1..=16 (`CATEGORY_COLOR_COUNT`): 1–8 are the `speaker-N` colour tokens, 9–16 the
+	 *  `category-N` ones. Shown as a dot in the sidebar and colours the category's notes in the graph. `None` (the default) has no colour.
 	 */
 	color_index?: number | null,
+	/**
+	 *  A custom colour, `#rrggbb` in lowercase, picked in place of a palette one. At most one of
+	 *  `color_index` and `color_hex` is set.
+	 */
+	color_hex?: string | null,
 };
 
 export type Category_Serialize = {
@@ -1451,10 +1463,15 @@ export type Category_Serialize = {
 	position: number | null,
 	collapsed: boolean,
 	/**
-	 *  1..=8, maps to the `speaker-N` colour tokens; shown as a dot in the sidebar and colours the
-	 *  category's notes in the graph. `None` (the default) has no colour.
+	 *  1..=16 (`CATEGORY_COLOR_COUNT`): 1–8 are the `speaker-N` colour tokens, 9–16 the
+	 *  `category-N` ones. Shown as a dot in the sidebar and colours the category's notes in the graph. `None` (the default) has no colour.
 	 */
 	color_index: number | null,
+	/**
+	 *  A custom colour, `#rrggbb` in lowercase, picked in place of a palette one. At most one of
+	 *  `color_index` and `color_hex` is set.
+	 */
+	color_hex: string | null,
 };
 
 /**

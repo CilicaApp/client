@@ -27,6 +27,7 @@ import type {
   BiggestDay,
   BrowserSignIn_Serialize,
   Category_Serialize,
+  CategoryColor,
   ChangedOwnerKeys,
   ChatMention_Serialize,
   ClaudeCodeStatus_Serialize,
@@ -234,7 +235,7 @@ export type NoteBodySaved = NoteBodySaved_Serialize;
 export type LinkGraph = LinkGraph_Serialize;
 export type GraphNode = GraphNode_Serialize;
 export type Category = Category_Serialize;
-export type { Backlinks, ImageTextStatus, SavedImage };
+export type { Backlinks, CategoryColor, ImageTextStatus, SavedImage };
 export type NoteSummary = NoteSummary_Serialize;
 export type NoteVersion = NoteVersion_Serialize;
 /** About this note: what a note's history says about it. */

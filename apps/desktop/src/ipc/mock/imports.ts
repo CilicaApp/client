@@ -302,6 +302,7 @@ export function importsCommands(ctx: MockContext) {
           position: Math.floor(last) + 1,
           collapsed: false,
           color_index: null,
+          color_hex: null,
         });
         return id;
       };

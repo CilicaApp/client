@@ -18,6 +18,7 @@ import { snippetFrom, summaryOf } from "@/ipc/local/notes";
 import type { NoteIndex } from "@/ipc/local/search";
 import type {
   Category,
+  CategoryColor,
   Note,
   NoteBodySaved,
   NoteSummary,
@@ -26,6 +27,7 @@ import type {
   Transcript,
 } from "@/ipc/types";
 import { joinProperties, splitProperties, withKeptProperties } from "@/lib/properties";
+import { normalizeHex } from "@/ui/color";
 import { newId } from "./bytes";
 import type { WebCore } from "./core/core";
 import { type FieldValue, recordValues } from "./sync/record";
@@ -135,6 +137,7 @@ export class WebNotes implements NoteIndex, LinkIndex {
         position: number(values.position),
         collapsed: this.collapsed.has(record.localId),
         color_index: colorIndex(values.color_index),
+        color_hex: colorHex(values.color_hex),
       });
     }
     this.notes.clear();
@@ -424,13 +427,22 @@ export class WebNotes implements NoteIndex, LinkIndex {
     return this.category(categoryId);
   }
 
-  /** Gives a category one of the eight colours (1 to 8), or takes its colour off with null. */
-  setColor(categoryId: string, colorIndex: number | null): Category {
+  /** Gives a category one of the sixteen colours or a custom hex colour, or takes it off with null. */
+  setColor(categoryId: string, color: CategoryColor | null): Category {
     this.category(categoryId);
-    if (colorIndex !== null && (!Number.isInteger(colorIndex) || colorIndex < 1 || colorIndex > 8))
-      throw new NotesError("invalid", "Pick a colour from 1 to 8.");
+    let index: number | null = null;
+    let hex: string | null = null;
+    if (color?.kind === "palette") {
+      if (!Number.isInteger(color.index) || color.index < 1 || color.index > 16)
+        throw new NotesError("invalid", "Pick a colour from 1 to 16.");
+      index = color.index;
+    } else if (color?.kind === "custom") {
+      hex = normalizeHex(color.hex);
+      if (!hex) throw new NotesError("invalid", "Use a hex colour with six digits, like #3b82f6.");
+    }
     this.store.edit("category", categoryId, () => this.recordId("category", categoryId), {
-      color_index: colorIndex,
+      color_index: index,
+      color_hex: hex,
     });
     this.rebuild();
     this.wrote({});
@@ -652,11 +664,16 @@ function optionalText(value: FieldValue | undefined): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/** A category's colour, 1 to 8, or null for none. */
+/** A category's palette colour, 1 to 16, or null for none. */
 function colorIndex(value: FieldValue | undefined): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 8
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 16
     ? value
     : null;
+}
+
+/** A category's custom colour as `#rrggbb`, or null for none. */
+function colorHex(value: FieldValue | undefined): string | null {
+  return typeof value === "string" ? normalizeHex(value) : null;
 }
 
 /** A number field, or 0. */

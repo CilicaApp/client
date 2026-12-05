@@ -362,10 +362,38 @@ interface NoteSeed {
 
 function seedDemo(state: MockState, now: number): void {
   const categories: Category[] = [
-    { id: "cat_product", name: "Product", position: 1, collapsed: false, color_index: null },
-    { id: "cat_hiring", name: "Hiring", position: 2, collapsed: false, color_index: null },
-    { id: "cat_one_on_ones", name: "1:1s", position: 3, collapsed: false, color_index: null },
-    { id: "cat_personal", name: "Personal", position: 4, collapsed: true, color_index: null },
+    {
+      id: "cat_product",
+      name: "Product",
+      position: 1,
+      collapsed: false,
+      color_index: null,
+      color_hex: null,
+    },
+    {
+      id: "cat_hiring",
+      name: "Hiring",
+      position: 2,
+      collapsed: false,
+      color_index: null,
+      color_hex: null,
+    },
+    {
+      id: "cat_one_on_ones",
+      name: "1:1s",
+      position: 3,
+      collapsed: false,
+      color_index: null,
+      color_hex: null,
+    },
+    {
+      id: "cat_personal",
+      name: "Personal",
+      position: 4,
+      collapsed: true,
+      color_index: null,
+      color_hex: null,
+    },
   ];
   for (const c of categories) state.categories.set(c.id, c);
 

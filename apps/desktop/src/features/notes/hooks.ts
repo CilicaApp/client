@@ -9,10 +9,11 @@ import { navigate, openNote, useRouter } from "@/app/router";
 import { useSyncSettledOnce } from "@/features/account/useSync";
 import { touchNote } from "@/features/tabs/store";
 import { api, errorMessage } from "@/ipc/client";
-import type { Category, Note, NoteSummary } from "@/ipc/types";
+import type { Category, CategoryColor, Note, NoteSummary } from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
 import { noteAliases } from "@/lib/properties";
 import { toast } from "@/lib/toast";
+import { withColor } from "./categoryColor";
 import { byPosition } from "./positions";
 import { countNotes } from "./selection";
 
@@ -568,11 +569,11 @@ export function useSetCategoryCollapsed() {
 export function useSetCategoryColor() {
   const { set, get } = useCategoriesCache();
   return useMutation({
-    mutationFn: ({ categoryId, color }: { categoryId: string; color: number | null }) =>
+    mutationFn: ({ categoryId, color }: { categoryId: string; color: CategoryColor | null }) =>
       api.setCategoryColor(categoryId, color),
     onMutate: ({ categoryId, color }) => {
       const previous = get();
-      set((list) => list.map((c) => (c.id === categoryId ? { ...c, color_index: color } : c)));
+      set((list) => list.map((c) => (c.id === categoryId ? withColor(c, color) : c)));
       return { previous };
     },
     onError: (error, _v, context) => {
@@ -580,6 +581,16 @@ export function useSetCategoryColor() {
       toast.error("The colour was not changed", { description: errorMessage(error) });
     },
   });
+}
+
+/**
+ * Show a colour on a category without saving it, while the colour picker is open: the sidebar
+ * dot and the graph follow the pick live. `useSetCategoryColor` saves the final one.
+ */
+export function usePreviewCategoryColor() {
+  const { set } = useCategoriesCache();
+  return (categoryId: string, color: CategoryColor | null) =>
+    set((list) => list.map((c) => (c.id === categoryId ? withColor(c, color) : c)));
 }
 
 export function useReorderCategory() {

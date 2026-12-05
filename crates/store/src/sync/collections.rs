@@ -130,7 +130,7 @@ static COLLECTIONS: &[Collection] = &[
         name: "category",
         rank: 0,
         scope: Some(DataScope::Categories),
-        source: Source::Table(TableSpec { table: "categories", columns: &[("name", Text), ("position", Real), ("color_index", Int)], singleton: None, stamp: None, note_column: None }),
+        source: Source::Table(TableSpec { table: "categories", columns: &[("name", Text), ("position", Real), ("color_index", Int), ("color_hex", Text)], singleton: None, stamp: None, note_column: None }),
     },
     Collection {
         name: "attachment",

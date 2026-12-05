@@ -433,10 +433,18 @@ mark {
   text-transform: none;
   color: var(--ink-2);
 }
+/* Two rows of eight palette colours by hue, then "No colour", custom colours in use and the wheel
+   on a row of their own. */
 .nt-menu-swatches {
-  display: flex;
-  gap: var(--space-1);
-  padding: 2px var(--space-2) var(--space-1-5);
+  display: grid;
+  grid-template-columns: repeat(8, 18px);
+  justify-content: space-between;
+  gap: var(--space-2) 0;
+  padding: 2px var(--space-2) var(--space-2);
+}
+.nt-menu-swatch[data-row-start] {
+  grid-column-start: 1;
+  margin-top: var(--space-1);
 }
 .nt-menu-swatch {
   position: relative;
@@ -479,6 +487,153 @@ mark {
     inset 0 0 0 1px var(--line-strong),
     0 0 0 2px var(--bg-raised),
     0 0 0 3.5px var(--ink-3);
+}
+/* "Custom colour": a colour wheel until one is picked, then that colour inside a thin wheel
+   ring, so it still reads as the way into the picker. */
+.nt-menu-swatch[data-custom="wheel"] {
+  background:
+    radial-gradient(circle, var(--bg-raised) 0 3px, transparent 3.5px),
+    conic-gradient(
+      from 90deg,
+      hsl(0 70% 58%),
+      hsl(60 70% 52%),
+      hsl(120 50% 48%),
+      hsl(180 55% 45%),
+      hsl(240 60% 62%),
+      hsl(300 55% 58%),
+      hsl(360 70% 58%)
+    );
+}
+.nt-menu-swatch[data-custom="picked"] {
+  background:
+    radial-gradient(circle, var(--swatch) 0 5.5px, var(--bg-raised) 6px 6.5px, transparent 7px),
+    conic-gradient(
+      from 90deg,
+      hsl(0 70% 58%),
+      hsl(60 70% 52%),
+      hsl(120 50% 48%),
+      hsl(180 55% 45%),
+      hsl(240 60% 62%),
+      hsl(300 55% 58%),
+      hsl(360 70% 58%)
+    );
+}
+
+/* ───────── Colour picker (a category's custom colour) ───────── */
+/* A zero-size point a popover hangs from when it has no trigger (where a context menu was). */
+.nt-anchor-point {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.nt-color-picker {
+  width: 252px;
+  display: grid;
+  gap: var(--space-2);
+}
+.nt-popover:has(.nt-color-picker) {
+  max-width: none;
+  /* The thumbs ride on full-size layers that slide past the track; only the dot (which reaches
+     at most into the padding) is meant to show. */
+  overflow-x: hidden;
+}
+/* Saturation left to right, brightness bottom to top, over the hue from the slider. */
+.nt-color-field {
+  position: relative;
+  height: 148px;
+  border-radius: calc(var(--radius-md) * var(--sq, 1));
+  background:
+    linear-gradient(to top, black, transparent), linear-gradient(to right, white, var(--hue));
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+  touch-action: none;
+  outline: none;
+  cursor: crosshair;
+}
+.nt-color-hue {
+  position: relative;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    hsl(0 100% 50%),
+    hsl(60 100% 50%),
+    hsl(120 100% 50%),
+    hsl(180 100% 50%),
+    hsl(240 100% 50%),
+    hsl(300 100% 50%),
+    hsl(360 100% 50%)
+  );
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+  touch-action: none;
+  outline: none;
+  cursor: ew-resize;
+}
+/* The thumb wears the colour it is on. A full-size layer carries it, so a percentage translate
+   places it anywhere on the track with transform alone. It follows the pointer 1:1 while
+   dragging and springs when a key moves it. */
+.nt-color-thumb {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  translate: calc(var(--x, 0) * 100%) calc(var(--y, 0.5) * 100%);
+  transition: translate var(--spring-snappy-dur) var(--spring-snappy);
+}
+.nt-color-thumb::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--picked);
+  box-shadow:
+    0 0 0 2.5px white,
+    0 0 0 3px var(--line-strong),
+    var(--shadow-sm);
+  transition: scale var(--spring-snappy-dur) var(--spring-snappy);
+}
+.nt-color-hue .nt-color-thumb::before {
+  background: var(--hue);
+}
+[data-dragging] > .nt-color-thumb {
+  transition: none;
+}
+[data-dragging] > .nt-color-thumb::before {
+  scale: 1.15;
+}
+.nt-color-field:focus-visible > .nt-color-thumb::before,
+.nt-color-hue:focus-visible > .nt-color-thumb::before {
+  box-shadow:
+    0 0 0 2.5px white,
+    var(--focus);
+}
+.nt-color-picker-field input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.nt-color-picker-hash {
+  color: var(--ink-4);
+  font-family: var(--font-mono);
+}
+/* Cancel and Use colour share the width, so the primary is an easy target under the thumb. */
+.nt-color-picker-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1-5);
+  padding-top: var(--space-1);
+}
+.nt-color-picker-actions .nt-btn {
+  width: 100%;
+  justify-content: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nt-color-thumb,
+  .nt-color-thumb::before {
+    transition: none;
+  }
 }
 .nt-menu-subtrigger::after {
   content: "›";
@@ -4155,6 +4310,11 @@ ul.nt-virtual {
   animation: nt-dot-in var(--spring-bouncy-dur) var(--spring-bouncy) both;
   /* On the sidebar's first paint since launch, the dots pop in top to bottom (`--i`). */
   animation-delay: calc(min(var(--i, 0), 8) * 18ms);
+}
+/* A custom colour does not follow the theme, so a hairline keeps a very light or dark one
+   visible on the sidebar. */
+.nt-heading-label > .nt-heading-dot[data-custom] {
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
 }
 .nt-heading-label .nt-chevron {
   flex: none;

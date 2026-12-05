@@ -10,7 +10,7 @@ import { type CSSProperties, type ReactNode, useState } from "react";
 import { cn } from "./cn";
 import { Icon, type IconMotion } from "./Icon";
 import { Kbd } from "./Kbd";
-import { SWATCH_COLORS, swatchColor, swatchName } from "./Swatch";
+import { CATEGORY_COLORS, swatchColor, swatchName } from "./Swatch";
 
 interface ItemProps {
   icon?: LucideIcon;
@@ -195,11 +195,19 @@ export function MenuSub({
 export const ContextMenu = CM.Root;
 export const ContextMenuTrigger = CM.Trigger;
 
-export function ContextMenuContent({ children }: { children: ReactNode }) {
+export function ContextMenuContent({
+  children,
+  onCloseAutoFocus,
+}: {
+  children: ReactNode;
+  /** Where focus goes when it closes; prevent it to hand focus to something it opened. */
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   return (
     <CM.Portal>
       <CM.Content
         collisionPadding={8}
+        onCloseAutoFocus={onCloseAutoFocus}
         loop
         className="nt-menu nt-glass-strong nt-menu-layer"
         style={
@@ -260,46 +268,104 @@ export function ContextMenuSub({
 
 interface SwatchesProps {
   label: string;
-  value: number | null;
-  onChange: (value: number | null) => void;
+  /** A palette index (1–16), a custom `#rrggbb`, or null for none. */
+  value: number | string | null;
+  /** A palette index, a custom `#rrggbb` (one from `customs`), or null for "No colour". */
+  onChange: (value: number | string | null) => void;
+  /** Custom colours already in use elsewhere, offered after "No colour" so one click reuses one. */
+  customs?: readonly string[];
+  /**
+   * Adds a "Custom colour" swatch last, which opens a colour picker through this. It shows the
+   * custom colour when one is picked, and a colour wheel otherwise.
+   */
+  onCustom?: () => void;
 }
 
+/** At most this many custom colours in use are offered, so the custom row stays one row. */
+const MAX_CUSTOMS = 6;
+
 /**
- * A row of colour circles inside a menu, with "No colour" first. The heading names the colour
- * under the pointer (or the one picked). Each is a radio item, so ↑/↓ walk through them; picking
- * one closes the menu. `MenuSwatches` for a dropdown, `ContextMenuSwatches` for a context menu.
+ * Colour circles inside a menu: the sixteen palette colours in two rows by hue, then a row with
+ * "No colour", the custom colours in use and the custom-colour wheel. The heading names the
+ * colour under the pointer (or the one picked). Each is a radio item, so ↑/↓ walk through them;
+ * picking one closes the menu. `MenuSwatches` for a dropdown, `ContextMenuSwatches` for a
+ * context menu.
  */
-function Swatches({ kit, label, value, onChange }: SwatchesProps & { kit: typeof CM | typeof DM }) {
+function Swatches({
+  kit,
+  label,
+  value,
+  onChange,
+  customs = [],
+  onCustom,
+}: SwatchesProps & { kit: typeof CM | typeof DM }) {
   const [hovered, setHovered] = useState<string | null>(null);
-  const options = [{ index: 0, name: "No colour" }, ...SWATCH_COLORS];
+  const custom = typeof value === "string" ? value.toLowerCase() : null;
+  const offered = customs.map((h) => h.toLowerCase()).slice(0, MAX_CUSTOMS);
+  const name = custom ? custom.toUpperCase() : swatchName(value as number | null);
+  const selected =
+    custom === null ? String(value ?? 0) : offered.includes(custom) ? custom : "custom";
+  const pick = (next: string) => {
+    if (next === "custom") return;
+    onChange(next.startsWith("#") ? next : Number(next) || null);
+  };
+  let i = 0;
   return (
     <kit.Group onPointerLeave={() => setHovered(null)} onBlur={() => setHovered(null)}>
       <kit.Label className="nt-menu-heading nt-menu-swatches-heading">
         <span>{label}</span>
-        <span className="nt-menu-swatches-name">{hovered ?? swatchName(value) ?? ""}</span>
+        <span className="nt-menu-swatches-name">{hovered ?? name ?? ""}</span>
       </kit.Label>
       <kit.RadioGroup
         className="nt-menu-swatches"
         aria-label={label}
-        value={String(value ?? 0)}
-        onValueChange={(next) => onChange(Number(next) || null)}
+        value={selected}
+        onValueChange={pick}
       >
-        {options.map(({ index, name }, i) => (
+        {CATEGORY_COLORS.map(({ index, name }) => (
           <kit.RadioItem
             key={index}
             value={String(index)}
             aria-label={name}
             className="nt-menu-swatch nt-dot-pop"
-            data-none={index === 0 || undefined}
-            style={
-              {
-                "--swatch": index ? swatchColor(index) : undefined,
-                "--i": i,
-              } as CSSProperties
-            }
+            style={{ "--swatch": swatchColor(index), "--i": i++ } as CSSProperties}
             onFocus={() => setHovered(name)}
           />
         ))}
+        <kit.RadioItem
+          value="0"
+          aria-label="No colour"
+          className="nt-menu-swatch nt-dot-pop"
+          data-none
+          data-row-start
+          style={{ "--i": i++ } as CSSProperties}
+          onFocus={() => setHovered("No colour")}
+        />
+        {offered.map((hex) => (
+          <kit.RadioItem
+            key={hex}
+            value={hex}
+            aria-label={`Custom colour ${hex.toUpperCase()}`}
+            className="nt-menu-swatch nt-dot-pop"
+            data-hex
+            style={{ "--swatch": hex, "--i": i++ } as CSSProperties}
+            onFocus={() => setHovered(hex.toUpperCase())}
+          />
+        ))}
+        {onCustom && (
+          <kit.RadioItem
+            value="custom"
+            aria-label={
+              custom ? `Custom colour ${custom.toUpperCase()}, change it` : "Custom colour"
+            }
+            className="nt-menu-swatch nt-dot-pop"
+            data-custom={custom && !offered.includes(custom) ? "picked" : "wheel"}
+            style={{ "--swatch": custom ?? undefined, "--i": i++ } as CSSProperties}
+            onFocus={() => setHovered("Custom colour…")}
+            // Fires even when the custom colour is already the one picked, unlike onValueChange.
+            onSelect={() => onCustom()}
+          />
+        )}
       </kit.RadioGroup>
     </kit.Group>
   );

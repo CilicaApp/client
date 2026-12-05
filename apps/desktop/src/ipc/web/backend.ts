@@ -474,7 +474,7 @@ class WebBackendService {
       renameCategory: (categoryId, name) => notes().renameCategory(categoryId, name),
       reorderCategory: (categoryId, position) => notes().reorderCategory(categoryId, position),
       setCategoryCollapsed: (categoryId, collapsed) => notes().setCollapsed(categoryId, collapsed),
-      setCategoryColor: (categoryId, colorIndex) => notes().setColor(categoryId, colorIndex),
+      setCategoryColor: (categoryId, color) => notes().setColor(categoryId, color),
       deleteCategory: (categoryId) => {
         notes().deleteCategory(categoryId);
         return null;

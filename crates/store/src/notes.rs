@@ -16,14 +16,17 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use cilica_domain::chrono::TimeDelta;
-use cilica_domain::{Author, Category, Id, Note, NoteKind, NoteQuery, NoteSummary, NoteVersion, SearchHit, Timestamp, new_id, now, properties};
+use cilica_domain::{
+    CATEGORY_COLOR_COUNT,
+    Author, Category, CategoryColor, Id, Note, NoteKind, NoteQuery, NoteSummary, NoteVersion,
+    SearchHit, Timestamp, new_id, normalize_hex, now, properties,
+};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, Sqlite, SqliteExecutor, Transaction};
 
 use crate::docs::{BodyEdit, DocWrite, edit_body, exact_body, new_body, store_doc};
 use crate::gists::sync_gist;
 use crate::image_text::sync_note_image_text;
-use crate::transcripts::check_color;
 use crate::{Db, StoreError, StoreResult, codec};
 
 /// Fields for a new note. Everything else gets a default.
@@ -80,7 +83,7 @@ macro_rules! version_columns {
 }
 macro_rules! category_columns {
     () => {
-        "id, name, position, collapsed, color_index"
+        "id, name, position, collapsed, color_index, color_hex"
     };
 }
 
@@ -622,13 +625,33 @@ impl Db {
         self.get_category(id).await
     }
 
-    /// Give a category one of the `speaker-N` colours, or take its colour away with `None`.
-    pub async fn set_category_color(&self, id: Id, color_index: Option<u8>) -> StoreResult<Category> {
-        if let Some(color) = color_index {
-            check_color(color)?;
-        }
-        let done = sqlx::query("UPDATE categories SET color_index = ? WHERE id = ?")
-            .bind(color_index.map(i64::from))
+    /// Give a category one of the sixteen palette colours or a custom one, or take its colour away
+    /// with `None`. Setting one kind clears the other.
+    pub async fn set_category_color(
+        &self,
+        id: Id,
+        color: Option<CategoryColor>,
+    ) -> StoreResult<Category> {
+        let (index, hex) = match color {
+            None => (None, None),
+            Some(CategoryColor::Palette { index }) => {
+                if !(1..=CATEGORY_COLOR_COUNT).contains(&index) {
+                    return Err(StoreError::Invalid(format!(
+                        "Pick a colour from 1 to {CATEGORY_COLOR_COUNT}."
+                    )));
+                }
+                (Some(i64::from(index)), None)
+            }
+            Some(CategoryColor::Custom { hex }) => {
+                let hex = normalize_hex(&hex).ok_or_else(|| {
+                    StoreError::Invalid("Use a hex colour with six digits, like #3b82f6.".into())
+                })?;
+                (None, Some(hex))
+            }
+        };
+        let done = sqlx::query("UPDATE categories SET color_index = ?, color_hex = ? WHERE id = ?")
+            .bind(index)
+            .bind(hex)
             .bind(codec::id(id))
             .execute(self.pool())
             .await?;
@@ -1058,7 +1081,13 @@ fn category_from_row(row: &SqliteRow) -> StoreResult<Category> {
         name: row.try_get("name")?,
         position: row.try_get("position")?,
         collapsed: row.try_get::<i64, _>("collapsed")? != 0,
-        color_index: row.try_get::<Option<i64>, _>("color_index")?.and_then(|c| u8::try_from(c).ok()),
+        color_index: row
+            .try_get::<Option<i64>, _>("color_index")?
+            .and_then(|c| u8::try_from(c).ok()),
+        color_hex: row
+            .try_get::<Option<String>, _>("color_hex")?
+            .as_deref()
+            .and_then(normalize_hex),
     })
 }
 
@@ -1577,11 +1606,65 @@ mod tests {
         assert_eq!(db.rename_category(one.id, "Uno").await.unwrap().name, "Uno");
 
         assert_eq!(one.color_index, None, "categories start without a colour");
-        assert_eq!(db.set_category_color(one.id, Some(6)).await.unwrap().color_index, Some(6));
-        assert_eq!(db.list_categories().await.unwrap().iter().find(|c| c.id == one.id).unwrap().color_index, Some(6));
-        assert!(matches!(db.set_category_color(one.id, Some(9)).await, Err(StoreError::Invalid(_))));
-        assert!(matches!(db.set_category_color(one.id, Some(0)).await, Err(StoreError::Invalid(_))));
-        assert_eq!(db.set_category_color(one.id, None).await.unwrap().color_index, None);
+        let palette = |index| Some(CategoryColor::Palette { index });
+        let custom = |hex: &str| Some(CategoryColor::Custom { hex: hex.into() });
+        assert_eq!(
+            db.set_category_color(one.id, palette(6))
+                .await
+                .unwrap()
+                .color_index,
+            Some(6)
+        );
+        assert_eq!(
+            db.list_categories()
+                .await
+                .unwrap()
+                .iter()
+                .find(|c| c.id == one.id)
+                .unwrap()
+                .color_index,
+            Some(6)
+        );
+        assert_eq!(
+            db.set_category_color(one.id, palette(16))
+                .await
+                .unwrap()
+                .color_index,
+            Some(16),
+            "categories also have the eight category-N colours"
+        );
+        assert!(matches!(
+            db.set_category_color(one.id, palette(17)).await,
+            Err(StoreError::Invalid(_))
+        ));
+        assert!(matches!(
+            db.set_category_color(one.id, palette(0)).await,
+            Err(StoreError::Invalid(_))
+        ));
+        assert!(matches!(
+            db.set_category_color(one.id, custom("blue")).await,
+            Err(StoreError::Invalid(_))
+        ));
+
+        let picked = db
+            .set_category_color(one.id, custom("#3B82F6"))
+            .await
+            .unwrap();
+        assert_eq!(
+            (picked.color_index, picked.color_hex.as_deref()),
+            (None, Some("#3b82f6")),
+            "a custom colour replaces the palette one"
+        );
+        assert_eq!(picked.color(), custom("#3b82f6"));
+        let back = db.set_category_color(one.id, palette(2)).await.unwrap();
+        assert_eq!(
+            (back.color_index, back.color_hex),
+            (Some(2), None),
+            "and the other way round"
+        );
+        db.set_category_color(one.id, custom("38f")).await.unwrap();
+        let cleared = db.set_category_color(one.id, None).await.unwrap();
+        assert_eq!((cleared.color_index, cleared.color_hex), (None, None));
 
         let n = db.create_note(NewNote { title: "In one".into(), category_id: Some(one.id), ..Default::default() }).await.unwrap();
         db.delete_category(one.id).await.unwrap();
