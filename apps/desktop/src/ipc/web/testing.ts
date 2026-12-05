@@ -190,6 +190,10 @@ export function rotation(core: WebCore) {
         };
       },
       collectedHandoff: async (generation: number) => void server.collected.push(generation),
+      /** Devices removed through this server, with the statement each came with. */
+      removals: [] as { id: string; removal: { atMs: number; signature: string } }[],
+      removeDevice: async (id: string, removal: { atMs: number; signature: string }) =>
+        void server.removals.push({ id, removal }),
 
       // Sync: nothing to pull, and every push taken
       changes: async (spaceId: string) => create(ChangesSchema, { spaceId, cursor: change }),
