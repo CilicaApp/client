@@ -11,6 +11,7 @@
  */
 import { colorIndexFor, firstName } from "@/features/collab";
 import type {
+  ChangedOwnerKeys,
   LinkAccess,
   NoAccount,
   NoteSharing,
@@ -285,8 +286,8 @@ export function safetyGroups(code: string | null | undefined): string[] {
   return Array.from({ length: 12 }, (_, i) => digits.slice(i * 5, i * 5 + 5));
 }
 
-/** How to use a safety code. */
-export function safetyHint(person: SharePerson): string {
+/** How to use a safety code with someone. */
+export function safetyHint(person: { name: string }): string {
   const name = firstName(person.name);
   return `Compare these numbers with the ones ${name} sees for you, in person or on a call you trust. If they match, it's really ${name}.`;
 }
@@ -300,6 +301,20 @@ export function sharedLabel(note: SharedNote): string {
 
 export function canOpen(note: SharedNote): note is SharedNote & { note_id: string } {
   return !note.waiting_for_key && Boolean(note.note_id);
+}
+
+/**
+ * The owner whose new keys a note that hasn't opened here waits on, with a safety code that can be
+ * shown, or `null`.
+ */
+export function ownerKeysToConfirm(note: SharedNote): ChangedOwnerKeys | null {
+  const owner = note.owner_keys_changed;
+  return !canOpen(note) && owner && safetyGroups(owner.safety_code).length > 0 ? owner : null;
+}
+
+/** "Lena's keys changed. The note opens here once you compare safety codes." */
+export function ownerKeysLine(owner: ChangedOwnerKeys): string {
+  return `${possessive(firstName(owner.name))} keys changed. The note opens here once you compare safety codes.`;
 }
 
 /** Newest first. */

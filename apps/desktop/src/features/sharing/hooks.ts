@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { qk } from "@/app/queryKeys";
 import { navigate, useRouter } from "@/app/router";
 import { api, errorMessage } from "@/ipc/client";
-import type { LinkAccess, NoAccount, NoteSharing, ShareRole } from "@/ipc/types";
+import type { ChangedOwnerKeys, LinkAccess, NoAccount, NoteSharing, ShareRole } from "@/ipc/types";
 import { displayTitle } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { LINK_OFF_LINE, searchQuery } from "./model";
@@ -200,6 +200,24 @@ function failure(c: Change): string {
     case "trust":
       return "Their new keys were not confirmed";
   }
+}
+
+/**
+ * Confirms the new keys of the owner of a note in Shared with me that hasn't opened here, after
+ * the person compared safety codes, sending the code they compared. The note opens on the next
+ * round, and `sharing_changed` refetches Shared with me.
+ */
+export function useConfirmOwnerKeys(spaceId: string, owner: ChangedOwnerKeys) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.sharingTrustOwnerKeys(spaceId, owner.user_id, owner.safety_code),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.sharedWithMe });
+      toast.success(`Confirmed ${owner.name}'s new keys`);
+    },
+    onError: (error) =>
+      toast.error("Their new keys were not confirmed", { description: errorMessage(error) }),
+  });
 }
 
 /** Stop sharing (the owner) or leave (everyone else). Leaving takes the note off this computer. */

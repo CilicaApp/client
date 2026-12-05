@@ -1,16 +1,25 @@
 /**
  * Shared with me: notes other people shared with this person, newest first, under a heading
  * that folds like a category. A note opens like any other; one still waiting for its owner's
- * computer to share the key says so and can't be opened yet. Hidden while there are none.
- * Refreshes on `sharing_changed`.
+ * computer to share the key says so and can't be opened yet; one held back because its owner's
+ * keys changed opens a panel with their safety code to compare and confirm. Hidden while there
+ * are none. Refreshes on `sharing_changed`.
  */
-import { KeyRound } from "lucide-react";
+import { KeyRound, ShieldAlert } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
 import { openNote, useRouter } from "@/app/router";
+import { OwnerKeysPanel } from "@/features/sharing/ConfirmKeys";
 import { useSharedWithMe } from "@/features/sharing/hooks";
-import { canOpen, orderedShared, sharedLabel, waitingForKeyLine } from "@/features/sharing/model";
-import type { SharedNote } from "@/ipc/types";
-import { Chevron, Collapse, Icon, Row, Tooltip } from "@/ui";
+import {
+  canOpen,
+  orderedShared,
+  ownerKeysLine,
+  ownerKeysToConfirm,
+  sharedLabel,
+  waitingForKeyLine,
+} from "@/features/sharing/model";
+import type { ChangedOwnerKeys, SharedNote } from "@/ipc/types";
+import { Chevron, Collapse, Icon, Popover, PopoverTrigger, Row, Tooltip } from "@/ui";
 import { focusSibling, SIDEBAR_PILL } from "./rows";
 
 const PANEL_ID = "shared-with-me";
@@ -70,6 +79,8 @@ export function SharedWithMe() {
 
 function SharedRow({ note, current }: { note: SharedNote; current: boolean }) {
   const label = sharedLabel(note);
+  const owner = ownerKeysToConfirm(note);
+  if (owner) return <OwnerKeysRow note={note} owner={owner} label={label} />;
   if (!canOpen(note)) {
     const waiting = `${waitingForKeyLine(note.owner_name)}. It opens here once it does.`;
     return (
@@ -114,5 +125,48 @@ function SharedRow({ note, current }: { note: SharedNote; current: boolean }) {
         }}
       />
     </Tooltip>
+  );
+}
+
+/** A note held back until its owner's new keys are confirmed: opens the panel to compare them. */
+function OwnerKeysRow({
+  note,
+  owner,
+  label,
+}: {
+  note: SharedNote;
+  owner: ChangedOwnerKeys;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const line = ownerKeysLine(owner);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip label={line} side="right">
+        <PopoverTrigger asChild>
+          <Row
+            data-nav-row
+            role="button"
+            tabIndex={0}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-label={`${label}. ${line}`}
+            className="nt-row-waiting"
+            label={label}
+            trailing={<Icon icon={ShieldAlert} size="sm" className="nt-row-keys-changed" />}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setOpen(true);
+              } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                event.preventDefault();
+                focusSibling(event.currentTarget, event.key === "ArrowUp" ? -1 : 1);
+              }
+            }}
+          />
+        </PopoverTrigger>
+      </Tooltip>
+      <OwnerKeysPanel spaceId={note.space_id} owner={owner} onClose={() => setOpen(false)} />
+    </Popover>
   );
 }

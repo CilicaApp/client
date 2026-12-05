@@ -371,3 +371,11 @@
 .nt-row.nt-row-waiting:hover {
   background: transparent;
 }
+/* A note held back until its owner's new keys are confirmed: it opens a panel, so it keeps the
+   hover wash, and its shield takes the warning colour beside the words in its tooltip. */
+.nt-row.nt-row-waiting[aria-haspopup]:hover {
+  background: var(--fill-hover);
+}
+.nt-row-keys-changed {
+  color: var(--warning);
+}

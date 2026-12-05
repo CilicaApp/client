@@ -19,6 +19,8 @@ import {
   offerReason,
   orderedPeople,
   orderedShared,
+  ownerKeysLine,
+  ownerKeysToConfirm,
   personMeta,
   removeBody,
   roleLabel,
@@ -228,8 +230,25 @@ describe("shared with me", () => {
     owner_name: "Priya Shah",
     role: "editor",
     waiting_for_key: false,
+    owner_keys_changed: null,
     shared_at: "2026-11-26T10:00:00Z",
     ...over,
+  });
+
+  it("asks to confirm an owner's new keys only for a note that hasn't opened, with a code to show", () => {
+    const code = Array.from({ length: 12 }, (_, i) => String(10000 + i)).join(" ");
+    const lena = { user_id: "u_lena", name: "Lena Fischer", safety_code: code };
+    const held = shared({ note_id: null, waiting_for_key: true, owner_keys_changed: lena });
+    expect(ownerKeysToConfirm(held)).toEqual(lena);
+    expect(canOpen(held)).toBe(false);
+    expect(ownerKeysToConfirm(shared({ owner_keys_changed: lena }))).toBeNull();
+    expect(
+      ownerKeysToConfirm({ ...held, owner_keys_changed: { ...lena, safety_code: "12345" } }),
+    ).toBeNull();
+    expect(ownerKeysToConfirm(shared({ note_id: null, waiting_for_key: true }))).toBeNull();
+    expect(ownerKeysLine(lena)).toBe(
+      "Lena's keys changed. The note opens here once you compare safety codes.",
+    );
   });
 
   it("opens notes that arrived, not ones waiting for a key", () => {

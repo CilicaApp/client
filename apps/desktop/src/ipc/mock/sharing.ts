@@ -11,7 +11,8 @@
  * - The demo seed shares "Q3 planning sync" (Sam and Priya can edit, an invite waiting) and
  *   "Onboarding review" (Marco can view and his keys changed; anyone with the link can view).
  *   Priya shared "Hiring plan 2027" with you to edit, Sam shared "Design principles" to view,
- *   and Marco shared one whose key hasn't arrived yet.
+ *   Marco shared one whose key hasn't arrived yet, and Lena one that waits for you to confirm
+ *   her new keys (compare her safety code in Shared with me).
  * - Presence: opening a shared note brings in the first other person who can edit it. They show
  *   up at once, type a sentence into the note word by word (a real Yjs edit, so it merges with
  *   yours), select it for a moment, then stay with their caret there. Their awareness renews
@@ -94,6 +95,8 @@ interface Waiting {
   owner_name: string;
   role: ShareRole;
   shared_at: string;
+  /** The owner's keys changed: their id, until you confirm. */
+  keys_changed?: string;
 }
 
 const INVITE_DAYS = 7;
@@ -244,6 +247,13 @@ function seedShares(ctx: MockContext, now: number): { shares: Share[]; waiting: 
       owner_name: "Marco Diaz",
       role: "editor",
       shared_at: ago(now, { minutes: 20 }),
+    },
+    {
+      space_id: "space_roadmap",
+      owner_name: "Lena Fischer",
+      role: "viewer",
+      shared_at: ago(now, { hours: 2 }),
+      keys_changed: person("Lena Fischer").user_id,
     },
   ];
   return { shares, waiting };
@@ -535,6 +545,20 @@ export function sharingCommands(ctx: MockContext, seed: SeedKind, docs: MockNote
       return view(noteId);
     },
 
+    sharingTrustOwnerKeys(spaceId: string, userId: string, safetyCode: string): null {
+      const entry = waiting.find((w) => w.space_id === spaceId);
+      if (!entry?.keys_changed || entry.keys_changed !== userId)
+        throw appError("invalid", "There are no new keys to confirm for that note.");
+      if (safetyCode !== mockSafetyCode(userId))
+        throw appError(
+          "conflict",
+          `${entry.owner_name}'s keys changed again since you looked. Compare the new safety code with ${entry.owner_name}, then confirm.`,
+        );
+      entry.keys_changed = undefined;
+      changed(null);
+      return null;
+    },
+
     sharingStop(noteId: string): null {
       requireShared(noteId);
       shares.delete(noteId);
@@ -574,6 +598,7 @@ export function sharingCommands(ctx: MockContext, seed: SeedKind, docs: MockNote
             owner_name: ownerOf(s)?.name ?? "",
             role: mine?.role ?? "viewer",
             waiting_for_key: false,
+            owner_keys_changed: null,
             shared_at: s.shared_at,
           };
         });
@@ -585,6 +610,13 @@ export function sharingCommands(ctx: MockContext, seed: SeedKind, docs: MockNote
           owner_name: w.owner_name,
           role: w.role,
           waiting_for_key: true,
+          owner_keys_changed: w.keys_changed
+            ? {
+                user_id: w.keys_changed,
+                name: w.owner_name,
+                safety_code: mockSafetyCode(w.keys_changed),
+              }
+            : null,
           shared_at: w.shared_at,
         }),
       );

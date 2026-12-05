@@ -29,15 +29,15 @@ function clientFor(space: TestSpace, who: TestPerson): ServerClient {
 
 /**
  * `WebSharing` for `who`, against `space`'s fake server, with what `seed` puts in their own space
- * first.
+ * first, keeping what it keeps in `vault`.
  */
 async function sharingFor(
   space: TestSpace,
   who: TestPerson,
   seed: (personal: SyncStore) => void = () => {},
+  vault = new MemoryVault(),
 ) {
   space.viewer = who;
-  const vault = new MemoryVault();
   const identity: Identity = {
     accountId: who.id,
     deviceId: who.deviceId,
@@ -323,6 +323,47 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     expect(accepted.people.find((p) => p.user_id === ada.id)?.key_changed).toBe(false);
     await sharing.settled();
     expect(await keptEpochs(vault, space)).toEqual(["0", "1"]);
+    sharing.close();
+  });
+
+  it("asks in Shared with me to confirm an owner's new keys for a note that never opened here", async () => {
+    // Mia pinned Ada's keys from a note Ada shared before
+    const before = sharedNote();
+    const mia = person(core, "Mia");
+    before.space.members.push({ person: mia, role: 2 });
+    before.space.grantTo(mia, 2);
+    const first = await sharingFor(before.space, mia);
+    first.sharing.close();
+
+    // Ada, with new keys, shares another note with her
+    const ada = twinOf(before.ada);
+    const space = new TestSpace(core, ada);
+    space.writeTitle("Roadmap");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { sharing, vault } = await sharingFor(space, mia, () => {}, first.vault);
+    expect(sharing.notes().has(space.noteId)).toBe(false);
+    const [listed] = sharing.sharedWithMe();
+    const code = core.safetyCode(mia.id, mia.account, ada.id, ada.account);
+    expect(listed?.owner_keys_changed).toEqual({ user_id: ada.id, name: "Ada", safety_code: code });
+
+    // Nothing is accepted for anyone else, or with a code for other keys
+    await expect(sharing.trustOwnerKeys(space.spaceId, mia.id, code)).rejects.toThrow(
+      /no new keys/,
+    );
+    await expect(sharing.trustOwnerKeys(space.spaceId, ada.id, "1".repeat(60))).rejects.toThrow(
+      /changed again/,
+    );
+    sharing.refresh();
+    await sharing.settled();
+    expect(sharing.notes().has(space.noteId)).toBe(false);
+
+    // With the code she compared, the note opens
+    await sharing.trustOwnerKeys(space.spaceId, ada.id, code);
+    await sharing.settled();
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+    expect(sharing.sharedWithMe()[0]?.owner_keys_changed).toBeNull();
+    expect(await keptEpochs(vault, space)).toEqual(["0"]);
     sharing.close();
   });
 

@@ -574,6 +574,12 @@ export const commands = {
 	/**  After comparing safety codes, accepts someone's new keys so sharing with them can go on. */
 	sharingTrustNewKeys: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_trust_new_keys", { noteId, userId }),
 	/**
+	 *  After comparing safety codes, accepts the new keys of the owner of a note in Shared with me
+	 *  that hasn't opened here, so it opens. `safety_code` is the code the person compared; keys that
+	 *  changed again since are refused.
+	 */
+	sharingTrustOwnerKeys: (spaceId: string, userId: string, safetyCode: string) => __TAURI_INVOKE<null>("sharing_trust_owner_keys", { spaceId, userId, safetyCode }),
+	/**
 	 *  Stops sharing (the owner): the note moves back to this person's own notes, and everyone
 	 *  else's devices remove their copy.
 	 */
@@ -1446,6 +1452,17 @@ export type Category_Serialize = {
 	 *  category's notes in the graph. `None` (the default) has no colour.
 	 */
 	color_index: number | null,
+};
+
+/**
+ *  An owner of a note shared with this person whose keys changed in a way that doesn't verify. The
+ *  note stays closed until the person compares the safety code with them and confirms.
+ */
+export type ChangedOwnerKeys = {
+	user_id: string,
+	name: string,
+	/**  Twelve groups of five digits, as the share dialog shows them. */
+	safety_code: string,
 };
 
 /**  Something already in Cilica that a message points at. */
@@ -3888,6 +3905,11 @@ export type SharedNote_Deserialize = {
 	role: ShareRole,
 	/**  Waiting for the owner's computer to share the key. */
 	waiting_for_key: boolean,
+	/**
+	 *  A note that hasn't opened here because an owner's keys changed in a way that doesn't
+	 *  verify: who, and the safety code to compare before confirming. `None` otherwise.
+	 */
+	owner_keys_changed?: ChangedOwnerKeys | null,
 	shared_at: string,
 };
 
@@ -3902,6 +3924,11 @@ export type SharedNote_Serialize = {
 	role: ShareRole,
 	/**  Waiting for the owner's computer to share the key. */
 	waiting_for_key: boolean,
+	/**
+	 *  A note that hasn't opened here because an owner's keys changed in a way that doesn't
+	 *  verify: who, and the safety code to compare before confirming. `None` otherwise.
+	 */
+	owner_keys_changed: ChangedOwnerKeys | null,
 	shared_at: string,
 };
 

@@ -10,7 +10,7 @@ use cilica_store::sync::{DocState, NoteShare, RemoteDoc, RemoteRow, SharedDoc, S
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::space::{Space, Unopened};
+use super::space::{Loaded, Space, Unopened};
 use super::{Rotation, Sharing, owner_grant, unverified};
 use crate::account::Session;
 use crate::connection::Caller;
@@ -81,6 +81,7 @@ impl Sharing {
             self.pull(&session, &identity, &space).await?;
             self.push(&session, &identity, &space).await?;
         }
+        self.state().changed_owners.retain(|id, _| listed.iter().any(|row| row.has_key && row.space_id == *id));
 
         // The owner's computer: keys for members waiting, new keys owed
         if listed.iter().any(|row| row.owner_id == me) {
@@ -108,13 +109,30 @@ impl Sharing {
     /// A space's runtime, loaded fresh each full round so new members and guests are known before
     /// their envelopes are checked.
     async fn space(&self, session: &Session, identity: &Identity, id: Uuid) -> SyncResult<Option<Arc<Space>>> {
-        let Some(space) = self.load_space(session, identity, id).await? else {
+        let loaded = self.load_any(session, identity, id).await?;
+        self.note_owner_keys(identity, id, &loaded);
+        let Loaded::Open(space) = loaded else {
             self.state().spaces.remove(&id);
             return Ok(None);
         };
         let space = Arc::new(space);
         self.state().spaces.insert(id, Arc::clone(&space));
         Ok(Some(space))
+    }
+
+    /// Keeps what Shared with me shows for a space that didn't open because an owner's keys
+    /// changed: who, and the safety code to compare. Tells the UI when that changes.
+    fn note_owner_keys(&self, identity: &Identity, id: Uuid, loaded: &Loaded) {
+        let changed = loaded.changed_owner(identity.account_id, &identity.bundle.keys.public_keys());
+        let mut state = self.state();
+        let moved = match changed {
+            Some(changed) => state.changed_owners.insert(id, changed.clone()).as_ref() != Some(&changed),
+            None => state.changed_owners.remove(&id).is_some(),
+        };
+        drop(state);
+        if moved {
+            self.events.emit(AppEvent::SharingChanged { note_id: None });
+        }
     }
 
     // ---------- Pulling ---------- //

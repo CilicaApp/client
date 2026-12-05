@@ -114,6 +114,15 @@ pub async fn sharing_trust_new_keys(sharing: Svc<'_>, note_id: Id, user_id: Stri
     Ok(sharing.trust_new_keys(note_id, &user_id).await?)
 }
 
+/// After comparing safety codes, accepts the new keys of the owner of a note in Shared with me
+/// that hasn't opened here, so it opens. `safety_code` is the code the person compared; keys that
+/// changed again since are refused.
+#[tauri::command]
+#[specta::specta]
+pub async fn sharing_trust_owner_keys(sharing: Svc<'_>, space_id: String, user_id: String, safety_code: String) -> AppResult<()> {
+    Ok(sharing.trust_owner_keys(&space_id, &user_id, &safety_code).await?)
+}
+
 /// Stops sharing (the owner): the note moves back to this person's own notes, and everyone
 /// else's devices remove their copy.
 #[tauri::command]

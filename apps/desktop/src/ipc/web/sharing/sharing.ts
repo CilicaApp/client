@@ -17,6 +17,7 @@
  */
 import type {
   AddedPerson,
+  ChangedOwnerKeys,
   LinkAccess,
   NoteSharing,
   PersonSuggestion,
@@ -114,7 +115,7 @@ export function removedNotice(ownerName: string, title: string): ToastRequest {
 /** Refused, with a message for people. */
 export class SharingError extends Error {
   constructor(
-    readonly code: "invalid" | "permission_denied" | "not_found" | "unavailable",
+    readonly code: "invalid" | "conflict" | "permission_denied" | "not_found" | "unavailable",
     message: string,
   ) {
     super(message);
@@ -124,11 +125,14 @@ export class SharingError extends Error {
 
 /**
  * An owner's keys changed in a way that doesn't verify from their pin: the note stays closed until
- * this person compares safety codes and accepts (crypto.md §17). Carries the roster as listed, for
- * the share dialog to show it.
+ * this person compares safety codes with them (`owner`) and accepts (crypto.md §17). Carries the
+ * roster as listed, for the share dialog and Shared with me to show it.
  */
 export class OwnerKeysChanged extends SharingError {
-  constructor(readonly wire: RosterWire) {
+  constructor(
+    readonly wire: RosterWire,
+    readonly owner: string,
+  ) {
     super("invalid", OWNER_KEYS);
     this.name = "OwnerKeysChanged";
   }
@@ -157,6 +161,11 @@ export class WebSharing implements RealtimeExtension {
    * never opened again, so a server can't replay one to take the note back in.
    */
   private stopped = new Set<string>();
+  /**
+   * Spaces that didn't open in the last look because an owner's keys changed without verifying,
+   * with what Shared with me shows to compare.
+   */
+  private readonly changedOwners = new Map<string, ChangedOwnerKeys>();
   private loaded = false;
   private refreshing: Promise<void> | null = null;
   private again = false;
@@ -291,6 +300,7 @@ export class WebSharing implements RealtimeExtension {
       if (!share.hasKey) continue;
       try {
         const space = await this.openShare(share);
+        this.changedOwners.delete(share.spaceId);
         if (!space) continue;
         const change = await space.pull();
         if ((change.record || change.body) && space.noteId) changedNotes.push(space.noteId);
@@ -298,11 +308,15 @@ export class WebSharing implements RealtimeExtension {
       } catch (error) {
         // A space whose roster this browser can't trust stays as it is; the others go on
         if (!(error instanceof SharingError)) throw error;
+        if (error instanceof OwnerKeysChanged) this.noteOwnerKeys(share.spaceId, error);
         console.warn("A shared note couldn't be opened this round.", messageOf(error));
       }
     }
     this.shares = shared;
     await this.vault.write([["sharing:shares", shared]]);
+    for (const spaceId of this.changedOwners.keys())
+      if (!shared.some((share) => share.spaceId === spaceId && share.hasKey))
+        this.changedOwners.delete(spaceId);
 
     // The owner's device: keys for members waiting, new keys where needed
     if (shared.some((share) => share.ownerId === this.me.id)) await this.ownerDuties();
@@ -312,6 +326,19 @@ export class WebSharing implements RealtimeExtension {
     if (membership) this.resubscribe();
     if (changedNotes.length || membership) this.hooks.notesChanged(changedNotes);
     this.hooks.sharingChanged(null);
+  }
+
+  /** Keeps what Shared with me shows for a space that didn't open because an owner's keys changed. */
+  private noteOwnerKeys(spaceId: string, changed: OwnerKeysChanged): void {
+    const person = changed.wire.people.find((p) => p.userId === changed.owner);
+    const keys = person?.keys ? this.contact(changed.owner, person.keys, false).keys : null;
+    const safetyCode = keys ? this.safetyCodeWith(changed.owner, keys) : null;
+    if (!person || !safetyCode) return;
+    this.changedOwners.set(spaceId, {
+      user_id: changed.owner,
+      name: person.name,
+      safety_code: safetyCode,
+    });
   }
 
   /** Opens a kept space from the vault without the network (its key from the store's last grant). */
@@ -562,6 +589,8 @@ export class WebSharing implements RealtimeExtension {
           owner_name: share.ownerName,
           role: roleName(share.role),
           waiting_for_key: !share.hasKey || !space?.currentKey(),
+          // A note that opened here asks in its share dialog instead
+          owner_keys_changed: space ? null : (this.changedOwners.get(share.spaceId) ?? null),
           shared_at: share.createdAt,
         };
       });
@@ -655,12 +684,15 @@ export class WebSharing implements RealtimeExtension {
    * A space's roster fetched fresh, and whether the note opens with it: an owner whose keys changed
    * without verifying keeps it closed, and the roster as listed is what the share dialog shows.
    */
-  private async listed(space: SharedSpace): Promise<{ wire: RosterWire; open: boolean }> {
+  private async listed(
+    space: SharedSpace,
+  ): Promise<{ wire: RosterWire; open: boolean; owner: string | null }> {
     try {
       await space.loadRoster(true);
-      return { wire: space.rosterWire as RosterWire, open: true };
+      return { wire: space.rosterWire as RosterWire, open: true, owner: null };
     } catch (error) {
-      if (error instanceof OwnerKeysChanged) return { wire: error.wire, open: false };
+      if (error instanceof OwnerKeysChanged)
+        return { wire: error.wire, open: false, owner: error.owner };
       throw error;
     }
   }
@@ -820,6 +852,38 @@ export class WebSharing implements RealtimeExtension {
     const space = this.spaceOfNote(noteId);
     if (!space) throw new SharingError("not_found", NOT_SHARED);
     const { wire, open } = await this.listed(space);
+    await this.pinCurrent(wire, userId);
+    if (wire.space.ownerId === this.me.id) await this.grantWaiting(space.spaceId);
+    // An owner accepted: the note opens again on the next look
+    if (!open) this.refresh();
+    this.hooks.sharingChanged(noteId);
+    return this.get(noteId);
+  }
+
+  /**
+   * After comparing safety codes, accepts the new keys of the owner of a note in Shared with me
+   * that hasn't opened here, and it opens on the next look. `safetyCode` is the code the person
+   * compared: keys that changed again since are refused, never accepted unseen.
+   */
+  async trustOwnerKeys(spaceId: string, userId: string, safetyCode: string): Promise<void> {
+    const space = this.spaces.get(spaceId) ?? (await this.makeSpace(spaceId));
+    const { wire, open, owner } = await this.listed(space);
+    // Nothing to pin when it opens already: accepted here or in the share dialog
+    if (!open) {
+      if (owner !== userId)
+        throw new SharingError("invalid", "There are no new keys to confirm for that person.");
+      await this.pinCurrent(wire, userId, safetyCode);
+    }
+    this.changedOwners.delete(spaceId);
+    this.refresh();
+    this.hooks.sharingChanged(null);
+  }
+
+  /**
+   * Pins someone's current keys from a roster once the person compared safety codes; with
+   * `safetyCode`, only when it's the code for those keys.
+   */
+  private async pinCurrent(wire: RosterWire, userId: string, safetyCode?: string): Promise<void> {
     const person = wire.people.find((p) => p.userId === userId);
     if (!person?.keys) throw new SharingError("not_found", "That person has no keys to trust yet.");
     const history = this.history(userId, person.keys);
@@ -830,12 +894,15 @@ export class WebSharing implements RealtimeExtension {
         `${person.name || "Their"} keys don't verify on their own. Ask them to check their devices in Cilica.`,
       );
     }
+    if (safetyCode !== undefined && this.safetyCodeWith(userId, keys) !== safetyCode)
+      throw new SharingError("conflict", codeChanged(person.name));
     await this.pin(userId, keys, history.length - 1);
-    if (wire.space.ownerId === this.me.id) await this.grantWaiting(space.spaceId);
-    // An owner accepted: the note opens again on the next look
-    if (!open) this.refresh();
-    this.hooks.sharingChanged(noteId);
-    return this.get(noteId);
+  }
+
+  /** The safety code this account compares with someone whose keys are `keys`. */
+  private safetyCodeWith(userId: string, keys: PublicKeys): string | null {
+    const mine = this.myKeys();
+    return mine ? this.core.safetyCode(this.me.id, mine, userId, keys) : null;
   }
 
   /**
@@ -1072,7 +1139,7 @@ export class WebSharing implements RealtimeExtension {
       if (owner === this.me.id) continue;
       const keys = wire.people.find((person) => person.userId === owner)?.keys;
       if (!keys) throw new SharingError("invalid", NO_OWNER);
-      if (this.contact(owner, keys, true).changed) throw new OwnerKeysChanged(wire);
+      if (this.contact(owner, keys, true).changed) throw new OwnerKeysChanged(wire, owner);
     }
     if (roster.owner(0) !== first) throw new SharingError("invalid", NO_OWNER);
     if (pinned) return;
@@ -1319,6 +1386,13 @@ const MISSING_KEY =
 /** What to say when someone hasn't received the note's key yet. */
 function waitingForKey(name: string): string {
   return `${name || "They"} doesn't have the note yet. Try again once it has reached them.`;
+}
+
+/** What to say when someone's keys changed again after the person looked at their safety code. */
+function codeChanged(name: string): string {
+  return name
+    ? `${name}'s keys changed again since you looked. Compare the new safety code with ${name}, then confirm.`
+    : "Their keys changed again since you looked. Compare the new safety code with them, then confirm.";
 }
 
 /** What to say when someone's keys changed in a way that didn't verify. */

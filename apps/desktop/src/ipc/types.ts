@@ -27,6 +27,7 @@ import type {
   BiggestDay,
   BrowserSignIn_Serialize,
   Category_Serialize,
+  ChangedOwnerKeys,
   ChatMention_Serialize,
   ClaudeCodeStatus_Serialize,
   CloudSttSettings_Serialize,
@@ -348,7 +349,7 @@ export type NoteSharing = NoteSharing_Serialize;
 export type SharePerson = SharePerson_Serialize;
 export type SharingOffer = SharingOffer_Serialize;
 export type SharedNote = SharedNote_Serialize;
-export type { NoAccount, PersonSuggestion, ShareInvite };
+export type { ChangedOwnerKeys, NoAccount, PersonSuggestion, ShareInvite };
 export type AddedPerson = AddedPerson_Serialize;
 
 export type ToastRequest = ToastRequest_Serialize;

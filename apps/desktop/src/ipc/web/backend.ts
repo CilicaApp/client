@@ -639,6 +639,10 @@ class WebBackendService {
       sharingSetLink: (noteId, access) => this.need().sharing.setLink(noteId, access),
       sharingTransfer: (noteId, userId) => this.need().sharing.transfer(noteId, userId),
       sharingTrustNewKeys: (noteId, userId) => this.need().sharing.trustNewKeys(noteId, userId),
+      sharingTrustOwnerKeys: async (spaceId, userId, safetyCode) => {
+        await this.need().sharing.trustOwnerKeys(spaceId, userId, safetyCode);
+        return null;
+      },
       sharingStop: async (noteId) => {
         await this.need().sharing.stop(noteId);
         return null;

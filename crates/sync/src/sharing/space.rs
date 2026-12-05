@@ -6,10 +6,10 @@ use std::ops::ControlFlow;
 
 use cilica_crypto::plaintext::{frame, unframe};
 use cilica_crypto::{AccountPublicKeys, Envelope, EnvelopeHeader, Id, Kind, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey};
-use cilica_domain::ServerConnection;
+use cilica_domain::{ChangedOwnerKeys, ServerConnection};
 use uuid::Uuid;
 
-use super::roster::{Contact, Contacts, SpaceOwners, VerifiedRoster};
+use super::roster::{Contact, Contacts, SpaceOwners, VerifiedRoster, safety_code};
 use super::wire::RosterWire;
 use crate::account::Session;
 use crate::connection::Caller;
@@ -32,9 +32,9 @@ pub(crate) enum Loaded {
     /// Verified, with its keys.
     Open(Space),
     /// An owner's keys changed in a way that doesn't verify: closed until this person compares
-    /// safety codes with them and accepts. The roster as listed, trusting only this account's keys,
-    /// is what the share dialog shows and where the new keys come from.
-    OwnerKeysChanged(VerifiedRoster),
+    /// safety codes with them (`owner`) and accepts. The roster as listed, trusting only this
+    /// account's keys, is what the share dialog shows and where the new keys come from.
+    OwnerKeysChanged { roster: VerifiedRoster, owner: String },
     /// No key this account can open yet, or a roster or key that can't be trusted.
     Closed,
 }
@@ -45,6 +45,32 @@ impl Loaded {
         match self {
             Self::Open(space) => Some(space),
             _ => None,
+        }
+    }
+
+    /// The owner whose keys changed, and the safety code this account (`me`, with keys `mine`)
+    /// compares with them, when that's why the space didn't open.
+    pub fn changed_owner(&self, me: Uuid, mine: &AccountPublicKeys) -> Option<ChangedOwnerKeys> {
+        let Self::OwnerKeysChanged { roster, owner } = self else { return None };
+        let safety_code = safety_code(me, mine, owner, &roster.keys_of(owner)?)?;
+        Some(ChangedOwnerKeys { user_id: owner.clone(), name: roster.name_of(owner), safety_code })
+    }
+
+    /// The keys to pin when the person confirms `user`'s new keys after comparing `code`: none
+    /// when the space opens already, and refused (`refused`) unless `user` is the owner whose
+    /// keys changed. A code other than the one for the keys listed now means they changed again,
+    /// and nothing is accepted unseen.
+    pub fn confirm(&self, me: Uuid, mine: &AccountPublicKeys, user: &str, code: &str, refused: impl FnOnce() -> SyncError) -> SyncResult<Option<AccountPublicKeys>> {
+        match self {
+            Self::Open(_) => Ok(None),
+            Self::OwnerKeysChanged { roster, owner } if owner == user => {
+                let keys = roster.keys_of(user).ok_or_else(refused)?;
+                if safety_code(me, mine, user, &keys).as_deref() != Some(code) {
+                    return Err(SyncError::SafetyCodeChanged { name: roster.name_of(user) });
+                }
+                Ok(Some(keys))
+            }
+            _ => Err(refused()),
         }
     }
 }
@@ -135,7 +161,8 @@ impl Space {
             let Some(history) = listed.histories.get(owner) else { return Ok(ControlFlow::Break(Loaded::Closed)) };
             if contacts.check(connection, owner, history).await? == Contact::Changed {
                 tracing::warn!("a shared space's owner's keys changed in a way that doesn't verify; closed until accepted");
-                return Ok(ControlFlow::Break(Loaded::OwnerKeysChanged(listed)));
+                let owner = owner.clone();
+                return Ok(ControlFlow::Break(Loaded::OwnerKeysChanged { roster: listed, owner }));
             }
         }
 
@@ -246,7 +273,8 @@ mod tests {
         // Keys the server swapped in for hers don't open it: Sam is asked to compare, and stays asked
         let swapped = ann.swapped();
         for _ in 0..2 {
-            let ControlFlow::Break(Loaded::OwnerKeysChanged(roster)) = trust(listed(&swapped)).await.unwrap() else { panic!("the owner's new keys need accepting") };
+            let ControlFlow::Break(Loaded::OwnerKeysChanged { roster, owner }) = trust(listed(&swapped)).await.unwrap() else { panic!("the owner's new keys need accepting") };
+            assert_eq!(owner, ann.user());
             assert_eq!(roster.keys_of(&ann.user()), Some(swapped.keys.public_keys()));
         }
         assert!(contacts.changed(&connection, &ann.user()).await.unwrap());
@@ -255,7 +283,43 @@ mod tests {
         contacts.trust(&connection, &ann.user(), &swapped.keys.public_keys()).await.unwrap();
         let ControlFlow::Continue(roster) = trust(listed(&swapped)).await.unwrap() else { panic!("accepted keys open it") };
         assert_eq!(roster.owner().as_deref(), Some(ann.user().as_str()));
-        assert!(matches!(trust(listed(&ann)).await.unwrap(), ControlFlow::Break(Loaded::OwnerKeysChanged(_))));
+        assert!(matches!(trust(listed(&ann)).await.unwrap(), ControlFlow::Break(Loaded::OwnerKeysChanged { .. })));
+    }
+
+    #[tokio::test]
+    async fn an_owners_new_keys_are_confirmed_only_with_the_code_compared_for_them() {
+        let (contacts, owners) = (Contacts::new(Db::open_in_memory().await.unwrap()), SpaceOwners::new(Db::open_in_memory().await.unwrap()));
+        let (space, key) = (Uuid::now_v7(), SpaceKey::generate());
+        let (ann, sam, eve) = (Person::new("ann@example.com"), Person::new("sam@example.com"), Person::new("eve@example.com"));
+        let (me, mine, connection) = (sam.id, sam.keys.public_keys(), connection());
+        let own = (crypto_id(sam.id), mine);
+        let listed = |ann: &Person| roster_wire(0, &[(ann, true, 3), (&sam, true, 2)], vec![ann.grant(space, 0, &key, ann, Role::Owner), ann.grant(space, 0, &key, &sam, Role::Editor)]);
+        let load = async |wire: RosterWire| match Space::trusted_roster(&contacts, &owners, &connection, space, wire, own, &sam.user()).await.unwrap() {
+            ControlFlow::Break(loaded) => loaded,
+            ControlFlow::Continue(roster) => Loaded::Open(Space::for_tests(space, BTreeMap::from([(0, key.clone())]), roster)),
+        };
+        let refused = || SyncError::NotShared;
+        assert!(load(listed(&ann)).await.changed_owner(me, &mine).is_none());
+
+        // Shared with me shows Ann's new keys with the code to compare
+        let (swapped, again) = (ann.swapped(), ann.swapped());
+        let loaded = load(listed(&swapped)).await;
+        let shown = loaded.changed_owner(me, &mine).expect("the owner to compare with");
+        assert_eq!((shown.user_id.as_str(), shown.name.as_str()), (ann.user().as_str(), "ann@example.com"));
+        assert_eq!(Some(shown.safety_code.clone()), safety_code(me, &mine, &ann.user(), &swapped.keys.public_keys()));
+
+        // Only Ann's keys, only with that code, and never keys that changed again since
+        assert!(matches!(loaded.confirm(me, &mine, &eve.user(), &shown.safety_code, refused), Err(SyncError::NotShared)));
+        let other = load(listed(&again)).await;
+        assert!(matches!(other.confirm(me, &mine, &ann.user(), &shown.safety_code, refused), Err(SyncError::SafetyCodeChanged { .. })));
+        let keys = loaded.confirm(me, &mine, &ann.user(), &shown.safety_code, refused).unwrap();
+        assert_eq!(keys, Some(swapped.keys.public_keys()));
+
+        // Once pinned, the space opens and there's nothing left to confirm
+        contacts.trust(&connection, &ann.user(), &swapped.keys.public_keys()).await.unwrap();
+        let opened = load(listed(&swapped)).await;
+        assert!(opened.changed_owner(me, &mine).is_none());
+        assert_eq!(opened.confirm(me, &mine, &ann.user(), &shown.safety_code, refused).unwrap(), None);
     }
 
     #[tokio::test]

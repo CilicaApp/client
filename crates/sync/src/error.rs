@@ -131,6 +131,9 @@ pub enum SyncError {
     /// Someone's keys changed in a way Cilica couldn't verify.
     #[error("{name}'s encryption keys changed, so Cilica didn't share anything new with them. Compare safety codes with {name}, then confirm their new keys.")]
     ContactKeysChanged { name: String },
+    /// The safety code confirmed isn't the one for the keys the server lists now.
+    #[error("{name}'s keys changed again since you looked. Compare the new safety code with {name}, then confirm.")]
+    SafetyCodeChanged { name: String },
     /// Someone hasn't received the note's key yet, so what was asked can't be done for them.
     #[error("{name} doesn't have the note yet. Try again once it has reached them.")]
     WaitingForKey { name: String },
@@ -173,7 +176,7 @@ impl SyncError {
             Self::NotShared => ErrorCode::NotFound,
             Self::OneOwner => ErrorCode::Invalid,
             Self::NotOwner { .. } => ErrorCode::PermissionDenied,
-            Self::ContactKeysChanged { .. } | Self::WaitingForKey { .. } => ErrorCode::Conflict,
+            Self::ContactKeysChanged { .. } | Self::SafetyCodeChanged { .. } | Self::WaitingForKey { .. } => ErrorCode::Conflict,
             Self::RunnerChanged { .. } => ErrorCode::Conflict,
             Self::UnknownDevice | Self::UnknownPasskey => ErrorCode::NotFound,
             Self::Unreachable { .. } | Self::TimedOut { .. } | Self::Busy { .. } | Self::Server { .. } | Self::UnexpectedResponse { .. } | Self::Unverified { .. } => ErrorCode::Upstream,

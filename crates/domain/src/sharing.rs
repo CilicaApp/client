@@ -124,7 +124,20 @@ pub struct SharedNote {
     pub role: ShareRole,
     /// Waiting for the owner's computer to share the key.
     pub waiting_for_key: bool,
+    /// A note that hasn't opened here because an owner's keys changed in a way that doesn't
+    /// verify: who, and the safety code to compare before confirming. `None` otherwise.
+    pub owner_keys_changed: Option<ChangedOwnerKeys>,
     pub shared_at: Timestamp,
+}
+
+/// An owner of a note shared with this person whose keys changed in a way that doesn't verify. The
+/// note stays closed until the person compares the safety code with them and confirms.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ChangedOwnerKeys {
+    pub user_id: String,
+    pub name: String,
+    /// Twelve groups of five digits, as the share dialog shows them.
+    pub safety_code: String,
 }
 
 /// Someone in one of the person's organisations who can be shared with, suggested as they type.

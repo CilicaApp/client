@@ -21,7 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use cilica_crypto::{LinkSecret, Role, SpaceEpoch, SpaceKey};
 use cilica_domain::{
-    AccountStatus, AddedPerson, AppEvent, EncryptionStatus, Events, Id, LinkAccess, NoAccount,
+    AccountStatus, AddedPerson, AppEvent, ChangedOwnerKeys, EncryptionStatus, Events, Id,
+    LinkAccess, NoAccount,
     NoteSharing, PersonSuggestion, ServerFeature, ShareInvite, SharePerson, ShareRole, SharedNote,
     SharingOffer,
 };
@@ -52,6 +53,9 @@ struct Live {
     spaces: HashMap<Uuid, Arc<Space>>,
     /// The shared notes open in the editor.
     followed: BTreeSet<Id>,
+    /// Spaces that didn't open in the last round because an owner's keys changed without
+    /// verifying, with what Shared with me shows to compare.
+    changed_owners: HashMap<Uuid, ChangedOwnerKeys>,
     /// Where to send frames on the live socket, while it's open.
     socket: Option<mpsc::UnboundedSender<Outgoing>>,
 }
@@ -181,7 +185,7 @@ impl Sharing {
         let loaded = self.load_any(&session, &identity, space).await?;
         let (roster, open) = match &loaded {
             Loaded::Open(space) => (&space.roster, Some(space)),
-            Loaded::OwnerKeysChanged(roster) => (roster, None),
+            Loaded::OwnerKeysChanged { roster, .. } => (roster, None),
             Loaded::Closed => return Ok(self.waiting(note, &share).await),
         };
         let me = identity.account_id.to_string();
@@ -539,7 +543,7 @@ impl Sharing {
         let space_id = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
         let keys = match self.load_any(&session, &identity, space_id).await? {
             Loaded::Open(space) => space.roster.keys_of(user),
-            Loaded::OwnerKeysChanged(roster) => roster.keys_of(user),
+            Loaded::OwnerKeysChanged { roster, .. } => roster.keys_of(user),
             Loaded::Closed => return Err(SyncError::NotShared),
         }
         .ok_or_else(|| unverified(&session))?;
@@ -549,6 +553,28 @@ impl Sharing {
         self.wake.notify_one();
         self.changed(Some(note));
         self.get(note).await
+    }
+
+    /// After comparing safety codes, accepts the new keys of an owner of a note that hasn't opened
+    /// here (Shared with me), and the note opens on the next round. `safety_code` is the code the
+    /// person compared: keys that changed again since then are refused, never accepted unseen.
+    pub async fn trust_owner_keys(&self, space_id: &str, user: &str, code: &str) -> SyncResult<()> {
+        let session = self.session().await?;
+        let identity = self.keys.unlocked()?;
+        let space = Uuid::parse_str(space_id).map_err(|_| SyncError::NotShared)?;
+        let loaded = self.load_any(&session, &identity, space).await?;
+        let mine = identity.bundle.keys.public_keys();
+        // Nothing to pin when it opens already: accepted here or in the share dialog
+        if let Some(keys) =
+            loaded.confirm(identity.account_id, &mine, user, code, || unverified(&session))?
+        {
+            self.contacts
+                .trust(&session.connection, user, &keys)
+                .await?;
+        }
+        self.state().changed_owners.remove(&space);
+        self.changed(None);
+        Ok(())
     }
 
     /// Stops sharing a note this person owns: the space goes, everyone else's devices remove their
@@ -607,11 +633,13 @@ impl Sharing {
             .unlocked()
             .map(|identity| identity.account_id.to_string())
             .unwrap_or_default();
+        let changed_owners = self.state().changed_owners.clone();
         let mut notes = Vec::new();
         for share in self.db.shared_spaces().await? {
             if share.owner_id == me {
                 continue;
             }
+            let space = Uuid::parse_str(&share.space_id).ok();
             let title = match share.note_id {
                 Some(note) => self
                     .db
@@ -628,6 +656,10 @@ impl Sharing {
                 owner_name: share.owner_name.clone(),
                 role: ShareRole::from_byte(share.role).unwrap_or(ShareRole::Viewer),
                 waiting_for_key: share.waiting || share.note_id.is_none(),
+                // A note that opened here asks in its share dialog instead
+                owner_keys_changed: space
+                    .filter(|_| share.note_id.is_none())
+                    .and_then(|space| changed_owners.get(&space).cloned()),
                 shared_at: share.shared_at,
             });
         }

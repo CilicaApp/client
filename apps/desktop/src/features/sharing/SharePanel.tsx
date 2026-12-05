@@ -55,6 +55,7 @@ import {
   ShareSuggestions,
   Skeleton,
 } from "@/ui";
+import { ConfirmKeysButton } from "./ConfirmKeys";
 import { useEndSharing, useNoteSharing, usePeopleSearch, useShareChanges } from "./hooks";
 import { openMail } from "./mail";
 import {
@@ -673,15 +674,10 @@ function PersonRow({
             hint={safetyHint(person)}
             action={
               person.key_changed ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={ShieldCheck}
+                <ConfirmKeysButton
                   loading={changes.pendingKind === "trust"}
-                  onClick={() => changes.trust(person.user_id, person.name)}
-                >
-                  The codes match: confirm new keys
-                </Button>
+                  onConfirm={() => changes.trust(person.user_id, person.name)}
+                />
               ) : undefined
             }
           />

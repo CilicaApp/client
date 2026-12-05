@@ -225,6 +225,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::sharing::sharing_set_link,
             commands::sharing::sharing_transfer,
             commands::sharing::sharing_trust_new_keys,
+            commands::sharing::sharing_trust_owner_keys,
             commands::sharing::sharing_stop,
             commands::sharing::sharing_leave,
             commands::sharing::sharing_shared_with_me,
