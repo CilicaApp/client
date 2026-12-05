@@ -69,6 +69,30 @@ impl SpaceKey {
         let plaintext = open(&self.0, &chain_aad(at), link).ok_or(Error::EpochChain)?;
         Self::from_plaintext(&plaintext, Error::EpochChain)
     }
+
+    /// §5: every key of the space from epoch 0 to `epoch` (this key's), by epoch, opening the link
+    /// `link(n)` gives for each epoch `n` on the way down. A new key counts only when it chains
+    /// back to what came before: when this device already holds the key of an epoch (`known`),
+    /// the chain must arrive at that very key. Fails with [`Error::EpochChain`] when a link is
+    /// missing or doesn't open, or the chain arrives somewhere else.
+    pub fn chain_back<'a>(&self, space_id: Id, epoch: u32, link: impl Fn(u32) -> Option<&'a [u8]>, known: Option<(u32, &SpaceKey)>) -> Result<Vec<SpaceKey>> {
+        // Down the chain to epoch 0
+        let mut keys = vec![self.clone()];
+        for at in (1..=epoch).rev() {
+            let previous = keys.last().expect("starts with one").open_previous(SpaceEpoch::new(space_id, at), link(at).ok_or(Error::EpochChain)?)?;
+            keys.push(previous);
+        }
+        keys.reverse();
+
+        // It must arrive at the key held here
+        if let Some((at, held)) = known {
+            let reached = keys.get(at as usize).ok_or(Error::EpochChain)?;
+            if reached.as_bytes() != held.as_bytes() {
+                return Err(Error::EpochChain);
+            }
+        }
+        Ok(keys)
+    }
 }
 
 impl fmt::Debug for SpaceKey {
@@ -310,4 +334,33 @@ impl DeviceKeys {
 /// `"cilica/space-key/v1" || space_id || epoch || member_account_id`.
 fn wrap_info(at: SpaceEpoch, member_account_id: Id) -> Vec<u8> {
     [WRAP_CONTEXT, &at.to_bytes(), member_account_id.as_bytes()].concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keys for epochs 0 to `last`, and each epoch's link to the one before, as a rotation makes them.
+    fn chained(space: Id, last: u32) -> (Vec<SpaceKey>, Vec<Vec<u8>>) {
+        let keys: Vec<SpaceKey> = (0..=last).map(|_| SpaceKey::generate()).collect();
+        let links = (0..=last).map(|at| if at == 0 { Vec::new() } else { keys[at as usize].chain_previous(SpaceEpoch::new(space, at), &keys[at as usize - 1]) }).collect();
+        (keys, links)
+    }
+
+    #[test]
+    fn a_new_key_reaches_every_earlier_one_and_must_arrive_at_the_one_held() {
+        let space = Id::from_bytes([4; 16]);
+        let (keys, links) = chained(space, 3);
+        let link = |at: u32| links.get(at as usize).map(Vec::as_slice);
+        let walked = keys[3].chain_back(space, 3, link, Some((1, &keys[1]))).unwrap();
+        assert_eq!(walked.iter().map(|key| *key.to_bytes()).collect::<Vec<_>>(), keys.iter().map(|key| *key.to_bytes()).collect::<Vec<_>>());
+
+        // A key the server made up that doesn't chain to the one held here, or a missing link
+        let forged = SpaceKey::generate();
+        let made_up = forged.chain_previous(SpaceEpoch::new(space, 3), &SpaceKey::generate());
+        let swapped = |at: u32| if at == 3 { Some(made_up.as_slice()) } else { link(at) };
+        assert_eq!(forged.chain_back(space, 3, swapped, Some((2, &keys[2]))).unwrap_err(), Error::EpochChain);
+        assert_eq!(keys[3].chain_back(space, 3, |at| (at != 2).then(|| link(at)).flatten(), None).unwrap_err(), Error::EpochChain);
+        assert_eq!(keys[3].chain_back(space, 3, link, Some((3, &keys[2]))).unwrap_err(), Error::EpochChain);
+    }
 }

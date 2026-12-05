@@ -312,12 +312,12 @@ fn the_roster_says_who_may_write_and_links_open_for_guests() {
     let guest_cert = run("link_certify_guest", &[&fragment, &SPACE, &link, &guest_id, &guest.public_keys().sign.to_bytes(), &1u64.to_be_bytes()]).unwrap().remove(0);
 
     // The roster: two people, two grants, one link, one guest
-    let mut args: Vec<Vec<u8>> = vec![SPACE.to_vec(), 2u32.to_be_bytes().to_vec()];
+    let mut args: Vec<Vec<u8>> = vec![SPACE.to_vec(), 0u32.to_be_bytes().to_vec(), 2u32.to_be_bytes().to_vec()];
     args.extend(roster_person(owner_id, &owner, DEVICE, &owner_device));
     args.extend(roster_person(viewer_id, &viewer, viewer_dev, &viewer_device));
     args.push(2u32.to_be_bytes().to_vec());
     args.extend(grants.iter().cloned());
-    args.extend([1u32.to_be_bytes().to_vec(), link.to_vec(), 1u32.to_be_bytes().to_vec(), cert, guest_cert]);
+    args.extend([1u32.to_be_bytes().to_vec(), link.to_vec(), 1u32.to_be_bytes().to_vec(), cert, 1u32.to_be_bytes().to_vec(), guest_cert]);
     let refs: Vec<&[u8]> = args.iter().map(Vec::as_slice).collect();
     let reply = run("roster", &refs).unwrap();
     assert_eq!(reply[0], [0u32.to_be_bytes().as_slice(), &owner_id].concat(), "the owner at epoch 0");
@@ -332,7 +332,7 @@ fn the_roster_says_who_may_write_and_links_open_for_guests() {
     // Without the owner's device, nobody vouches for anything
     let history = AccountHistory::verify(Id::from_bytes(owner_id), &[], &owner.public_keys(), 0).unwrap();
     let person = RosterPerson { account_id: Id::from_bytes(owner_id), history, devices: vec![] };
-    assert!(cilica_crypto::Roster::build(space, &[person], &grants, &[], &[]).owner(0).is_none());
+    assert!(cilica_crypto::Roster::build(space, &[person], &[], &grants, &[], &[]).unwrap().owner(0).is_none());
 
     // A guest's envelope opens under its roster key; the link opens the key it wraps
     let envelope = run("seal", &[guest.to_bytes().as_slice(), &[1], &SPACE, &0u32.to_be_bytes(), &NOTE, &guest_id, key.to_bytes().as_slice(), b"hello", &[1]]).unwrap().remove(0);
@@ -344,4 +344,70 @@ fn the_roster_says_who_may_write_and_links_open_for_guests() {
     assert_eq!(run("link_open_secret", &[key.to_bytes().as_slice(), &SPACE, &0u32.to_be_bytes(), &link, &sealed]).unwrap()[0], fragment);
     assert_eq!(run("link_sign_pk", &[b"too short", &SPACE]).unwrap_err(), "link_secret");
     let _ = LinkSecret::from_fragment(std::str::from_utf8(&fragment).unwrap()).unwrap();
+}
+
+/// A roster request for `people` (each `roster_person`) and `grants`, with `pins`.
+fn roster_args(pins: &[([u8; 16], &AccountKeys)], people: Vec<Vec<Vec<u8>>>, grants: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut args: Vec<Vec<u8>> = vec![SPACE.to_vec(), u32::try_from(pins.len()).unwrap().to_be_bytes().to_vec()];
+    for (account, keys) in pins {
+        args.extend([account.to_vec(), keys.public_keys().sign.to_bytes().to_vec(), keys.public_keys().enc.to_bytes().to_vec()]);
+    }
+    args.push(u32::try_from(people.len()).unwrap().to_be_bytes().to_vec());
+    args.extend(people.into_iter().flatten());
+    args.push(u32::try_from(grants.len()).unwrap().to_be_bytes().to_vec());
+    args.extend(grants.iter().cloned());
+    args.extend([0u32.to_be_bytes().to_vec(), 0u32.to_be_bytes().to_vec()]);
+    args
+}
+
+#[test]
+fn the_roster_refuses_an_owner_listed_twice_or_with_keys_not_pinned() {
+    let space = Id::from_bytes(SPACE);
+    let (owner, owner_device) = (AccountKeys::generate(), DeviceKeys::generate());
+    let (fake, fake_device) = (AccountKeys::generate(), DeviceKeys::generate());
+    let owner_id = [5u8; 16];
+    let at = SpaceEpoch::new(space, 0);
+    let owned = |device: &DeviceKeys, id: [u8; 16], keys: &AccountKeys| device.grant_space_key(Id::from_bytes(id), &SpaceKey::generate(), at, Id::from_bytes(owner_id), &keys.public_keys(), Role::Owner).to_bytes();
+    let grants = [owned(&owner_device, DEVICE, &owner)];
+    let run_with = |args: Vec<Vec<u8>>| run("roster", &args.iter().map(Vec::as_slice).collect::<Vec<_>>());
+
+    // The owner a second time, with keys and a device of the server's own
+    let twice = roster_args(&[], vec![roster_person(owner_id, &owner, DEVICE, &owner_device), roster_person(owner_id, &fake, [6; 16], &fake_device)], &grants);
+    assert_eq!(run_with(twice).unwrap_err(), "roster");
+
+    // Once, with the server's keys: nobody owns it where the real keys are pinned
+    let forged = [owned(&fake_device, [6; 16], &fake)];
+    let swapped = || vec![roster_person(owner_id, &fake, [6; 16], &fake_device)];
+    assert_eq!(run_with(roster_args(&[], swapped(), &forged)).unwrap()[0], [0u32.to_be_bytes().as_slice(), &owner_id].concat(), "first sight");
+    assert!(run_with(roster_args(&[(owner_id, &owner)], swapped(), &forged)).unwrap()[0].is_empty());
+}
+
+#[test]
+fn an_owner_device_adds_someone_waiting_only_since_they_were_last_removed() {
+    let space = Id::from_bytes(SPACE);
+    let (owner, owner_device) = (AccountKeys::generate(), DeviceKeys::generate());
+    let (owner_id, sam_id) = ([5u8; 16], [6u8; 16]);
+    let grants = [owner_device.grant_space_key(Id::from_bytes(DEVICE), &SpaceKey::generate(), SpaceEpoch::new(space, 0), Id::from_bytes(owner_id), &owner.public_keys(), Role::Owner).to_bytes()];
+    let statement = owner_device.sign_member(Id::from_bytes(DEVICE), space, "sam@example.com", Role::Editor, 50).unwrap();
+    let ask = |not_before: u64, signer: [u8; 16]| {
+        let mut args = roster_args(&[], vec![roster_person(owner_id, &owner, DEVICE, &owner_device)], &grants);
+        args.extend([0u32.to_be_bytes().to_vec(), sam_id.to_vec(), vec![2], not_before.to_be_bytes().to_vec(), vec![0], vec![1], b"sam@example.com".to_vec(), signer.to_vec(), 50u64.to_be_bytes().to_vec(), statement.signature().to_vec()]);
+        run("waiting_role", &args.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap().remove(0)
+    };
+    assert_eq!(ask(0, DEVICE), vec![2]);
+    assert_eq!(ask(51, DEVICE), Vec::<u8>::new(), "signed before Sam was last removed");
+    assert_eq!(ask(0, [6; 16]), Vec::<u8>::new(), "by a device the roster doesn't list");
+}
+
+#[test]
+fn a_new_key_opens_every_earlier_one_only_through_the_key_held() {
+    let at = |epoch: u32| SpaceEpoch::new(Id::from_bytes(SPACE), epoch);
+    let (zero, one, two) = (SpaceKey::generate(), SpaceKey::generate(), SpaceKey::generate());
+    let (link1, link2) = (one.chain_previous(at(1), &zero), two.chain_previous(at(2), &one));
+    let (e1, e2) = (1u32.to_be_bytes(), 2u32.to_be_bytes());
+    let keys = run("chain_back", &[two.to_bytes().as_slice(), &SPACE, &e2, &[1], &e1, one.to_bytes().as_slice(), &e1, &link1, &e2, &link2]).unwrap();
+    assert_eq!(keys, vec![zero.to_bytes().to_vec(), one.to_bytes().to_vec(), two.to_bytes().to_vec()]);
+    let other = SpaceKey::generate();
+    assert_eq!(run("chain_back", &[two.to_bytes().as_slice(), &SPACE, &e2, &[1], &e1, other.to_bytes().as_slice(), &e1, &link1, &e2, &link2]).unwrap_err(), "epoch_chain");
+    assert_eq!(run("chain_back", &[two.to_bytes().as_slice(), &SPACE, &e2, &[0], &e2, &link2]).unwrap_err(), "epoch_chain");
 }

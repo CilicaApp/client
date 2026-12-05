@@ -10,6 +10,10 @@
  * gives a name; this page then makes a guest key the link vouches for, registers it with the
  * session, and writes as that guest. The note is kept in memory only.
  *
+ * The space's first owner and every owner's account keys are pinned in this browser the first
+ * time a link to the space opens (`link:owners:<space>`, crypto.md §16–§17); a later roster that
+ * names another first owner, or keys that don't follow from the pinned ones, doesn't open.
+ *
  * When the link is turned off (a 403, or the socket closing with 4403) the page says so and stops.
  */
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
@@ -18,9 +22,9 @@ import { fromBase64, toBase64 } from "@/features/note/noteDoc";
 import { summaryOf } from "@/ipc/local/notes";
 import type { Note, NoteBodySaved } from "@/ipc/types";
 import { fromBase64Url, newId, toBase64Url } from "../bytes";
-import { CoreError, type WebCore } from "../core/core";
+import { CoreError, type VerifiedRoster, type WebCore } from "../core/core";
 import { stamp } from "../notes";
-import { type LinkInfoWire, ServerClient, ServerError } from "../server/client";
+import { type LinkInfoWire, type RosterWire, ServerClient, ServerError } from "../server/client";
 import {
   type ClientFrame,
   ClientFrameSchema,
@@ -29,9 +33,10 @@ import {
   ServerFrameSchema,
   SubscribeSchema,
 } from "../server/proto/cilica/sync/v1/sync_pb";
-import { SharedSpace } from "../sharing/space";
+import { type Pin, SharedSpace } from "../sharing/space";
 import { recordValues } from "../sync/record";
-import { MemoryVault, SyncStore } from "../sync/store";
+import { MemoryVault, type StoreVault, SyncStore } from "../sync/store";
+import { Vault } from "../vault/vault";
 
 /** Wait after an edit before sending it, so typing goes up in batches. */
 const PUSH_DELAY_MS = 600;
@@ -86,6 +91,23 @@ export function appLink(address: LinkAddress): string {
   return `cilica://shared/${address.linkId}#${address.fragment}`;
 }
 
+/** A space's owners as this browser first saw them through a link. */
+interface PinnedOwners {
+  /** The epoch-0 owner. */
+  first: string;
+  /** Each owner's account keys, base64url, by account. */
+  keys: Record<string, { signPk: string; encPk: string }>;
+}
+
+/** Where owners are pinned: this browser's vault, or memory where it can't be opened. */
+async function keptPins(): Promise<StoreVault> {
+  try {
+    return await Vault.open();
+  } catch {
+    return new MemoryVault();
+  }
+}
+
 /** The server didn't accept the link's proof: the address is missing part of its secret. */
 class IncompleteLink extends Error {
   constructor() {
@@ -112,11 +134,14 @@ export class SharedLink {
   private revision = 0;
   private frameRef = 0;
   private noteRecordId: string | null = null;
+  private pinVault: Promise<StoreVault> | null = null;
 
   constructor(
     private readonly core: WebCore,
     private readonly address: LinkAddress,
     private readonly client: ServerClient = new ServerClient(),
+    /** Where the space's owners are pinned. */
+    private readonly openPins: () => Promise<StoreVault> = keptPins,
   ) {}
 
   // ---------- State ---------- //
@@ -255,12 +280,61 @@ export class SharedLink {
         {
           roster: () => this.client.linkRoster(linkId),
           chain: () => this.client.linkChain(linkId),
+          pins: () => this.pins(spaceId),
+          checkOwners: (roster, wire) => this.checkOwners(spaceId, roster, wire),
         },
         author,
       );
     }
-    this.space.setKey(session.wrapEpoch, key);
     await this.space.loadRoster(true);
+    // The link's key counts only when it chains back through the one held here
+    await this.space.adoptKey(session.wrapEpoch, key);
+  }
+
+  // ---------- Pinned owners ---------- //
+
+  /** The owners' keys pinned for a space, for the roster to check them against. */
+  private async pins(spaceId: string): Promise<Pin[]> {
+    const pinned = await this.pinned(spaceId);
+    return Object.entries(pinned?.keys ?? {}).map(([accountId, keys]) => ({
+      accountId,
+      signPk: fromBase64Url(keys.signPk),
+      encPk: fromBase64Url(keys.encPk),
+    }));
+  }
+
+  /**
+   * Checks a verified roster's owners against those pinned the first time (crypto.md §17): the
+   * same first owner, and every owner's keys following from their pin (the roster left out anyone
+   * whose don't). Pins what's new; refuses anything else.
+   */
+  private async checkOwners(
+    spaceId: string,
+    roster: VerifiedRoster,
+    wire: RosterWire,
+  ): Promise<void> {
+    const first = roster.owner(0);
+    const pinned = await this.pinned(spaceId);
+    if (!first || (pinned && pinned.first !== first)) throw new CoreError("roster");
+    const next: PinnedOwners = { first, keys: { ...pinned?.keys } };
+    for (const owner of new Set(roster.owners.values())) {
+      const keys = wire.people.find((person) => person.userId === owner)?.keys;
+      if (!keys) throw new CoreError("roster");
+      next.keys[owner] ??= { signPk: keys.signPk, encPk: keys.encPk };
+    }
+    if (pinned && Object.keys(next.keys).length === Object.keys(pinned.keys).length) return;
+    await (await this.pinStore()).write([[`link:owners:${spaceId}`, next]]);
+  }
+
+  /** The owners pinned for a space, if a link to it opened here before. */
+  private async pinned(spaceId: string): Promise<PinnedOwners | undefined> {
+    return (await this.pinStore()).get<PinnedOwners>(`link:owners:${spaceId}`);
+  }
+
+  /** Where owners are pinned, opened once. */
+  private pinStore(): Promise<StoreVault> {
+    this.pinVault ??= this.openPins();
+    return this.pinVault;
   }
 
   /** Shows the note as it now reads. */

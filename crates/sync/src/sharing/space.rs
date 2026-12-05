@@ -7,7 +7,7 @@ use cilica_crypto::plaintext::{frame, unframe};
 use cilica_crypto::{Envelope, EnvelopeHeader, Kind, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey};
 use uuid::Uuid;
 
-use super::roster::{SpaceOwners, VerifiedRoster};
+use super::roster::{Contact, Contacts, SpaceOwners, VerifiedRoster};
 use crate::account::Session;
 use crate::connection::Caller;
 use crate::error::{SyncError, SyncResult};
@@ -35,21 +35,44 @@ pub(crate) struct Space {
 }
 
 impl Space {
-    /// Loads a space: verifies its roster against the first owner pinned in `owners`, opens this
-    /// account's grant at the current epoch (or takes the key kept here), and walks the epoch
-    /// chain back to epoch 0. `None` while this account has no key it can open yet, or when the
-    /// roster can't be trusted.
-    pub async fn load(keys: &Keys, owners: &SpaceOwners, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Option<Self>> {
+    /// Loads a space: verifies its roster against the keys this computer trusts (its own
+    /// account's, and those pinned in `contacts`) and the first owner pinned in `owners`, pins its
+    /// owners' keys on first sight, opens this account's grant at the current epoch (or takes the
+    /// key kept here), and walks the epoch chain back to epoch 0, which must pass through the key
+    /// kept here. `None` while this account has no key it can open yet, or when the roster or the
+    /// new key can't be trusted.
+    pub async fn load(keys: &Keys, contacts: &Contacts, owners: &SpaceOwners, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Option<Self>> {
         let caller = Caller::device(&session.token, identity.device_id);
-        let roster = VerifiedRoster::verify(space, session.client.roster(caller, space).await?);
-        let epoch = roster.wire.space.epoch;
+        let wire = session.client.roster(caller, space).await?;
+        let epoch = wire.space.epoch;
         let me = identity.account_id.to_string();
+
+        // Everyone checked against the keys pinned for them, this account against its own
+        let others = wire.people.iter().map(|person| person.user_id.as_str()).filter(|user| *user != me);
+        let mut pins = contacts.pins(&session.connection, others).await?;
+        pins.push((identity.account(), identity.bundle.keys.public_keys()));
+        let Some(roster) = VerifiedRoster::verify(space, wire, &pins) else {
+            tracing::warn!("the server listed someone in a shared space more than once; left out");
+            return Ok(None);
+        };
 
         // A space's first owner never changes: pinned the first time, checked every time after
         let Some(first) = roster.roster.owner(0) else { return Ok(None) };
         if !owners.check(&session.connection, space, first).await? {
             tracing::warn!("the server listed a shared space under another first owner than this computer pinned; left out");
             return Ok(None);
+        }
+
+        // Every owner's keys pinned on first sight, and followed through verified rotations after
+        for owner in roster.owners().iter().filter(|owner| **owner != me) {
+            let trusted = match roster.histories.get(owner) {
+                Some(history) => contacts.check(&session.connection, owner, history).await? == Contact::Trusted,
+                None => false,
+            };
+            if !trusted {
+                tracing::warn!("a shared space's owner's keys changed in a way that doesn't verify; left out");
+                return Ok(None);
+            }
         }
 
         // A space's epoch never goes back: an older one would seal under a key removed people hold
@@ -60,26 +83,26 @@ impl Space {
         }
 
         // The current key: kept here, or opened from this account's grant
-        let current = match cached.filter(|cached| cached.epoch == epoch) {
-            Some(cached) => cached.key,
-            None => {
-                let Some(key) = open_grant(&roster, identity, space, &me, epoch) else { return Ok(None) };
-                keys.remember_space(space, epoch, key.clone())?;
-                key
-            }
+        let kept = cached.as_ref().filter(|cached| cached.epoch == epoch).map(|cached| cached.key.clone());
+        let current = match kept.clone() {
+            Some(key) => key,
+            None => match open_grant(&roster, identity, space, &me, epoch) {
+                Some(key) => key,
+                None => return Ok(None),
+            },
         };
 
-        // Older keys through the chain, down to epoch 0 for record ids
-        let mut map = BTreeMap::from([(epoch, current.clone())]);
+        // Every key back to epoch 0 through the chain, which must reach the key kept here
         let links = session.client.share_chain(caller, space).await?;
-        let (mut key, mut at) = (current, epoch);
-        while at > 0 {
-            let Some(link) = links.iter().find(|link| link.epoch == at) else { break };
-            let Ok(previous) = key.open_previous(SpaceEpoch::new(crypto_id(space), at), &link.wrapped_previous.0) else { break };
-            map.insert(at - 1, previous.clone());
-            key = previous;
-            at -= 1;
+        let link = |at: u32| links.iter().find(|link| link.epoch == at).map(|link| link.wrapped_previous.0.as_slice());
+        let Ok(chain) = current.chain_back(crypto_id(space), epoch, link, cached.as_ref().map(|cached| (cached.epoch, &cached.key))) else {
+            tracing::warn!("a shared space's key doesn't follow from the one before it; left out");
+            return Ok(None);
+        };
+        if kept.is_none() {
+            keys.remember_space(space, epoch, current)?;
         }
+        let map: BTreeMap<u32, SpaceKey> = (0..).zip(chain).collect();
         let record_key = map.get(&0).map(|zero| SpaceRecordKey::derive(crypto_id(space), zero));
         Ok(Some(Self { id: space, epoch, keys: map, record_key, roster }))
     }
@@ -148,8 +171,8 @@ fn open_grant(roster: &VerifiedRoster, identity: &Identity, space: Uuid, me: &st
     roster.roster.role(identity.account(), epoch)?;
     let owners: Vec<_> = [Some(epoch), epoch.checked_sub(1)].into_iter().flatten().filter_map(|at| roster.roster.owner(at)).collect();
     roster.grants(space, me, epoch).find_map(|(bytes, granter)| {
-        let (account, granter_keys) = roster.devices.get(&granter)?;
-        if !Uuid::parse_str(account).is_ok_and(|account| owners.contains(&crypto_id(account))) {
+        let (account, granter_keys) = roster.device(granter)?;
+        if !owners.contains(&crypto_id(account)) {
             return None;
         }
         let grant = SpaceKeyGrant::from_bytes(&bytes).ok()?;

@@ -59,6 +59,9 @@ pub enum Error {
     /// A statement that an owner's device added someone to a shared space didn't verify.
     #[error("Who was added to the shared note couldn't be verified.")]
     MemberStatement,
+    /// A shared space's roster listed someone, or one of their devices, more than once.
+    #[error("The people in the shared note couldn't be verified.")]
+    Roster,
     /// An OPAQUE password sign-in or registration failed: a wrong password, an account without
     /// one, or an answer the client couldn't use.
     #[error("That email and password don't match.")]

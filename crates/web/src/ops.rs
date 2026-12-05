@@ -79,10 +79,11 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "link_seal_secret" => shared::link_seal_secret(args),
         "link_open_secret" => shared::link_open_secret(args),
         "roster" => shared::roster(args),
+        "waiting_role" => shared::waiting_role(args),
+        "chain_back" => shared::chain_back(args),
         "open_signed" => shared::open_signed(args),
         "safety_code" => shared::safety_code(args),
         "member_sign" => shared::member_sign(args),
-        "member_verify" => shared::member_verify(args),
 
         // Content
         "record_id" => record_id(args),

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use cilica_crypto::Kind;
 use cilica_domain::{AppEvent, DataScope, Events, Id, ToastKind, ToastRequest};
-use cilica_store::Db;
+use cilica_store::{Db, StoreError};
 use cilica_store::sync::{DocState, NoteShare, RemoteDoc, RemoteRow, SharedDoc, SharedRecord, TranscriptLine, shared_note_fields};
 use serde_json::Value;
 use uuid::Uuid;
@@ -133,33 +133,42 @@ impl Sharing {
         loop {
             let since = u64::try_from(self.db.sync_cursor(&key).await?).unwrap_or(0);
             let changes = session.client.changes(caller, space.id, since, 500).await?;
+            let mut waiting: Option<u64> = None;
             for record in &changes.records {
-                self.receive_record(identity, space, record).await?;
+                if self.receive_record(identity, space, record).await? == Received::NotYet {
+                    waiting = Some(waiting.map_or(record.change, |change| change.min(record.change)));
+                }
             }
             for head in &changes.docs {
                 self.receive_doc(session, identity, space, head).await?;
             }
-            self.db.sync_set_cursor(&key, i64::try_from(changes.cursor).unwrap_or(i64::MAX)).await?;
+
+            // A record that may open once the roster is loaded again is read again next round
+            self.db.sync_set_cursor(&key, i64::try_from(cursor_after(changes.cursor, waiting)).unwrap_or(i64::MAX)).await?;
+            if waiting.is_some() {
+                tracing::info!("a shared record waits until this computer knows who wrote it");
+                return Ok(());
+            }
             if !changes.more {
                 return Ok(());
             }
         }
     }
 
-    /// Merges one record and writes it here: the note's own fields, or its transcript.
-    async fn receive_record(&self, identity: &Identity, space: &Space, record: &proto::Record) -> SyncResult<()> {
-        let Ok(id) = Uuid::parse_str(&record.id) else { return Ok(()) };
-        let Ok((_, plaintext)) = space.open(&record.envelope, Kind::Record, id) else {
-            tracing::warn!("a shared record didn't verify as written by an editor; left out");
-            return Ok(());
-        };
-        let Ok(payload) = serde_json::from_slice::<Payload>(&plaintext) else { return Ok(()) };
-        if !payload.is_supported() || space.record_id(&payload.collection, &payload.id)? != id {
-            return Ok(());
+    /// Merges one record and writes it here: the note's own fields, or its transcript. One already
+    /// taken in at this change is left as it is.
+    async fn receive_record(&self, identity: &Identity, space: &Space, record: &proto::Record) -> SyncResult<Received> {
+        let taken = self.db.shared_record_change(&space.id.to_string(), &record.id).await?;
+        if taken.is_some_and(|change| change >= i64::try_from(record.change).unwrap_or(i64::MAX)) {
+            return Ok(Received::Done);
         }
-        let Ok(note) = Id::parse_str(&payload.id) else { return Ok(()) };
-        if holds_another(&self.db, space.id, note).await? {
-            return Ok(());
+        let (id, payload) = match open_record(space, record) {
+            Ok(opened) => opened,
+            Err(received) => return Ok(received),
+        };
+        let Ok(note) = Id::parse_str(&payload.id) else { return Ok(Received::Done) };
+        if !may_hold(&self.db, space, identity.account(), note).await? {
+            return Ok(Received::Done);
         }
 
         // Merge into what's kept here
@@ -197,13 +206,13 @@ impl Sharing {
             }
             _ => {}
         }
-        Ok(())
+        Ok(Received::Done)
     }
 
     /// Takes in where a shared body stands and fetches what this computer lacks.
     async fn receive_doc(&self, session: &Session, identity: &Identity, space: &Space, head: &proto::DocHead) -> SyncResult<()> {
         let Ok(note) = Id::parse_str(&head.doc_id) else { return Ok(()) };
-        if head.deleted || holds_another(&self.db, space.id, note).await? {
+        if head.deleted || !may_hold(&self.db, space, identity.account(), note).await? {
             return Ok(());
         }
         let mut doc = self.db.shared_doc(note).await?.unwrap_or(SharedDoc { note_id: note, space_id: space.id.to_string(), applied_seq: 0, head_seq: 0, uploaded: false });
@@ -357,8 +366,10 @@ impl Sharing {
             if space.epoch != grant.epoch {
                 continue;
             }
-            // Only someone the owner added gets the key, at no more than the role they were added with
-            let Some(role) = space.roster.waiting_role(space.id, grant) else {
+            // Only someone the owner added, since they were last removed, gets the key, at no more
+            // than the role they were added with
+            let departure = self.departures.since(&session.connection, space.id, &grant.user_id, space.roster.dropped_after(&grant.user_id)).await?;
+            let Some(role) = space.roster.waiting_role(space.id, grant, departure) else {
                 tracing::warn!("someone waiting for a shared note's key wasn't added by its owner; nothing was shared with them");
                 continue;
             };
@@ -493,11 +504,61 @@ impl LogRead {
     }
 }
 
-/// Whether a space already holds a note other than `note`. A space holds one note, so a record or
-/// body naming another is refused rather than written over a note here.
-async fn holds_another(db: &Db, space: Uuid, note: Id) -> SyncResult<bool> {
-    let share = db.shared_spaces().await?.into_iter().find(|share| share.space_id == space.to_string());
-    Ok(share.and_then(|share| share.note_id).is_some_and(|held| held != note))
+/// What became of one record a pull read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Received {
+    /// Taken in, or never will be.
+    Done,
+    /// It may open once the roster and keys are loaded again: read it again then.
+    NotYet,
+}
+
+/// Opens a record a pull read and checks it is the one its id says: [`Received::NotYet`] for one
+/// that may open once the roster and keys are loaded again, [`Received::Done`] for one that never
+/// will.
+fn open_record(space: &Space, record: &proto::Record) -> Result<(Uuid, Payload), Received> {
+    let id = Uuid::parse_str(&record.id).map_err(|_| Received::Done)?;
+    let plaintext = match space.open(&record.envelope, Kind::Record, id) {
+        Ok((_, plaintext)) => plaintext,
+        Err(Unopened::NotYet) => return Err(Received::NotYet),
+        Err(Unopened::Invalid) => {
+            tracing::warn!("a shared record didn't verify as written by an editor; left out");
+            return Err(Received::Done);
+        }
+    };
+    let payload = serde_json::from_slice::<Payload>(&plaintext).map_err(|_| Received::Done)?;
+    if !payload.is_supported() || space.record_id(&payload.collection, &payload.id).ok() != Some(id) {
+        return Err(Received::Done);
+    }
+    Ok((id, payload))
+}
+
+/// The cursor to keep after a page of changes: the page's own, or just before the first record
+/// that waited (`waiting`, its change), so it's read again.
+fn cursor_after(page: u64, waiting: Option<u64>) -> u64 {
+    waiting.map_or(page, |change| page.min(change.saturating_sub(1)))
+}
+
+/// Whether a space may write `note` here. A space holds one note: the one it already holds, or,
+/// while it holds none yet, one that isn't on this computer. A note that is here already, as
+/// this person's own or in another space, is refused rather than written over and taken into the
+/// space, unless this account made the space (its pinned first owner): then it's a note another
+/// of its own devices moved into it.
+async fn may_hold(db: &Db, space: &Space, me: cilica_crypto::Id, note: Id) -> SyncResult<bool> {
+    let shares = db.shared_spaces().await?;
+    let key = space.id.to_string();
+    if let Some(held) = shares.iter().find(|share| share.space_id == key).and_then(|share| share.note_id) {
+        return Ok(held == note);
+    }
+    if shares.iter().any(|share| share.note_id == Some(note)) {
+        return Ok(false);
+    }
+    let here = match db.get_note(note).await {
+        Ok(_) => true,
+        Err(StoreError::NotFound(_)) => false,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(!here || space.roster.roster.owner(0) == Some(me))
 }
 
 /// "Sam Lee stopped sharing “Launch plan” with you", and what that did here.
@@ -523,6 +584,7 @@ mod tests {
     use cilica_store::NewNote;
 
     use super::*;
+    use crate::keys::crypto_id;
     use crate::sharing::testing::{Person, roster};
 
     /// A page of a body's log: each envelope at the next sequence number.
@@ -583,6 +645,27 @@ mod tests {
         assert_eq!((texts(&read), read.through, read.waiting), (vec!["before".to_string()], 2, true));
     }
 
+    #[test]
+    fn a_record_from_someone_not_known_yet_waits_and_holds_the_cursor_before_it() {
+        let (space, note) = (Uuid::now_v7(), Uuid::now_v7());
+        let zero = SpaceKey::generate();
+        let (ada, mia, kim) = (Person::new("ada@example.com"), Person::new("mia@example.com"), Person::new("kim@example.com"));
+        let grants = vec![ada.grant(space, 0, &zero, &ada, Role::Owner), ada.grant(space, 0, &zero, &mia, Role::Editor)];
+        let held = Space::for_tests(space, BTreeMap::from([(0, zero.clone())]), roster(space, 0, &[(&ada, true, 3), (&mia, true, 2)], grants));
+        let id = held.record_id(NOTE, &note.to_string()).unwrap();
+        let record = |by: &Person, change: u64| proto::Record { id: id.to_string(), change, envelope: by.record(space, 0, &zero, id, NOTE, note), tombstone: false };
+
+        assert_eq!(open_record(&held, &record(&ada, 5)).map(|(opened, _)| opened), Ok(id));
+        // Kim, whom this roster doesn't list yet, may be added since: read it again later
+        assert_eq!(open_record(&held, &record(&kim, 6)).unwrap_err(), Received::NotYet);
+        let mut forged = record(&mia, 7);
+        forged.envelope.truncate(forged.envelope.len() - 1);
+        assert_eq!(open_record(&held, &forged).unwrap_err(), Received::Done);
+
+        assert_eq!(cursor_after(9, None), 9);
+        assert_eq!(cursor_after(9, Some(6)), 5);
+    }
+
     /// A note shared by Sam Lee, here on this computer.
     async fn shared_note(db: &Db, title: &str) -> NoteShare {
         let note = db.create_note(NewNote { title: title.into(), body_md: "Ship it on Friday".into(), ..NewNote::default() }).await.unwrap();
@@ -634,13 +717,29 @@ mod tests {
     async fn a_space_only_ever_writes_the_note_it_holds() {
         let db = Db::open_in_memory().await.unwrap();
         let share = shared_note(&db, "Launch plan").await;
-        let space = Uuid::parse_str(&share.space_id).unwrap();
+        let (ada, mia) = (Person::new("ada@example.com"), Person::new("mia@example.com"));
+        let key = SpaceKey::generate();
+        let space_of = |id: Uuid| {
+            let grants = vec![ada.grant(id, 0, &key, &ada, Role::Owner), ada.grant(id, 0, &key, &mia, Role::Editor)];
+            Space::for_tests(id, BTreeMap::from([(0, key.clone())]), roster(id, 0, &[(&ada, true, 3), (&mia, true, 2)], grants))
+        };
         let held = share.note_id.unwrap();
+        let linked = space_of(Uuid::parse_str(&share.space_id).unwrap());
         let private = db.create_note(NewNote { title: "Private".into(), ..NewNote::default() }).await.unwrap();
-        assert!(!holds_another(&db, space, held).await.unwrap());
-        assert!(holds_another(&db, space, private.id).await.unwrap());
-        // A space not linked to a note yet takes the first one that arrives
-        assert!(!holds_another(&db, Uuid::now_v7(), private.id).await.unwrap());
+        let me = crypto_id(mia.id);
+        assert!(may_hold(&db, &linked, me, held).await.unwrap());
+        assert!(!may_hold(&db, &linked, me, private.id).await.unwrap());
+
+        // A space not linked to a note yet takes one that isn't here, never one of this person's
+        // own nor another space's
+        let fresh = space_of(Uuid::now_v7());
+        assert!(may_hold(&db, &fresh, me, cilica_domain::new_id()).await.unwrap());
+        assert!(!may_hold(&db, &fresh, me, private.id).await.unwrap(), "someone else's space can't take a personal note");
+        assert!(!may_hold(&db, &fresh, me, held).await.unwrap(), "nor another space's");
+
+        // A space this account made takes its own note, moved there from another of its devices
+        assert!(may_hold(&db, &fresh, crypto_id(ada.id), private.id).await.unwrap());
+        assert!(!may_hold(&db, &fresh, crypto_id(ada.id), held).await.unwrap());
     }
 
     #[test]

@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use cilica_crypto::plaintext::unframe;
 use cilica_crypto::{
-    AccountHistory, Envelope, Id, LinkSecret, MemberStatement, Role, Roster, RosterPerson, SafetyCode,
-    SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey,
+    AccountHistory, AccountPublicKeys, Added, Envelope, Id, LinkSecret, Role, Roster, RosterDevice,
+    RosterPerson, SafetyCode, SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey, Waiting,
 };
 use zeroize::Zeroizing;
 
@@ -147,15 +147,87 @@ pub(super) fn link_open_secret(args: &mut Args) -> OpResult {
 
 // ---------- Rosters ---------- //
 
-/// Builds a shared space's roster (§17) from what the server listed and answers who may do what,
-/// so the browser checks every envelope by the same rules as the desktop.
-///
-/// Arguments: `space_id`, then `people(u32)` and per person `account_id, sign_pk, enc_pk,
-/// generation(u32), rotations(u32), (statement, previous)…, devices(u32), (device_id, sign_pk,
-/// enc_pk, certified_at_ms(u64), signature(64), generation(u32))…`; then `grants(u32)` and each
-/// encoded grant (§4); then `links(u32)` and per link `link_id, certificates(u32),
-/// certificate…`; then every guest certificate. A person whose keys don't verify through their
-/// rotations is left out, and so is anything only they could vouch for.
+/// What the server listed about a space, decoded, with the keys this browser trusts.
+struct RosterInput {
+    space: Id,
+    people: Vec<RosterPerson>,
+    pins: Vec<(Id, AccountPublicKeys)>,
+    grants: Vec<Vec<u8>>,
+    links: Vec<(Id, Vec<Vec<u8>>)>,
+    guests: Vec<Vec<u8>>,
+}
+
+impl RosterInput {
+    /// Reads `space_id`, then `pins(u32)` and per pin `account_id, sign_pk, enc_pk` (the account
+    /// keys this browser trusts: its own account's, its contacts', the space's owners'), then
+    /// `people(u32)` and per person `account_id, sign_pk, enc_pk, generation(u32), rotations(u32),
+    /// (statement, previous)…, devices(u32), (device_id, sign_pk, enc_pk, certified_at_ms(u64),
+    /// signature(64), generation(u32))…`; then `grants(u32)` and each encoded grant
+    /// (§4); then `links(u32)` and per link `link_id, certificates(u32), certificate…`; then
+    /// `guests(u32)` and each guest certificate. A person whose keys don't verify through their
+    /// rotations is left out, and so is anything only they could vouch for.
+    fn read(args: &mut Args) -> Result<Self, Failure> {
+        let space = id(args)?;
+        let mut pins = Vec::new();
+        for _ in 0..count(args)? {
+            pins.push((id(args)?, account_public_keys(args)?));
+        }
+
+        // People: their verified keys through rotations, and their devices' certificates
+        let mut people = Vec::new();
+        for _ in 0..count(args)? {
+            let account = id(args)?;
+            let published = account_public_keys(args);
+            let generation = args.u32()?;
+            let mut rotations = Vec::new();
+            for _ in 0..count(args)? {
+                rotations.push((args.bytes()?.to_vec(), args.bytes()?.to_vec()));
+            }
+            let mut devices = Vec::new();
+            for _ in 0..count(args)? {
+                let device = id(args)?;
+                let keys = device_public_keys(args);
+                let at = args.u64()?;
+                let signature = args.array::<64>()?;
+                let named = args.u32()?;
+                if let Ok(keys) = keys {
+                    devices.push(RosterDevice { id: device, certificate: certificate_bytes(account, device, &keys, at, &signature), generation: named });
+                }
+            }
+            let Ok(published) = published else { continue };
+            let Ok(history) = AccountHistory::verify(account, &rotations, &published, generation) else { continue };
+            people.push(RosterPerson { account_id: account, history, devices });
+        }
+
+        // Grants, links with their certificates, guests
+        let mut grants = Vec::new();
+        for _ in 0..count(args)? {
+            grants.push(args.bytes()?.to_vec());
+        }
+        let mut links = Vec::new();
+        for _ in 0..count(args)? {
+            let link = id(args)?;
+            let mut certificates = Vec::new();
+            for _ in 0..count(args)? {
+                certificates.push(args.bytes()?.to_vec());
+            }
+            links.push((link, certificates));
+        }
+        let mut guests = Vec::new();
+        for _ in 0..count(args)? {
+            guests.push(args.bytes()?.to_vec());
+        }
+        Ok(Self { space, people, pins, grants, links, guests })
+    }
+
+    /// The roster (§17). Fails with `roster` when the server listed an account or a device twice.
+    fn build(&self) -> Result<Roster, Failure> {
+        Ok(Roster::build(self.space, &self.people, &self.pins, &self.grants, &self.links, &self.guests)?)
+    }
+}
+
+/// Builds a shared space's roster (§17) from what the server listed ([`RosterInput::read`]) and
+/// answers who may do what, so the browser checks every envelope by the same rules as the desktop.
 ///
 /// Reply: `[owners, roles, author…]`. `owners` is `count × (epoch(u32) || account_id(16))`,
 /// `roles` is `count × (account_id(16) || epoch(u32) || role(u8))`, and each author is
@@ -163,55 +235,11 @@ pub(super) fn link_open_secret(args: &mut Args) -> OpResult {
 /// epochs(u32)…`: for a device, the epochs it may write content at; for a guest, `writes` = 1
 /// when its link lets it edit (at any epoch).
 pub(super) fn roster(args: &mut Args) -> OpResult {
-    let space = id(args)?;
-
-    // People: their verified keys through rotations, and their devices' certificates
-    let mut people = Vec::new();
-    let mut device_ids = Vec::new();
-    for _ in 0..count(args)? {
-        let account = id(args)?;
-        let published = account_public_keys(args);
-        let generation = args.u32()?;
-        let mut rotations = Vec::new();
-        for _ in 0..count(args)? {
-            rotations.push((args.bytes()?.to_vec(), args.bytes()?.to_vec()));
-        }
-        let mut devices = Vec::new();
-        for _ in 0..count(args)? {
-            let device = id(args)?;
-            let keys = device_public_keys(args);
-            let at = args.u64()?;
-            let signature = args.array::<64>()?;
-            let named = args.u32()?;
-            if let Ok(keys) = keys {
-                devices.push((device, certificate_bytes(account, device, &keys, at, &signature), named));
-            }
-        }
-        let Ok(published) = published else { continue };
-        let Ok(history) = AccountHistory::verify(account, &rotations, &published, generation) else { continue };
-        device_ids.extend(devices.iter().map(|(device, _, _)| (*device, account)));
-        people.push(RosterPerson { account_id: account, history, devices });
-    }
-
-    // Grants, links with their certificates, guests
-    let mut grants = Vec::new();
-    for _ in 0..count(args)? {
-        grants.push(args.bytes()?.to_vec());
-    }
-    let mut links = Vec::new();
-    for _ in 0..count(args)? {
-        let link = id(args)?;
-        let mut certificates = Vec::new();
-        for _ in 0..count(args)? {
-            certificates.push(args.bytes()?.to_vec());
-        }
-        links.push((link, certificates));
-    }
-    let guests: Vec<Vec<u8>> = args.rest().to_vec();
-    let roster = Roster::build(space, &people, &grants, &links, &guests);
+    let input = RosterInput::read(args)?;
+    let roster = input.build()?;
 
     // Every epoch any grant names, for the per-epoch answers
-    let epochs: BTreeSet<u32> = grants.iter().filter_map(|bytes| SpaceKeyGrant::from_bytes(bytes).ok()).filter(|grant| grant.space().space_id == space).map(|grant| grant.space().epoch).collect();
+    let epochs: BTreeSet<u32> = input.grants.iter().filter_map(|bytes| SpaceKeyGrant::from_bytes(bytes).ok()).filter(|grant| grant.space().space_id == input.space).map(|grant| grant.space().epoch).collect();
     let last = epochs.last().copied().unwrap_or(0);
 
     // Owners and roles, epoch by epoch
@@ -222,7 +250,7 @@ pub(super) fn roster(args: &mut Args) -> OpResult {
             owners.extend_from_slice(&epoch.to_be_bytes());
             owners.extend_from_slice(owner.as_bytes());
         }
-        for person in &people {
+        for person in &input.people {
             if let Some(role) = roster.role(person.account_id, epoch) {
                 roles.extend_from_slice(person.account_id.as_bytes());
                 roles.extend_from_slice(&epoch.to_be_bytes());
@@ -233,8 +261,9 @@ pub(super) fn roster(args: &mut Args) -> OpResult {
     let mut out = vec![owners, roles];
 
     // Authors: devices of anyone who held a grant, and guests their links vouched for
-    let guest_ids = guests.iter().filter_map(|bytes| cilica_crypto::GuestCertificate::from_bytes(bytes).ok()).map(|cert| cert.guest_id());
-    let candidates: BTreeSet<Id> = device_ids.iter().map(|(device, _)| *device).chain(guest_ids).collect();
+    let device_ids = input.people.iter().flat_map(|person| person.devices.iter().map(|device| device.id));
+    let guest_ids = input.guests.iter().filter_map(|bytes| cilica_crypto::GuestCertificate::from_bytes(bytes).ok()).map(|cert| cert.guest_id());
+    let candidates: BTreeSet<Id> = device_ids.chain(guest_ids).collect();
     for author in candidates {
         let Some(entry) = roster.present(author) else { continue };
         let mut value = author.as_bytes().to_vec();
@@ -258,6 +287,52 @@ pub(super) fn roster(args: &mut Args) -> OpResult {
         out.push(value);
     }
     Ok(out)
+}
+
+/// The role someone waiting for a space's key may get (§19, `Roster::waiting_role`): the roster
+/// as [`RosterInput::read`] reads it, then `epoch(u32)` (the current one), `account_id`,
+/// `role(u8)` as listed, `not_before_ms(u64)` (their latest removal or role change this browser
+/// knows of), `removed(u8)` (1 when this browser removed them after their latest grant), and
+/// `added(u8)`, followed when 1 by `email, signer_device_id, signed_at_ms(u64),
+/// signature(64)`. Reply: `[role]`, empty when they get nothing. The caller has checked the server
+/// still lists them as a member.
+pub(super) fn waiting_role(args: &mut Args) -> OpResult {
+    let input = RosterInput::read(args)?;
+    let roster = input.build()?;
+    let epoch = args.u32()?;
+    let account_id = id(args)?;
+    let role = role(args.u8()?)?;
+    let not_before_ms = args.u64()?;
+    let removed = args.u8()? == 1;
+    let email;
+    let added = if args.u8()? == 1 {
+        email = args.str()?.to_string();
+        Some(Added { email: &email, device_id: id(args)?, signed_at_ms: args.u64()?, signature: args.array()? })
+    } else {
+        None
+    };
+    let granted = roster.waiting_role(input.space, epoch, &Waiting { account_id, role, added, not_before_ms, removed });
+    Ok(vec![granted.map(|role| vec![role as u8]).unwrap_or_default()])
+}
+
+/// `(key, space_id, epoch, known(u8), [known_epoch(u32), known_key], (link_epoch(u32), link)…)` →
+/// every key of the space from epoch 0 to `epoch` (`key`'s), opened down the chain (§5) from the
+/// links given. With `known` = 1 the chain must arrive at `known_key`, the one this browser holds
+/// for `known_epoch`. Fails with `epoch_chain`.
+pub(super) fn chain_back(args: &mut Args) -> OpResult {
+    let key = space_key(args)?;
+    let (space, epoch) = (id(args)?, args.u32()?);
+    let known = match args.u8()? {
+        1 => Some((args.u32()?, space_key(args)?)),
+        _ => None,
+    };
+    let mut links = Vec::new();
+    while let Ok(at) = args.u32() {
+        links.push((at, args.bytes()?.to_vec()));
+    }
+    let link = |at: u32| links.iter().find(|(epoch, _)| *epoch == at).map(|(_, link)| link.as_slice());
+    let keys = key.chain_back(space, epoch, link, known.as_ref().map(|(at, key)| (*at, key)))?;
+    Ok(keys.iter().map(|key| key.to_bytes().to_vec()).collect())
 }
 
 /// `(envelope, kind, space_id, object_id, author_sign_pk, space_key, framed)` → the content of an
@@ -299,20 +374,6 @@ pub(super) fn member_sign(args: &mut Args) -> OpResult {
     let role = role(args.u8()?)?;
     let statement = device.sign_member(device_id, space, &email, role, args.u64()?)?;
     Ok(vec![statement.signature().to_vec()])
-}
-
-/// `(space_id, email, role, signer_device_id, signed_at_ms, signature, signer_sign_pk)` →
-/// nothing, or `member_statement` when that device didn't sign that it added `email` with `role`
-/// (§19). The caller has checked the device is one of an owner's.
-pub(super) fn member_verify(args: &mut Args) -> OpResult {
-    let space = id(args)?;
-    let email = args.str()?.to_string();
-    let role = role(args.u8()?)?;
-    let (signer, signed_at_ms) = (id(args)?, args.u64()?);
-    let signature = args.array::<64>()?;
-    let sign = SigningPublicKey::from_bytes(&args.array()?)?;
-    MemberStatement::new(space, &email, role, signer, signed_at_ms, signature)?.verify(&sign)?;
-    Ok(Vec::new())
 }
 
 // ---------- Arguments ---------- //

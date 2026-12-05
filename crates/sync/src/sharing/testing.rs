@@ -76,6 +76,14 @@ impl Person {
         self.device_keys.seal_envelope(&header, key, &frame(text.as_bytes()))
     }
 
+    /// A note record for `note` (no fields) this person's device seals under `key` at `epoch`, as
+    /// record `id`.
+    pub fn record(&self, space: Uuid, epoch: u32, key: &SpaceKey, id: Uuid, collection: &str, note: Uuid) -> Vec<u8> {
+        let header = EnvelopeHeader { kind: Kind::Record, space_id: crypto_id(space), epoch, object_id: crypto_id(id), author_device_id: crypto_id(self.device) };
+        let payload = json!({ "v": 1, "collection": collection, "id": note.to_string(), "fields": {}, "deleted": null });
+        self.device_keys.seal_envelope(&header, key, &frame(payload.to_string().as_bytes()))
+    }
+
     /// This person's device saying it added `email` to `space` with `role` (crypto.md §19).
     pub fn added(&self, space: Uuid, email: &str, role: Role) -> StatementWire {
         let statement = self.device_keys.sign_member(crypto_id(self.device), crypto_id(space), email, role, CERTIFIED_AT_MS).expect("a role below owner");
@@ -92,6 +100,11 @@ impl Person {
 /// A space at `epoch` with `people` (each still a member or not, with the role the server lists)
 /// and `grants`, verified.
 pub(super) fn roster(space: Uuid, epoch: u32, people: &[(&Person, bool, u8)], grants: Vec<Value>) -> VerifiedRoster {
+    VerifiedRoster::verify(space, roster_wire(epoch, people, grants), &[]).expect("a roster that lists everyone once")
+}
+
+/// A space at `epoch` as the server lists it, unverified.
+pub(super) fn roster_wire(epoch: u32, people: &[(&Person, bool, u8)], grants: Vec<Value>) -> RosterWire {
     let owner = people.iter().find(|(_, _, role)| *role == 3).map(|(person, _, _)| person.user()).unwrap_or_default();
     let wire = json!({
         "space": { "ownerId": owner, "epoch": epoch },
@@ -100,8 +113,7 @@ pub(super) fn roster(space: Uuid, epoch: u32, people: &[(&Person, bool, u8)], gr
         "grants": grants,
         "link": null,
     });
-    let wire: RosterWire = serde_json::from_value(wire).expect("a roster as the server lists it");
-    VerifiedRoster::verify(space, wire)
+    serde_json::from_value(wire).expect("a roster as the server lists it")
 }
 
 /// Unpadded base64url, as the server writes bytes.

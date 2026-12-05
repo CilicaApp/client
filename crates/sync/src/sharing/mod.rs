@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::live::Outgoing;
-use self::roster::{Contact, Contacts, SpaceOwners, VerifiedRoster, safety_code};
+use self::roster::{Contact, Contacts, Departures, SpaceOwners, VerifiedRoster, now_ms, safety_code};
 use self::space::Space;
 use self::wire::{
     EpochGrantWire, HeldKeyWire, LinkRewrapWire, NewLinkWire, RoleChangeWire, SharedRotateWire,
@@ -64,6 +64,7 @@ pub struct Sharing {
     events: Events,
     contacts: Contacts,
     owners: SpaceOwners,
+    departures: Departures,
     live: Mutex<Live>,
     /// Something changed (the socket said so, or a command ran): run a round soon.
     wake: Notify,
@@ -82,6 +83,7 @@ impl Sharing {
             keys,
             contacts: Contacts::new(db.clone()),
             owners: SpaceOwners::new(db.clone()),
+            departures: Departures::new(db.clone()),
             db,
             events,
             live: Mutex::new(Live::default()),
@@ -354,11 +356,18 @@ impl Sharing {
             let account = Uuid::parse_str(user).map_err(|_| SyncError::NotShared)?;
             let held = space.roster.roster.role(crypto_id(account), space.epoch);
             if person.has_key && held.is_some_and(|held| role_of(role) < held) {
+                // No statement from before this counts for them any more
+                self.departures
+                    .record(&session.connection, space.id, user, now_ms())
+                    .await?;
                 self.rotate(&session, &identity, &space, Rotation::Lower(user, role_of(role)))
                     .await?;
             } else {
                 let email = person.email.as_deref().ok_or_else(|| unverified(&session))?;
                 let added = statement(&identity, space.id, email, role_of(role))?;
+                self.departures
+                    .record(&session.connection, space.id, user, added.at_ms)
+                    .await?;
 
                 // Someone who holds the key gets it again at the new role
                 let key = if person.has_key {
@@ -397,6 +406,10 @@ impl Sharing {
         {
             let _op = self.op.lock().await;
             let (session, identity, space) = self.owned(note).await?;
+            // No statement from before this, nor the grant they held, brings them back
+            self.departures
+                .removed(&session.connection, space.id, user, now_ms(), space.roster.last_grant(user))
+                .await?;
             session
                 .client
                 .remove_person(
@@ -916,7 +929,7 @@ impl Sharing {
         identity: &Identity,
         space: Uuid,
     ) -> SyncResult<Option<Space>> {
-        Space::load(&self.keys, &self.owners, session, identity, space).await
+        Space::load(&self.keys, &self.contacts, &self.owners, session, identity, space).await
     }
 
     /// A space loaded fresh from the server, which must open.
@@ -1058,7 +1071,7 @@ fn sign_grant(
 /// This device's statement that the owner added `email` to `space` with `role` (crypto.md §19).
 /// A note has one owner, so nobody is added as one.
 fn statement(identity: &Identity, space: Uuid, email: &str, role: Role) -> SyncResult<StatementWire> {
-    let at_ms = u64::try_from(cilica_domain::now().timestamp_millis()).unwrap_or_default();
+    let at_ms = now_ms();
     let statement = identity
         .device
         .sign_member(identity.device(), crypto_id(space), email, role, at_ms)

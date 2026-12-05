@@ -221,6 +221,11 @@ impl Db {
         .transpose()
     }
 
+    /// The change a shared space's record was last taken in at, by its server id.
+    pub async fn shared_record_change(&self, space_id: &str, record_id: &str) -> StoreResult<Option<i64>> {
+        Ok(sqlx::query_scalar("SELECT change FROM shared_records WHERE space_id = ? AND record_id = ?").bind(space_id).bind(record_id).fetch_optional(self.pool()).await?)
+    }
+
     /// Saves a record in a shared space.
     pub async fn save_shared_record(&self, record: &SharedRecord) -> StoreResult<()> {
         sqlx::query(

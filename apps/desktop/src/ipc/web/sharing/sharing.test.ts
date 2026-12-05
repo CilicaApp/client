@@ -7,14 +7,15 @@
  * whose keys changed without verifying.
  */
 import { describe, expect, it } from "vitest";
-import { fromBase64Url, toBase64Url } from "../bytes";
+import { fromBase64Url, newId, toBase64Url } from "../bytes";
 import { testCore } from "../core/testing";
 import type { Identity, Keys } from "../keys";
 import { ServerClient } from "../server/client";
+import { recordValues } from "../sync/record";
 import { MemoryVault, SyncStore } from "../sync/store";
 import type { Vault } from "../vault/vault";
 import { WebSharing } from "./sharing";
-import type { SharedSpace } from "./space";
+import { rosterInput, type SharedSpace } from "./space";
 import { encodedGrant, person, type TestPerson, TestSpace } from "./testing";
 
 const core = testCore();
@@ -26,8 +27,15 @@ function clientFor(space: TestSpace, who: TestPerson): ServerClient {
   return client;
 }
 
-/** `WebSharing` for `who`, against `space`'s fake server. */
-async function sharingFor(space: TestSpace, who: TestPerson) {
+/**
+ * `WebSharing` for `who`, against `space`'s fake server, with what `seed` puts in their own space
+ * first.
+ */
+async function sharingFor(
+  space: TestSpace,
+  who: TestPerson,
+  seed: (personal: SyncStore) => void = () => {},
+) {
   space.viewer = who;
   const vault = new MemoryVault();
   const identity: Identity = {
@@ -40,6 +48,7 @@ async function sharingFor(space: TestSpace, who: TestPerson) {
     recordKey: new Uint8Array(32),
   };
   const personal = await SyncStore.load(vault, who.deviceId);
+  seed(personal);
   const events: string[] = [];
   const sharing = new WebSharing(
     core,
@@ -68,6 +77,22 @@ function rolesAt(space: TestSpace, epoch: number): Record<string, number> {
   return Object.fromEntries(
     space.grants.filter((g) => g.epoch === epoch).map((g) => [g.userId, g.role]),
   );
+}
+
+/** Someone the server makes up with `who`'s account id, and keys and a device of its own. */
+function twinOf(who: TestPerson): TestPerson {
+  return { ...who, account: core.deviceNew(), deviceId: newId(), device: core.deviceNew() };
+}
+
+/** A note's title in a store, if it holds the note. */
+function titleIn(store: SyncStore | undefined, noteId: string): unknown {
+  const record = store?.recordFor("note", noteId);
+  return record ? recordValues(record.state)?.title : undefined;
+}
+
+/** The keys `sharing` keeps for the space, by epoch. */
+async function keptEpochs(vault: MemoryVault, space: TestSpace): Promise<string[]> {
+  return Object.keys((await vault.get(`sharing:keys:${space.spaceId}`)) ?? {});
 }
 
 /** A space owned by Ada with a note in it. */
@@ -223,6 +248,166 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     sharing.close();
   });
 
+  it("refuses an owner the server lists twice, or with keys of its own", async () => {
+    const { ada, space } = sharedNote();
+    const eve = person(core, "Eve");
+    // Ada a second time, with a device of the server's, which says it added Eve
+    const twin = twinOf(ada);
+    space.members.push({ person: twin, role: 3 });
+    space.add(eve, 2, { by: twin });
+    const listedTwice = await sharingFor(space, ada);
+    expect(rolesAt(space, 0)[eve.id]).toBeUndefined();
+    listedTwice.sharing.close();
+
+    // Ada once, with the server's keys: her browser trusts only her own
+    space.members.splice(0, 1);
+    space.grantTo(twin, 3, { by: twin });
+    const swapped = await sharingFor(space, ada);
+    expect(rolesAt(space, 0)[eve.id]).toBeUndefined();
+    swapped.sharing.close();
+  });
+
+  it("keeps the owner's keys it first saw, so a server can't stand in for the owner", async () => {
+    const { ada, space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { sharing, vault } = await sharingFor(space, mia);
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+
+    // Ada's keys swapped for the server's, which grant Mia a key of its choosing
+    const twin = twinOf(ada);
+    (space.members[0] as { person: TestPerson }).person = twin;
+    space.epoch = 1;
+    space.keys.set(1, core.spaceKeyNew());
+    space.grantTo(twin, 3, { by: twin });
+    space.grantTo(mia, 2, { by: twin });
+    sharing.refresh();
+    await sharing.settled();
+    expect(await keptEpochs(vault, space)).toEqual(["0"]);
+    sharing.close();
+  });
+
+  it("takes a new key only when it chains back to the key it holds", async () => {
+    const { ada, space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { sharing, vault } = await sharingFor(space, mia);
+
+    // A new key whose chain leads somewhere other than the key Mia holds
+    space.epoch = 1;
+    space.keys.set(1, core.spaceKeyNew());
+    space.chain.push({
+      epoch: 1,
+      wrappedPrevious: toBase64Url(
+        core.chainPrevious(space.key(), space.spaceId, 1, core.spaceKeyNew()),
+      ),
+    });
+    space.grantTo(ada, 3);
+    space.grantTo(mia, 2);
+    sharing.refresh();
+    await sharing.settled();
+    expect(await keptEpochs(vault, space)).toEqual(["0"]);
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+    sharing.close();
+  });
+
+  it("never takes a note this browser keeps as the person's own into someone else's space", async () => {
+    const { ada, space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const keep = (personal: SyncStore) =>
+      personal.edit("note", space.noteId, () => "mine", { title: "My own note" });
+    const member = await sharingFor(space, mia, keep);
+    expect(member.sharing.notes().has(space.noteId)).toBe(false);
+    expect(titleIn(member.personal, space.noteId)).toBe("My own note");
+    member.sharing.close();
+
+    // The person who shared it has it in both until their own space catches up
+    const owner = await sharingFor(space, ada, keep);
+    expect(owner.sharing.notes().has(space.noteId)).toBe(true);
+    owner.sharing.close();
+  });
+
+  it("never lets a link's guest stand in for a member's device", async () => {
+    const { ada, space } = sharedNote();
+    const [mia, sam] = [person(core, "Mia"), person(core, "Sam")];
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { linkId, fragment } = space.linkOn(2);
+    const guest = core.deviceNew();
+    space.guests.push({
+      id: ada.deviceId,
+      linkId,
+      signPk: toBase64Url(guest.signPk),
+      certificate: toBase64Url(
+        core.linkCertifyGuest({
+          fragment,
+          spaceId: space.spaceId,
+          linkId,
+          guestId: ada.deviceId,
+          guestSignPk: guest.signPk,
+          createdAtMs: 1,
+        }),
+      ),
+    });
+    const member = await sharingFor(space, mia);
+    expect(member.sharing.notes().has(space.noteId)).toBe(true);
+    member.sharing.close();
+
+    // Ada's browser still hands the key to someone her device added
+    space.add(sam, 1);
+    const owner = await sharingFor(space, ada);
+    expect(rolesAt(space, 0)[sam.id]).toBe(1);
+    owner.sharing.close();
+  });
+
+  it("never brings back someone it removed on what was signed before", async () => {
+    const { ada, space } = sharedNote();
+    const bob = person(core, "Bob");
+    space.add(bob, 2);
+    space.ignoresRemovals = true;
+    const { sharing } = await sharingFor(space, ada);
+    expect(rolesAt(space, 0)[bob.id]).toBe(2);
+
+    // The server keeps listing Bob, waiting, with the statement from when he was first added
+    await sharing.removePerson(space.noteId, bob.id);
+    sharing.refresh();
+    await sharing.settled();
+    expect(space.epoch).toBe(1);
+    expect(rolesAt(space, 1)).toEqual({ [ada.id]: 3 });
+    sharing.close();
+  });
+
+  it("holds the cursor before a record from someone it doesn't know yet, then reads it", async () => {
+    const { space } = sharedNote();
+    const [bob, kim] = [person(core, "Bob"), person(core, "Kim")];
+    space.members.push({ person: bob, role: 1 });
+    space.grantTo(bob, 1);
+    const { sharing } = await sharingFor(space, bob);
+    const held = (sharing as unknown as { spaces: Map<string, SharedSpace> }).spaces.get(
+      space.spaceId,
+    );
+    const title = () => titleIn(held?.store, space.noteId);
+
+    // Kim writes before the roster lists her
+    space.writeTitle("Kim's plan", kim);
+    const change = Number([...space.records.values()].at(-1)?.change);
+    await held?.pull();
+    expect(title()).toBe("Launch plan");
+    expect(held?.store.cursor).toBe(change - 1);
+
+    // Once she's listed, the next pull reads it
+    space.members.push({ person: kim, role: 2 });
+    space.grantTo(kim, 2);
+    await held?.pull();
+    expect(title()).toBe("Kim's plan");
+    expect(held?.store.cursor).toBe(change);
+    sharing.close();
+  });
+
   it("lets a viewer read but not edit", async () => {
     const { space } = sharedNote();
     const vic = person(core, "Vic");
@@ -326,19 +511,18 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     space.directory.push(sam);
     const { sharing } = await sharingFor(space, ada);
     const verifies = (email: string, role: number) => {
-      const added = space.members.find((m) => m.person.email === email)?.added;
-      return (
-        !!added &&
-        core.memberVerify({
-          spaceId: space.spaceId,
-          email,
-          role,
-          deviceId: added.deviceId,
-          signedAtMs: added.atMs,
-          signature: fromBase64Url(added.signature),
-          signPk: ada.device.signPk,
-        })
-      );
+      const member = space.members.find((m) => m.person.email === email);
+      const added = member?.added;
+      if (!member || !added) return false;
+      const waiting = {
+        epoch: space.epoch,
+        accountId: member.person.id,
+        role,
+        notBeforeMs: 0,
+        removed: true,
+        added: { ...added, email, signature: fromBase64Url(added.signature) },
+      };
+      return core.waitingRole(rosterInput(space.spaceId, space.roster()), waiting) === role;
     };
 
     // Adding Sam says so, and he gets the key at once

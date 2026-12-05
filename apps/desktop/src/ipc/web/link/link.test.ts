@@ -14,7 +14,8 @@ import { Kind } from "../core/core";
 import { testCore } from "../core/testing";
 import { ServerClient } from "../server/client";
 import { rosterInput } from "../sharing/space";
-import { person, TestSpace } from "../sharing/testing";
+import { person, type TestPerson, TestSpace } from "../sharing/testing";
+import { MemoryVault } from "../sync/store";
 import { appLink, parseLinkAddress, SharedLink } from "./link";
 
 const core = testCore();
@@ -25,12 +26,15 @@ function setUp(role: number) {
   space.writeTitle("Launch plan");
   space.writeBody("# Launch\n\nShip the share page.");
   const address = space.linkOn(role);
-  const link = new SharedLink(
-    core,
-    address,
-    new ServerClient("http://cilica.test", space.fetcher()),
-  );
-  return { space, address, link };
+  const pins = new MemoryVault();
+  const open = () =>
+    new SharedLink(
+      core,
+      address,
+      new ServerClient("http://cilica.test", space.fetcher()),
+      async () => pins,
+    );
+  return { space, address, link: open(), open };
 }
 
 /** Resolves once the link's state is `type`. */
@@ -133,6 +137,49 @@ describe("SharedLink", () => {
     expect(markdown).toContain("Ship the share page.");
     expect(markdown).not.toContain("Injected");
     link.stop();
+  });
+
+  it("keeps the owners it first saw, so a server can't hand the link to an owner of its own", async () => {
+    const { space, link, open } = setUp(1);
+    await link.start();
+    expect(link.current().type).toBe("open");
+    link.stop();
+
+    // Ada's keys swapped for the server's
+    const ada = space.owner;
+    const twin: TestPerson = {
+      ...ada,
+      account: core.deviceNew(),
+      deviceId: crypto.randomUUID(),
+      device: core.deviceNew(),
+    };
+    const listed = space.members[0] as { person: TestPerson };
+    listed.person = twin;
+    space.grants.length = 0;
+    space.grantTo(twin, 3, { by: twin });
+    const swapped = open();
+    await swapped.start();
+    expect(swapped.current().type).toBe("problem");
+    swapped.stop();
+
+    // Eve, owner from the start
+    const eve = person(core, "Eve");
+    listed.person = eve;
+    space.grants.length = 0;
+    space.grantTo(eve, 3, { by: eve });
+    const rewritten = open();
+    await rewritten.start();
+    expect(rewritten.current().type).toBe("problem");
+    rewritten.stop();
+
+    // The owner as first seen opens again
+    listed.person = ada;
+    space.grants.length = 0;
+    space.grantTo(ada, 3);
+    const again = open();
+    await again.start();
+    expect(again.current().type).toBe("open");
+    again.stop();
   });
 
   it("says plainly when the link was turned off", async () => {

@@ -322,26 +322,18 @@ describe("the web core against the sharing and rotation vectors", () => {
     );
   });
 
-  it("signs and checks who an owner's device added, like the native build", () => {
+  it("signs who an owner's device added, like the native build", () => {
     const v = vector("member_statement");
-    const signer = core.publicKeys(hex(v.signer_device_keys));
-    const statement = {
-      spaceId: uuid(v.space_id),
-      email: String(v.email),
-      role: Number(v.role),
-      deviceId: uuid(v.signer_device_id),
-      signedAtMs: Number(v.signed_at_ms),
-    };
-    expect(core.memberSign({ ...statement, deviceSecret: hex(v.signer_device_keys) })).toEqual(
-      hex(v.signature),
-    );
-    const listed = { ...statement, signature: hex(v.signature), signPk: signer.signPk };
-    expect(core.memberVerify(listed)).toBe(true);
-    expect(core.memberVerify({ ...listed, email: "SAM.LEE@example.com" })).toBe(true);
-    expect(core.memberVerify({ ...listed, email: "eve@example.com" })).toBe(false);
-    expect(core.memberVerify({ ...listed, role: 1 })).toBe(false);
-    expect(core.memberVerify({ ...listed, role: 3 })).toBe(false);
-    expect(core.memberVerify({ ...listed, signPk: core.deviceNew().signPk })).toBe(false);
+    expect(
+      core.memberSign({
+        deviceSecret: hex(v.signer_device_keys),
+        spaceId: uuid(v.space_id),
+        email: String(v.email),
+        role: Number(v.role),
+        deviceId: uuid(v.signer_device_id),
+        signedAtMs: Number(v.signed_at_ms),
+      }),
+    ).toEqual(hex(v.signature));
   });
 
   it("checks envelopes against a roster it verified itself", () => {
@@ -390,8 +382,9 @@ describe("the web core against the sharing and rotation vectors", () => {
     const fragment = core.linkNew();
     const linkId = "019a0000-0000-7000-8000-0000000000a7";
     const guest = { id: "019a0000-0000-7000-8000-0000000000a8", keys: core.deviceNew() };
-    const roster = core.roster({
+    const input = {
       spaceId: space,
+      pins: [],
       people: [person(owner, ownerDevice), person(viewer, viewerDevice)],
       grants: [grantFor(owner, 3), grantFor(viewer, 1)],
       links: [
@@ -419,7 +412,8 @@ describe("the web core against the sharing and rotation vectors", () => {
           createdAtMs: 1,
         }),
       ],
-    });
+    };
+    const roster = core.roster(input);
     expect(roster.owner(0)).toBe(owner.id);
     expect(roster.role(viewer.id, 0)).toBe(1);
     expect(roster.writer(ownerDevice.id, 0)).toEqual(ownerDevice.keys.signPk);
@@ -450,6 +444,50 @@ describe("the web core against the sharing and rotation vectors", () => {
     expect(() => core.openSigned({ ...open, signPk: ownerDevice.keys.signPk })).toThrow(
       expect.objectContaining({ code: "envelope" }),
     );
+
+    // Someone listed twice, or with keys that don't reach what's pinned for them
+    expect(() =>
+      core.roster({ ...input, people: [...input.people, person(owner, viewerDevice)] }),
+    ).toThrow(expect.objectContaining({ code: "roster" }));
+    const pinned = core.roster({ ...input, pins: [{ accountId: owner.id, ...viewer.keys }] });
+    expect(pinned.owner(0)).toBeNull();
+    expect(pinned.writer(ownerDevice.id, 0)).toBeNull();
+
+    // A guest never stands in for a member's device
+    const shadow = core.linkCertifyGuest({
+      fragment,
+      spaceId: space,
+      linkId,
+      guestId: viewerDevice.id,
+      guestSignPk: guest.keys.signPk,
+      createdAtMs: 2,
+    });
+    const shadowed = core.roster({ ...input, guests: [...input.guests, shadow] });
+    expect(shadowed.present(viewerDevice.id)?.accountId).toBe(viewer.id);
+
+    // Someone waiting gets the role a current owner device added them with, since their last removal
+    const added = {
+      email: "sam@example.com",
+      deviceId: ownerDevice.id,
+      atMs: 50,
+      signature: core.memberSign({
+        deviceSecret: ownerDevice.keys.secret,
+        deviceId: ownerDevice.id,
+        spaceId: space,
+        email: "sam@example.com",
+        role: 2,
+        signedAtMs: 50,
+      }),
+    };
+    const sam = { epoch: 0, accountId: "019a0000-0000-7000-8000-0000000000a9", role: 2 };
+    const waiting = { ...sam, notBeforeMs: 0, removed: false, added };
+    expect(core.waitingRole(input, waiting)).toBe(2);
+    expect(
+      core.waitingRole(input, { ...waiting, added: { ...added, email: "SAM@example.com" } }),
+    ).toBe(2);
+    expect(core.waitingRole(input, { ...waiting, notBeforeMs: 51 })).toBeNull();
+    expect(core.waitingRole(input, { ...waiting, role: 1 })).toBeNull();
+    expect(core.waitingRole(input, { ...waiting, role: 3 })).toBeNull();
 
     // Safety codes are the same from both sides
     expect(core.safetyCode(owner.id, owner.keys, viewer.id, viewer.keys)).toBe(
@@ -488,6 +526,23 @@ describe("the web core's own round trips", () => {
     const stranger = core.deviceNew();
     expect(() => core.open({ envelope, kind: Kind.Record, ...ids, author: stranger, key })).toThrow(
       CoreError,
+    );
+  });
+
+  it("opens every earlier key down the chain, only through the key held", () => {
+    const space = "019a0000-0000-7000-8000-000000000001";
+    const [zero, one, two] = [core.spaceKeyNew(), core.spaceKeyNew(), core.spaceKeyNew()];
+    const links = [
+      { epoch: 1, link: core.chainPrevious(one, space, 1, zero) },
+      { epoch: 2, link: core.chainPrevious(two, space, 2, one) },
+    ];
+    expect(core.chainBack(two, space, 2, null, links)).toEqual([zero, one, two]);
+    expect(core.chainBack(two, space, 2, { epoch: 1, key: one }, links)).toEqual([zero, one, two]);
+    expect(() => core.chainBack(two, space, 2, { epoch: 1, key: zero }, links)).toThrow(
+      expect.objectContaining({ code: "epoch_chain" }),
+    );
+    expect(() => core.chainBack(two, space, 2, null, links.slice(1))).toThrow(
+      expect.objectContaining({ code: "epoch_chain" }),
     );
   });
 

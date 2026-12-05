@@ -186,15 +186,15 @@ export class TestSpace {
     return this.keys.get(this.epoch) as Uint8Array;
   }
 
-  /** The owner writes the note's record. */
-  writeTitle(title: string): void {
+  /** Someone writes the note's record (the owner by default). */
+  writeTitle(title: string, author: TestPerson = this.owner): void {
     const recordId = this.core.spaceRecordId(
       this.keys.get(0) as Uint8Array,
       this.spaceId,
       "note",
       this.noteId,
     );
-    const clock = new Clock(this.owner.deviceId);
+    const clock = new Clock(author.deviceId);
     const payload = canonicalJson({
       v: 1,
       collection: "note",
@@ -205,7 +205,7 @@ export class TestSpace {
     this.change += 1n;
     this.records.set(recordId, {
       change: this.change,
-      envelope: this.seal(this.owner, Kind.Record, recordId, utf8(payload)),
+      envelope: this.seal(author, Kind.Record, recordId, utf8(payload)),
     });
   }
 

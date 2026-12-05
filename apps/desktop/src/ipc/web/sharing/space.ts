@@ -13,10 +13,13 @@
 import { create } from "@bufbuild/protobuf";
 import { be32, concat, fromBase64Url, fromUtf8, utf8, uuidBytes } from "../bytes";
 import {
+  CoreError,
   type Kind,
   Kind as Kinds,
+  type PublicKeys,
   type RosterInput,
   type VerifiedRoster,
+  type WaitingInput,
   type WebCore,
 } from "../core/core";
 import { type GrantWire, type RosterWire, type ServerClient, ServerError } from "../server/client";
@@ -27,7 +30,7 @@ import {
   type RecordWrite,
   RecordWriteSchema,
 } from "../server/proto/cilica/sync/v1/sync_pb";
-import { canonicalJson, parsePayload, toPayload } from "../sync/record";
+import { canonicalJson, type Payload, parsePayload, toPayload } from "../sync/record";
 import type { StoredDoc, SyncStore } from "../sync/store";
 
 /** Most changes asked for per pull. */
@@ -49,15 +52,29 @@ export interface SpaceAuthor {
 /** An envelope that may open once this browser knows more: a newer key, author or role. */
 export const NOT_YET = Symbol("not yet");
 
+/** Account keys this browser already trusts for one account (crypto.md §17). */
+export type Pin = { accountId: string } & PublicKeys;
+
 /** Where a space's roster and key chain come from: the account's routes or the link session's. */
 export interface SpaceSource {
   roster(): Promise<RosterWire>;
   chain(): Promise<{ chain: { epoch: number; wrappedPrevious: string }[] }>;
   /**
-   * Checks the epoch-0 owner a roster verified (crypto.md §17) against the one pinned the first
-   * time, pinning it then; throws when it differs. Without it nothing is pinned.
+   * The account keys this browser already trusts for people a roster lists (crypto.md §17): its
+   * own account's, and those pinned on first sight. Someone whose keys don't reach theirs counts
+   * for nothing.
    */
-  firstOwner?(owner: string): Promise<void>;
+  pins(wire: RosterWire): Promise<Pin[]>;
+  /**
+   * Checks the owners a roster verified against what was pinned the first time (the space's first
+   * owner, and each owner's keys), pinning what's new; throws when something differs.
+   */
+  checkOwners(roster: VerifiedRoster, wire: RosterWire): Promise<void>;
+  /**
+   * Whether a space that holds no note yet may take `noteId` as its note. Without it, it takes
+   * the first that arrives.
+   */
+  adopt?(noteId: string, roster: VerifiedRoster): boolean;
 }
 
 /** What a pull or live update changed. */
@@ -83,10 +100,14 @@ export function grantBytes(spaceId: string, grant: GrantWire): Uint8Array {
   );
 }
 
-/** What the server listed about a space, decoded for the web core to verify. */
-export function rosterInput(spaceId: string, wire: RosterWire): RosterInput {
+/**
+ * What the server listed about a space, decoded for the web core to verify against the keys this
+ * browser trusts (`pins`).
+ */
+export function rosterInput(spaceId: string, wire: RosterWire, pins: Pin[] = []): RosterInput {
   return {
     spaceId,
+    pins,
     people: wire.people.flatMap((person) =>
       person.keys
         ? [
@@ -136,6 +157,8 @@ export class SharedSpace {
   epoch = 0;
   private readonly keys = new Map<number, Uint8Array>();
   private links: Map<number, Uint8Array> | null = null;
+  /** What the roster was last verified from. */
+  private rosterFrom: RosterInput | null = null;
   private rosterAt = 0;
 
   constructor(
@@ -153,10 +176,25 @@ export class SharedSpace {
 
   // ---------- Keys ---------- //
 
-  /** Keeps the key of an epoch this browser opened (from a grant or the link's wrap). */
+  /** Keeps a key this browser made or kept itself (a rotation it made, or the vault's copy). */
   setKey(epoch: number, key: Uint8Array): void {
     this.keys.set(epoch, key);
     if (epoch > this.epoch || this.keys.size === 1) this.epoch = epoch;
+  }
+
+  /**
+   * Takes the key of an epoch opened from what the server sent (a grant, or the link's wrap) once
+   * it chains back to epoch 0 through the key this browser already holds (crypto.md §5), keeping
+   * every key on the way. Throws `epoch_chain` when it doesn't.
+   */
+  async adoptKey(epoch: number, key: Uint8Array): Promise<void> {
+    const held = this.currentKey();
+    const known = held ? { epoch: this.epoch, key: held } : null;
+    if (known && known.epoch > epoch) throw new CoreError("epoch_chain");
+    this.links = await this.fetchChain();
+    const links = [...this.links].map(([at, link]) => ({ epoch: at, link }));
+    const keys = this.core.chainBack(key, this.spaceId, epoch, known, links);
+    for (const [at, each] of keys.entries()) this.setKey(at, each);
   }
 
   /** The newest key, or `null` before any arrived. */
@@ -164,18 +202,16 @@ export class SharedSpace {
     return this.keys.get(this.epoch) ?? null;
   }
 
-  /** The key of an epoch, walking the chain back from the newest (crypto.md §5). */
+  /**
+   * The key of an epoch, walking the chain back from the newest (crypto.md §5): a newer key this
+   * browser holds opens every older one.
+   */
   async keyAt(epoch: number): Promise<Uint8Array | null> {
     const known = this.keys.get(epoch);
     if (known) return known;
     if (epoch > this.epoch || epoch < 0) return null;
     for (const refetch of [false, true]) {
-      if (!this.links || refetch) {
-        const { chain } = await this.source.chain();
-        this.links = new Map(
-          chain.map((link) => [link.epoch, fromBase64Url(link.wrappedPrevious)]),
-        );
-      }
+      if (!this.links || refetch) this.links = await this.fetchChain();
       for (let at = this.epoch; at > epoch; at -= 1) {
         if (this.keys.has(at - 1)) continue;
         const key = this.keys.get(at);
@@ -191,6 +227,12 @@ export class SharedSpace {
       if (found) return found;
     }
     return null;
+  }
+
+  /** The chain's links by epoch, as the server lists them now. */
+  private async fetchChain(): Promise<Map<number, Uint8Array>> {
+    const { chain } = await this.source.chain();
+    return new Map(chain.map((link) => [link.epoch, fromBase64Url(link.wrappedPrevious)]));
   }
 
   /** The server id of a record in this space (crypto.md §14 v2), from the epoch-0 key. */
@@ -215,14 +257,23 @@ export class SharedSpace {
     // A space's epoch never goes back: an older one would seal under a key removed people hold
     if (this.currentKey() && wire.space.epoch < this.epoch)
       throw new ServerError(409, "older_epoch", OLDER_EPOCH);
-    const roster = this.core.roster(rosterInput(this.spaceId, wire));
-    // A space's first owner never changes: pinned the first time, checked every time after
-    const first = roster.owner(0);
-    if (first) await this.source.firstOwner?.(first);
+    // Everyone checked against the keys pinned for them, and the owners against those first seen
+    const input = rosterInput(this.spaceId, wire, await this.source.pins(wire));
+    const roster = this.core.roster(input);
+    await this.source.checkOwners(roster, wire);
+    this.rosterFrom = input;
     this.rosterWire = wire;
     this.roster = roster;
     this.rosterAt = Date.now();
     return roster;
+  }
+
+  /**
+   * The role someone waiting for the current key may get (crypto.md §19), checked against the
+   * roster as last verified, or `null`.
+   */
+  waitingRole(waiting: WaitingInput): number | null {
+    return this.rosterFrom ? this.core.waitingRole(this.rosterFrom, waiting) : null;
   }
 
   /** Whether this browser may write content at the newest epoch. */
@@ -315,7 +366,8 @@ export class SharedSpace {
 
   /**
    * Reads what changed in the space since the cursor, page by page. A body that waited last time,
-   * on someone or a key this browser didn't know yet, is read again first.
+   * on someone or a key this browser didn't know yet, is read again first. A record that may open
+   * once this browser knows more holds the cursor just before it, so the next pull reads it again.
    */
   async pull(): Promise<SpaceChange> {
     const change: SpaceChange = { record: false, body: false };
@@ -323,15 +375,17 @@ export class SharedSpace {
       if (doc.headSeq > doc.appliedSeq && (await this.fetchDoc(doc))) change.body = true;
     for (;;) {
       const changes = await this.client.changes(this.spaceId, BigInt(this.store.cursor), PAGE);
+      let waiting: number | null = null;
       for (const record of changes.records) {
+        const at = Number(record.change);
         const stored = this.store.records.get(record.id);
-        if (stored && stored.change >= Number(record.change)) continue;
+        if (stored && stored.change >= at) continue;
         const payload = await this.openRecord(record.id, record.envelope);
-        if (payload && this.store.merge(record.id, payload, Number(record.change)))
-          change.record = true;
+        if (payload === NOT_YET) waiting = Math.min(waiting ?? at, at);
+        else if (payload && this.store.merge(record.id, payload, at)) change.record = true;
       }
       for (const head of changes.docs) {
-        if (!this.holds(head.docId)) continue;
+        if (!(await this.holds(head.docId))) continue;
         if (head.deleted) {
           if (this.store.docs.has(head.docId)) change.body = true;
           this.store.dropDoc(head.docId);
@@ -341,34 +395,48 @@ export class SharedSpace {
         doc.headSeq = Math.max(doc.headSeq, Number(head.seq));
         if (doc.headSeq > doc.appliedSeq && (await this.fetchDoc(doc))) change.body = true;
       }
-      this.store.cursor = Number(changes.cursor);
+      this.store.cursor = cursorAfter(Number(changes.cursor), waiting);
       this.store.saveMeta(this.author?.id ?? "reader");
-      if (!changes.more) break;
+      if (!changes.more || waiting !== null) break;
     }
     await this.store.flush();
     return change;
   }
 
-  /** Opens a record envelope and checks the record is the one its id says. */
-  private async openRecord(recordId: string, envelope: Uint8Array) {
-    const plaintext = await this.open(envelope, Kinds.Record, recordId);
-    if (!plaintext) return null;
+  /**
+   * Opens a record envelope and checks the record is the one its id says, or `NOT_YET` while its
+   * author, role or key isn't known here yet.
+   */
+  private async openRecord(
+    recordId: string,
+    envelope: Uint8Array,
+  ): Promise<Payload | typeof NOT_YET | null> {
+    const plaintext = await this.read(envelope, Kinds.Record, recordId);
+    if (!(plaintext instanceof Uint8Array)) return plaintext;
     const payload = parsePayload(fromUtf8(plaintext));
     if (!payload || (await this.recordId(payload.collection, payload.id)) !== recordId) {
       console.warn("A record didn't match its id; left out.");
       return null;
     }
-    if (!this.holds(payload.id)) return null;
+    if (!(await this.holds(payload.id))) return null;
     return payload;
   }
 
   /**
-   * Whether `noteId` is the note this space holds; a space that holds none yet takes the first that
-   * arrives. A space holds one note, so a record or body naming another is refused rather than
-   * written over a note here.
+   * Whether `noteId` is the note this space holds. A space that holds none yet takes the first
+   * that arrives, when its source lets it (never one this browser keeps elsewhere, crypto.md §17).
+   * A space holds one note, so a record or body naming another is refused rather than written over
+   * a note here.
    */
-  private holds(noteId: string): boolean {
-    this.noteId ??= noteId;
+  private async holds(noteId: string): Promise<boolean> {
+    if (this.noteId === null) {
+      const roster = await this.loadRoster();
+      if (this.source.adopt && !this.source.adopt(noteId, roster)) {
+        console.warn("A shared note's space named a note this browser keeps elsewhere; left out.");
+        return false;
+      }
+      this.noteId = noteId;
+    }
     if (this.noteId === noteId) return true;
     console.warn("A shared note's space named another note; left out.");
     return false;
@@ -487,7 +555,8 @@ export class SharedSpace {
             this.store.putRecord(record);
             continue;
           }
-          const payload = await this.openRecord(record.recordId, current.envelope);
+          const opened = await this.openRecord(record.recordId, current.envelope);
+          const payload = opened === NOT_YET ? null : opened;
           if (payload && this.store.merge(record.recordId, payload, Number(current.change))) {
             merged = true;
           } else if (!payload) {
@@ -546,6 +615,14 @@ export class SharedSpace {
       content,
     });
   }
+}
+
+/**
+ * Where the cursor goes after a page of changes (the server reads after it): the page's end, or
+ * just before the first record that waited.
+ */
+export function cursorAfter(page: number, waiting: number | null): number {
+  return waiting === null ? page : Math.min(page, waiting - 1);
 }
 
 const MISSING_KEY = "This browser doesn't hold the note's current key yet. Reload the page.";

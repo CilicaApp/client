@@ -60,6 +60,11 @@ export interface Bundle {
 /** What the server lists about a shared space, for the core to verify (crypto.md §17). */
 export interface RosterInput {
   spaceId: string;
+  /**
+   * Account keys this browser already trusts (its own account's, its contacts', a space's owners'):
+   * someone whose keys don't reach their pin counts for nothing.
+   */
+  pins: ({ accountId: string } & PublicKeys)[];
   people: {
     accountId: string;
     keys: {
@@ -83,6 +88,20 @@ export interface RosterInput {
   links: { id: string; certificates: Uint8Array[] }[];
   /** Encoded guest certificates. */
   guests: Uint8Array[];
+}
+
+/** Someone the server lists as waiting for a space's key at its current epoch (crypto.md §19). */
+export interface WaitingInput {
+  epoch: number;
+  accountId: string;
+  /** The role the server lists. */
+  role: number;
+  /** Their latest removal or role change this browser knows of, in Unix milliseconds. */
+  notBeforeMs: number;
+  /** This browser removed them after their latest grant, so only a statement signed since counts. */
+  removed: boolean;
+  /** The owner's device's statement, with the email it was signed for, when the server kept one. */
+  added: { email: string; deviceId: string; atMs: number; signature: Uint8Array } | null;
 }
 
 /** Someone the roster vouched for. */
@@ -154,6 +173,24 @@ export class VerifiedRoster {
     return this.roles.get(`${accountId}/${epoch}`) ?? null;
   }
 
+  /** The latest epoch at which an account held a verified grant (`Roster::last_grant`). */
+  lastGrant(accountId: string): number | null {
+    let latest: number | null = null;
+    for (const key of this.roles.keys()) {
+      const [account, at] = key.split("/");
+      if (account === accountId && (latest === null || Number(at) > latest)) latest = Number(at);
+    }
+    return latest;
+  }
+
+  /**
+   * When an account holds no verified grant at `epoch` but held one before, the latest epoch it
+   * did (`Roster::dropped_after`): removed, left, or waiting again after its keys changed.
+   */
+  droppedAfter(accountId: string, epoch: number): number | null {
+    return this.role(accountId, epoch) === null ? this.lastGrant(accountId) : null;
+  }
+
   /** The key to check content (kinds 1–3) at `epoch` against, when `author` may write it. */
   writer(author: string, epoch: number): Uint8Array | null {
     const entry = this.authors.get(author);
@@ -166,6 +203,40 @@ export class VerifiedRoster {
   present(author: string): RosterAuthor | null {
     return this.authors.get(author) ?? null;
   }
+}
+
+/** The `roster` operation's arguments for what the server listed (`RosterInput::read`). */
+function rosterArgs(input: RosterInput): Uint8Array[] {
+  const args: Uint8Array[] = [uuidBytes(input.spaceId), be32(input.pins.length)];
+  for (const pin of input.pins) args.push(uuidBytes(pin.accountId), pin.signPk, pin.encPk);
+  args.push(be32(input.people.length));
+  for (const person of input.people) {
+    args.push(
+      uuidBytes(person.accountId),
+      person.keys.signPk,
+      person.keys.encPk,
+      be32(person.keys.generation),
+      be32(person.keys.rotations.length),
+      ...person.keys.rotations.flatMap((rotation) => [rotation.statement, rotation.previous]),
+      be32(person.devices.length),
+    );
+    for (const device of person.devices) {
+      args.push(
+        uuidBytes(device.id),
+        device.signPk,
+        device.encPk,
+        be64(device.certifiedAtMs),
+        device.certificate,
+        be32(device.generation),
+      );
+    }
+  }
+  args.push(be32(input.grants.length), ...input.grants, be32(input.links.length));
+  for (const link of input.links) {
+    args.push(uuidBytes(link.id), be32(link.certificates.length), ...link.certificates);
+  }
+  args.push(be32(input.guests.length), ...input.guests);
+  return args;
 }
 
 // ---------- Framing ---------- //
@@ -871,34 +942,54 @@ export class WebCore {
 
   /** A shared space's roster, verified from the signatures alone (crypto.md §17). */
   roster(input: RosterInput): VerifiedRoster {
-    const args: Uint8Array[] = [uuidBytes(input.spaceId), be32(input.people.length)];
-    for (const person of input.people) {
-      args.push(
-        uuidBytes(person.accountId),
-        person.keys.signPk,
-        person.keys.encPk,
-        be32(person.keys.generation),
-        be32(person.keys.rotations.length),
-        ...person.keys.rotations.flatMap((rotation) => [rotation.statement, rotation.previous]),
-        be32(person.devices.length),
-      );
-      for (const device of person.devices) {
-        args.push(
-          uuidBytes(device.id),
-          device.signPk,
-          device.encPk,
-          be64(device.certifiedAtMs),
-          device.certificate,
-          be32(device.generation),
-        );
-      }
-    }
-    args.push(be32(input.grants.length), ...input.grants, be32(input.links.length));
-    for (const link of input.links) {
-      args.push(uuidBytes(link.id), be32(link.certificates.length), ...link.certificates);
-    }
-    args.push(...input.guests);
-    return VerifiedRoster.decode(this.run("roster", ...args));
+    return VerifiedRoster.decode(this.run("roster", ...rosterArgs(input)));
+  }
+
+  /**
+   * The role someone waiting for a space's key may get (crypto.md §19), or `null`: the role they're
+   * listed with when a current device of an account that has owned the space signed that it added
+   * them with it, no earlier than `notBeforeMs`; otherwise, for someone granted the key before and
+   * not removed since, no more than their latest verified grant. The caller checks the server
+   * still lists them as a member.
+   */
+  waitingRole(roster: RosterInput, waiting: WaitingInput): number | null {
+    const added = waiting.added;
+    const [role] = this.run(
+      "waiting_role",
+      ...rosterArgs(roster),
+      be32(waiting.epoch),
+      uuidBytes(waiting.accountId),
+      Uint8Array.of(waiting.role),
+      be64(waiting.notBeforeMs),
+      Uint8Array.of(waiting.removed ? 1 : 0),
+      Uint8Array.of(added ? 1 : 0),
+      ...(added
+        ? [utf8(added.email), uuidBytes(added.deviceId), be64(added.atMs), added.signature]
+        : []),
+    );
+    return role?.length ? (role[0] ?? null) : null;
+  }
+
+  /**
+   * Every key of a space from epoch 0 to `epoch` (`key`'s), opened down its chain (crypto.md §5).
+   * When this browser already holds the key of an epoch (`known`), the chain must arrive at it.
+   * Fails with `epoch_chain`.
+   */
+  chainBack(
+    key: Uint8Array,
+    spaceId: string,
+    epoch: number,
+    known: { epoch: number; key: Uint8Array } | null,
+    links: { epoch: number; link: Uint8Array }[],
+  ): Uint8Array[] {
+    return this.run(
+      "chain_back",
+      key,
+      uuidBytes(spaceId),
+      be32(epoch),
+      ...(known ? [Uint8Array.of(1), be32(known.epoch), known.key] : [Uint8Array.of(0)]),
+      ...links.flatMap((link) => [be32(link.epoch), link.link]),
+    );
   }
 
   /** Opens an envelope whose author's signing key the roster vouched for (crypto.md §7). */
@@ -941,37 +1032,6 @@ export class WebCore {
       Uint8Array.of(input.role),
       be64(input.signedAtMs),
     );
-  }
-
-  /**
-   * Whether `signPk`, the certified key of a device the caller checked is an owner's, signed that
-   * it added `email` to the space with `role` (crypto.md §19).
-   */
-  memberVerify(input: {
-    spaceId: string;
-    email: string;
-    role: number;
-    deviceId: string;
-    signedAtMs: number;
-    signature: Uint8Array;
-    signPk: Uint8Array;
-  }): boolean {
-    try {
-      this.run(
-        "member_verify",
-        uuidBytes(input.spaceId),
-        utf8(input.email),
-        Uint8Array.of(input.role),
-        uuidBytes(input.deviceId),
-        be64(input.signedAtMs),
-        input.signature,
-        input.signPk,
-      );
-      return true;
-    } catch (error) {
-      if (error instanceof CoreError) return false;
-      throw error;
-    }
   }
 
   /** The twelve groups of five digits two people compare in person (crypto.md §10). */

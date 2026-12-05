@@ -1,17 +1,18 @@
-//! Checking a shared space's roster (crypto.md §17) and pinning the people in it (§17, Pinned
-//! contacts) and its first owner: every account's keys through its rotations, its certified
+//! Checking a shared space's roster (crypto.md §17) against what this computer already trusts, and
+//! pinning the people in it (§17, Pinned contacts), its owners and their keys, and when each
+//! person was last removed (§19): every account's keys through its rotations, its certified
 //! devices, the grants that say who may do what at each epoch, and the links and guests an owner
 //! vouched for.
 
 use std::collections::{BTreeMap, HashMap};
 
-use cilica_crypto::{AccountHistory, AccountPublicKeys, DevicePublicKeys, EncryptionPublicKey, Id, MemberStatement, Role, Roster, RosterPerson, SafetyCode, SigningPublicKey};
+use cilica_crypto::{AccountHistory, AccountPublicKeys, Added, DevicePublicKeys, EncryptionPublicKey, Id, Role, Roster, RosterDevice, RosterPerson, SafetyCode, SigningPublicKey, Waiting};
 use cilica_domain::ServerConnection;
 use cilica_store::Db;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::wire::{GrantRowWire, PendingGrantWire, RosterWire, StatementWire};
+use super::wire::{GrantRowWire, PendingGrantWire, RosterWire};
 use crate::connection::Bytes;
 use crate::error::SyncResult;
 use crate::keys::{account_history_of, crypto_id};
@@ -22,6 +23,10 @@ const CONTACTS_KEY: &str = "server_contact_keys";
 /// The settings-table key for each space's pinned first owner.
 const OWNERS_KEY: &str = "server_space_owners";
 
+/// The settings-table key for when each person was last removed from a space, or had their role
+/// changed, as this computer knows it.
+const DEPARTURES_KEY: &str = "server_share_departures";
+
 // ---------- Verified rosters ---------- //
 
 /// A roster that verified, with what the share dialog and the key wrapping need.
@@ -30,38 +35,34 @@ pub(crate) struct VerifiedRoster {
     pub wire: RosterWire,
     /// Each person's verified keys, by account id.
     pub histories: HashMap<String, AccountHistory>,
-    /// Each certified device's keys and account.
-    pub devices: HashMap<Uuid, (String, DevicePublicKeys)>,
 }
 
 impl VerifiedRoster {
-    /// Checks everything the server listed for `space`, keeping only what verifies.
-    pub fn verify(space: Uuid, wire: RosterWire) -> Self {
-        let space_id = crypto_id(space);
+    /// Checks everything the server listed for `space` against the account keys this computer
+    /// already trusts (`pins`), keeping only what verifies. `None` when the server listed someone
+    /// or a device twice.
+    pub fn verify(space: Uuid, wire: RosterWire, pins: &[(Id, AccountPublicKeys)]) -> Option<Self> {
         let mut histories = HashMap::new();
-        let mut devices = HashMap::new();
         let mut people = Vec::new();
         for person in &wire.people {
             let Ok(account) = Uuid::parse_str(&person.user_id) else { continue };
             let Some(history) = person.keys.as_ref().and_then(|keys| account_history_of(crypto_id(account), keys)) else { continue };
-            let listed: Vec<(Id, Vec<u8>, u32)> = person
+            let devices = person
                 .devices
                 .iter()
                 .filter_map(|device| {
-                    let bytes = device_certificate(crypto_id(account), device.id, &device.sign_pk, &device.enc_pk, device.certified_at_ms, &device.certificate)?;
-                    let keys = history.certify(&bytes, device.generation)?;
-                    devices.insert(device.id, (person.user_id.clone(), keys));
-                    Some((crypto_id(device.id), bytes, device.generation))
+                    let certificate = device_certificate(crypto_id(account), device.id, &device.sign_pk, &device.enc_pk, device.certified_at_ms, &device.certificate)?;
+                    Some(RosterDevice { id: crypto_id(device.id), certificate, generation: device.generation })
                 })
                 .collect();
-            people.push(RosterPerson { account_id: crypto_id(account), history: history.clone(), devices: listed });
+            people.push(RosterPerson { account_id: crypto_id(account), history: history.clone(), devices });
             histories.insert(person.user_id.clone(), history);
         }
         let grants: Vec<Vec<u8>> = wire.grants.iter().filter_map(|grant| grant_bytes(space, grant)).collect();
         let links: Vec<(Id, Vec<Vec<u8>>)> = wire.links.iter().map(|link| (crypto_id(link.id), link.certificates.iter().map(|c| c.0.clone()).collect())).collect();
         let guests: Vec<Vec<u8>> = wire.guests.iter().map(|guest| guest.certificate.0.clone()).collect();
-        let roster = Roster::build(space_id, &people, &grants, &links, &guests);
-        Self { roster, wire, histories, devices }
+        let roster = Roster::build(crypto_id(space), &people, pins, &grants, &links, &guests).ok()?;
+        Some(Self { roster, wire, histories })
     }
 
     /// The owner at the space's current epoch, as the signatures say.
@@ -91,44 +92,45 @@ impl VerifiedRoster {
             .collect()
     }
 
-    /// The role a member waiting for the key may get, if any, and never ownership: the role the
-    /// server lists when a device of someone who has owned the space signed that it added their
-    /// email with it (crypto.md §19); otherwise, for someone the owner already granted the key
-    /// (whose keys changed, say), no more than their latest verified grant said. Anyone else the
-    /// server lists was never added by the owner.
-    pub fn waiting_role(&self, space: Uuid, waiting: &PendingGrantWire) -> Option<Role> {
-        let listed = Role::from_byte(waiting.role).filter(|role| *role < Role::Owner)?;
+    /// The role a member waiting for the key may get, if any (crypto.md §19, [`Roster::waiting_role`]),
+    /// for someone the server still lists as a member, given when they were last removed or had
+    /// their role changed as this computer knows it ([`Departures`]).
+    pub fn waiting_role(&self, space: Uuid, waiting: &PendingGrantWire, departure: Departure) -> Option<Role> {
         let member = self.wire.people.iter().any(|person| person.user_id == waiting.user_id && person.member);
         if !member {
             return None;
         }
-
-        // Added by the owner's device with this role
-        if let (Some(email), Some(added)) = (&waiting.email, &waiting.added)
-            && self.vouches(space, email, listed, added)
-        {
-            return Some(listed);
-        }
-
-        // Granted before, at no more than that role
-        let account = crypto_id(Uuid::parse_str(&waiting.user_id).ok()?);
-        let earlier = self
-            .wire
-            .grants
-            .iter()
-            .filter(|grant| grant.user_id == waiting.user_id && grant.epoch < self.wire.space.epoch)
-            .filter_map(|grant| Some((grant.epoch, self.roster.role(account, grant.epoch)?)))
-            .max_by_key(|(epoch, _)| *epoch)?;
-        Some(listed.min(earlier.1).min(Role::Editor))
+        let added = match (&waiting.email, &waiting.added) {
+            (Some(email), Some(added)) => Some(Added { email, device_id: crypto_id(added.device_id), signed_at_ms: added.at_ms, signature: added.signature.array()? }),
+            _ => None,
+        };
+        let account_id = crypto_id(Uuid::parse_str(&waiting.user_id).ok()?);
+        let role = Role::from_byte(waiting.role)?;
+        self.roster.waiting_role(crypto_id(space), self.wire.space.epoch, &Waiting { account_id, role, added, not_before_ms: departure.at_ms, removed: departure.removed })
     }
 
-    /// Whether a device of someone who has owned `space` signed that it added `email` with `role`.
-    fn vouches(&self, space: Uuid, email: &str, role: Role, added: &StatementWire) -> bool {
-        let Some((account, keys)) = self.devices.get(&added.device_id) else { return false };
-        let Ok(account) = Uuid::parse_str(account) else { return false };
-        let Some(signature) = added.signature.array() else { return false };
-        self.roster.has_owned(crypto_id(account))
-            && MemberStatement::new(crypto_id(space), email, role, crypto_id(added.device_id), added.at_ms, signature).and_then(|statement| statement.verify(&keys.sign)).is_ok()
+    /// The latest epoch at which someone held a verified grant.
+    pub fn last_grant(&self, user: &str) -> Option<u32> {
+        let account = Uuid::parse_str(user).ok()?;
+        self.roster.last_grant(crypto_id(account))
+    }
+
+    /// When someone holds no verified grant at the current epoch but held one before, the latest
+    /// epoch they did: they were removed, left, or wait again after their keys changed.
+    pub fn dropped_after(&self, user: &str) -> Option<u32> {
+        let account = Uuid::parse_str(user).ok()?;
+        self.roster.dropped_after(crypto_id(account), self.wire.space.epoch)
+    }
+
+    /// The certified keys of a device in the roster, and its account.
+    pub fn device(&self, device: Uuid) -> Option<(Uuid, &DevicePublicKeys)> {
+        let (account, keys) = self.roster.device(crypto_id(device))?;
+        Some((Uuid::from_bytes(*account.as_bytes()), keys))
+    }
+
+    /// Every account that has owned the space, by id.
+    pub fn owners(&self) -> Vec<String> {
+        self.roster.owners().into_iter().map(|owner| Uuid::from_bytes(*owner.as_bytes()).to_string()).collect()
     }
 
     /// A person's name as the server lists it, or empty.
@@ -174,7 +176,7 @@ pub(crate) fn safety_code(me: Uuid, mine: &AccountPublicKeys, them: &str, theirs
 // ---------- Pinned contacts ---------- //
 
 /// What this computer pinned for one person.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Pinned {
     /// `sign_pk || enc_pk` as first seen, or as last confirmed.
@@ -207,30 +209,38 @@ impl Contacts {
     }
 
     /// Checks a person's verified keys against the pin: pins them on first sight, follows
-    /// verified rotations quietly, and marks anything else changed.
+    /// verified rotations quietly, and marks anything else changed. Saves only what changed.
     pub async fn check(&self, connection: &ServerConnection, user: &str, history: &AccountHistory) -> SyncResult<Contact> {
         let (current, _) = history.current();
         let mut all = self.load().await?;
         let book = all.entry(book_key(connection)).or_default();
         let entry = book.entry(user.to_string()).or_default();
+        let before = entry.clone();
         let outcome = match pinned_keys(&entry.keys) {
             _ if entry.changed => Contact::Changed,
-            None => {
-                entry.keys = encode(&current);
-                Contact::Trusted
-            }
             Some(pinned) if pinned == current => Contact::Trusted,
-            Some(pinned) if (0..=history.current().1).any(|generation| history.includes(&pinned, generation)) => {
-                entry.keys = encode(&current);
-                Contact::Trusted
-            }
-            Some(_) => {
+            Some(pinned) if !history.reaches(&pinned) => {
                 entry.changed = true;
                 Contact::Changed
             }
+            _ => {
+                entry.keys = encode(&current);
+                Contact::Trusted
+            }
         };
-        self.db.set_json(CONTACTS_KEY, &all).await?;
+        if *entry != before {
+            self.db.set_json(CONTACTS_KEY, &all).await?;
+        }
         Ok(outcome)
+    }
+
+    /// The keys pinned for each of `users` who has a pin, to check a roster against: a person
+    /// whose keys changed without verifying keeps the pin they changed from, so nothing of theirs
+    /// counts until the person confirms.
+    pub async fn pins(&self, connection: &ServerConnection, users: impl Iterator<Item = &str>) -> SyncResult<Vec<(Id, AccountPublicKeys)>> {
+        let all = self.load().await?;
+        let Some(book) = all.get(&book_key(connection)) else { return Ok(Vec::new()) };
+        Ok(users.filter_map(|user| Some((crypto_id(Uuid::parse_str(user).ok()?), pinned_keys(&book.get(user)?.keys)?))).collect())
     }
 
     /// Whether a person's keys are marked changed, without pinning anything.
@@ -281,6 +291,94 @@ impl SpaceOwners {
     }
 }
 
+// ---------- Departures ---------- //
+
+/// When one person was last removed from a space or had their role changed, as this computer
+/// knows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Departure {
+    /// Unix milliseconds: a statement that added them signed before this doesn't count (§19).
+    pub at_ms: u64,
+    /// The epoch of their last grant when this computer removed them or saw they no longer held
+    /// one.
+    after_epoch: Option<u32>,
+    /// This computer removed them after that grant, so it no longer speaks for them.
+    #[serde(default)]
+    pub removed: bool,
+}
+
+/// When each person was last removed from each space or had their role changed, per server and
+/// account (settings key `server_share_departures`): this computer's own removals and role
+/// changes, and the first time it saw someone no longer hold the key they held. So a server can't
+/// bring someone back by listing a statement from before. Nothing here is secret.
+pub(crate) struct Departures {
+    db: Db,
+}
+
+impl Departures {
+    /// Departures kept in `db`.
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+
+    /// When `user` was last removed from `space` or had their role changed, and whether this
+    /// computer removed them after the grant they last held (`dropped_after`, the epoch of that
+    /// grant, when the roster shows them without it). A drop this computer hadn't seen yet is
+    /// noted now.
+    pub async fn since(&self, connection: &ServerConnection, space: Uuid, user: &str, dropped_after: Option<u32>) -> SyncResult<Departure> {
+        let mut all = self.load().await?;
+        let entry = all.entry(book_key(connection)).or_default().entry(departure_key(space, user)).or_default();
+        if dropped_after.is_none() || entry.after_epoch == dropped_after {
+            return Ok(*entry);
+        }
+        *entry = Departure { at_ms: entry.at_ms.max(now_ms()), after_epoch: dropped_after, removed: false };
+        let departure = *entry;
+        self.db.set_json(DEPARTURES_KEY, &all).await?;
+        Ok(departure)
+    }
+
+    /// This computer changed `user`'s role in `space` at `at_ms`.
+    pub async fn record(&self, connection: &ServerConnection, space: Uuid, user: &str, at_ms: u64) -> SyncResult<()> {
+        self.update(connection, space, user, |entry| entry.at_ms = entry.at_ms.max(at_ms)).await
+    }
+
+    /// This computer removed `user` from `space` at `at_ms`, after the grant they last held at
+    /// `last_grant`.
+    pub async fn removed(&self, connection: &ServerConnection, space: Uuid, user: &str, at_ms: u64, last_grant: Option<u32>) -> SyncResult<()> {
+        self.update(connection, space, user, |entry| {
+            entry.at_ms = entry.at_ms.max(at_ms);
+            if last_grant.is_some() {
+                entry.after_epoch = last_grant;
+                entry.removed = true;
+            }
+        })
+        .await
+    }
+
+    /// Changes one person's entry and keeps it.
+    async fn update(&self, connection: &ServerConnection, space: Uuid, user: &str, change: impl FnOnce(&mut Departure)) -> SyncResult<()> {
+        let mut all = self.load().await?;
+        change(all.entry(book_key(connection)).or_default().entry(departure_key(space, user)).or_default());
+        Ok(self.db.set_json(DEPARTURES_KEY, &all).await?)
+    }
+
+    /// Every book of departures.
+    async fn load(&self) -> SyncResult<BTreeMap<String, BTreeMap<String, Departure>>> {
+        Ok(self.db.get_json(DEPARTURES_KEY).await?.unwrap_or_default())
+    }
+}
+
+/// One entry per space and person.
+fn departure_key(space: Uuid, user: &str) -> String {
+    format!("{space} {user}")
+}
+
+/// Now, in Unix milliseconds.
+pub(crate) fn now_ms() -> u64 {
+    u64::try_from(cilica_domain::now().timestamp_millis()).unwrap_or_default()
+}
+
 /// One book per server and account.
 fn book_key(connection: &ServerConnection) -> String {
     format!("{} {}", connection.url, connection.account_id)
@@ -303,7 +401,7 @@ mod tests {
     use cilica_crypto::{AccountBundle, AccountKeys, SpaceKey};
 
     use super::*;
-    use crate::sharing::testing::{Person, roster};
+    use crate::sharing::testing::{Person, roster, roster_wire};
 
     #[test]
     fn only_people_an_owner_added_get_the_key_at_no_more_than_their_role() {
@@ -312,7 +410,7 @@ mod tests {
         let (ann, mia, sam, eve) = (Person::new("ann@example.com"), Person::new("mia@example.com"), Person::new("sam@example.com"), Person::new("eve@example.com"));
         let grants = vec![ann.grant(space, 0, &key, &ann, Role::Owner), ann.grant(space, 0, &key, &mia, Role::Editor)];
         let listed = roster(space, 0, &[(&ann, true, 3), (&mia, true, 2), (&sam, true, 2), (&eve, true, 2)], grants);
-        let role = |waiting: PendingGrantWire| listed.waiting_role(space, &waiting);
+        let role = |waiting: PendingGrantWire| listed.waiting_role(space, &waiting, Departure::default());
 
         // Added by the owner's device, at the role it signed
         assert_eq!(role(sam.waiting(space, 0, 2, Some(ann.added(space, &sam.email, Role::Editor)))), Some(Role::Editor));
@@ -339,13 +437,14 @@ mod tests {
         // Mia's keys changed, so the move to epoch 1 left her waiting; Sam was never granted
         let grants = vec![ann.grant(space, 0, &old, &ann, Role::Owner), ann.grant(space, 0, &old, &mia, Role::Viewer), ann.grant(space, 1, &new, &ann, Role::Owner)];
         let listed = roster(space, 1, &[(&ann, true, 3), (&mia, true, 2), (&sam, true, 2)], grants);
-        assert_eq!(listed.waiting_role(space, &mia.waiting(space, 1, 2, None)), Some(Role::Viewer));
-        assert_eq!(listed.waiting_role(space, &sam.waiting(space, 1, 2, None)), None);
+        assert_eq!(listed.waiting_role(space, &mia.waiting(space, 1, 2, None), Departure::default()), Some(Role::Viewer));
+        assert_eq!(listed.waiting_role(space, &mia.waiting(space, 1, 2, None), Departure { removed: true, ..Departure::default() }), None, "removed here since");
+        assert_eq!(listed.waiting_role(space, &sam.waiting(space, 1, 2, None), Departure::default()), None);
 
         // Removed by the server's say-so: not a member any more
         let grants = vec![ann.grant(space, 0, &old, &ann, Role::Owner), ann.grant(space, 0, &old, &mia, Role::Editor), ann.grant(space, 1, &new, &ann, Role::Owner)];
         let listed = roster(space, 1, &[(&ann, true, 3), (&mia, false, 2)], grants);
-        assert_eq!(listed.waiting_role(space, &mia.waiting(space, 1, 2, Some(ann.added(space, &mia.email, Role::Editor)))), None);
+        assert_eq!(listed.waiting_role(space, &mia.waiting(space, 1, 2, Some(ann.added(space, &mia.email, Role::Editor))), Departure::default()), None);
     }
 
     #[test]
@@ -361,7 +460,84 @@ mod tests {
         ];
         let listed = roster(space, 1, &[(&mia, true, 3), (&ann, true, 2), (&sam, true, 1)], grants);
         assert_eq!(listed.owner().as_deref(), Some(mia.user().as_str()));
-        assert_eq!(listed.waiting_role(space, &sam.waiting(space, 1, 1, Some(ann.added(space, &sam.email, Role::Viewer)))), Some(Role::Viewer));
+        assert_eq!(listed.waiting_role(space, &sam.waiting(space, 1, 1, Some(ann.added(space, &sam.email, Role::Viewer))), Departure::default()), Some(Role::Viewer));
+    }
+
+    #[test]
+    fn the_server_cant_list_the_owner_again_or_with_keys_of_its_own() {
+        let space = Uuid::now_v7();
+        let key = SpaceKey::generate();
+        let (ann, mia, eve) = (Person::new("ann@example.com"), Person::new("mia@example.com"), Person::new("eve@example.com"));
+        let grants = vec![ann.grant(space, 0, &key, &ann, Role::Owner), ann.grant(space, 0, &key, &mia, Role::Editor)];
+
+        // Ann a second time, with keys and a device the server made, which says it added Eve
+        let mut fake = Person::new("ann@example.com");
+        fake.id = ann.id;
+        let added = fake.added(space, &eve.email, Role::Editor);
+        let people = [(&ann, true, 3), (&fake, true, 3), (&mia, true, 2), (&eve, true, 2)];
+        assert!(VerifiedRoster::verify(space, roster_wire(0, &people, grants.clone()), &[]).is_none());
+
+        // Ann once, with the server's keys: refused where her keys are pinned (her own computer,
+        // or anyone who saw her before), so the fake device vouches for nobody
+        let people = [(&fake, true, 3), (&mia, true, 2), (&eve, true, 2)];
+        let pins = [(crypto_id(ann.id), ann.keys.public_keys())];
+        let listed = VerifiedRoster::verify(space, roster_wire(0, &people, grants), &pins).unwrap();
+        assert_eq!(listed.owner(), None);
+        assert_eq!(listed.waiting_role(space, &eve.waiting(space, 0, 2, Some(added)), Departure::default()), None);
+    }
+
+    #[test]
+    fn a_statement_from_before_a_removal_adds_nobody() {
+        let space = Uuid::now_v7();
+        let key = SpaceKey::generate();
+        let (ann, sam) = (Person::new("ann@example.com"), Person::new("sam@example.com"));
+        let grants = vec![ann.grant(space, 0, &key, &ann, Role::Owner)];
+        let people = [(&ann, true, 3), (&sam, true, 2)];
+        let waiting = || sam.waiting(space, 0, 2, Some(ann.added(space, &sam.email, Role::Editor)));
+        let listed = roster(space, 0, &people, grants.clone());
+        assert_eq!(listed.waiting_role(space, &waiting(), Departure::default()), Some(Role::Editor));
+        assert_eq!(listed.waiting_role(space, &waiting(), Departure { at_ms: waiting().added.unwrap().at_ms + 1, ..Departure::default() }), None, "signed before Sam was last removed");
+    }
+
+    #[tokio::test]
+    async fn departures_note_this_computers_removals_and_the_first_sight_of_each_drop() {
+        let departures = Departures::new(Db::open_in_memory().await.unwrap());
+        let space = Uuid::now_v7();
+        let server = connection();
+        let since = |dropped_after: Option<u32>| departures.since(&server, space, "sam", dropped_after);
+        assert_eq!(since(None).await.unwrap(), Departure::default());
+
+        // A role changed here
+        departures.record(&connection(), space, "sam", 40).await.unwrap();
+        assert_eq!(since(None).await.unwrap().at_ms, 40);
+
+        // Seen without the grant held at epoch 2: noted once, now
+        let seen = since(Some(2)).await.unwrap();
+        assert!(seen.at_ms >= now_ms() - 60_000 && !seen.removed);
+        assert_eq!(since(Some(2)).await.unwrap(), seen);
+        assert_eq!(departures.since(&connection(), Uuid::now_v7(), "sam", None).await.unwrap(), Departure::default(), "each space has its own");
+
+        // An older change never moves it back
+        departures.record(&connection(), space, "sam", 41).await.unwrap();
+        assert_eq!(since(None).await.unwrap(), seen);
+
+        // Removed here after their grant at epoch 3: that grant no longer speaks for them, until
+        // they're seen without a later one
+        departures.removed(&connection(), space, "sam", seen.at_ms + 5, Some(3)).await.unwrap();
+        let removed = since(Some(3)).await.unwrap();
+        assert_eq!((removed.at_ms, removed.removed), (seen.at_ms + 5, true));
+        assert!(!since(Some(4)).await.unwrap().removed);
+    }
+
+    #[tokio::test]
+    async fn pins_are_listed_for_the_people_asked_about() {
+        let contacts = Contacts::new(Db::open_in_memory().await.unwrap());
+        let (sam, eve) = (Uuid::now_v7(), Uuid::now_v7());
+        let keys = AccountKeys::generate().public_keys();
+        contacts.trust(&connection(), &sam.to_string(), &keys).await.unwrap();
+        let (sam_text, eve_text) = (sam.to_string(), eve.to_string());
+        let pins = contacts.pins(&connection(), [sam_text.as_str(), eve_text.as_str()].into_iter()).await.unwrap();
+        assert_eq!(pins, vec![(crypto_id(sam), keys)]);
     }
 
     /// A connection to pin contacts under.

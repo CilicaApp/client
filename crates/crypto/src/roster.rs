@@ -5,9 +5,13 @@
 //!
 //! - An account's keys at each generation follow from its rotation statements (§15), starting
 //!   from the keys the first statement moved from (or the published keys when it never rotated),
-//!   and must end at the published keys. A pinned key must be on that path.
+//!   and must end at the published keys. Keys this device pinned for the account (its own, a
+//!   contact's, a space's owner's) must be on that path, or nothing of the account's counts.
+//! - A roster lists each account once and each device once; one that lists either twice is the
+//!   server's doing and verifies nothing.
 //! - A device counts for an account when its certificate verifies under the account's keys of the
-//!   generation it names.
+//!   generation it names. It's current while that's the account's current generation: a removal
+//!   the server lists is unsigned, so it counts for nothing here.
 //! - Epoch 0's owner grant is signed by a device of the account it's for. Each later epoch's owner
 //!   grant is signed by a device of the previous epoch's owner. Every other grant at epoch `n` is
 //!   signed by a device of the owner at `n` or `n - 1` (the outgoing owner signs the epoch that
@@ -15,18 +19,22 @@
 //! - An epoch whose owner grants that qualify name more than one account verifies nothing, and
 //!   neither does any epoch after it: a space has one owner at a time.
 //! - A link counts when one of its certificates is signed by a device of any owner the space has
-//!   had; its guests count when their certificate is signed by the link's key.
+//!   had; its guests count when their certificate is signed by the link's key, and their guest id
+//!   is nobody else's: not a listed device's, nor another guest's.
 //! - An account with more than one grant at an epoch has the highest role among them: a role is
 //!   raised with another grant at the same epoch, and lowered only by moving to a new epoch, so
 //!   what someone wrote before stays theirs to have written.
 //! - Content at epoch `n` may be written by a device of an account whose grant at `n` is editor or
 //!   owner, or by a guest of a link certified to edit. Presence may come from any member or guest.
+//! - Someone waiting for the key gets it (§19) at the role a current device of an account that has
+//!   owned the space signed it added them with, unless that statement is older than their latest
+//!   removal or role change; or, when they held a grant before, at no more than its role.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{
-    AccountPublicKeys, AccountRotation, DeviceCertificate, DevicePublicKeys, EncryptionPublicKey, GuestCertificate, Id, LinkCertificate, Result, Role, SigningPublicKey,
-    SpaceKeyGrant,
+    AccountPublicKeys, AccountRotation, DeviceCertificate, DevicePublicKeys, EncryptionPublicKey, GuestCertificate, Id, LinkCertificate, MemberStatement, Result, Role,
+    SigningPublicKey, SpaceKeyGrant,
 };
 
 // ---------- Account history ---------- //
@@ -76,6 +84,12 @@ impl AccountHistory {
         self.at(generation) == Some(pinned)
     }
 
+    /// Whether `pinned` keys are this account's at some generation on its path, wherever they
+    /// were first seen.
+    pub fn reaches(&self, pinned: &AccountPublicKeys) -> bool {
+        self.generations.contains(pinned)
+    }
+
     /// A device's keys when its certificate (§1, the encoded 168 bytes) verifies under the
     /// account's keys of `generation`.
     pub fn certify(&self, certificate: &[u8], generation: u32) -> Option<DevicePublicKeys> {
@@ -94,12 +108,21 @@ fn keys_from(bytes: &[u8]) -> Option<AccountPublicKeys> {
 
 // ---------- Roster ---------- //
 
+/// One of an account's devices as a roster lists it.
+#[derive(Debug, Clone)]
+pub struct RosterDevice {
+    pub id: Id,
+    /// Its encoded certificate (§1).
+    pub certificate: Vec<u8>,
+    /// The generation of the account's keys that signed the certificate.
+    pub generation: u32,
+}
+
 /// One account in a space's roster: its verified history and its devices' certificates.
 pub struct RosterPerson {
     pub account_id: Id,
     pub history: AccountHistory,
-    /// Each device's id, encoded certificate and the generation that signed it.
-    pub devices: Vec<(Id, Vec<u8>, u32)>,
+    pub devices: Vec<RosterDevice>,
 }
 
 /// Someone allowed to sign content or presence in a space.
@@ -112,29 +135,81 @@ pub struct Author {
     pub link: Option<(Id, Role)>,
 }
 
+/// A device whose certificate verified, with the account it belongs to.
+#[derive(Debug, Clone)]
+struct Certified {
+    account: Id,
+    keys: DevicePublicKeys,
+    /// Certified at the account's current generation (§15).
+    current: bool,
+}
+
+/// An owner's device saying it added someone with a role (§19), as the server keeps it.
+#[derive(Debug, Clone, Copy)]
+pub struct Added<'a> {
+    /// The email the entry lists for them.
+    pub email: &'a str,
+    pub device_id: Id,
+    pub signed_at_ms: u64,
+    pub signature: [u8; 64],
+}
+
+/// Someone the server lists as waiting for a space's key at its current epoch (§19).
+#[derive(Debug, Clone, Copy)]
+pub struct Waiting<'a> {
+    pub account_id: Id,
+    /// The role the server lists for them.
+    pub role: Role,
+    /// The statement the server kept, if any.
+    pub added: Option<Added<'a>>,
+    /// Their latest removal or role change this device knows of, in Unix milliseconds: a
+    /// statement signed before it doesn't bring them back.
+    pub not_before_ms: u64,
+    /// This device removed them after their latest grant, so that grant no longer speaks for
+    /// them: only a statement signed since does.
+    pub removed: bool,
+}
+
 /// A shared space's verified roster (§17).
 #[derive(Debug, Clone, Default)]
 pub struct Roster {
     owners: BTreeMap<u32, Id>,
     roles: HashMap<(Id, u32), Role>,
     authors: HashMap<Id, Author>,
+    devices: HashMap<Id, Certified>,
 }
 
 impl Roster {
-    /// Builds the roster from what the server listed, keeping only what verifies. `grants` are
-    /// encoded grants (§4), `links` each link's id with every certificate it has had, `guests`
-    /// encoded guest certificates.
-    pub fn build(space_id: Id, people: &[RosterPerson], grants: &[Vec<u8>], links: &[(Id, Vec<Vec<u8>>)], guests: &[Vec<u8>]) -> Self {
-        // Every certified device, by id, with its account
-        let mut devices: HashMap<Id, (Id, DevicePublicKeys)> = HashMap::new();
+    /// Builds the roster from what the server listed, keeping only what verifies. `pins` are the
+    /// account keys this device already trusts (its own account's, its contacts', a space's
+    /// owner's), `grants` encoded grants (§4), `links` each link's id with every certificate it
+    /// has had, `guests` encoded guest certificates. Fails with [`crate::Error::Roster`] when the
+    /// server lists an account or a device more than once.
+    pub fn build(space_id: Id, people: &[RosterPerson], pins: &[(Id, AccountPublicKeys)], grants: &[Vec<u8>], links: &[(Id, Vec<Vec<u8>>)], guests: &[Vec<u8>]) -> Result<Self> {
+        // Each account and each device once
+        let mut accounts = BTreeSet::new();
+        let mut listed = BTreeSet::new();
         for person in people {
-            for (device, certificate, generation) in &person.devices {
-                if let Some(keys) = person.history.certify(certificate, *generation) {
-                    devices.insert(*device, (person.account_id, keys));
+            if !accounts.insert(person.account_id) || !person.devices.iter().all(|device| listed.insert(device.id)) {
+                return Err(crate::Error::Roster);
+            }
+        }
+
+        // Every certified device, by id, of an account whose keys reach what's pinned for it
+        let mut roster = Self::default();
+        for person in people {
+            if pins.iter().any(|(account, pinned)| *account == person.account_id && !person.history.reaches(pinned)) {
+                continue;
+            }
+            let (_, generation) = person.history.current();
+            for device in &person.devices {
+                if let Some(keys) = person.history.certify(&device.certificate, device.generation) {
+                    let current = device.generation == generation;
+                    roster.devices.insert(device.id, Certified { account: person.account_id, keys, current });
                 }
             }
         }
-        let signed_by = |grant: &SpaceKeyGrant, account: Id| devices.get(&grant.granter_device_id()).is_some_and(|(owner, keys)| *owner == account && grant.verify(keys));
+        let signed_by = |grant: &SpaceKeyGrant, account: Id| roster.devices.get(&grant.granter_device_id()).is_some_and(|device| device.account == account && grant.verify(&device.keys));
 
         // Grants by epoch, for this space only
         let mut by_epoch: BTreeMap<u32, Vec<SpaceKeyGrant>> = BTreeMap::new();
@@ -147,7 +222,8 @@ impl Roster {
         }
 
         // Owners epoch by epoch (exactly one each), then everyone else's roles
-        let mut roster = Self::default();
+        let mut owners_by_epoch = BTreeMap::new();
+        let mut roles = HashMap::new();
         let mut previous: Option<Id> = None;
         for (epoch, grants) in &by_epoch {
             let mut owners: BTreeSet<Id> = grants
@@ -165,22 +241,24 @@ impl Roster {
                 break;
             }
             let Some(owner) = owners.pop_first().or(previous) else { break };
-            roster.owners.insert(*epoch, owner);
+            owners_by_epoch.insert(*epoch, owner);
             for grant in grants {
                 let valid = signed_by(grant, owner) || previous.is_some_and(|before| signed_by(grant, before));
                 let role = if grant.member_account_id() == owner { Role::Owner } else { grant.role().min(Role::Editor) };
                 if valid {
-                    let held = roster.roles.entry((grant.member_account_id(), *epoch)).or_insert(role);
+                    let held = roles.entry((grant.member_account_id(), *epoch)).or_insert(role);
                     *held = (*held).max(role);
                 }
             }
             previous = Some(owner);
         }
+        roster.owners = owners_by_epoch;
+        roster.roles = roles;
 
         // Devices of anyone who held a grant are authors (what they may do is per epoch)
-        for (id, (account, keys)) in &devices {
-            if roster.roles.keys().any(|(member, _)| member == account) {
-                roster.authors.insert(*id, Author { sign: keys.sign, account_id: Some(*account), link: None });
+        for (id, device) in &roster.devices {
+            if roster.roles.keys().any(|(member, _)| *member == device.account) {
+                roster.authors.insert(*id, Author { sign: device.keys.sign, account_id: Some(device.account), link: None });
             }
         }
 
@@ -192,21 +270,27 @@ impl Roster {
                 if cert.link_id() != *link_id {
                     continue;
                 }
-                let Some(granter) = devices.get(&cert.granter_device_id()).filter(|(account, _)| roster.has_owned(*account)) else { continue };
-                if let Ok((role, sign)) = cert.verify(space_id, &granter.1) {
+                let Some(granter) = roster.devices.get(&cert.granter_device_id()).filter(|device| roster.has_owned(device.account)) else { continue };
+                if let Ok((role, sign)) = cert.verify(space_id, &granter.keys) {
                     let entry = link_keys.entry(*link_id).or_insert((role, sign));
                     entry.0 = entry.0.max(role);
                 }
             }
         }
-        for bytes in guests {
-            let Ok(cert) = GuestCertificate::from_bytes(bytes) else { continue };
+
+        // A guest whose id is a listed device's or another guest's never stands in for either
+        let certificates: Vec<GuestCertificate> = guests.iter().filter_map(|bytes| GuestCertificate::from_bytes(bytes).ok()).collect();
+        for cert in &certificates {
+            let id = cert.guest_id();
+            if listed.contains(&id) || certificates.iter().filter(|other| other.guest_id() == id).count() > 1 {
+                continue;
+            }
             let Some((role, link_key)) = link_keys.get(&cert.link_id()) else { continue };
             if let Ok(sign) = cert.verify(space_id, cert.link_id(), link_key) {
-                roster.authors.insert(cert.guest_id(), Author { sign, account_id: None, link: Some((cert.link_id(), *role)) });
+                roster.authors.insert(id, Author { sign, account_id: None, link: Some((cert.link_id(), *role)) });
             }
         }
-        roster
+        Ok(roster)
     }
 
     /// The owner at an epoch.
@@ -220,9 +304,75 @@ impl Roster {
         self.owners.values().any(|owner| *owner == account_id)
     }
 
+    /// Every account that has owned the space, oldest first.
+    pub fn owners(&self) -> Vec<Id> {
+        let mut seen = Vec::new();
+        for owner in self.owners.values() {
+            if !seen.contains(owner) {
+                seen.push(*owner);
+            }
+        }
+        seen
+    }
+
     /// An account's verified role at an epoch.
     pub fn role(&self, account_id: Id, epoch: u32) -> Option<Role> {
         self.roles.get(&(account_id, epoch)).copied()
+    }
+
+    /// The latest epoch at which `account_id` held a verified grant.
+    pub fn last_grant(&self, account_id: Id) -> Option<u32> {
+        self.roles.keys().filter(|(account, _)| *account == account_id).map(|(_, at)| *at).max()
+    }
+
+    /// When `account_id` holds no verified grant at `epoch` but held one before, the latest epoch
+    /// they did: they were removed, left, or wait again after their keys changed.
+    pub fn dropped_after(&self, account_id: Id, epoch: u32) -> Option<u32> {
+        if self.role(account_id, epoch).is_some() {
+            return None;
+        }
+        self.roles.keys().filter(|(account, at)| *account == account_id && *at < epoch).map(|(_, at)| *at).max()
+    }
+
+    /// The certified keys of a listed device, and its account.
+    pub fn device(&self, device_id: Id) -> Option<(Id, &DevicePublicKeys)> {
+        self.devices.get(&device_id).map(|device| (device.account, &device.keys))
+    }
+
+    /// The role someone waiting for the key at `epoch` (the current one) may get, if any, and
+    /// never ownership (§19): the role they're listed with when a current device of an account
+    /// that has owned the space signed that it added their email with it, no earlier than their
+    /// latest removal or role change; otherwise, for someone granted the key before (whose keys
+    /// changed, say) and not removed since, no more than their latest verified grant said, nor
+    /// editor. Whoever reads the list also checks the server still lists them as a member.
+    pub fn waiting_role(&self, space_id: Id, epoch: u32, waiting: &Waiting<'_>) -> Option<Role> {
+        if waiting.role >= Role::Owner {
+            return None;
+        }
+
+        // Added by a current device of an owner, with this role, since they were last removed
+        if let Some(added) = waiting.added
+            && self.vouches(space_id, waiting.role, &added, waiting.not_before_ms)
+        {
+            return Some(waiting.role);
+        }
+
+        // Granted before and not removed since, at no more than that role
+        if waiting.removed {
+            return None;
+        }
+        let earlier = self.roles.iter().filter(|((account, at), _)| *account == waiting.account_id && *at < epoch).max_by_key(|((_, at), _)| *at).map(|(_, role)| *role)?;
+        Some(waiting.role.min(earlier).min(Role::Editor))
+    }
+
+    /// Whether a current device of someone who has owned the space signed that it added `email`
+    /// with `role`, no earlier than `not_before_ms`.
+    fn vouches(&self, space_id: Id, role: Role, added: &Added<'_>, not_before_ms: u64) -> bool {
+        if added.signed_at_ms < not_before_ms {
+            return false;
+        }
+        let Some(device) = self.devices.get(&added.device_id).filter(|device| device.current && self.has_owned(device.account)) else { return false };
+        MemberStatement::new(space_id, added.email, role, added.device_id, added.signed_at_ms, added.signature).and_then(|statement| statement.verify(&device.keys.sign)).is_ok()
     }
 
     /// The key to check content (updates, snapshots, records) at `epoch` against, when `author`
@@ -246,7 +396,7 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AccountBundle, AccountKeys, DeviceKeys, LinkSecret, SpaceEpoch, SpaceKey};
+    use crate::{AccountBundle, AccountKeys, DeviceKeys, Error, LinkSecret, SpaceEpoch, SpaceKey};
 
     fn id(byte: u8) -> Id {
         Id::from_bytes([byte; 16])
@@ -269,8 +419,11 @@ mod tests {
             RosterPerson {
                 account_id: self.account,
                 history: AccountHistory::verify(self.account, &[], &self.keys.public_keys(), 0).unwrap(),
-                devices: vec![(self.device, cert.to_bytes(), 0)],
+                devices: vec![RosterDevice { id: self.device, certificate: cert.to_bytes(), generation: 0 }],
             }
+        }
+        fn pin(&self) -> (Id, AccountPublicKeys) {
+            (self.account, self.keys.public_keys())
         }
         fn grant(&self, space: Id, epoch: u32, to: &Someone, role: Role) -> Vec<u8> {
             self.device_keys.grant_space_key(self.device, &SpaceKey::generate(), SpaceEpoch::new(space, epoch), to.account, &to.keys.public_keys(), role).to_bytes()
@@ -311,7 +464,7 @@ mod tests {
             editor.grant(space, 2, &owner, Role::Editor),
         ];
         let people = [owner.person(), editor.person(), viewer.person(), stranger.person()];
-        let roster = Roster::build(space, &people, &grants, &[], &[]);
+        let roster = Roster::build(space, &people, &[], &grants, &[], &[]).unwrap();
         assert_eq!(roster.owner(0), Some(owner.account));
         assert_eq!(roster.owner(1), Some(editor.account));
         assert_eq!(roster.owner(2), Some(editor.account));
@@ -332,7 +485,7 @@ mod tests {
         let owned = owner.grant(space, 0, &owner, Role::Owner);
         let (viewer, editor) = (owner.grant(space, 0, &member, Role::Viewer), owner.grant(space, 0, &member, Role::Editor));
         for grants in [vec![owned.clone(), viewer.clone(), editor.clone()], vec![owned.clone(), editor.clone(), viewer.clone()]] {
-            let roster = Roster::build(space, &people, &grants, &[], &[]);
+            let roster = Roster::build(space, &people, &[], &grants, &[], &[]).unwrap();
             assert_eq!(roster.role(member.account, 0), Some(Role::Editor));
             assert!(roster.writer(member.device, 0).is_some());
         }
@@ -346,7 +499,7 @@ mod tests {
 
         // Epoch 0: an account the server controls lists its own self-signed owner grant first
         let grants = vec![server.grant(space, 0, &server, Role::Owner), owner.grant(space, 0, &owner, Role::Owner), owner.grant(space, 0, &editor, Role::Editor)];
-        let roster = Roster::build(space, &people, &grants, &[], &[]);
+        let roster = Roster::build(space, &people, &[], &grants, &[], &[]).unwrap();
         assert_eq!(roster.owner(0), None);
         assert!(roster.writer(editor.device, 0).is_none());
         assert!(roster.writer(server.device, 0).is_none());
@@ -359,7 +512,7 @@ mod tests {
             owner.grant(space, 1, &editor, Role::Owner),
             owner.grant(space, 2, &owner, Role::Owner),
         ];
-        let roster = Roster::build(space, &people, &grants, &[], &[]);
+        let roster = Roster::build(space, &people, &[], &grants, &[], &[]).unwrap();
         assert_eq!(roster.owner(0), Some(owner.account));
         assert!(roster.writer(editor.device, 0).is_some());
         assert_eq!((roster.owner(1), roster.owner(2)), (None, None));
@@ -379,13 +532,123 @@ mod tests {
             link_key.certify_guest(space, id(5), id(7), &guest.public_keys().sign, 1).to_bytes(),
             link_key.certify_guest(space, id(6), id(8), &guest.public_keys().sign, 1).to_bytes(),
         ];
-        let roster = Roster::build(space, &[owner.person(), editor.person()], &grants, &[(id(5), vec![by_owner]), (id(6), vec![by_editor])], &guests);
+        let roster = Roster::build(space, &[owner.person(), editor.person()], &[], &grants, &[(id(5), vec![by_owner]), (id(6), vec![by_editor])], &guests).unwrap();
         assert_eq!(roster.writer(id(7), 3), Some(&guest.public_keys().sign));
         assert!(roster.writer(id(8), 0).is_none(), "only owners certify links");
         // A view link's guest may be present but not write
         let view = owner.device_keys.certify_link(owner.device, space, id(5), Role::Viewer, &link_key.public_key()).to_bytes();
-        let roster = Roster::build(space, &[owner.person()], &grants[..1], &[(id(5), vec![view])], &guests[..1]);
+        let roster = Roster::build(space, &[owner.person()], &[], &grants[..1], &[(id(5), vec![view])], &guests[..1]).unwrap();
         assert!(roster.writer(id(7), 0).is_none());
         assert!(roster.present(id(7)).is_some());
+    }
+
+    #[test]
+    fn a_roster_listing_someone_or_a_device_twice_verifies_nothing() {
+        let space = id(9);
+        let owner = Someone::new(1, 11);
+        let grants = vec![owner.grant(space, 0, &owner, Role::Owner)];
+
+        // The owner listed a second time, with keys and a device of the server's own
+        let mut impostor = Someone::new(1, 21);
+        impostor.account = owner.account;
+        assert_eq!(Roster::build(space, &[owner.person(), impostor.person()], &[], &grants, &[], &[]).unwrap_err(), Error::Roster);
+
+        // One device listed under two accounts
+        let mut other = Someone::new(2, 11);
+        other.device = owner.device;
+        assert_eq!(Roster::build(space, &[owner.person(), other.person()], &[], &grants, &[], &[]).unwrap_err(), Error::Roster);
+    }
+
+    #[test]
+    fn an_account_whose_keys_dont_reach_the_pin_counts_for_nothing() {
+        let space = id(9);
+        let (owner, editor) = (Someone::new(1, 11), Someone::new(2, 12));
+        let grants = vec![owner.grant(space, 0, &owner, Role::Owner), owner.grant(space, 0, &editor, Role::Editor)];
+        let pinned = Roster::build(space, &[owner.person(), editor.person()], &[owner.pin(), editor.pin()], &grants, &[], &[]).unwrap();
+        assert_eq!(pinned.owner(0), Some(owner.account));
+
+        // The server lists the owner with keys and a device of its own, which sign an owner grant
+        let mut swapped = Someone::new(1, 21);
+        swapped.account = owner.account;
+        let forged = vec![swapped.grant(space, 0, &swapped, Role::Owner), swapped.grant(space, 0, &Someone::new(3, 13), Role::Editor)];
+        let roster = Roster::build(space, &[swapped.person(), editor.person()], &[owner.pin()], &forged, &[], &[]).unwrap();
+        assert_eq!(roster.owner(0), None, "the pinned owner's keys aren't the listed ones");
+        assert!(roster.device(swapped.device).is_none());
+        // Without a pin (first sight) the same roster would verify
+        assert!(Roster::build(space, &[swapped.person(), editor.person()], &[], &forged, &[], &[]).unwrap().owner(0).is_some());
+    }
+
+    #[test]
+    fn a_guest_never_stands_in_for_a_member_device_or_another_guest() {
+        let space = id(9);
+        let (owner, editor) = (Someone::new(1, 11), Someone::new(2, 12));
+        let grants = vec![owner.grant(space, 0, &owner, Role::Owner), owner.grant(space, 0, &editor, Role::Editor)];
+        let link_key = LinkSecret::generate().signing_key(space);
+        let link = owner.device_keys.certify_link(owner.device, space, id(5), Role::Editor, &link_key.public_key()).to_bytes();
+        let guest = DeviceKeys::generate();
+        let guests = vec![
+            // A guest claiming the editor's device id
+            link_key.certify_guest(space, id(5), editor.device, &guest.public_keys().sign, 1).to_bytes(),
+            // Two guests with one id
+            link_key.certify_guest(space, id(5), id(7), &guest.public_keys().sign, 1).to_bytes(),
+            link_key.certify_guest(space, id(5), id(7), &DeviceKeys::generate().public_keys().sign, 2).to_bytes(),
+            link_key.certify_guest(space, id(5), id(8), &guest.public_keys().sign, 1).to_bytes(),
+        ];
+        let roster = Roster::build(space, &[owner.person(), editor.person()], &[], &grants, &[(id(5), vec![link])], &guests).unwrap();
+        assert_eq!(roster.writer(editor.device, 0), Some(&editor.device_keys.public_keys().sign), "the member keeps their device");
+        assert_eq!(roster.present(editor.device).and_then(|author| author.account_id), Some(editor.account));
+        assert!(roster.present(id(7)).is_none());
+        assert_eq!(roster.writer(id(8), 0), Some(&guest.public_keys().sign));
+    }
+
+    #[test]
+    fn only_a_current_owner_device_adds_people_and_never_before_they_were_last_removed() {
+        let space = id(9);
+        let (owner, sam) = (Someone::new(1, 11), Someone::new(2, 12));
+        let grants = vec![owner.grant(space, 0, &owner, Role::Owner)];
+        let statement = |by: &Someone, role: Role, at: u64| {
+            let signed = by.device_keys.sign_member(by.device, space, "sam@example.com", role, at).unwrap();
+            Added { email: "sam@example.com", device_id: by.device, signed_at_ms: at, signature: signed.signature() }
+        };
+        let waiting = |added: Added<'static>, not_before_ms: u64| Waiting { account_id: sam.account, role: Role::Editor, added: Some(added), not_before_ms, removed: false };
+        let roster = Roster::build(space, &[owner.person(), sam.person()], &[], &grants, &[], &[]).unwrap();
+        assert_eq!(roster.waiting_role(space, 0, &waiting(statement(&owner, Role::Editor, 50), 0)), Some(Role::Editor));
+        assert_eq!(roster.waiting_role(space, 0, &waiting(statement(&owner, Role::Editor, 50), 50)), Some(Role::Editor));
+
+        // A statement older than their latest removal or role change
+        assert_eq!(roster.waiting_role(space, 0, &waiting(statement(&owner, Role::Editor, 50), 51)), None);
+        // Not signed for the role listed, or by someone who never owned the space
+        assert_eq!(roster.waiting_role(space, 0, &waiting(statement(&owner, Role::Viewer, 50), 0)), None);
+        assert_eq!(roster.waiting_role(space, 0, &waiting(statement(&sam, Role::Editor, 50), 0)), None);
+
+        // A device the owner removed: still certified at the generation before their keys rotated
+        let first = AccountBundle::first(owner.account, AccountKeys::generate(), None);
+        let (second, rotation) = first.rotate(owner.account);
+        let previous = [first.keys.public_keys().sign.to_bytes(), first.keys.public_keys().enc.to_bytes()].concat();
+        let history = AccountHistory::verify(owner.account, &[(rotation.to_bytes(), previous)], &second.keys.public_keys(), 1).unwrap();
+        let certificate = first.keys.certify_device(owner.account, owner.device, &owner.device_keys.public_keys(), 1).to_bytes();
+        let left_behind = RosterPerson { account_id: owner.account, history, devices: vec![RosterDevice { id: owner.device, certificate, generation: 0 }] };
+        let stale = Roster::build(space, &[left_behind, sam.person()], &[], &grants, &[], &[]).unwrap();
+        assert_eq!(stale.owner(0), Some(owner.account), "what it signed before still counts");
+        assert_eq!(stale.waiting_role(space, 0, &waiting(statement(&owner, Role::Editor, 50), 0)), None);
+    }
+
+    #[test]
+    fn someone_granted_before_waits_for_no_more_than_their_last_grant() {
+        let space = id(9);
+        let (owner, mia) = (Someone::new(1, 11), Someone::new(2, 12));
+        let grants = vec![owner.grant(space, 0, &owner, Role::Owner), owner.grant(space, 0, &mia, Role::Viewer), owner.grant(space, 1, &owner, Role::Owner)];
+        let roster = Roster::build(space, &[owner.person(), mia.person()], &[], &grants, &[], &[]).unwrap();
+        let waiting = Waiting { account_id: mia.account, role: Role::Editor, added: None, not_before_ms: 0, removed: false };
+        assert_eq!(roster.waiting_role(space, 1, &waiting), Some(Role::Viewer));
+        assert_eq!(roster.dropped_after(mia.account, 1), Some(0));
+        assert_eq!(roster.dropped_after(owner.account, 1), None);
+        assert_eq!(roster.dropped_after(id(3), 1), None);
+        assert_eq!(roster.waiting_role(space, 1, &Waiting { account_id: id(3), ..waiting }), None);
+        assert_eq!(roster.waiting_role(space, 1, &Waiting { role: Role::Owner, ..waiting }), None);
+        assert_eq!(roster.last_grant(mia.account), Some(0));
+
+        // Removed since that grant: only a statement brings them back
+        assert_eq!(roster.waiting_role(space, 1, &Waiting { removed: true, ..waiting }), None);
     }
 }
