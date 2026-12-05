@@ -77,9 +77,14 @@ describe("the web core against the crypto vectors", () => {
   });
 
   it("opens the bundle sealed to the password's certified key", () => {
-    const v = vector("password");
+    const v = vector("password_endorsed");
     const bundle = hex(v.bundle);
     const expected = core.publicKeys(core.bundleOpen(bundle).accountSecret);
+    const endorsement = {
+      generation: Number(v.endorsement_generation),
+      signature: hex(v.endorsement),
+      keys: expected,
+    };
     const input = {
       exportKey: hex(v.export_key),
       accountId: uuid(v.account_id),
@@ -87,14 +92,39 @@ describe("the web core against the crypto vectors", () => {
       wrap: hex(v.wrap),
       expected,
       generation: 0,
+      endorsement,
     };
-    expect(core.passwordOpen(input)).toEqual(bundle);
+    expect(core.passwordOpen(input)).toEqual({ bundle, current: true });
     expect(() => core.passwordOpen({ ...input, exportKey: new Uint8Array(64).fill(6) })).toThrow(
       new CoreError("account_keys"),
     );
     expect(() => core.passwordOpen({ ...input, expected: core.deviceNew() })).toThrow(
       new CoreError("certificate"),
     );
+
+    // Not without the password's endorsement of these keys
+    expect(() => core.passwordOpen({ ...input, endorsement: undefined })).toThrow(
+      new CoreError("password_endorsement"),
+    );
+    const other = { ...endorsement, keys: core.deviceNew() };
+    expect(() => core.passwordOpen({ ...input, endorsement: other })).toThrow(
+      new CoreError("password_endorsement"),
+    );
+  });
+
+  it("opens a password unlock from before endorsements without one", () => {
+    const v = vector("password");
+    const bundle = hex(v.bundle);
+    const expected = core.publicKeys(core.bundleOpen(bundle).accountSecret);
+    const opened = core.passwordOpen({
+      exportKey: hex(v.export_key),
+      accountId: uuid(v.account_id),
+      certificate: hex(v.certificate),
+      wrap: hex(v.wrap),
+      expected,
+      generation: 0,
+    });
+    expect(opened).toEqual({ bundle, current: false });
   });
 
   it("opens the recovery wrap and catches a typo before anything else", () => {

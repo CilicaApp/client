@@ -508,9 +508,10 @@ export class Keys {
   }
 
   /**
-   * Opens the bundle sealed to the password's key, after checking the account certified that key,
-   * then registers this browser with it. When the password can't unlock (it's off, or the password
-   * changed since it was set up) says so, and the other ways still work.
+   * Opens the bundle sealed to the password's key, after checking the account certified that key
+   * and the password endorsed the keys (or keys they follow from), then registers this browser
+   * with it and brings the unlock up to date if it needs it. When the password can't unlock (it's
+   * off, or the password changed since it was set up) says so, and the other ways still work.
    */
   private async openWithPassword(exportKey: Uint8Array): Promise<void> {
     const pinned = this.pinned;
@@ -525,47 +526,93 @@ export class Keys {
     }
     if (wire.generation !== this.pinnedGeneration)
       throw new KeysError("invalid", PASSWORD_CANNOT_UNLOCK);
-    let bundle: Uint8Array;
+    let opened: { bundle: Uint8Array; current: boolean };
     try {
-      bundle = this.core.passwordOpen({
-        exportKey,
-        accountId: this.accountId,
-        certificate: fromBase64Url(wire.certificate),
-        wrap: fromBase64Url(wire.wrap),
-        expected: pinned,
-        generation: this.pinnedGeneration,
-      });
+      opened = this.openPasswordWire(wire, exportKey, pinned, this.pinnedGeneration);
     } catch (error) {
-      if (error instanceof CoreError && error.code === "certificate")
+      if (
+        error instanceof CoreError &&
+        (error.code === "certificate" || error.code === "password_endorsement")
+      )
         throw new KeysError("unavailable", UNVERIFIED);
       throw new KeysError("invalid", PASSWORD_CANNOT_UNLOCK);
     }
     this.forgetPassword();
     this.passwordUnlock = true;
-    await this.registerSelfCertified(bundle);
+    await this.registerSelfCertified(opened.bundle);
+    if (!opened.current) await this.sealToPassword(exportKey).catch(() => undefined);
   }
 
   /**
-   * Turns password unlock on with the password just signed in with, if there is one and it's off:
-   * done quietly once this browser is unlocked.
+   * Opens what the server keeps for the password with its endorsement, which is checked against
+   * the account's keys at its generation from the verified history (crypto.md §20).
+   */
+  private openPasswordWire(
+    wire: PasswordUnlockWire,
+    exportKey: Uint8Array,
+    expected: PublicKeys,
+    generation: number,
+  ) {
+    const keys = wire.endorsement ? this.history[wire.endorsement.generation] : undefined;
+    return this.core.passwordOpen({
+      exportKey,
+      accountId: this.accountId,
+      certificate: fromBase64Url(wire.certificate),
+      wrap: fromBase64Url(wire.wrap),
+      expected,
+      generation,
+      endorsement:
+        wire.endorsement && keys
+          ? {
+              generation: wire.endorsement.generation,
+              signature: fromBase64Url(wire.endorsement.signature),
+              keys,
+            }
+          : undefined,
+    });
+  }
+
+  /**
+   * Turns password unlock on with the password just signed in with, if there is one, or writes it
+   * again when it isn't as this build writes it: done quietly once this browser is unlocked.
    */
   private async adoptPassword(): Promise<void> {
     const held = this.password;
     if (!held) return;
     this.password = null;
     try {
-      if (!this.passwordUnlock && this.unlocked()) await this.sealToPassword(held);
+      if (this.unlocked() && !(await this.passwordCurrent(held))) await this.sealToPassword(held);
     } catch {
-      // It stays off; Settings can turn it on
+      // It stays as it was; the next sign-in tries again
     } finally {
       wipe(held);
     }
   }
 
-  /** Certifies the password's key with the account key and seals the bundle to it. */
+  /**
+   * Whether the password unlock the server keeps is this password's, as this build writes it,
+   * for the keys this browser holds: the password opens it and endorses those keys.
+   */
+  private async passwordCurrent(exportKey: Uint8Array): Promise<boolean> {
+    if (!this.passwordUnlock) return false;
+    const identity = this.requireUnlocked();
+    try {
+      const wire = await this.client.passwordUnlock();
+      const keys = this.core.publicKeys(identity.accountSecret);
+      return this.openPasswordWire(wire, exportKey, keys, identity.generation).current;
+    } catch (error) {
+      if (sessionEnded(error)) throw error;
+      return false;
+    }
+  }
+
+  /**
+   * Certifies the password's key with the account key, seals the bundle to it and endorses the
+   * bundle's keys with the password.
+   */
   private async sealToPassword(exportKey: Uint8Array): Promise<void> {
     const identity = this.requireUnlocked();
-    const { certificate, wrap } = this.core.passwordAdd({
+    const { certificate, wrap, endorsement } = this.core.passwordAdd({
       bundle: identity.bundle,
       exportKey,
       accountId: this.accountId,
@@ -574,6 +621,7 @@ export class Keys {
     await this.client.setPasswordUnlock({
       certificate: toBase64Url(certificate),
       wrap: toBase64Url(wrap),
+      endorsement: { generation: identity.generation, signature: toBase64Url(endorsement) },
     });
     this.passwordUnlock = true;
     this.ways = { ...this.ways, password: true };

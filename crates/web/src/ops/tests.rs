@@ -99,12 +99,18 @@ fn the_password_signs_in_and_unlocks() {
     let at = 1_700_000_000_000u64.to_be_bytes();
     let added = run("password_add", &[&bundle, &finished[1], &ACCOUNT, &at]).unwrap();
     let gen0 = 0u32.to_be_bytes();
-    let opened = run("password_open", &[&finished[1], &ACCOUNT, &added[0], &added[1], &sign, &enc, &gen0]).unwrap();
-    assert_eq!(opened[0], bundle);
+    let opened = run("password_open", &[&finished[1], &ACCOUNT, &added[0], &added[1], &sign, &enc, &gen0, &gen0, &added[2], &sign, &enc]).unwrap();
+    assert_eq!(opened, vec![bundle.clone(), vec![1]]);
+
+    // Not without the password's endorsement of the keys
+    let refused = run("password_open", &[&finished[1], &ACCOUNT, &added[0], &added[1], &sign, &enc, &gen0]);
+    assert_eq!(refused.unwrap_err(), "password_endorsement");
+    let other = AccountKeys::generate().public_keys();
+    let refused = run("password_open", &[&finished[1], &ACCOUNT, &added[0], &added[1], &sign, &enc, &gen0, &gen0, &added[2], &other.sign.to_bytes(), &other.enc.to_bytes()]);
+    assert_eq!(refused.unwrap_err(), "password_endorsement");
 
     // Another password's key, or keys that aren't the pinned ones, are refused
     assert_eq!(run("password_open", &[&[7; 64], &ACCOUNT, &added[0], &added[1], &sign, &enc, &gen0]).unwrap_err(), "account_keys");
-    let other = AccountKeys::generate().public_keys();
     let refused = run("password_open", &[&finished[1], &ACCOUNT, &added[0], &added[1], &other.sign.to_bytes(), &other.enc.to_bytes(), &gen0]);
     assert_eq!(refused.unwrap_err(), "certificate");
 }

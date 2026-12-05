@@ -176,7 +176,8 @@ impl Keys {
     }
 
     /// The password unlock for the next generation: the same password key, certified under the new
-    /// account key, with the new keys sealed to it. The password isn't needed. One whose
+    /// account key, with the new keys sealed to it. The password isn't needed, and its endorsement
+    /// stays as it is: a new device follows the rotations from the keys it endorsed. One whose
     /// certificate doesn't verify under the current key is turned off instead, so it never gets
     /// the new keys.
     async fn reseal_password(&self, session: &Session, identity: &Identity, next: &AccountBundle, certified_at_ms: u64) -> SyncResult<Option<PasswordWrapWire>> {
@@ -189,7 +190,7 @@ impl Keys {
             return Ok(None);
         };
         let certificate = next.keys.certify_password(aid, current.public_key(), certified_at_ms);
-        Ok(Some(PasswordWrapWire { wrap: next.wrap_for_password(aid, &certificate).into(), certificate: certificate.to_bytes().into() }))
+        Ok(Some(PasswordWrapWire { wrap: next.wrap_for_password(aid, &certificate).into(), certificate: certificate.to_bytes().into(), endorsement: None }))
     }
 
     // ---------- Space keys ---------- //

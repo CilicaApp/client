@@ -57,7 +57,7 @@ pub use opaque::{PasswordLogin, PasswordRegistration};
 pub use opaque::PasswordServer;
 pub use passkey::{PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, passkey_prf_salt};
 pub use rebind::REBIND_CHALLENGE_LEN;
-pub use password::{EXPORT_KEY_LEN, PasswordCertificate, PasswordSecret};
+pub use password::{EXPORT_KEY_LEN, PasswordCertificate, PasswordEndorsement, PasswordSecret, PasswordUnlock};
 pub use recovery::RecoverySecret;
 pub use removal::DeviceRemoval;
 pub use roster::{AccountHistory, Added, Author, Roster, RosterDevice, RosterPerson, Waiting};

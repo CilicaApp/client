@@ -43,7 +43,7 @@ function signedInWithPassword(exportKey = EXPORT_KEY): void {
 /** The wire answer for a bundle sealed to `exportKey`'s key by `secret`'s account keys. */
 function passwordWrap(accountId: string, secret: Uint8Array, exportKey = EXPORT_KEY) {
   const bundle = core.bundleFirst(accountId, secret);
-  const { certificate, wrap } = core.passwordAdd({
+  const { certificate, wrap, endorsement } = core.passwordAdd({
     bundle,
     exportKey,
     accountId,
@@ -54,7 +54,18 @@ function passwordWrap(accountId: string, secret: Uint8Array, exportKey = EXPORT_
     certificate: toBase64Url(certificate),
     wrap: toBase64Url(wrap),
     generation: 0,
+    endorsement: { generation: 0, signature: toBase64Url(endorsement) } as {
+      generation: number;
+      signature: string;
+    } | null,
   };
+}
+
+/** What a device sends to let the password unlock. */
+interface PasswordBody {
+  certificate: string;
+  wrap: string;
+  endorsement: { generation: number; signature: string };
 }
 
 /** The server's answer when the password doesn't unlock. */
@@ -182,6 +193,18 @@ describe("Keys", { timeout: 10_000 }, () => {
     signedInWithPassword();
     const status = await keys.check();
     expect(status.type).toBe("needs_unlock");
+    expect(status.type === "needs_unlock" && status.problem).toContain("couldn't verify");
+    expect(server.registered).toEqual([]);
+    expect(keys.unlocked()).toBeNull();
+  });
+
+  it("refuses keys the password never endorsed", async () => {
+    const server = fakeServer();
+    server.sealToPassword();
+    if (server.password) server.password.endorsement = null;
+    const { keys } = await keysFor(server);
+    signedInWithPassword();
+    const status = await keys.check();
     expect(status.type === "needs_unlock" && status.problem).toContain("couldn't verify");
     expect(server.registered).toEqual([]);
     expect(keys.unlocked()).toBeNull();
@@ -357,7 +380,7 @@ function freshServer() {
     init: () => init,
     recoveryWraps: [] as string[],
     /** What the password unlocks, once a device turned it on. */
-    password: null as { certificate: string; wrap: string } | null,
+    password: null as PasswordBody | null,
     keyStatus: async () => ({
       account: init ? { signPk: init.signPk, encPk: init.encPk } : null,
       hasRecovery: init !== null,
@@ -385,7 +408,7 @@ function freshServer() {
           ]
         : [],
     }),
-    setPasswordUnlock: async (body: { certificate: string; wrap: string }) => {
+    setPasswordUnlock: async (body: PasswordBody) => {
       server.password = body;
     },
     replaceRecovery: async (wrapped: string) => void server.recoveryWraps.push(wrapped),
@@ -485,7 +508,7 @@ describe("Keys as the account's first device", () => {
       expect(await keys.check()).toMatchObject({ type: "needs_set_up" });
       await keys.setUp();
       expect(keys.current()).toMatchObject({ type: "ready", password_unlock: true });
-      expect(server.password).not.toBeNull();
+      expect(server.password?.endorsement.generation).toBe(0);
     } finally {
       clock.mockRestore();
     }
@@ -520,8 +543,13 @@ describe("Keys as the account's first device", () => {
         wrap: fromBase64Url(sealed.wrap),
         expected: published,
         generation: 0,
+        endorsement: {
+          generation: sealed.endorsement.generation,
+          signature: fromBase64Url(sealed.endorsement.signature),
+          keys: published,
+        },
       }),
-    ).toEqual(keys.unlocked()?.bundle);
+    ).toEqual({ bundle: keys.unlocked()?.bundle, current: true });
 
     // A new recovery key replaces the wrap and has to be confirmed again
     const { code } = await keys.newRecoveryKey();

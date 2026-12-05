@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     AccountBundle, AccountRotation, DeviceRemoval, GuestCertificate, LinkCertificate, MemberStatement, SpaceRecordKey, email_hash, link_session_message,
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
-    EnvelopeHeader, Id, Kind, LinkSecret, PasskeyCertificate, PasskeySecret, PasswordCertificate, PasswordSecret, RelayKey, RelayPurpose, passkey_prf_salt, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
+    EnvelopeHeader, Id, Kind, LinkSecret, PasskeyCertificate, PasskeySecret, PasswordCertificate, PasswordEndorsement, PasswordSecret, RelayKey, RelayPurpose, passkey_prf_salt, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
     RunnerIdentity, RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
 };
 
@@ -115,6 +115,7 @@ const FILES: &[(&str, &str)] = &[
     ("passkey", include_str!("../tests/vectors/passkey.json")),
     ("relay", include_str!("../tests/vectors/relay.json")),
     ("password", include_str!("../tests/vectors/password.json")),
+    ("password_endorsed", include_str!("../tests/vectors/password_endorsed.json")),
     ("member_statement", include_str!("../tests/vectors/member_statement.json")),
     ("device_removal", include_str!("../tests/vectors/device_removal.json")),
 ];
@@ -482,9 +483,24 @@ fn generate(name: &str) -> Value {
             })
         }
         "password" => {
+            // Set up before endorsements: the legacy key, which unlocks without one
+            let secret = PasswordSecret::from_export_key(&[5; 64]).expect("64 bytes");
+            let bundle = AccountBundle::first(id(1), AccountKeys::generate(), None);
+            let cert = bundle.keys.certify_password(id(1), secret.legacy_public_key(id(1)), 1_700_000_000_000);
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "export_key": hex([5u8; 64]),
+                "password_pk": hex(secret.legacy_public_key(id(1)).to_bytes()),
+                "certificate": hex(cert.to_bytes()),
+                "bundle": hex(&*bundle.to_bytes()),
+                "wrap": hex(bundle.wrap_for_password(id(1), &cert)),
+            })
+        }
+        "password_endorsed" => {
             let secret = PasswordSecret::from_export_key(&[5; 64]).expect("64 bytes");
             let bundle = AccountBundle::first(id(1), AccountKeys::generate(), None);
             let cert = bundle.keys.certify_password(id(1), secret.public_key(id(1)), 1_700_000_000_000);
+            let endorsement = secret.endorse(id(1), &bundle.keys.public_keys(), bundle.generation);
             json!({
                 "account_id": hex(id(1).as_bytes()),
                 "export_key": hex([5u8; 64]),
@@ -492,6 +508,8 @@ fn generate(name: &str) -> Value {
                 "certificate": hex(cert.to_bytes()),
                 "bundle": hex(&*bundle.to_bytes()),
                 "wrap": hex(bundle.wrap_for_password(id(1), &cert)),
+                "endorsement_generation": endorsement.generation,
+                "endorsement": hex(endorsement.signature),
             })
         }
         "relay" => {
@@ -787,13 +805,27 @@ fn check(name: &str, v: &Value) {
         "password" => {
             let account = id_field(v, "account_id");
             let secret = PasswordSecret::from_export_key(&bytes(v, "export_key")).expect("64 bytes");
+            assert_eq!(hex(secret.legacy_public_key(account).to_bytes()), v["password_pk"].as_str().unwrap());
+            let bundle = AccountBundle::from_bytes(&bytes(v, "bundle")).expect("bundle parses");
+            let expected = bundle.keys.public_keys();
+            let cert = PasswordCertificate::verify(&bytes(v, "certificate"), account, &expected).expect("certificate verifies");
+            let opened = secret.open_bundle(account, &cert, &bytes(v, "wrap"), &expected, bundle.generation, None).expect("wrap opens");
+            assert_eq!(hex(&*opened.bundle.to_bytes()), v["bundle"].as_str().unwrap());
+            assert!(!opened.current);
+        }
+        "password_endorsed" => {
+            let account = id_field(v, "account_id");
+            let secret = PasswordSecret::from_export_key(&bytes(v, "export_key")).expect("64 bytes");
             assert_eq!(hex(secret.public_key(account).to_bytes()), v["password_pk"].as_str().unwrap());
             let bundle = AccountBundle::from_bytes(&bytes(v, "bundle")).expect("bundle parses");
             let expected = bundle.keys.public_keys();
             let cert = PasswordCertificate::verify(&bytes(v, "certificate"), account, &expected).expect("certificate verifies");
-            assert_eq!(cert.public_key(), secret.public_key(account));
-            let opened = secret.open_bundle(account, &bytes(v, "wrap"), &expected, bundle.generation).expect("wrap opens");
-            assert_eq!(hex(&*opened.to_bytes()), v["bundle"].as_str().unwrap());
+            let endorsement = PasswordEndorsement { generation: v["endorsement_generation"].as_u64().unwrap() as u32, signature: array(v, "endorsement") };
+            assert_eq!(secret.endorse(account, &expected, endorsement.generation), endorsement);
+            let opened = secret.open_bundle(account, &cert, &bytes(v, "wrap"), &expected, bundle.generation, Some((&endorsement, &expected))).expect("wrap opens");
+            assert_eq!(hex(&*opened.bundle.to_bytes()), v["bundle"].as_str().unwrap());
+            assert!(opened.current);
+            assert_eq!(secret.open_bundle(account, &cert, &bytes(v, "wrap"), &expected, bundle.generation, None).unwrap_err(), crate::Error::PasswordEndorsement);
         }
         "relay" => {
             let (account, relay) = (id_field(v, "account_id"), id_field(v, "relay_id"));

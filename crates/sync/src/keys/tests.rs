@@ -77,6 +77,8 @@ struct State {
     two_factor: bool,
     /// The keys sealed to the password: certificate, wrap, generation.
     password: Option<(Vec<u8>, Vec<u8>, u32)>,
+    /// The password's endorsement of the account's keys: generation, signature.
+    endorsement: Option<(u32, Vec<u8>)>,
     space: Option<FakeSpace>,
     challenges: Vec<(Uuid, String, Vec<u8>)>,
     /// Rotation statements with the keys each moved from, and the generation now.
@@ -193,7 +195,10 @@ impl State {
             },
             ("GET", ["api", "v1", "devices", "current"]) if bound.is_some() => Reply::json(200, json!({ "id": bound })),
             ("GET", ["api", "v1", "keys", "password"]) => match &self.password {
-                Some((certificate, wrap, generation)) => Reply::json(200, json!({ "publicKey": "", "certificate": b64(certificate), "wrap": b64(wrap), "generation": generation })),
+                Some((certificate, wrap, generation)) => {
+                    let endorsement = self.endorsement.as_ref().map(|(generation, signature)| json!({ "generation": generation, "signature": b64(signature) }));
+                    Reply::json(200, json!({ "publicKey": "", "certificate": b64(certificate), "wrap": b64(wrap), "generation": generation, "endorsement": endorsement }))
+                }
                 None => error(404, "no_password_wrap", "Password unlock isn't on for this account."),
             },
             ("PUT", ["api", "v1", "keys", "password"]) => {
@@ -202,10 +207,12 @@ impl State {
                     return error(400, "bad_certificate", "This certificate isn't signed by the account's key.");
                 }
                 self.password = Some((certificate, unb64(&body["wrap"]), self.generation));
+                self.endorsement = body.get("endorsement").filter(|e| !e.is_null()).map(|e| (e["generation"].as_u64().unwrap() as u32, unb64(&e["signature"])));
                 Reply::with_header(204, "x-done", "1")
             }
             ("DELETE", ["api", "v1", "keys", "password"]) if bound.is_some() => {
                 self.rotation_pending |= self.password.take().is_some();
+                self.endorsement = None;
                 Reply::with_header(204, "x-done", "1")
             }
             ("POST", ["api", "v1", "devices", id, "challenge"]) => {
@@ -902,9 +909,13 @@ async fn a_rotation_reseals_the_keys_to_the_password() {
     first.keys.remove_device(&spare.to_string()).await.unwrap();
     assert_eq!(server.state().generation, 1);
     assert_eq!(server.state().password.as_ref().unwrap().2, 1);
+    assert_eq!(server.state().endorsement.as_ref().unwrap().0, 0, "the rotation can't endorse without the password");
     let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
     assert!(matches!(laptop.sign_in_with_password(&server, PASSWORD).await.unwrap(), EncryptionStatus::Ready { .. }));
     assert_eq!(laptop.kept(&server).unwrap().0.bundle.generation, 1);
+
+    // The laptop knows the password, so it endorses the new keys
+    assert_eq!(server.state().endorsement.as_ref().unwrap().0, 1);
 }
 
 #[tokio::test]
@@ -924,6 +935,60 @@ async fn keys_sealed_to_a_password_the_account_never_certified_are_refused() {
     assert!(problem.starts_with("Cilica couldn't verify the keys"), "{problem}");
     assert!(laptop.kept(&server).is_none());
     drop(first);
+}
+
+#[tokio::test]
+async fn a_server_cant_hand_a_new_device_keys_of_its_own_for_the_password() {
+    let server = FakeServer::start().await;
+    let first = first_device_with_password(&server).await;
+    assert_eq!(server.state().endorsement.as_ref().unwrap().0, 0);
+    let refused = |status: EncryptionStatus| {
+        let EncryptionStatus::NeedsUnlock { problem: Some(problem), .. } = status else { panic!("{status:?}") };
+        assert!(problem.starts_with("Cilica couldn't verify the keys"), "{problem}");
+    };
+
+    // Without the password's endorsement, even the account's own keys don't unlock a new device
+    let endorsement = server.state().endorsement.take();
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    refused(laptop.sign_in_with_password(&server, PASSWORD).await.unwrap());
+    assert!(laptop.kept(&server).is_none());
+
+    // Keys of the server's own, published as the account's, certify the password's key and are
+    // sealed to it; the endorsement it kept is of other keys
+    let real = account_keys(&first, &server).public_keys();
+    let impostor = AccountBundle::first(aid(), AccountKeys::generate(), None);
+    {
+        let mut state = server.state();
+        let (certificate, _, _) = state.password.clone().unwrap();
+        let password_key = PasswordCertificate::verify(&certificate, aid(), &real).unwrap().public_key();
+        let certificate = impostor.keys.certify_password(aid(), password_key, 1);
+        state.password = Some((certificate.to_bytes(), impostor.wrap_for_password(aid(), &certificate), 0));
+        state.endorsement = endorsement;
+        state.account = Some(impostor.keys.public_keys());
+    }
+    let tablet = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Tablet");
+    refused(tablet.sign_in_with_password(&server, PASSWORD).await.unwrap());
+    assert!(tablet.kept(&server).is_none());
+}
+
+#[tokio::test]
+async fn a_password_unlock_from_before_endorsements_unlocks_and_is_brought_up_to_date() {
+    let server = FakeServer::start().await;
+    let secret = server.state().opaque.register(EMAIL, PASSWORD);
+    let (first, _) = first_device(&server).await;
+
+    // Set up before endorsements: sealed to the password's legacy key, with none
+    let bundle = first.kept(&server).unwrap().0.bundle;
+    let certificate = bundle.keys.certify_password(aid(), secret.legacy_public_key(aid()), 1);
+    server.state().password = Some((certificate.to_bytes(), bundle.wrap_for_password(aid(), &certificate), 0));
+
+    // A new device still unlocks with it, then writes it as this build does
+    let laptop = Device::open(Db::open_in_memory().await.unwrap(), Arc::default(), Arc::default(), "Laptop");
+    assert!(matches!(laptop.sign_in_with_password(&server, PASSWORD).await.unwrap(), EncryptionStatus::Ready { password_unlock: true, .. }));
+    let (certificate, _, _) = server.state().password.clone().unwrap();
+    let certified = PasswordCertificate::verify(&certificate, aid(), &bundle.keys.public_keys()).unwrap();
+    assert_eq!(certified.public_key(), secret.public_key(aid()));
+    assert_eq!(server.state().endorsement.as_ref().unwrap().0, 0);
 }
 
 // ---------- Recovery ---------- //

@@ -197,6 +197,14 @@ export interface PasswordUnlockWire {
   certificate: string;
   wrap: string;
   generation: number;
+  /** The password's endorsement of the account's keys; `null` when set up before endorsements. */
+  endorsement?: EndorsementWire | null;
+}
+
+/** The password's signature on the account's keys at a generation (crypto.md §20). */
+export interface EndorsementWire {
+  generation: number;
+  signature: string;
 }
 
 /** A space the account belongs to, with its newest grant. */
@@ -484,7 +492,11 @@ export class ServerClient {
   }
 
   /** Lets the password unlock, or replaces what it unlocks with. */
-  async setPasswordUnlock(body: { certificate: string; wrap: string }): Promise<void> {
+  async setPasswordUnlock(body: {
+    certificate: string;
+    wrap: string;
+    endorsement: EndorsementWire;
+  }): Promise<void> {
     await this.json("PUT", "/api/v1/keys/password", { json: body });
   }
 

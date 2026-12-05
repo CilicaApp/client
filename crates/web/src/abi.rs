@@ -38,6 +38,7 @@ impl From<cilica_crypto::Error> for Failure {
             E::Roster => "roster",
             E::DeviceRemoval => "device_removal",
             E::Password => "password",
+            E::PasswordEndorsement => "password_endorsement",
             E::TaskKey => "task_key",
         })
     }
