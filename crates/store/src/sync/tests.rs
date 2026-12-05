@@ -290,3 +290,40 @@ async fn a_share_saved_again_takes_the_server_listing_as_it_is() {
     db.save_share(&share).await.unwrap();
     assert_eq!(db.shared_spaces().await.unwrap(), vec![share]);
 }
+
+// ---------- Uploads ---------- //
+
+#[tokio::test]
+async fn an_upload_is_kept_until_its_record_is_saved_or_sync_stops() {
+    let db = db().await;
+    db.sync_start("server account").await.unwrap();
+    let upload = PendingUpload {
+        collection: "attachment".into(),
+        local_id: "cafe.png".into(),
+        space_id: "space".into(),
+        blob_id: "blob".into(),
+        blob_key: vec![7; 32],
+        sealed_len: 1000,
+    };
+    db.sync_save_upload(&upload).await.unwrap();
+    assert_eq!(db.sync_upload("attachment", "cafe.png").await.unwrap(), Some(upload.clone()));
+
+    // Saving the file's record forgets the upload in the same step
+    let record = StoredRecord {
+        record_id: "record".into(),
+        collection: "attachment".into(),
+        local_id: "cafe.png".into(),
+        change: 0,
+        state: "{}".into(),
+        dirty: true,
+        pending: false,
+    };
+    db.sync_save_uploaded(&record).await.unwrap();
+    assert_eq!(db.sync_upload("attachment", "cafe.png").await.unwrap(), None);
+    assert!(db.sync_record("attachment", "cafe.png").await.unwrap().is_some());
+
+    // Signing out forgets uploads with everything else
+    db.sync_save_upload(&upload).await.unwrap();
+    db.sync_stop().await.unwrap();
+    assert_eq!(db.sync_upload("attachment", "cafe.png").await.unwrap(), None);
+}

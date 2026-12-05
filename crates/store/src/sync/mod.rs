@@ -11,10 +11,13 @@
 //!   tables and columns sync.
 //! - **Documents** (`sync_docs`): each note body's place in the server's log.
 //! - **Cursors** (`sync_cursors`): where each space's changes were read up to.
+//! - **Uploads** (`sync_uploads`): files on their way up, each with the blob id and key its
+//!   upload uses until the file's record is saved, so a retry asks for the same blob.
 
 mod apply;
 mod collections;
 mod shared;
+mod uploads;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +28,7 @@ use sqlx::{Row, Sqlite, Transaction};
 pub use self::apply::{Applied, ApplyReport, RemoteDoc, RemoteRow};
 pub use self::collections::{Collection, Fields, LocalRow, PERSONAL_SETTINGS};
 pub use self::shared::{NoteShare, SharedDoc, SharedRecord, TranscriptLine, personal_note_fields, shared_note_fields};
+pub use self::uploads::PendingUpload;
 
 use self::collections::{Source, read_row, read_settings};
 use crate::{Db, StoreResult, codec};
@@ -149,7 +153,7 @@ impl SyncBacklog {
 }
 
 /// Every sync table, emptied together.
-const TABLES: &[&str] = &["sync_changes", "sync_doc_outbox", "sync_records", "sync_docs", "sync_cursors", "sync_applying", "note_shares", "shared_docs", "shared_records"];
+const TABLES: &[&str] = &["sync_changes", "sync_doc_outbox", "sync_records", "sync_docs", "sync_cursors", "sync_applying", "sync_uploads", "note_shares", "shared_docs", "shared_records"];
 
 /// SQL that is true for a note (`column`) held in a shared space, which the personal space's
 /// queries leave to the shared rounds.

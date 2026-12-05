@@ -4,13 +4,18 @@
 //! a record (`attachment` by file name, `recording` by note) that carries the blob's id and key.
 //! Other computers download images in the background and on demand, and recordings when they
 //! back recordings up too. A full account pauses uploads; text keeps syncing.
+//!
+//! An upload keeps its blob id and key (`sync_uploads`) until the file's record is saved, so a
+//! retry, in a later round or after a restart, asks the server for the same blob: the server
+//! holds room for an unconfirmed upload until it sweeps it, and a retry never holds it twice.
+//! After a sweep the same id simply starts afresh.
 
 use std::path::{Path, PathBuf};
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use cilica_crypto::{BlobKey, BlobOpener, BlobSealer, CHUNK_SIZE, Id as CryptoId};
 use cilica_domain::{Id, new_id};
-use cilica_store::sync::{Fields, LocalRow, StoredRecord};
+use cilica_store::sync::{Fields, LocalRow, PendingUpload, StoredRecord};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -53,7 +58,7 @@ impl Worker {
         let result: SyncResult<()> = async {
             // Images in the attachments folder without a record
             for (name, path) in self.unsent_attachments().await? {
-                let (blob, size) = self.upload_file(&path).await?;
+                let (blob, size) = self.upload_file("attachment", &name, &path).await?;
                 self.record_file("attachment", &name, json!({ "blob": blob.blob.to_string(), "key": key_text(&blob.key), "size": size })).await?;
             }
 
@@ -67,7 +72,7 @@ impl Worker {
                     if !tokio::fs::metadata(&path).await.is_ok_and(|meta| meta.is_file()) {
                         continue;
                     }
-                    let (blob, size) = self.upload_file(&path).await?;
+                    let (blob, size) = self.upload_file("recording", &note.to_string(), &path).await?;
                     self.record_file("recording", &note.to_string(), json!({ "path": relative, "blob": blob.blob.to_string(), "key": key_text(&blob.key), "size": size })).await?;
                 }
             }
@@ -99,17 +104,29 @@ impl Worker {
         Ok(found)
     }
 
-    /// Encrypts and uploads one file as it reads it, then confirms it. Returns the blob and the
-    /// file's size.
-    async fn upload_file(&mut self, path: &Path) -> SyncResult<(BlobRef, u64)> {
+    /// Encrypts and uploads one file as it reads it, then confirms it, as the blob an earlier
+    /// attempt for the same file started when there is one. Returns the blob and the file's size.
+    async fn upload_file(&mut self, collection: &str, local_id: &str, path: &Path) -> SyncResult<(BlobRef, u64)> {
         self.busy();
         let size = tokio::fs::metadata(path).await.map_err(|_| self.file_problem())?.len();
-        let blob = BlobRef { blob: Uuid::from_bytes(*new_id().as_bytes()), key: BlobKey::generate() };
         let sealed_len = BlobSealer::sealed_len(size);
+        let blob = self.upload_blob(collection, local_id, sealed_len).await?;
         let upload = proto::BlobUpload { blob_id: blob.blob.to_string(), space_id: self.keyring.space_id.to_string(), size: sealed_len };
-        let ticket = self.session.client.start_blob_upload(self.caller(), &upload).await?;
 
-        // Stream the file through the sealer
+        // Ask for a link; a blob the server already stored was confirmed by an earlier attempt
+        // whose answer never arrived, and a blob it can't continue starts again next round
+        let ticket = match self.session.client.start_blob_upload(self.caller(), &upload).await {
+            Ok(ticket) => ticket,
+            Err(error) if error.has_code("blob_exists") => return Ok((blob, size)),
+            Err(error) if error.has_code("blob_changed") => {
+                self.shared.db.sync_forget_upload(collection, local_id).await?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+
+        // Stream the file through the sealer; its fresh nonce prefix makes sealing again under the
+        // same key safe
         let file = tokio::fs::File::open(path).await.map_err(|_| self.file_problem())?;
         let sealer = BlobSealer::new(&blob.key, crypto_id(blob.blob));
         let stream = futures_util::stream::unfold((file, Some(sealer)), |(mut file, sealer)| async move {
@@ -124,12 +141,43 @@ impl Worker {
                 Err(error) => Some((Err(error), (file, None))),
             }
         });
-        self.session.client.upload_to(&ticket, reqwest::Body::wrap_stream(stream), sealed_len).await?;
+
+        // Send and confirm. A server storing files itself answers `blob_exists` when an earlier
+        // attempt's bytes all arrived; those are confirmed instead
+        match self.session.client.upload_to(&ticket, reqwest::Body::wrap_stream(stream), sealed_len).await {
+            Err(error) if !error.has_code("blob_exists") => return Err(error),
+            _ => {}
+        }
         self.session.client.finish_blob_upload(self.caller(), blob.blob).await?;
         Ok((blob, size))
     }
 
-    /// Records a file this computer just uploaded, to send with the other records.
+    /// The blob to upload a file as: the one an earlier attempt started, when it was for this
+    /// space and the same size, or a new one, remembered before anything is sent.
+    async fn upload_blob(&self, collection: &str, local_id: &str, sealed_len: u64) -> SyncResult<BlobRef> {
+        let space_id = self.keyring.space_id.to_string();
+        if let Some(earlier) = self.shared.db.sync_upload(collection, local_id).await?
+            && earlier.space_id == space_id
+            && u64::try_from(earlier.sealed_len).ok() == Some(sealed_len)
+            && let (Ok(blob), Ok(key)) = (Uuid::parse_str(&earlier.blob_id), <[u8; 32]>::try_from(earlier.blob_key.as_slice()))
+        {
+            return Ok(BlobRef { blob, key: BlobKey::from_bytes(&key) });
+        }
+        let blob = BlobRef { blob: Uuid::from_bytes(*new_id().as_bytes()), key: BlobKey::generate() };
+        let upload = PendingUpload {
+            collection: collection.into(),
+            local_id: local_id.into(),
+            space_id,
+            blob_id: blob.blob.to_string(),
+            blob_key: blob.key.to_bytes().to_vec(),
+            sealed_len: i64::try_from(sealed_len).map_err(|_| self.file_problem())?,
+        };
+        self.shared.db.sync_save_upload(&upload).await?;
+        Ok(blob)
+    }
+
+    /// Records a file this computer just uploaded, to send with the other records, and forgets
+    /// its upload in the same step.
     async fn record_file(&mut self, collection: &str, local_id: &str, fields: Value) -> SyncResult<()> {
         let stored = self.shared.db.sync_record(collection, local_id).await?;
         let mut state = stored.as_ref().map(|r| RecordState::parse(&r.state)).unwrap_or_default();
@@ -145,7 +193,7 @@ impl Worker {
             dirty: true,
             pending: false,
         };
-        Ok(self.shared.db.sync_save_record(&record).await?)
+        Ok(self.shared.db.sync_save_uploaded(&record).await?)
     }
 
     // ---------- Down ---------- //
