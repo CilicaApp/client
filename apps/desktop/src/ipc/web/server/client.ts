@@ -115,6 +115,17 @@ export interface ListedDeviceWire {
   createdAt?: string;
   lastSeenAt?: string;
   revokedAt?: string;
+  /**
+   * For a removed device, the removing device's signed statement (crypto.md §21); `null` for
+   * removals made before statements.
+   */
+  removal?: (RemovalWire & { deviceId: string }) | null;
+}
+
+/** A device's signed statement that it removed another (crypto.md §21). */
+export interface RemovalWire {
+  atMs: number;
+  signature: string;
 }
 
 /** A rotation statement with the `sign_pk || enc_pk` it moved from (crypto.md §15). */
@@ -584,10 +595,14 @@ export class ServerClient {
     });
   }
 
-  /** Removes a device from the account and ends its session. */
-  async removeDevice(id: string): Promise<void> {
+  /**
+   * Removes a device from the account and ends its session, with this device's signed statement
+   * that it did (crypto.md §21).
+   */
+  async removeDevice(id: string, removal: RemovalWire): Promise<void> {
     await this.json("DELETE", `/api/v1/devices/${encodeURIComponent(id)}`, {
       device: true,
+      json: removal,
     });
   }
 

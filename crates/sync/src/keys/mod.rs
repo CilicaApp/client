@@ -349,7 +349,9 @@ impl Keys {
             self.lock_down(Phase::NeedsUnlock { ways, problem });
             return Ok(());
         };
-        // Still on the account, and attached to this session
+        // Still on the account, and attached to this session. Only a removal a device of the
+        // account signed counts (crypto.md §21); without one the server is misbehaving, and the
+        // keys here keep working as when it can't be reached
         let identity = Arc::new(identity);
         let bound = if directory
             .devices
@@ -362,7 +364,13 @@ impl Keys {
         };
         match bound {
             Ok(()) => {}
-            Err(SyncError::DeviceRemoved) => return self.removed(&session, ways).await,
+            Err(SyncError::DeviceRemoved) if removal_signed(&session, &directory, &published, identity.device_id)? => {
+                return self.removed(&session, ways).await;
+            }
+            Err(SyncError::DeviceRemoved) => {
+                tracing::warn!("the server says this device was removed, but no device of the account signed that");
+                return self.unreachable(unverified(&session), Some((identity, spaces))).await;
+            }
             Err(error) => return self.unreachable(error, Some((identity, spaces))).await,
         }
 
@@ -574,7 +582,7 @@ impl Keys {
         Ok(())
     }
 
-    /// Another device removed this one: forget its keys and say so.
+    /// Another device removed this one, and signed that it did: forget its keys and say so.
     async fn removed(&self, session: &Session, ways: Ways) -> SyncResult<()> {
         self.store.clear()?;
         self.trust
@@ -772,6 +780,13 @@ impl Keys {
 /// The signed-in account's id as a UUID, which every key layout needs.
 fn account_id(session: &Session) -> SyncResult<Uuid> {
     Uuid::parse_str(&session.connection.account_id).map_err(|_| session.client.unexpected())
+}
+
+/// Whether a device of the account signed the removal of `device` (crypto.md §21), from a key
+/// directory that leads from the `pinned` keys.
+fn removal_signed(session: &Session, directory: &KeyStatusWire, pinned: &AccountPublicKeys, device: Uuid) -> SyncResult<bool> {
+    let account = crypto_id(account_id(session)?);
+    Ok(AccountDevices::from_directory(account, directory, pinned, &Default::default()).is_some_and(|devices| devices.removals.contains(&device)))
 }
 
 /// The error for keys or signatures from the server that don't verify.

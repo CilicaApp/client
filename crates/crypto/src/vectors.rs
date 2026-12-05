@@ -9,7 +9,7 @@ use rand_core::{Rng, SeedableRng, TryCryptoRng, TryRng};
 use serde_json::{Value, json};
 
 use crate::{
-    AccountBundle, AccountRotation, GuestCertificate, LinkCertificate, MemberStatement, SpaceRecordKey, email_hash, link_session_message,
+    AccountBundle, AccountRotation, DeviceRemoval, GuestCertificate, LinkCertificate, MemberStatement, SpaceRecordKey, email_hash, link_session_message,
     AccountKeys, AccountPublicKeys, BlobKey, CHUNK_SIZE, DeviceCertificate, DeviceKeys, Envelope,
     EnvelopeHeader, Id, Kind, LinkSecret, PasskeyCertificate, PasskeySecret, PasswordCertificate, PasswordSecret, RelayKey, RelayPurpose, passkey_prf_salt, REBIND_CHALLENGE_LEN, RecoverySecret, Role,
     RunnerIdentity, RunnerKeys, RunnerPublicKey, SafetyCode, SpaceEpoch, SpaceKey, SpaceKeyGrant, TaskKey,
@@ -116,6 +116,7 @@ const FILES: &[(&str, &str)] = &[
     ("relay", include_str!("../tests/vectors/relay.json")),
     ("password", include_str!("../tests/vectors/password.json")),
     ("member_statement", include_str!("../tests/vectors/member_statement.json")),
+    ("device_removal", include_str!("../tests/vectors/device_removal.json")),
 ];
 
 /// Regenerating every vector with the same seeds gives the committed bytes, and every
@@ -544,6 +545,18 @@ fn generate(name: &str) -> Value {
                 "signature": hex(statement.signature()),
             })
         }
+        "device_removal" => {
+            let signer = DeviceKeys::generate();
+            let removal = signer.sign_removal(id(2), id(1), id(3), 1_700_000_000_000);
+            json!({
+                "account_id": hex(id(1).as_bytes()),
+                "device_id": hex(id(3).as_bytes()),
+                "signer_device_id": hex(id(2).as_bytes()),
+                "signer_device_keys": hex(*signer.to_bytes()),
+                "signed_at_ms": removal.signed_at_ms(),
+                "signature": hex(removal.signature()),
+            })
+        }
         other => panic!("no generator for {other}"),
     };
     unseed();
@@ -814,6 +827,10 @@ fn check(name: &str, v: &Value) {
             let role = Role::from_byte(u8::try_from(v["role"].as_u64().unwrap()).unwrap()).unwrap();
             let statement = MemberStatement::new(id_field(v, "space_id"), email, role, id_field(v, "signer_device_id"), v["signed_at_ms"].as_u64().unwrap(), array(v, "signature")).expect("statement parses");
             statement.verify(&DeviceKeys::from_bytes(&array(v, "signer_device_keys")).public_keys().sign).expect("statement verifies");
+        }
+        "device_removal" => {
+            let removal = DeviceRemoval::new(id_field(v, "account_id"), id_field(v, "device_id"), id_field(v, "signer_device_id"), v["signed_at_ms"].as_u64().unwrap(), array(v, "signature"));
+            removal.verify(&DeviceKeys::from_bytes(&array(v, "signer_device_keys")).public_keys().sign).expect("removal verifies");
         }
         other => panic!("no checker for {other}"),
     }

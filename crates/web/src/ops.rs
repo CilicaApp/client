@@ -8,7 +8,7 @@
 use cilica_crypto::plaintext::{frame, unframe};
 use cilica_crypto::{
     AccountBundle, AccountKeys, AccountPublicKeys, BlobKey, DeviceCertificate, DeviceKeys,
-    DevicePublicKeys, EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind,
+    DevicePublicKeys, DeviceRemoval, EncryptionPublicKey, Envelope, EnvelopeHeader, Id, Kind,
     RecoverySecret, Role, SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant,
 };
 use cilica_notedoc::NoteDoc;
@@ -36,6 +36,8 @@ fn dispatch(op: &str, mut args: Args) -> OpResult {
         "verify_certificate" => verify_certificate(args),
         "seal_account_keys" => seal_account_keys(args),
         "rebind" => rebind(args),
+        "removal_sign" => removal_sign(args),
+        "removal_verify" => removal_verify(args),
 
         // The account bundle and its generations (§15)
         "bundle_first" => bundle::bundle_first(args),
@@ -223,6 +225,27 @@ fn rebind(args: &mut Args) -> OpResult {
     let device_id = id(args)?;
     let challenge = args.array()?;
     Ok(vec![device.sign_rebind(device_id, &challenge).to_vec()])
+}
+
+/// `(device_secret, device_id, account_id, removed_device_id, signed_at_ms)` → the signature of
+/// this device's statement that it removed that device (§21).
+fn removal_sign(args: &mut Args) -> OpResult {
+    let device = device_keys(args)?;
+    let (device_id, account_id, removed) = (id(args)?, id(args)?, id(args)?);
+    let at = args.u64()?;
+    Ok(vec![device.sign_removal(device_id, account_id, removed, at).signature().to_vec()])
+}
+
+/// `(account_id, removed_device_id, signer_device_id, signed_at_ms, signature, signer_sign_pk)` →
+/// nothing, or `device_removal` when that device didn't sign that removal (§21). The caller checks
+/// the signer's certificate.
+fn removal_verify(args: &mut Args) -> OpResult {
+    let (account_id, removed, signer) = (id(args)?, id(args)?, id(args)?);
+    let at = args.u64()?;
+    let signature = args.array::<64>()?;
+    let sign = SigningPublicKey::from_bytes(&args.array()?)?;
+    DeviceRemoval::new(account_id, removed, signer, at, signature).verify(&sign)?;
+    Ok(Vec::new())
 }
 
 // ---------- Space keys ---------- //

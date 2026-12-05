@@ -41,6 +41,8 @@ struct FakeDevice {
     session: Option<String>,
     revoked: bool,
     generation: u32,
+    /// The removing device's statement: signer, time, signature.
+    removal: Option<(Uuid, u64, Vec<u8>)>,
 }
 
 /// A grant in the personal space.
@@ -213,10 +215,20 @@ impl State {
             }
             ("POST", ["api", "v1", "devices", id, "rebind"]) => self.rebind(id, &token, &body),
             ("DELETE", ["api", "v1", "devices", id]) if bound.is_some() => {
+                // The acting device must have signed this very removal
+                let signer = bound.unwrap_or_default();
+                let at_ms = body["atMs"].as_u64().unwrap_or_default();
+                let signature = unb64(&body["signature"]);
+                let acting = self.devices.iter().find(|d| d.id == signer).map(|d| d.keys.sign);
+                let statement = signature.as_slice().try_into().map(|signature| cilica_crypto::DeviceRemoval::new(aid(), crypto_id(Uuid::parse_str(id).unwrap_or_default()), crypto_id(signer), at_ms, signature));
+                if !matches!((acting, statement), (Some(key), Ok(statement)) if statement.verify(&key).is_ok()) {
+                    return error(400, "removal_signature", "This device couldn't prove it asked to remove that device.");
+                }
                 let Some(device) = self.devices.iter_mut().find(|d| d.id.to_string() == *id && !d.revoked) else {
                     return error(404, "not_found", "That device isn't on this account.");
                 };
                 device.revoked = true;
+                device.removal = Some((signer, at_ms, signature));
                 if let Some(session) = device.session.take() {
                     self.sessions.remove(&session);
                 }
@@ -297,6 +309,7 @@ impl State {
                     "signPk": b64(&d.keys.sign.to_bytes()), "encPk": b64(&d.keys.enc.to_bytes()),
                     "certificate": b64(&d.signature), "certifiedAtMs": d.certified_at_ms, "generation": d.generation,
                     "revokedAt": "2026-11-26T00:00:00.000Z",
+                    "removal": d.removal.as_ref().map(|(by, at_ms, signature)| json!({ "deviceId": by, "atMs": at_ms, "signature": b64(signature) })),
                 })
             })
             .collect();
@@ -532,6 +545,7 @@ impl State {
             session: None,
             revoked: false,
             generation: self.generation,
+            removal: None,
         };
         certificate_verifies(&self.account?, device.id, &device.keys, device.certified_at_ms, &device.signature).then_some(device)
     }
@@ -1094,6 +1108,86 @@ async fn removing_a_device_rotates_the_account_keys_and_the_others_follow() {
     let status = spare.keys.refresh().await.unwrap();
     assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, has_password: false, problem: Some(SyncError::DeviceRemoved.to_string()) });
     assert!(spare.kept(&server).is_none());
+}
+
+#[tokio::test]
+async fn a_server_cant_remove_a_device_without_a_device_signing_it() {
+    let server = FakeServer::start().await;
+    let (first, code) = first_device(&server).await;
+    let spare = Device::signed_in(&server, "Spare").await;
+    spare.keys.refresh().await.unwrap();
+    spare.keys.recover(&code).await.unwrap();
+    let spare_id = spare.kept(&server).unwrap().0.device_id;
+
+    // The server lists the spare as removed as well as current, with no statement: the first
+    // computer still trusts it, and doesn't remember it as removed
+    {
+        let mut state = server.state();
+        state.listed_anyway.push(spare_id);
+        state.devices.iter_mut().find(|d| d.id == spare_id).unwrap().revoked = true;
+    }
+    let session = first.account.session().await.unwrap();
+    assert!(KeySource::devices(&*first.keys, &session).await.unwrap().current.contains_key(&spare_id));
+    assert!(first.keys.trust.removed_devices(&session.connection).await.unwrap().is_empty());
+
+    // It leaves the spare out of the list and refuses its rebind: the spare keeps its keys and
+    // carries on as if the server were down
+    server.state().listed_anyway.clear();
+    let status = spare.keys.refresh().await.unwrap();
+    assert!(matches!(status, EncryptionStatus::Ready { .. }), "{status:?}");
+    assert!(spare.kept(&server).is_some());
+
+    // A statement signed by a key that isn't the named device's is no better
+    let forger = cilica_crypto::DeviceKeys::generate();
+    let first_id = first.kept(&server).unwrap().0.device_id;
+    let forged = forger.sign_removal(crypto_id(first_id), aid(), crypto_id(spare_id), 1);
+    server.state().devices.iter_mut().find(|d| d.id == spare_id).unwrap().removal = Some((first_id, 1, forged.signature().to_vec()));
+    assert!(matches!(spare.keys.refresh().await.unwrap(), EncryptionStatus::Ready { .. }));
+    assert!(spare.kept(&server).is_some());
+
+    // The server puts it back, and the first computer removes it for real: now it's gone
+    {
+        let mut state = server.state();
+        let device = state.devices.iter_mut().find(|d| d.id == spare_id).unwrap();
+        (device.revoked, device.removal) = (false, None);
+    }
+    first.keys.remove_device(&spare_id.to_string()).await.unwrap();
+    spare.keys.refresh().await.unwrap();
+    spare.sign_in(&server).await;
+    let status = spare.keys.refresh().await.unwrap();
+    assert!(matches!(&status, EncryptionStatus::NeedsUnlock { problem: Some(problem), .. } if *problem == SyncError::DeviceRemoved.to_string()), "{status:?}");
+    assert!(spare.kept(&server).is_none());
+}
+
+#[tokio::test]
+async fn a_device_removed_earlier_cant_sign_away_a_current_one() {
+    let server = FakeServer::start().await;
+    let (first, code) = first_device(&server).await;
+    let spare = Device::signed_in(&server, "Spare").await;
+    spare.keys.refresh().await.unwrap();
+    spare.keys.recover(&code).await.unwrap();
+    let old = Device::signed_in(&server, "Old laptop").await;
+    old.keys.refresh().await.unwrap();
+    old.keys.recover(&code).await.unwrap();
+    let (spare_id, old_identity) = (spare.kept(&server).unwrap().0.device_id, old.kept(&server).unwrap().0);
+
+    // The old laptop is removed and the account moves on without it
+    first.keys.remove_device(&old_identity.device_id.to_string()).await.unwrap();
+    wait_for_generation(&server, 1).await;
+
+    // With the server, it signs the spare's removal: nobody believes it
+    let removal = old_identity.device.sign_removal(old_identity.device(), aid(), crypto_id(spare_id), now_ms());
+    {
+        let mut state = server.state();
+        let device = state.devices.iter_mut().find(|d| d.id == spare_id).unwrap();
+        device.revoked = true;
+        device.removal = Some((old_identity.device_id, removal.signed_at_ms(), removal.signature().to_vec()));
+    }
+    let session = first.account.session().await.unwrap();
+    let known = KeySource::devices(&*first.keys, &session).await.unwrap();
+    assert!(!known.removals.contains(&spare_id));
+    spare.keys.refresh().await.unwrap();
+    assert!(spare.kept(&server).is_some());
 }
 
 #[tokio::test]

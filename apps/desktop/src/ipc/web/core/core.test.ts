@@ -336,6 +336,33 @@ describe("the web core against the sharing and rotation vectors", () => {
     ).toEqual(hex(v.signature));
   });
 
+  it("signs and checks a device's removal, like the native build", () => {
+    const v = vector("device_removal");
+    const signer = core.publicKeys(hex(v.signer_device_keys));
+    const removal = {
+      accountId: uuid(v.account_id),
+      removedId: uuid(v.device_id),
+      signedAtMs: Number(v.signed_at_ms),
+    };
+    expect(
+      core.removalSign({
+        ...removal,
+        deviceSecret: hex(v.signer_device_keys),
+        deviceId: uuid(v.signer_device_id),
+      }),
+    ).toEqual(hex(v.signature));
+    const listed = {
+      ...removal,
+      signerId: uuid(v.signer_device_id),
+      signature: hex(v.signature),
+      signerSignPk: signer.signPk,
+    };
+    expect(core.verifyRemoval(listed)).toBe(true);
+    expect(core.verifyRemoval({ ...listed, removedId: listed.signerId })).toBe(false);
+    expect(core.verifyRemoval({ ...listed, signedAtMs: listed.signedAtMs + 1 })).toBe(false);
+    expect(core.verifyRemoval({ ...listed, signerSignPk: core.deviceNew().signPk })).toBe(false);
+  });
+
   it("checks envelopes against a roster it verified itself", () => {
     const space = "019a0000-0000-7000-8000-0000000000a1";
     const note = "019a0000-0000-7000-8000-0000000000a2";

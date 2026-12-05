@@ -1,11 +1,12 @@
 //! What the sync engine takes from the keys while this computer is unlocked: its identity, the
 //! personal space's current key, and the account's devices whose certificates verify under the
-//! account's pinned key (the only authors whose content is accepted), current and removed.
+//! account's pinned key (the only authors whose content is accepted), current and removed, with
+//! the removals a device of the account signed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use cilica_crypto::{AccountPublicKeys, DevicePublicKeys, SpaceEpoch, SpaceKey};
+use cilica_crypto::{AccountHistory, AccountPublicKeys, DevicePublicKeys, DeviceRemoval, SpaceEpoch, SpaceKey};
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
@@ -60,6 +61,9 @@ pub(crate) struct KnownDevice {
 pub(crate) struct AccountDevices {
     pub current: HashMap<Uuid, KnownDevice>,
     pub removed: HashMap<Uuid, KnownDevice>,
+    /// The devices whose removal a device of the account signed (crypto.md §21): the only
+    /// removals believed, of another device or of this one.
+    pub removals: BTreeSet<Uuid>,
 }
 
 impl AccountDevices {
@@ -81,12 +85,15 @@ pub(crate) trait KeySource: Send + Sync + 'static {
 
 impl Keys {
     /// The account's devices as this computer trusts them, from a key directory that must lead
-    /// from the pinned keys (see [`AccountDevices::from_directory`]). Devices the directory lists
-    /// as removed are remembered as such, so the server can't list them as current later.
+    /// from the pinned keys (see [`AccountDevices::from_directory`]). Devices whose removal a
+    /// device of the account signed are remembered as removed, so the server can't list them as
+    /// current later; a removal the server lists without one changes nothing.
     pub(super) async fn account_devices(&self, session: &Session, directory: &KeyStatusWire) -> SyncResult<AccountDevices> {
         let pinned = self.trust.pinned(&session.connection).await?.ok_or_else(|| unverified(session))?;
-        let removed = self.trust.remember_removed(&session.connection, directory.removed_devices.iter().map(|device| device.id)).await?;
-        AccountDevices::from_directory(crypto_id(account_id(session)?), directory, &pinned, &removed).ok_or_else(|| unverified(session))
+        let removed_here = self.trust.removed_devices(&session.connection).await?;
+        let devices = AccountDevices::from_directory(crypto_id(account_id(session)?), directory, &pinned, &removed_here).ok_or_else(|| unverified(session))?;
+        self.trust.remember_removed(&session.connection, devices.removals.iter().copied()).await?;
+        Ok(devices)
     }
 }
 
@@ -118,21 +125,22 @@ impl AccountDevices {
     /// the account's verified path through its rotations, which must pass through `pinned`; `None`
     /// when it doesn't.
     ///
-    /// A device is current only when its certificate is of the account's current generation, the
-    /// directory doesn't also list it as removed, and it isn't one of `removed_here`, the devices
-    /// this computer saw removed (crypto.md §15). Every other device whose certificate verifies
-    /// counts as removed, whatever the server says.
+    /// A device is current only when its certificate is of the account's current generation, no
+    /// device of the account signed its removal, and it isn't one of `removed_here`, the devices
+    /// this computer saw removed (crypto.md §15, §21). Every other device whose certificate
+    /// verifies counts as removed, whatever the server says.
     pub(crate) fn from_directory(account: cilica_crypto::Id, directory: &KeyStatusWire, pinned: &AccountPublicKeys, removed_here: &BTreeSet<Uuid>) -> Option<Self> {
         let history = directory.account.as_ref().and_then(|wire| account_history(account, wire)).filter(|history| on_path(history, pinned))?;
         let (_, generation) = history.current();
         let known = |name: &str, listed| certified_keys(account, listed, &history).map(|keys| KnownDevice { name: name.to_string(), keys });
 
-        // Removed as listed, then each listed device by whether it's still current
+        // Removed as listed (for what they wrote before), then each listed device by whether it's
+        // still current
         let removed = directory.removed_devices.iter().filter_map(|device| Some((device.id, known(&device.name, device.listed())?))).collect();
-        let mut devices = Self { current: HashMap::new(), removed };
+        let mut devices = Self { current: HashMap::new(), removed, removals: signed_removals(account, directory, &history) };
         for device in &directory.devices {
             let Some(keys) = known(&device.name, device.listed()) else { continue };
-            let current = device.generation == generation && !removed_here.contains(&device.id) && !devices.removed.contains_key(&device.id);
+            let current = device.generation == generation && !removed_here.contains(&device.id) && !devices.removals.contains(&device.id);
             if current {
                 devices.current.insert(device.id, keys);
             } else {
@@ -141,4 +149,34 @@ impl AccountDevices {
         }
         Some(devices)
     }
+}
+
+/// The devices the directory lists as removed whose removal a device of the account signed
+/// (crypto.md §21): the statement verifies under the signer's certified key, for this account and
+/// device, and the signer's certificate is of a generation no older than the removed device's (so
+/// a device removed earlier can't sign away one that joined or stayed after it).
+fn signed_removals(account: cilica_crypto::Id, directory: &KeyStatusWire, history: &AccountHistory) -> BTreeSet<Uuid> {
+    // Every listed device whose certificate verifies, with its newest generation
+    let listed = directory.devices.iter().map(|device| device.listed()).chain(directory.removed_devices.iter().map(|device| device.listed()));
+    let mut certified: HashMap<Uuid, (DevicePublicKeys, u32)> = HashMap::new();
+    for device in listed {
+        let (id, generation) = (device.id, device.generation);
+        let Some(keys) = certified_keys(account, device, history) else { continue };
+        if certified.get(&id).is_none_or(|(_, newest)| generation > *newest) {
+            certified.insert(id, (keys, generation));
+        }
+    }
+
+    // Each removal whose signer could remove that device and signed it
+    directory
+        .removed_devices
+        .iter()
+        .filter(|device| {
+            let (Some(removal), Some((_, target))) = (&device.removal, certified.get(&device.id)) else { return false };
+            let Some((signer, signer_generation)) = certified.get(&removal.device_id) else { return false };
+            let Some(signature) = removal.signature.array() else { return false };
+            *signer_generation >= *target && DeviceRemoval::new(account, crypto_id(device.id), crypto_id(removal.device_id), removal.at_ms, signature).verify(&signer.sign).is_ok()
+        })
+        .map(|device| device.id)
+        .collect()
 }
