@@ -59,6 +59,9 @@ pub enum Error {
     /// A statement that an owner's device added someone to a shared space didn't verify.
     #[error("Who was added to the shared note couldn't be verified.")]
     MemberStatement,
+    /// A statement that a device of the account removed another didn't verify.
+    #[error("The device's removal couldn't be verified.")]
+    DeviceRemoval,
     /// An OPAQUE password sign-in or registration failed: a wrong password, an account without
     /// one, or an answer the client couldn't use.
     #[error("That email and password don't match.")]

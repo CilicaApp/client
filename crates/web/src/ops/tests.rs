@@ -203,6 +203,19 @@ fn markdown_comes_from_the_document() {
 }
 
 #[test]
+fn a_device_signs_a_removal_only_its_key_verifies() {
+    let device = run("device_new", &[]).unwrap();
+    let (secret, sign) = (&device[0], &device[1]);
+    let removed = [9u8; 16];
+    let at = 1_700_000_000_000u64.to_be_bytes();
+    let signature = &run("removal_sign", &[secret, &DEVICE, &ACCOUNT, &removed, &at]).unwrap()[0];
+    run("removal_verify", &[&ACCOUNT, &removed, &DEVICE, &at, signature, sign]).unwrap();
+    assert_eq!(run("removal_verify", &[&ACCOUNT, &DEVICE, &DEVICE, &at, signature, sign]).unwrap_err(), "device_removal");
+    let other = &run("device_new", &[]).unwrap()[1];
+    assert_eq!(run("removal_verify", &[&ACCOUNT, &removed, &DEVICE, &at, signature, other]).unwrap_err(), "device_removal");
+}
+
+#[test]
 fn bad_requests_are_refused_without_panicking() {
     assert_eq!(run("open", &[b"short"]).unwrap_err(), "malformed");
     assert_eq!(run("password_open", &[&ACCOUNT]).unwrap_err(), "bad_request");

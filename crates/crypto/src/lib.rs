@@ -5,8 +5,9 @@
 //! sign-in, the key relay, space-key grants, the epoch chain, link wraps
 //! and link-session proofs, the content envelope, streaming blob encryption, task keys, safety codes,
 //! device rebind signatures and record ids, account key rotation and the bundle
-//! devices hold, shared spaces' record ids, link and guest certificates, and the statements an
-//! owner's device signs for the people it adds, plus the plaintext framing inside envelopes.
+//! devices hold, shared spaces' record ids, link and guest certificates, the statements an
+//! owner's device signs for the people it adds and a device signs for a device it removes, plus
+//! the plaintext framing inside envelopes.
 //!
 //! The crate is pure Rust and builds natively and for `wasm32-unknown-unknown`. All randomness
 //! comes from the operating system's CSPRNG. Secret types zeroize on drop and never print their
@@ -30,6 +31,7 @@ pub mod plaintext;
 mod primitives;
 mod record;
 mod recovery;
+mod removal;
 mod roster;
 mod rotation;
 mod safety;
@@ -57,6 +59,7 @@ pub use passkey::{PasskeyCertificate, PasskeySecret, RelayKey, RelayPurpose, pas
 pub use rebind::REBIND_CHALLENGE_LEN;
 pub use password::{EXPORT_KEY_LEN, PasswordCertificate, PasswordSecret};
 pub use recovery::RecoverySecret;
+pub use removal::DeviceRemoval;
 pub use roster::{AccountHistory, Author, Roster, RosterPerson};
 pub use rotation::{AccountBundle, AccountRotation, RecordIdKey};
 pub use shared::{GuestCertificate, LinkCertificate, LinkSigningKey, MemberStatement, SpaceRecordKey, email_hash, link_session_message};

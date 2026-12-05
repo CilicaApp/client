@@ -673,6 +673,53 @@ export class WebCore {
     return this.one("rebind", deviceSecret, uuidBytes(deviceId), challenge);
   }
 
+  /** This device's signature saying it removed a device from the account (crypto.md §21). */
+  removalSign(input: {
+    deviceSecret: Uint8Array;
+    deviceId: string;
+    accountId: string;
+    removedId: string;
+    signedAtMs: number;
+  }): Uint8Array {
+    return this.one(
+      "removal_sign",
+      input.deviceSecret,
+      uuidBytes(input.deviceId),
+      uuidBytes(input.accountId),
+      uuidBytes(input.removedId),
+      be64(input.signedAtMs),
+    );
+  }
+
+  /**
+   * Whether a device's statement that it removed another verifies under `signerSignPk`, the
+   * signer's certified key, which the caller has checked (crypto.md §21).
+   */
+  verifyRemoval(input: {
+    accountId: string;
+    removedId: string;
+    signerId: string;
+    signedAtMs: number;
+    signature: Uint8Array;
+    signerSignPk: Uint8Array;
+  }): boolean {
+    try {
+      this.run(
+        "removal_verify",
+        uuidBytes(input.accountId),
+        uuidBytes(input.removedId),
+        uuidBytes(input.signerId),
+        be64(input.signedAtMs),
+        input.signature,
+        input.signerSignPk,
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof CoreError) return false;
+      throw error;
+    }
+  }
+
   // Space keys
 
   /** Opens a space-key grant made for this account by a certified device (crypto.md §4). */

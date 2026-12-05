@@ -35,6 +35,7 @@ impl From<cilica_crypto::Error> for Failure {
             E::AccountRotation => "account_rotation",
             E::LinkCertificate => "link_certificate",
             E::MemberStatement => "member_statement",
+            E::DeviceRemoval => "device_removal",
             E::Password => "password",
             E::TaskKey => "task_key",
         })
