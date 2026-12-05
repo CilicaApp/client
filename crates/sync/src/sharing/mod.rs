@@ -33,7 +33,7 @@ use uuid::Uuid;
 
 use self::live::Outgoing;
 use self::roster::{Contact, Contacts, Departures, SpaceOwners, VerifiedRoster, now_ms, safety_code};
-use self::space::Space;
+use self::space::{Loaded, Space};
 use self::wire::{
     EpochGrantWire, HeldKeyWire, LinkRewrapWire, NewLinkWire, RoleChangeWire, SharedRotateWire,
     StatementWire,
@@ -178,10 +178,11 @@ impl Sharing {
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
         let space = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
-        let loaded = self.load_space(&session, &identity, space).await?;
-        let roster = match &loaded {
-            Some(space) => &space.roster,
-            None => return Ok(self.waiting(note, &share).await),
+        let loaded = self.load_any(&session, &identity, space).await?;
+        let (roster, open) = match &loaded {
+            Loaded::Open(space) => (&space.roster, Some(space)),
+            Loaded::OwnerKeysChanged(roster) => (roster, None),
+            Loaded::Closed => return Ok(self.waiting(note, &share).await),
         };
         let me = identity.account_id.to_string();
         let mine = identity.bundle.keys.public_keys();
@@ -230,8 +231,8 @@ impl Sharing {
             })
             .collect();
 
-        // The link, which any member can copy
-        let (link, link_url) = match (&roster.wire.link, &loaded) {
+        // The link, which any member can copy once the space opens
+        let (link, link_url) = match (&roster.wire.link, open) {
             (Some(wire), Some(space)) => {
                 let access = if wire.role >= 2 {
                     LinkAccess::Edit
@@ -536,14 +537,12 @@ impl Sharing {
             .await?
             .ok_or(SyncError::NotShared)?;
         let space_id = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
-        let space = self
-            .load_space(&session, &identity, space_id)
-            .await?
-            .ok_or(SyncError::NotShared)?;
-        let keys = space
-            .roster
-            .keys_of(user)
-            .ok_or_else(|| unverified(&session))?;
+        let keys = match self.load_any(&session, &identity, space_id).await? {
+            Loaded::Open(space) => space.roster.keys_of(user),
+            Loaded::OwnerKeysChanged(roster) => roster.keys_of(user),
+            Loaded::Closed => return Err(SyncError::NotShared),
+        }
+        .ok_or_else(|| unverified(&session))?;
         self.contacts
             .trust(&session.connection, user, &keys)
             .await?;
@@ -922,13 +921,23 @@ impl Sharing {
         self.owned(note).await
     }
 
-    /// A space loaded fresh from the server, or `None` while this account has no key it can open.
+    /// A space loaded fresh from the server, or `None` while it doesn't open.
     async fn load_space(
         &self,
         session: &Session,
         identity: &Identity,
         space: Uuid,
     ) -> SyncResult<Option<Space>> {
+        Ok(self.load_any(session, identity, space).await?.open())
+    }
+
+    /// A space loaded fresh from the server, whatever that came to.
+    async fn load_any(
+        &self,
+        session: &Session,
+        identity: &Identity,
+        space: Uuid,
+    ) -> SyncResult<Loaded> {
         Space::load(&self.keys, &self.contacts, &self.owners, session, identity, space).await
     }
 

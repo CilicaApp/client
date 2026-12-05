@@ -106,9 +106,12 @@ export function waitingForKeyLine(ownerName: string, ownerIsYou = false): string
     : `Waiting for ${possessive(firstName(ownerName))} computer to share the key`;
 }
 
-/** Their keys changed and couldn't be verified. */
+/** Their keys changed and couldn't be verified: an owner's keep the note closed here. */
 export function keyChangedLine(person: SharePerson): string {
-  return `${possessive(firstName(person.name))} keys changed. Nothing new is shared with them until you compare safety codes.`;
+  const whose = possessive(firstName(person.name));
+  return person.role === "owner"
+    ? `${whose} keys changed. The note stays closed until you compare safety codes.`
+    : `${whose} keys changed. Nothing new is shared with them until you compare safety codes.`;
 }
 
 export interface PersonMeta {

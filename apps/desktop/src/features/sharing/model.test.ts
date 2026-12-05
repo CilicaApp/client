@@ -125,6 +125,9 @@ describe("people", () => {
     expect(keyChangedLine(changed)).toBe(
       "Sam's keys changed. Nothing new is shared with them until you compare safety codes.",
     );
+    expect(keyChangedLine(person({ key_changed: true, role: "owner" }))).toBe(
+      "Sam's keys changed. The note stays closed until you compare safety codes.",
+    );
     expect(personMeta(person({ waiting_for_key: true }), sharing())?.text).toBe(
       "Waiting for your computer to share the key",
     );

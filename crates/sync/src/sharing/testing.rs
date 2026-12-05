@@ -4,6 +4,7 @@
 use base64ct::{Base64UrlUnpadded, Encoding};
 use cilica_crypto::plaintext::frame;
 use cilica_crypto::{AccountKeys, DeviceKeys, EnvelopeHeader, Kind, Role, SpaceEpoch, SpaceKey};
+use cilica_domain::ServerConnection;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -27,6 +28,12 @@ impl Person {
     /// Someone new, reached at `email`.
     pub fn new(email: &str) -> Self {
         Self { id: Uuid::now_v7(), email: email.into(), keys: AccountKeys::generate(), device: Uuid::now_v7(), device_keys: DeviceKeys::generate() }
+    }
+
+    /// The same account with keys that don't follow from this one's, and a new device: what a
+    /// server swapping someone's keys would list.
+    pub fn swapped(&self) -> Self {
+        Self { id: self.id, email: self.email.clone(), keys: AccountKeys::generate(), device: Uuid::now_v7(), device_keys: DeviceKeys::generate() }
     }
 
     /// This person's id as text, as the server lists it.
@@ -114,6 +121,11 @@ pub(super) fn roster_wire(epoch: u32, people: &[(&Person, bool, u8)], grants: Ve
         "link": null,
     });
     serde_json::from_value(wire).expect("a roster as the server lists it")
+}
+
+/// A connection to pin contacts and owners under.
+pub(super) fn connection() -> ServerConnection {
+    ServerConnection { url: "https://example.com".into(), server_name: "Example".into(), account_id: "me".into(), account_email: "me@example.com".into(), signed_in_at: cilica_domain::now() }
 }
 
 /// Unpadded base64url, as the server writes bytes.

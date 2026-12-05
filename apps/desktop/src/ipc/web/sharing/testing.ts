@@ -166,8 +166,11 @@ export class TestSpace {
     else this.grants.push(grant);
   }
 
-  /** The owner's device moves the space to a new key, granted to every member at their role. */
-  rotate(): void {
+  /**
+   * A device (the owner's unless `by` says otherwise) moves the space to a new key, granted to
+   * every member at their role.
+   */
+  rotate({ by = this.owner }: { by?: TestPerson } = {}): void {
     const previous = this.key();
     this.epoch += 1;
     this.keys.set(this.epoch, this.core.spaceKeyNew());
@@ -178,7 +181,7 @@ export class TestSpace {
       ),
     });
     for (const { person: member, role, left } of this.members)
-      if (!left) this.grantTo(member, role);
+      if (!left) this.grantTo(member, role, { by });
   }
 
   /** The current key. */

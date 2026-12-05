@@ -2,12 +2,15 @@
 //! record-id key (crypto.md §14 v2), and its verified roster, which decides whose envelopes open.
 
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 use cilica_crypto::plaintext::{frame, unframe};
-use cilica_crypto::{Envelope, EnvelopeHeader, Kind, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey};
+use cilica_crypto::{AccountPublicKeys, Envelope, EnvelopeHeader, Id, Kind, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey};
+use cilica_domain::ServerConnection;
 use uuid::Uuid;
 
 use super::roster::{Contact, Contacts, SpaceOwners, VerifiedRoster};
+use super::wire::RosterWire;
 use crate::account::Session;
 use crate::connection::Caller;
 use crate::error::{SyncError, SyncResult};
@@ -24,6 +27,28 @@ pub(crate) enum Unopened {
     Invalid,
 }
 
+/// What loading a shared space came to.
+pub(crate) enum Loaded {
+    /// Verified, with its keys.
+    Open(Space),
+    /// An owner's keys changed in a way that doesn't verify: closed until this person compares
+    /// safety codes with them and accepts. The roster as listed, trusting only this account's keys,
+    /// is what the share dialog shows and where the new keys come from.
+    OwnerKeysChanged(VerifiedRoster),
+    /// No key this account can open yet, or a roster or key that can't be trusted.
+    Closed,
+}
+
+impl Loaded {
+    /// The space, when it opened.
+    pub fn open(self) -> Option<Space> {
+        match self {
+            Self::Open(space) => Some(space),
+            _ => None,
+        }
+    }
+}
+
 /// A shared space this computer holds a key for.
 pub(crate) struct Space {
     pub id: Uuid,
@@ -35,51 +60,29 @@ pub(crate) struct Space {
 }
 
 impl Space {
-    /// Loads a space: verifies its roster against the keys this computer trusts (its own
-    /// account's, and those pinned in `contacts`) and the first owner pinned in `owners`, pins its
-    /// owners' keys on first sight, opens this account's grant at the current epoch (or takes the
-    /// key kept here), and walks the epoch chain back to epoch 0, which must pass through the key
-    /// kept here. `None` while this account has no key it can open yet, or when the roster or the
-    /// new key can't be trusted.
-    pub async fn load(keys: &Keys, contacts: &Contacts, owners: &SpaceOwners, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Option<Self>> {
+    /// Loads a space: checks its owners' keys against the pins (pinning them on first sight and
+    /// following verified rotations), verifies its roster against the keys this computer trusts
+    /// (its own account's, and those pinned in `contacts`) and the first owner pinned in `owners`,
+    /// opens this account's grant at the current epoch (or takes the key kept here), and walks the
+    /// epoch chain back to epoch 0, which must pass through the key kept here. An owner whose keys
+    /// changed in a way that doesn't verify leaves the space closed until this person compares
+    /// safety codes and accepts the new keys (crypto.md §17, Pinned contacts).
+    pub async fn load(keys: &Keys, contacts: &Contacts, owners: &SpaceOwners, session: &Session, identity: &Identity, space: Uuid) -> SyncResult<Loaded> {
         let caller = Caller::device(&session.token, identity.device_id);
         let wire = session.client.roster(caller, space).await?;
         let epoch = wire.space.epoch;
         let me = identity.account_id.to_string();
-
-        // Everyone checked against the keys pinned for them, this account against its own
-        let others = wire.people.iter().map(|person| person.user_id.as_str()).filter(|user| *user != me);
-        let mut pins = contacts.pins(&session.connection, others).await?;
-        pins.push((identity.account(), identity.bundle.keys.public_keys()));
-        let Some(roster) = VerifiedRoster::verify(space, wire, &pins) else {
-            tracing::warn!("the server listed someone in a shared space more than once; left out");
-            return Ok(None);
+        let own = (identity.account(), identity.bundle.keys.public_keys());
+        let roster = match Self::trusted_roster(contacts, owners, &session.connection, space, wire, own, &me).await? {
+            ControlFlow::Continue(roster) => roster,
+            ControlFlow::Break(loaded) => return Ok(loaded),
         };
-
-        // A space's first owner never changes: pinned the first time, checked every time after
-        let Some(first) = roster.roster.owner(0) else { return Ok(None) };
-        if !owners.check(&session.connection, space, first).await? {
-            tracing::warn!("the server listed a shared space under another first owner than this computer pinned; left out");
-            return Ok(None);
-        }
-
-        // Every owner's keys pinned on first sight, and followed through verified rotations after
-        for owner in roster.owners().iter().filter(|owner| **owner != me) {
-            let trusted = match roster.histories.get(owner) {
-                Some(history) => contacts.check(&session.connection, owner, history).await? == Contact::Trusted,
-                None => false,
-            };
-            if !trusted {
-                tracing::warn!("a shared space's owner's keys changed in a way that doesn't verify; left out");
-                return Ok(None);
-            }
-        }
 
         // A space's epoch never goes back: an older one would seal under a key removed people hold
         let cached = keys.cached_space(space);
         if cached.as_ref().is_some_and(|cached| cached.epoch > epoch) {
             tracing::warn!("the server listed a shared space at an older key than this computer has; left out");
-            return Ok(None);
+            return Ok(Loaded::Closed);
         }
 
         // The current key: kept here, or opened from this account's grant
@@ -88,7 +91,7 @@ impl Space {
             Some(key) => key,
             None => match open_grant(&roster, identity, space, &me, epoch) {
                 Some(key) => key,
-                None => return Ok(None),
+                None => return Ok(Loaded::Closed),
             },
         };
 
@@ -97,14 +100,54 @@ impl Space {
         let link = |at: u32| links.iter().find(|link| link.epoch == at).map(|link| link.wrapped_previous.0.as_slice());
         let Ok(chain) = current.chain_back(crypto_id(space), epoch, link, cached.as_ref().map(|cached| (cached.epoch, &cached.key))) else {
             tracing::warn!("a shared space's key doesn't follow from the one before it; left out");
-            return Ok(None);
+            return Ok(Loaded::Closed);
         };
         if kept.is_none() {
             keys.remember_space(space, epoch, current)?;
         }
         let map: BTreeMap<u32, SpaceKey> = (0..).zip(chain).collect();
         let record_key = map.get(&0).map(|zero| SpaceRecordKey::derive(crypto_id(space), zero));
-        Ok(Some(Self { id: space, epoch, keys: map, record_key, roster }))
+        Ok(Loaded::Open(Self { id: space, epoch, keys: map, record_key, roster }))
+    }
+
+    /// Checks a roster's people against what this computer trusts: the first owner pinned in
+    /// `owners`, every owner's keys against the pins in `contacts` (pinned on first sight,
+    /// followed through verified rotations), and everyone else against theirs, this account
+    /// (`own`, `me`) against its own keys. Breaks with what the load comes to when the space can't
+    /// open with it.
+    async fn trusted_roster(contacts: &Contacts, owners: &SpaceOwners, connection: &ServerConnection, space: Uuid, wire: RosterWire, own: (Id, AccountPublicKeys), me: &str) -> SyncResult<ControlFlow<Loaded, VerifiedRoster>> {
+        // The roster as listed, trusting only this account's own keys, to find its owners
+        let Some(listed) = VerifiedRoster::verify(space, wire.clone(), &[own]) else {
+            tracing::warn!("the server listed someone in a shared space more than once; left out");
+            return Ok(ControlFlow::Break(Loaded::Closed));
+        };
+
+        // A space's first owner never changes: pinned the first time, checked every time after
+        let Some(first) = listed.roster.owner(0) else { return Ok(ControlFlow::Break(Loaded::Closed)) };
+        if !owners.check(connection, space, first).await? {
+            tracing::warn!("the server listed a shared space under another first owner than this computer pinned; left out");
+            return Ok(ControlFlow::Break(Loaded::Closed));
+        }
+
+        // Every owner's keys pinned on first sight, followed through verified rotations after,
+        // and anything else left for this person to compare and accept
+        for owner in listed.owners().iter().filter(|owner| **owner != me) {
+            let Some(history) = listed.histories.get(owner) else { return Ok(ControlFlow::Break(Loaded::Closed)) };
+            if contacts.check(connection, owner, history).await? == Contact::Changed {
+                tracing::warn!("a shared space's owner's keys changed in a way that doesn't verify; closed until accepted");
+                return Ok(ControlFlow::Break(Loaded::OwnerKeysChanged(listed)));
+            }
+        }
+
+        // Everyone checked against the keys pinned for them, this account against its own
+        let others = wire.people.iter().map(|person| person.user_id.as_str()).filter(|user| *user != me);
+        let mut pins = contacts.pins(connection, others).await?;
+        pins.push(own);
+        let Some(roster) = VerifiedRoster::verify(space, wire, &pins) else { return Ok(ControlFlow::Break(Loaded::Closed)) };
+        if roster.roster.owner(0) != Some(first) {
+            return Ok(ControlFlow::Break(Loaded::Closed));
+        }
+        Ok(ControlFlow::Continue(roster))
     }
 
     /// The current key.
@@ -178,4 +221,52 @@ fn open_grant(roster: &VerifiedRoster, identity: &Identity, space: Uuid, me: &st
         let grant = SpaceKeyGrant::from_bytes(&bytes).ok()?;
         grant.open(SpaceEpoch::new(crypto_id(space), epoch), identity.account(), &identity.bundle.keys, granter_keys).ok().map(|(key, _)| key)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use cilica_store::Db;
+
+    use super::*;
+    use crate::sharing::testing::{Person, connection, roster_wire};
+
+    #[tokio::test]
+    async fn an_owners_unverified_new_keys_keep_the_space_closed_until_accepted() {
+        let (contacts, owners) = (Contacts::new(Db::open_in_memory().await.unwrap()), SpaceOwners::new(Db::open_in_memory().await.unwrap()));
+        let (space, key) = (Uuid::now_v7(), SpaceKey::generate());
+        let (ann, sam) = (Person::new("ann@example.com"), Person::new("sam@example.com"));
+        let own = (crypto_id(sam.id), sam.keys.public_keys());
+        let (me, connection) = (sam.user(), connection());
+        let listed = |ann: &Person| roster_wire(0, &[(ann, true, 3), (&sam, true, 2)], vec![ann.grant(space, 0, &key, ann, Role::Owner), ann.grant(space, 0, &key, &sam, Role::Editor)]);
+        let trust = |wire: RosterWire| Space::trusted_roster(&contacts, &owners, &connection, space, wire, own, &me);
+
+        // First sight pins Ann as the first owner, and her keys
+        assert!(matches!(trust(listed(&ann)).await.unwrap(), ControlFlow::Continue(_)));
+
+        // Keys the server swapped in for hers don't open it: Sam is asked to compare, and stays asked
+        let swapped = ann.swapped();
+        for _ in 0..2 {
+            let ControlFlow::Break(Loaded::OwnerKeysChanged(roster)) = trust(listed(&swapped)).await.unwrap() else { panic!("the owner's new keys need accepting") };
+            assert_eq!(roster.keys_of(&ann.user()), Some(swapped.keys.public_keys()));
+        }
+        assert!(contacts.changed(&connection, &ann.user()).await.unwrap());
+
+        // Accepted after comparing safety codes, it opens, and her old keys are the ones refused now
+        contacts.trust(&connection, &ann.user(), &swapped.keys.public_keys()).await.unwrap();
+        let ControlFlow::Continue(roster) = trust(listed(&swapped)).await.unwrap() else { panic!("accepted keys open it") };
+        assert_eq!(roster.owner().as_deref(), Some(ann.user().as_str()));
+        assert!(matches!(trust(listed(&ann)).await.unwrap(), ControlFlow::Break(Loaded::OwnerKeysChanged(_))));
+    }
+
+    #[tokio::test]
+    async fn another_first_owner_never_opens_or_asks() {
+        let (contacts, owners) = (Contacts::new(Db::open_in_memory().await.unwrap()), SpaceOwners::new(Db::open_in_memory().await.unwrap()));
+        let (space, key) = (Uuid::now_v7(), SpaceKey::generate());
+        let (ann, eve, sam) = (Person::new("ann@example.com"), Person::new("eve@example.com"), Person::new("sam@example.com"));
+        let own = (crypto_id(sam.id), sam.keys.public_keys());
+        let listed = |owner: &Person| roster_wire(0, &[(owner, true, 3), (&sam, true, 2)], vec![owner.grant(space, 0, &key, owner, Role::Owner), owner.grant(space, 0, &key, &sam, Role::Editor)]);
+        assert!(matches!(Space::trusted_roster(&contacts, &owners, &connection(), space, listed(&ann), own, &sam.user()).await.unwrap(), ControlFlow::Continue(_)));
+        assert!(matches!(Space::trusted_roster(&contacts, &owners, &connection(), space, listed(&eve), own, &sam.user()).await.unwrap(), ControlFlow::Break(Loaded::Closed)));
+        assert!(!contacts.changed(&connection(), &eve.user()).await.unwrap());
+    }
 }

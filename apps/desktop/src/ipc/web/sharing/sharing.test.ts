@@ -285,6 +285,44 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     sharing.refresh();
     await sharing.settled();
     expect(await keptEpochs(vault, space)).toEqual(["0"]);
+
+    sharing.close();
+  });
+
+  it("asks to compare safety codes when the owner's keys change, and opens only once accepted", async () => {
+    const { ada, space } = sharedNote();
+    const mia = person(core, "Mia");
+    space.members.push({ person: mia, role: 2 });
+    space.grantTo(mia, 2);
+    const { sharing, vault } = await sharingFor(space, mia);
+    expect(await keptEpochs(vault, space)).toEqual(["0"]);
+
+    // Ada listed with other keys that sign everything from the start, then a new key
+    const twin = twinOf(ada);
+    (space.members[0] as { person: TestPerson }).person = twin;
+    space.grants.length = 0;
+    space.grantTo(twin, 3, { by: twin });
+    space.grantTo(mia, 2, { by: twin });
+    space.rotate({ by: twin });
+    sharing.refresh();
+    await sharing.settled();
+    expect(await keptEpochs(vault, space)).toEqual(["0"]);
+
+    // The share dialog asks Mia to compare safety codes with Ada, and nothing opens meanwhile
+    const dialog = await sharing.get(space.noteId);
+    const owner = dialog.people.find((p) => p.user_id === ada.id);
+    expect(owner?.key_changed).toBe(true);
+    expect(owner?.safety_code).toBe(core.safetyCode(mia.id, mia.account, ada.id, twin.account));
+    expect(dialog.link_url).toBeNull();
+    sharing.refresh();
+    await sharing.settled();
+    expect(await keptEpochs(vault, space)).toEqual(["0"]);
+
+    // Once she accepts, the new keys are Ada's pin and the note opens at the new key
+    const accepted = await sharing.trustNewKeys(space.noteId, ada.id);
+    expect(accepted.people.find((p) => p.user_id === ada.id)?.key_changed).toBe(false);
+    await sharing.settled();
+    expect(await keptEpochs(vault, space)).toEqual(["0", "1"]);
     sharing.close();
   });
 

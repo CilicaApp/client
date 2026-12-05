@@ -44,7 +44,7 @@ import type { RealtimeExtension } from "../sync/engine";
 import { type FieldValue, recordValues } from "../sync/record";
 import { SyncStore } from "../sync/store";
 import type { Vault } from "../vault/vault";
-import { grantBytes, type Pin, SharedSpace } from "./space";
+import { grantBytes, type Pin, rosterInput, SharedSpace } from "./space";
 
 /** Role bytes (crypto.md §4). */
 const VIEWER = 1;
@@ -119,6 +119,18 @@ export class SharingError extends Error {
   ) {
     super(message);
     this.name = "SharingError";
+  }
+}
+
+/**
+ * An owner's keys changed in a way that doesn't verify from their pin: the note stays closed until
+ * this person compares safety codes and accepts (crypto.md §17). Carries the roster as listed, for
+ * the share dialog to show it.
+ */
+export class OwnerKeysChanged extends SharingError {
+  constructor(readonly wire: RosterWire) {
+    super("invalid", OWNER_KEYS);
+    this.name = "OwnerKeysChanged";
   }
 }
 
@@ -267,11 +279,17 @@ export class WebSharing implements RealtimeExtension {
     const changedNotes: string[] = [];
     for (const share of shared) {
       if (!share.hasKey) continue;
-      const space = await this.openShare(share);
-      if (!space) continue;
-      const change = await space.pull();
-      if ((change.record || change.body) && space.noteId) changedNotes.push(space.noteId);
-      await this.ensureRecordId(space);
+      try {
+        const space = await this.openShare(share);
+        if (!space) continue;
+        const change = await space.pull();
+        if ((change.record || change.body) && space.noteId) changedNotes.push(space.noteId);
+        await this.ensureRecordId(space);
+      } catch (error) {
+        // A space whose roster this browser can't trust stays as it is; the others go on
+        if (!(error instanceof SharingError)) throw error;
+        console.warn("A shared note couldn't be opened this round.", messageOf(error));
+      }
     }
     this.shares = shared;
     await this.vault.write([["sharing:shares", shared]]);
@@ -537,8 +555,7 @@ export class WebSharing implements RealtimeExtension {
   async get(noteId: string): Promise<NoteSharing> {
     const space = this.spaceOfNote(noteId);
     if (!space) return this.unshared(noteId);
-    await space.loadRoster(true);
-    const wire = space.rosterWire as RosterWire;
+    const { wire, open } = await this.listed(space);
     const isOwner = wire.space.ownerId === this.me.id;
     const owner = wire.people.find((person) => person.userId === wire.space.ownerId);
     const myKeys = this.myKeys();
@@ -565,9 +582,9 @@ export class WebSharing implements RealtimeExtension {
         };
       });
 
-    // The link to copy, when it's on
+    // The link to copy, when it's on and the note opens
     let linkUrl: string | null = null;
-    if (wire.link) {
+    if (wire.link && open) {
       const fragment = await this.linkFragment(space, wire).catch(() => null);
       if (fragment)
         linkUrl = `${globalThis.location?.origin ?? ""}/shared/${wire.link.id}#${fragment}`;
@@ -616,6 +633,20 @@ export class WebSharing implements RealtimeExtension {
       waiting_for_key: false,
       offer: { people: false, links: false, reason: SHARE_FROM_APP },
     };
+  }
+
+  /**
+   * A space's roster fetched fresh, and whether the note opens with it: an owner whose keys changed
+   * without verifying keeps it closed, and the roster as listed is what the share dialog shows.
+   */
+  private async listed(space: SharedSpace): Promise<{ wire: RosterWire; open: boolean }> {
+    try {
+      await space.loadRoster(true);
+      return { wire: space.rosterWire as RosterWire, open: true };
+    } catch (error) {
+      if (error instanceof OwnerKeysChanged) return { wire: error.wire, open: false };
+      throw error;
+    }
   }
 
   // ---------- Managing (the owner) ---------- //
@@ -772,8 +803,8 @@ export class WebSharing implements RealtimeExtension {
   async trustNewKeys(noteId: string, userId: string): Promise<NoteSharing> {
     const space = this.spaceOfNote(noteId);
     if (!space) throw new SharingError("not_found", NOT_SHARED);
-    await space.loadRoster(true);
-    const person = space.rosterWire?.people.find((p) => p.userId === userId);
+    const { wire, open } = await this.listed(space);
+    const person = wire.people.find((p) => p.userId === userId);
     if (!person?.keys) throw new SharingError("not_found", "That person has no keys to trust yet.");
     const history = this.history(userId, person.keys);
     const keys = history?.[history.length - 1];
@@ -784,7 +815,9 @@ export class WebSharing implements RealtimeExtension {
       );
     }
     await this.pin(userId, keys, history.length - 1);
-    if (space.rosterWire?.space.ownerId === this.me.id) await this.grantWaiting(space.spaceId);
+    if (wire.space.ownerId === this.me.id) await this.grantWaiting(space.spaceId);
+    // An owner accepted: the note opens again on the next look
+    if (!open) this.refresh();
     this.hooks.sharingChanged(noteId);
     return this.get(noteId);
   }
@@ -999,24 +1032,31 @@ export class WebSharing implements RealtimeExtension {
   }
 
   /**
-   * Checks a verified roster's owners (crypto.md §17): the space's first owner is the one pinned
-   * the first time, and every owner's keys follow from their pin, both pinned on first sight.
+   * Checks a roster's owners (crypto.md §17), as listed when trusting only this account's own keys:
+   * the space's first owner is the one pinned the first time, and every owner's keys follow from
+   * their pin, both pinned on first sight. An owner whose keys changed without verifying throws
+   * `OwnerKeysChanged`, so the note stays closed until this person compares safety codes and
+   * accepts; the roster verified against every pin must then agree on the first owner.
    */
   private async checkOwners(
     spaceId: string,
     roster: VerifiedRoster,
     wire: RosterWire,
   ): Promise<void> {
-    const first = roster.owner(0);
+    const mine = this.myKeys();
+    const own = mine ? [{ accountId: this.me.id, ...mine }] : [];
+    const listed = this.core.roster(rosterInput(spaceId, wire, own));
+    const first = listed.owner(0);
     if (!first) throw new SharingError("invalid", NO_OWNER);
     const pinned = this.owners[spaceId];
     if (pinned && pinned !== first) throw new SharingError("invalid", OTHER_OWNER);
-    for (const owner of new Set(roster.owners.values())) {
+    for (const owner of new Set(listed.owners.values())) {
       if (owner === this.me.id) continue;
       const keys = wire.people.find((person) => person.userId === owner)?.keys;
-      if (!keys || this.contact(owner, keys, true).changed)
-        throw new SharingError("invalid", OWNER_KEYS);
+      if (!keys) throw new SharingError("invalid", NO_OWNER);
+      if (this.contact(owner, keys, true).changed) throw new OwnerKeysChanged(wire);
     }
+    if (roster.owner(0) !== first) throw new SharingError("invalid", NO_OWNER);
     if (pinned) return;
     this.owners[spaceId] = first;
     await this.vault.write([["sharing:owners", this.owners]]);

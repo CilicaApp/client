@@ -403,7 +403,7 @@ mod tests {
 
     use super::*;
     use crate::connection::RemovalWire;
-    use crate::sharing::testing::{Person, roster, roster_wire};
+    use crate::sharing::testing::{Person, connection, roster, roster_wire};
 
     #[test]
     fn only_people_an_owner_added_get_the_key_at_no_more_than_their_role() {
@@ -548,11 +548,6 @@ mod tests {
         let (sam_text, eve_text) = (sam.to_string(), eve.to_string());
         let pins = contacts.pins(&connection(), [sam_text.as_str(), eve_text.as_str()].into_iter()).await.unwrap();
         assert_eq!(pins, vec![(crypto_id(sam), keys)]);
-    }
-
-    /// A connection to pin contacts under.
-    fn connection() -> ServerConnection {
-        ServerConnection { url: "https://example.com".into(), server_name: "Example".into(), account_id: "me".into(), account_email: "me@example.com".into(), signed_in_at: cilica_domain::now() }
     }
 
     #[tokio::test]
