@@ -392,6 +392,7 @@ impl Keys {
         let saved = !self.trust.recovery_key_unsaved(&session.connection).await?;
         self.become_ready(Arc::clone(&identity), spaces, saved, true);
         self.live().rotation_owed = directory.rotation_pending;
+        self.sign_old_removals(&session, &identity, &directory).await;
         if let Err(error) = self.refresh_space_keys(&session).await {
             tracing::warn!(code = ?error.code(), "could not bring the space keys up to date");
         }

@@ -231,6 +231,11 @@ impl State {
                 if !matches!((acting, statement), (Some(key), Ok(statement)) if statement.verify(&key).is_ok()) {
                     return error(400, "removal_signature", "This device couldn't prove it asked to remove that device.");
                 }
+                // Removed before statements existed: only the statement is kept
+                if let Some(device) = self.devices.iter_mut().find(|d| d.id.to_string() == *id && d.revoked && d.removal.is_none()) {
+                    device.removal = Some((signer, at_ms, signature));
+                    return ok();
+                }
                 let Some(device) = self.devices.iter_mut().find(|d| d.id.to_string() == *id && !d.revoked) else {
                     return error(404, "not_found", "That device isn't on this account.");
                 };
@@ -1173,6 +1178,41 @@ async fn removing_a_device_rotates_the_account_keys_and_the_others_follow() {
     let status = spare.keys.refresh().await.unwrap();
     assert_eq!(status, EncryptionStatus::NeedsUnlock { has_recovery_key: true, has_passkey: false, has_password: false, problem: Some(SyncError::DeviceRemoved.to_string()) });
     assert!(spare.kept(&server).is_none());
+}
+
+#[tokio::test]
+async fn a_device_signs_only_the_old_removals_it_remembers() {
+    let server = FakeServer::start().await;
+    let (first, code) = first_device(&server).await;
+    let mut others = Vec::new();
+    for name in ["Spare", "Tablet", "Laptop"] {
+        let device = Device::signed_in(&server, name).await;
+        device.keys.refresh().await.unwrap();
+        device.keys.recover(&code).await.unwrap();
+        others.push(device.kept(&server).unwrap().0.device_id);
+    }
+    let [spare, tablet, laptop] = others[..] else { unreachable!() };
+
+    // Removed before statements: the spare, which this computer remembers removing, and the
+    // tablet, which it doesn't. It also remembers the laptop, which the server lists as current
+    for id in [spare, tablet] {
+        server.state().devices.iter_mut().find(|d| d.id == id).unwrap().revoked = true;
+    }
+    let session = first.account.session().await.unwrap();
+    first.keys.trust.remember_removed(&session.connection, [spare, laptop]).await.unwrap();
+
+    // Checking signs the spare's removal, and nothing else
+    first.keys.refresh().await.unwrap();
+    let first_id = first.kept(&server).unwrap().0.device_id;
+    let state = server.state();
+    let removal = |id: Uuid| state.devices.iter().find(|d| d.id == id).unwrap().removal.clone();
+    let (signer, at_ms, signature) = removal(spare).unwrap();
+    assert_eq!(signer, first_id);
+    let statement = cilica_crypto::DeviceRemoval::new(aid(), crypto_id(spare), crypto_id(first_id), at_ms, signature.try_into().unwrap());
+    statement.verify(&state.devices.iter().find(|d| d.id == first_id).unwrap().keys.sign).unwrap();
+    assert!(removal(tablet).is_none());
+    assert!(removal(laptop).is_none());
+    assert!(!state.devices.iter().find(|d| d.id == laptop).unwrap().revoked);
 }
 
 #[tokio::test]
