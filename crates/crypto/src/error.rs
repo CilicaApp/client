@@ -65,6 +65,10 @@ pub enum Error {
     /// A statement that a device of the account removed another didn't verify.
     #[error("The device's removal couldn't be verified.")]
     DeviceRemoval,
+    /// The password's endorsement of the account's keys was missing, or wasn't the password's
+    /// signature on keys of the account's verified history.
+    #[error("The account's keys couldn't be verified with your password.")]
+    PasswordEndorsement,
     /// An OPAQUE password sign-in or registration failed: a wrong password, an account without
     /// one, or an answer the client couldn't use.
     #[error("That email and password don't match.")]

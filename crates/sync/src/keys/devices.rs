@@ -2,6 +2,8 @@
 //! space key and its rotation after a removal (crypto.md §4, §5, §11, §15), and making a new
 //! recovery key.
 
+use std::collections::BTreeSet;
+
 use cilica_crypto::{AccountBundle, DeviceKeys, Id, PasskeyCertificate, PasswordCertificate, RecoverySecret, Role, SpaceEpoch, SpaceKey, SpaceKeyGrant};
 use cilica_domain::{AccountDevice, AccountStatus, EncryptionStatus, RecoveryKey, now};
 use uuid::Uuid;
@@ -11,7 +13,7 @@ use super::material::AccountDevices;
 use super::store::{CachedSpace, Identity, crypto_id};
 use super::{Keys, now_ms, unverified};
 use crate::account::Session;
-use crate::connection::{Caller, HandoffOutWire, NextEpochWire, PasskeyRewrapWire, PasswordWrapWire, RecertifiedWire, RemoveDeviceWire, RotateAccountWire, SealedGrantWire, SpaceWire};
+use crate::connection::{Caller, HandoffOutWire, KeyStatusWire, NextEpochWire, PasskeyRewrapWire, PasswordWrapWire, RecertifiedWire, RemoveDeviceWire, RotateAccountWire, SealedGrantWire, SpaceWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The kind the server gives each account's own space.
@@ -71,9 +73,7 @@ impl Keys {
             // server still lists it, and a rotation tried again later leaves it out too. Signed, so
             // the account's other devices believe it (crypto.md §21)
             self.trust.remember_removed(&session.connection, [target]).await?;
-            let removal = identity.device.sign_removal(identity.device(), identity.account(), crypto_id(target), now_ms());
-            let body = RemoveDeviceWire { at_ms: removal.signed_at_ms(), signature: removal.signature().as_slice().into() };
-            let removed = self.settle(session.client.remove_device(Caller::device(&session.token, identity.device_id), target, &body).await).await;
+            let removed = self.settle(session.client.remove_device(Caller::device(&session.token, identity.device_id), target, &removal_wire(&identity, target)).await).await;
             if let Err(error) = removed {
                 if error.has_status(404) {
                     return Err(SyncError::UnknownDevice);
@@ -93,6 +93,28 @@ impl Keys {
             }
         }
         self.devices().await
+    }
+
+    /// Signs the removal of devices this computer remembers removing, or seeing removed, before
+    /// removals were signed (crypto.md §21), so the account's other devices believe them too. Only
+    /// devices in this computer's own record that the server lists as removed without a statement:
+    /// never one the server lists as current, never this device, and never on the server's word
+    /// alone. One that fails waits for the next check.
+    pub(super) async fn sign_old_removals(&self, session: &Session, identity: &Identity, directory: &KeyStatusWire) {
+        let remembered = match self.trust.removed_devices(&session.connection).await {
+            Ok(remembered) => remembered,
+            Err(error) => return tracing::warn!(code = ?error.code(), "could not read the devices this computer saw removed"),
+        };
+        let current: BTreeSet<Uuid> = directory.devices.iter().map(|device| device.id).collect();
+        let unsigned = directory.removed_devices.iter().filter(|device| {
+            device.removal.is_none() && remembered.contains(&device.id) && device.id != identity.device_id && !current.contains(&device.id)
+        });
+        for device in unsigned {
+            match self.settle(session.client.remove_device(Caller::device(&session.token, identity.device_id), device.id, &removal_wire(identity, device.id)).await).await {
+                Ok(()) => tracing::info!("signed the removal of a device removed before removals were signed"),
+                Err(error) => tracing::info!(code = ?error.code(), "could not sign an earlier device removal"),
+            }
+        }
     }
 
     /// Moves the account to its next key generation and the personal space to its next epoch, all
@@ -176,7 +198,8 @@ impl Keys {
     }
 
     /// The password unlock for the next generation: the same password key, certified under the new
-    /// account key, with the new keys sealed to it. The password isn't needed. One whose
+    /// account key, with the new keys sealed to it. The password isn't needed, and its endorsement
+    /// stays as it is: a new device follows the rotations from the keys it endorsed. One whose
     /// certificate doesn't verify under the current key is turned off instead, so it never gets
     /// the new keys.
     async fn reseal_password(&self, session: &Session, identity: &Identity, next: &AccountBundle, certified_at_ms: u64) -> SyncResult<Option<PasswordWrapWire>> {
@@ -189,7 +212,7 @@ impl Keys {
             return Ok(None);
         };
         let certificate = next.keys.certify_password(aid, current.public_key(), certified_at_ms);
-        Ok(Some(PasswordWrapWire { wrap: next.wrap_for_password(aid, &certificate).into(), certificate: certificate.to_bytes().into() }))
+        Ok(Some(PasswordWrapWire { wrap: next.wrap_for_password(aid, &certificate).into(), certificate: certificate.to_bytes().into(), endorsement: None }))
     }
 
     // ---------- Space keys ---------- //
@@ -342,6 +365,12 @@ impl Keys {
         self.live().recovery_key_saved = saved;
         self.publish();
     }
+}
+
+/// This device's signed statement that it removed `target` (crypto.md §21), as the server takes it.
+fn removal_wire(identity: &Identity, target: Uuid) -> RemoveDeviceWire {
+    let removal = identity.device.sign_removal(identity.device(), identity.account(), crypto_id(target), now_ms());
+    RemoveDeviceWire { at_ms: removal.signed_at_ms(), signature: removal.signature().as_slice().into() }
 }
 
 // ---------- Verifying what the server lists ---------- //

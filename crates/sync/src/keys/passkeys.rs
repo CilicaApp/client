@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::history::{account_history, on_path};
+use super::history::account_history;
 use super::store::crypto_id;
 use super::{Keys, Phase, Ways, account_id, unverified};
 use crate::connection::Caller;
@@ -237,7 +237,7 @@ impl Keys {
             .account
             .as_ref()
             .and_then(|wire| account_history(identity.account(), wire))
-            .filter(|history| pinned.as_ref().is_some_and(|pinned| on_path(history, pinned)))
+            .filter(|history| pinned.as_ref().is_some_and(|pinned| history.reaches(pinned)))
             .map(|history| history.current().0);
         let mut passkeys: Vec<AccountPasskey> = listed
             .into_iter()

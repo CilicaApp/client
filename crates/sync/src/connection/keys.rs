@@ -295,11 +295,21 @@ pub(crate) struct PasskeyRewrapWire {
 }
 
 /// The password's certificate and the bundle sealed to its key: `PUT /api/v1/keys/password`, and
-/// in `RotateAccountWire`.
+/// in `RotateAccountWire`. Only a device that holds the password sends an endorsement; a rotation
+/// leaves the one the server keeps as it is.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct PasswordWrapWire {
     pub certificate: Bytes,
     pub wrap: Bytes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endorsement: Option<EndorsementWire>,
+}
+
+/// The password's endorsement of the account's keys at a generation (crypto.md §20).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct EndorsementWire {
+    pub generation: u32,
+    pub signature: Bytes,
 }
 
 /// `GET /api/v1/keys/password`: what lets the password unlock (crypto.md §20).
@@ -309,6 +319,9 @@ pub(crate) struct PasswordUnlockWire {
     pub certificate: Bytes,
     pub wrap: Bytes,
     pub generation: u32,
+    /// `None` for a password unlock set up before endorsements.
+    #[serde(default)]
+    pub endorsement: Option<EndorsementWire>,
 }
 
 /// `GET /api/v1/devices/current`.

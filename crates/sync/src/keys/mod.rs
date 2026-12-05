@@ -392,16 +392,13 @@ impl Keys {
         let saved = !self.trust.recovery_key_unsaved(&session.connection).await?;
         self.become_ready(Arc::clone(&identity), spaces, saved, true);
         self.live().rotation_owed = directory.rotation_pending;
+        self.sign_old_removals(&session, &identity, &directory).await;
         if let Err(error) = self.refresh_space_keys(&session).await {
             tracing::warn!(code = ?error.code(), "could not bring the space keys up to date");
         }
 
-        // Signed in with the password while it doesn't unlock: it does from now on
-        if directory.password_unlock {
-            self.account.forget_password_secret();
-        } else {
-            self.adopt_password(&session, &identity).await;
-        }
+        // Signed in with the password: it unlocks from now on, as this build writes it
+        self.adopt_password(&session, &identity).await;
         Ok(())
     }
 
@@ -437,7 +434,7 @@ impl Keys {
                     .and_then(|wire| {
                         history::account_history(crypto_id(account_id(session).ok()?), wire)
                     })
-                    .is_some_and(|history| history::on_path(&history, &pinned)) =>
+                    .is_some_and(|history| history.reaches(&pinned)) =>
             {
                 self.trust.pin(&session.connection, &published).await?;
                 Ok(Some(published))

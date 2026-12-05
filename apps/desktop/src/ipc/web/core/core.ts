@@ -494,8 +494,10 @@ export class WebCore {
 
   /**
    * Opens the bundle sealed to the password's key, once its certificate verifies under the
-   * expected keys (`certificate` otherwise). Another password, or keys of another generation,
-   * fail with `account_keys`.
+   * expected keys (`certificate` otherwise) and, for a key that needs one, the password's
+   * endorsement checks out (`password_endorsement` otherwise). Another password, or keys of
+   * another generation, fail with `account_keys`. `current` is false when the unlock should be
+   * written again: set up before endorsements, or endorsing older keys.
    */
   passwordOpen(input: {
     exportKey: Uint8Array;
@@ -504,8 +506,18 @@ export class WebCore {
     wrap: Uint8Array;
     expected: PublicKeys;
     generation: number;
-  }): Uint8Array {
-    return this.one(
+    /** The endorsement the server keeps, with the account's keys at its generation. */
+    endorsement?: { generation: number; signature: Uint8Array; keys: PublicKeys };
+  }): { bundle: Uint8Array; current: boolean } {
+    const endorsed = input.endorsement
+      ? [
+          be32(input.endorsement.generation),
+          input.endorsement.signature,
+          input.endorsement.keys.signPk,
+          input.endorsement.keys.encPk,
+        ]
+      : [];
+    const [bundle, current] = this.run(
       "password_open",
       input.exportKey,
       uuidBytes(input.accountId),
@@ -514,25 +526,31 @@ export class WebCore {
       input.expected.signPk,
       input.expected.encPk,
       be32(input.generation),
+      ...endorsed,
     );
+    if (!bundle || !current) throw new CoreError("empty_reply");
+    return { bundle, current: current[0] === 1 };
   }
 
-  /** Certifies the password's key with the account key and seals the bundle to it. */
+  /**
+   * Certifies the password's key with the account key, seals the bundle to it, and endorses the
+   * bundle's keys at its generation with the password.
+   */
   passwordAdd(input: {
     bundle: Uint8Array;
     exportKey: Uint8Array;
     accountId: string;
     createdAtMs: number;
-  }): { certificate: Uint8Array; wrap: Uint8Array } {
-    const [certificate, wrap] = this.run(
+  }): { certificate: Uint8Array; wrap: Uint8Array; endorsement: Uint8Array } {
+    const [certificate, wrap, endorsement] = this.run(
       "password_add",
       input.bundle,
       input.exportKey,
       uuidBytes(input.accountId),
       be64(input.createdAtMs),
     );
-    if (!certificate || !wrap) throw new CoreError("empty_reply");
-    return { certificate, wrap };
+    if (!certificate || !wrap || !endorsement) throw new CoreError("empty_reply");
+    return { certificate, wrap, endorsement };
   }
 
   /** Whether the account certified this passkey. Fails with `certificate` when it didn't. */
