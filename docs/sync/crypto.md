@@ -290,7 +290,7 @@ An owner's device hands the key to someone waiting (§4), whom the roster still 
 
 ### 20. Password unlock
 
-Signing in with the account's password on a new browser or computer also unlocks it, without another device, a passkey or the recovery key. The password never leaves the device, and the server can't use what it stores to try passwords offline or to open the keys.
+Signing in with the account's password on a new browser or computer also unlocks it, without another device, a passkey or the recovery key. The password never leaves the device that types it. The server, though, holds what it takes to test guesses offline (below, What it trusts); someone with only a copy of its database doesn't.
 
 **OPAQUE.** Servers sign people in with OPAQUE (RFC 9807), and clients run its client side: `crates/crypto` (`opaque.rs`, on opaque-ke 4) natively and in the web core, the server's sign-in pages through `@serenity-kit/opaque` 1.1.0, which wraps the same library. Every side uses this suite, byte for byte:
 
@@ -313,7 +313,14 @@ The server keeps one certificate and wrap per account (`/api/v1/keys/password`).
 
 **In the browser.** The web editor runs the same client in its core (`password_login_start`, `password_login_finish`, `password_open`, `password_add`). When someone signs in with their password on the server's sign-in page, the page leaves `{ exportKey, at }` in `sessionStorage` under `cilica.password-unlock` for the editor; the editor moves it into memory as it starts and ignores one more than two minutes old, as with a passkey's touch. From there the editor, like the desktop app, holds the secret in memory only, until it has used it once: to unlock, or to turn password unlock on after the person sets up or unlocks another way, however long that takes. Locking or signing out forgets it.
 
-**What it trusts.** Whoever knows the password can open the account's keys, so the password is as strong as the recovery key; servers enforce their password rules (`signIn.passwordRules`) and limit attempts. A server that learned the password some other way (a phishing page, say) could open the wrap it stores. That is the same trust the web editor already places in the server that serves its code, and the trade most password-based end-to-end encrypted services make.
+**What it trusts.** Whoever knows the password can open the account's keys, so password unlock trusts the server more than the other ways in:
+
+- **Offline guessing by the server.** The server keeps each account's OPAQUE record and its own OPAQUE setup (the OPRF key), and the wrap. So the server, or anyone holding its database together with `CILICA_MASTER_KEY` (which seals the setup), can test guesses offline without any attempt limit: for each guess, run the client side of OPAQUE against the stored record (one Argon2id, 64 MiB, `t = 3`, `p = 4`), derive the password key and try to open the wrap, which confirms a hit. A hit opens the account's keys and every note. A copy of the database alone, without the master key, can't be used this way, and the attempt limit (`auth.passwordAttempts`) covers only guesses made through sign-in.
+- **The pages that set passwords.** Passwords are chosen on pages the server serves (sign-up, reset, first-run setup), and typed there again on its browser sign-in page, so a server that serves a modified page can capture the password itself. That is the same trust the web editor already places in the server that serves its code.
+- **The defence** is the password's strength and the Argon2id cost. Servers enforce their rules where people choose passwords (`signIn.passwordRules`: `auth.passwordMinLength`, 12 characters by default and never fewer than 8, and `auth.passwordBlockCommon`, on by default, which refuses widely used passwords), but those rules are checked on the server's own pages, so they bind an honest server only.
+- **Turning it off.** A server's admin can turn password sign-in, and with it password unlock, off entirely with the `auth.password` setting. That stops new sign-ins; records and wraps already stored stay on the server.
+
+This is the trade most password-based end-to-end encrypted services make.
 
 ### 21. Device removals
 
