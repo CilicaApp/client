@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cilica_crypto::{AccountHistory, AccountPublicKeys, Added, DevicePublicKeys, EncryptionPublicKey, Id, Role, Roster, RosterDevice, RosterPerson, SafetyCode, SigningPublicKey, Waiting};
+use cilica_crypto::{AccountHistory, AccountPublicKeys, Added, DevicePublicKeys, EncryptionPublicKey, Id, ListedRemoval, Role, Roster, RosterDevice, RosterPerson, SafetyCode, SigningPublicKey, Waiting};
 use cilica_domain::ServerConnection;
 use cilica_store::Db;
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,8 @@ impl VerifiedRoster {
                 .iter()
                 .filter_map(|device| {
                     let certificate = device_certificate(crypto_id(account), device.id, &device.sign_pk, &device.enc_pk, device.certified_at_ms, &device.certificate)?;
-                    Some(RosterDevice { id: crypto_id(device.id), certificate, generation: device.generation })
+                    let removal = device.removal.as_ref().and_then(|removal| Some(ListedRemoval { signer_device_id: crypto_id(removal.device_id), signed_at_ms: removal.at_ms, signature: removal.signature.array()? }));
+                    Some(RosterDevice { id: crypto_id(device.id), certificate, generation: device.generation, removal })
                 })
                 .collect();
             people.push(RosterPerson { account_id: crypto_id(account), history: history.clone(), devices });
@@ -401,6 +402,7 @@ mod tests {
     use cilica_crypto::{AccountBundle, AccountKeys, SpaceKey};
 
     use super::*;
+    use crate::connection::RemovalWire;
     use crate::sharing::testing::{Person, roster, roster_wire};
 
     #[test]
@@ -487,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_from_before_a_removal_adds_nobody() {
+    fn a_statement_from_before_a_removal_or_by_a_removed_owner_device_adds_nobody() {
         let space = Uuid::now_v7();
         let key = SpaceKey::generate();
         let (ann, sam) = (Person::new("ann@example.com"), Person::new("sam@example.com"));
@@ -497,6 +499,14 @@ mod tests {
         let listed = roster(space, 0, &people, grants.clone());
         assert_eq!(listed.waiting_role(space, &waiting(), Departure::default()), Some(Role::Editor));
         assert_eq!(listed.waiting_role(space, &waiting(), Departure { at_ms: waiting().added.unwrap().at_ms + 1, ..Departure::default() }), None, "signed before Sam was last removed");
+
+        // Ann's device signed its own removal: what it signed before still counts, but it adds nobody
+        let mut wire = roster_wire(0, &people, grants);
+        let removal = ann.device_keys.sign_removal(crypto_id(ann.device), crypto_id(ann.id), crypto_id(ann.device), 70);
+        wire.people[0].devices[0].removal = Some(RemovalWire { device_id: ann.device, at_ms: 70, signature: Bytes(removal.signature().to_vec()) });
+        let removed = VerifiedRoster::verify(space, wire, &[]).unwrap();
+        assert_eq!(removed.owner().as_deref(), Some(ann.user().as_str()));
+        assert_eq!(removed.waiting_role(space, &waiting(), Departure::default()), None);
     }
 
     #[tokio::test]

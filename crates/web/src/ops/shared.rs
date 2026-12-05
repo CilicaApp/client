@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use cilica_crypto::plaintext::unframe;
 use cilica_crypto::{
-    AccountHistory, AccountPublicKeys, Added, Envelope, Id, LinkSecret, Role, Roster, RosterDevice,
+    AccountHistory, AccountPublicKeys, Added, Envelope, Id, LinkSecret, ListedRemoval, Role, Roster, RosterDevice,
     RosterPerson, SafetyCode, SigningPublicKey, SpaceEpoch, SpaceKey, SpaceKeyGrant, SpaceRecordKey, Waiting,
 };
 use zeroize::Zeroizing;
@@ -162,7 +162,9 @@ impl RosterInput {
     /// keys this browser trusts: its own account's, its contacts', the space's owners'), then
     /// `people(u32)` and per person `account_id, sign_pk, enc_pk, generation(u32), rotations(u32),
     /// (statement, previous)…, devices(u32), (device_id, sign_pk, enc_pk, certified_at_ms(u64),
-    /// signature(64), generation(u32))…`; then `grants(u32)` and each encoded grant
+    /// signature(64), generation(u32), removal(u8), [signer_device_id, signed_at_ms(u64),
+    /// signature(64)] when 1)…`, the removal being another device's signed statement that it
+    /// removed this one (§21); then `grants(u32)` and each encoded grant
     /// (§4); then `links(u32)` and per link `link_id, certificates(u32), certificate…`; then
     /// `guests(u32)` and each guest certificate. A person whose keys don't verify through their
     /// rotations is left out, and so is anything only they could vouch for.
@@ -190,8 +192,12 @@ impl RosterInput {
                 let at = args.u64()?;
                 let signature = args.array::<64>()?;
                 let named = args.u32()?;
+                let removal = match args.u8()? {
+                    1 => Some(ListedRemoval { signer_device_id: id(args)?, signed_at_ms: args.u64()?, signature: args.array()? }),
+                    _ => None,
+                };
                 if let Ok(keys) = keys {
-                    devices.push(RosterDevice { id: device, certificate: certificate_bytes(account, device, &keys, at, &signature), generation: named });
+                    devices.push(RosterDevice { id: device, certificate: certificate_bytes(account, device, &keys, at, &signature), generation: named, removal });
                 }
             }
             let Ok(published) = published else { continue };

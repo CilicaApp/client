@@ -252,6 +252,8 @@ export interface RosterPersonWire {
     certifiedAtMs: number;
     generation: number;
     removed: boolean;
+    /** Another device's signed statement that it removed this one (crypto.md §21), if any. */
+    removal?: (RemovalWire & { deviceId: string }) | null;
   }[];
 }
 

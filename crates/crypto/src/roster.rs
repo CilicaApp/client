@@ -10,8 +10,9 @@
 //! - A roster lists each account once and each device once; one that lists either twice is the
 //!   server's doing and verifies nothing.
 //! - A device counts for an account when its certificate verifies under the account's keys of the
-//!   generation it names. It's current while that's the account's current generation: a removal
-//!   the server lists is unsigned, so it counts for nothing here.
+//!   generation it names. It's current while that's the account's current generation and no
+//!   device of the account signed its removal (§21) from a certificate of that generation or a
+//!   later one. The server's own say that a device was removed counts for nothing.
 //! - Epoch 0's owner grant is signed by a device of the account it's for. Each later epoch's owner
 //!   grant is signed by a device of the previous epoch's owner. Every other grant at epoch `n` is
 //!   signed by a device of the owner at `n` or `n - 1` (the outgoing owner signs the epoch that
@@ -33,7 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{
-    AccountPublicKeys, AccountRotation, DeviceCertificate, DevicePublicKeys, EncryptionPublicKey, GuestCertificate, Id, LinkCertificate, MemberStatement, Result, Role,
+    AccountPublicKeys, AccountRotation, DeviceCertificate, DevicePublicKeys, DeviceRemoval, EncryptionPublicKey, GuestCertificate, Id, LinkCertificate, MemberStatement, Result, Role,
     SigningPublicKey, SpaceKeyGrant,
 };
 
@@ -116,6 +117,17 @@ pub struct RosterDevice {
     pub certificate: Vec<u8>,
     /// The generation of the account's keys that signed the certificate.
     pub generation: u32,
+    /// The statement that another device of the account removed it, when the server lists one.
+    pub removal: Option<ListedRemoval>,
+}
+
+/// A device's signed statement that it removed another of the account's devices (§21), as the
+/// server lists it beside the removed one.
+#[derive(Debug, Clone, Copy)]
+pub struct ListedRemoval {
+    pub signer_device_id: Id,
+    pub signed_at_ms: u64,
+    pub signature: [u8; 64],
 }
 
 /// One account in a space's roster: its verified history and its devices' certificates.
@@ -202,11 +214,11 @@ impl Roster {
                 continue;
             }
             let (_, generation) = person.history.current();
+            let certified: HashMap<Id, (DevicePublicKeys, u32)> = person.devices.iter().filter_map(|device| Some((device.id, (person.history.certify(&device.certificate, device.generation)?, device.generation)))).collect();
             for device in &person.devices {
-                if let Some(keys) = person.history.certify(&device.certificate, device.generation) {
-                    let current = device.generation == generation;
-                    roster.devices.insert(device.id, Certified { account: person.account_id, keys, current });
-                }
+                let Some((keys, _)) = certified.get(&device.id) else { continue };
+                let current = device.generation == generation && !removed(person.account_id, device, &certified);
+                roster.devices.insert(device.id, Certified { account: person.account_id, keys: *keys, current });
             }
         }
         let signed_by = |grant: &SpaceKeyGrant, account: Id| roster.devices.get(&grant.granter_device_id()).is_some_and(|device| device.account == account && grant.verify(&device.keys));
@@ -393,6 +405,15 @@ impl Roster {
     }
 }
 
+/// Whether a device of `account` signed `device`'s removal (§21): the statement verifies under
+/// the signer's certified key, and the signer's certificate is of a generation no older than the
+/// removed device's, so a device removed earlier can't sign away one certified at or after it.
+fn removed(account: Id, device: &RosterDevice, certified: &HashMap<Id, (DevicePublicKeys, u32)>) -> bool {
+    let Some(removal) = device.removal else { return false };
+    let Some((signer, signer_generation)) = certified.get(&removal.signer_device_id) else { return false };
+    *signer_generation >= device.generation && DeviceRemoval::new(account, device.id, removal.signer_device_id, removal.signed_at_ms, removal.signature).verify(&signer.sign).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,7 +440,7 @@ mod tests {
             RosterPerson {
                 account_id: self.account,
                 history: AccountHistory::verify(self.account, &[], &self.keys.public_keys(), 0).unwrap(),
-                devices: vec![RosterDevice { id: self.device, certificate: cert.to_bytes(), generation: 0 }],
+                devices: vec![RosterDevice { id: self.device, certificate: cert.to_bytes(), generation: 0, removal: None }],
             }
         }
         fn pin(&self) -> (Id, AccountPublicKeys) {
@@ -627,10 +648,45 @@ mod tests {
         let previous = [first.keys.public_keys().sign.to_bytes(), first.keys.public_keys().enc.to_bytes()].concat();
         let history = AccountHistory::verify(owner.account, &[(rotation.to_bytes(), previous)], &second.keys.public_keys(), 1).unwrap();
         let certificate = first.keys.certify_device(owner.account, owner.device, &owner.device_keys.public_keys(), 1).to_bytes();
-        let left_behind = RosterPerson { account_id: owner.account, history, devices: vec![RosterDevice { id: owner.device, certificate, generation: 0 }] };
+        let left_behind = RosterPerson { account_id: owner.account, history, devices: vec![RosterDevice { id: owner.device, certificate, generation: 0, removal: None }] };
         let stale = Roster::build(space, &[left_behind, sam.person()], &[], &grants, &[], &[]).unwrap();
         assert_eq!(stale.owner(0), Some(owner.account), "what it signed before still counts");
         assert_eq!(stale.waiting_role(space, 0, &waiting(statement(&owner, Role::Editor, 50), 0)), None);
+    }
+
+    #[test]
+    fn an_owner_device_stops_adding_people_once_another_signed_its_removal() {
+        let space = id(9);
+        let (owner, sam) = (Someone::new(1, 11), Someone::new(2, 12));
+        let grants = vec![owner.grant(space, 0, &owner, Role::Owner)];
+        let (phone, phone_keys) = (id(13), DeviceKeys::generate());
+        let signed = phone_keys.sign_member(phone, space, "sam@example.com", Role::Editor, 50).unwrap();
+        let waiting = Waiting {
+            account_id: sam.account,
+            role: Role::Editor,
+            added: Some(Added { email: "sam@example.com", device_id: phone, signed_at_ms: 50, signature: signed.signature() }),
+            not_before_ms: 0,
+            removed: false,
+        };
+        let with_phone = |removal: Option<ListedRemoval>| {
+            let mut person = owner.person();
+            let certificate = owner.keys.certify_device(owner.account, phone, &phone_keys.public_keys(), 1).to_bytes();
+            person.devices.push(RosterDevice { id: phone, certificate, generation: 0, removal });
+            Roster::build(space, &[person, sam.person()], &[], &grants, &[], &[]).unwrap()
+        };
+        let by = |keys: &DeviceKeys, signer: Id| {
+            let removal = keys.sign_removal(signer, owner.account, phone, 70);
+            Some(ListedRemoval { signer_device_id: signer, signed_at_ms: 70, signature: removal.signature() })
+        };
+        assert_eq!(with_phone(None).waiting_role(space, 0, &waiting), Some(Role::Editor));
+
+        // The laptop signed the phone's removal: what the phone signs no longer adds anyone
+        assert_eq!(with_phone(by(&owner.device_keys, owner.device)).waiting_role(space, 0, &waiting), None);
+
+        // A removal the server made up, or signed by a device that isn't the account's, changes nothing
+        let forged = Some(ListedRemoval { signer_device_id: owner.device, signed_at_ms: 70, signature: [7; 64] });
+        assert_eq!(with_phone(forged).waiting_role(space, 0, &waiting), Some(Role::Editor));
+        assert_eq!(with_phone(by(&sam.device_keys, sam.device)).waiting_role(space, 0, &waiting), Some(Role::Editor));
     }
 
     #[test]

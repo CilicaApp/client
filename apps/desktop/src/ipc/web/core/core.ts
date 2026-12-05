@@ -81,6 +81,8 @@ export interface RosterInput {
       /** The certificate's 64-byte signature. */
       certificate: Uint8Array;
       generation: number;
+      /** Another device's signed statement that it removed this one (crypto.md §21), if any. */
+      removal: { deviceId: string; atMs: number; signature: Uint8Array } | null;
     }[];
   }[];
   /** Encoded grants (crypto.md §4). */
@@ -228,6 +230,14 @@ function rosterArgs(input: RosterInput): Uint8Array[] {
         be64(device.certifiedAtMs),
         device.certificate,
         be32(device.generation),
+        ...(device.removal
+          ? [
+              Uint8Array.of(1),
+              uuidBytes(device.removal.deviceId),
+              be64(device.removal.atMs),
+              device.removal.signature,
+            ]
+          : [Uint8Array.of(0)]),
       );
     }
   }

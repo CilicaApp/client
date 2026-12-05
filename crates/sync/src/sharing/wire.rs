@@ -8,7 +8,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::connection::{AccountKeysWire, Bytes, Caller, ChainLinkWire, MemberGrantWire, ServerClient};
+use crate::connection::{AccountKeysWire, Bytes, Caller, ChainLinkWire, MemberGrantWire, RemovalWire, ServerClient};
 use crate::error::SyncResult;
 
 // ---------- Listing ---------- //
@@ -122,6 +122,9 @@ pub(crate) struct PersonDeviceWire {
     pub certified_at_ms: u64,
     #[serde(default)]
     pub generation: u32,
+    /// Another device's signed statement that it removed this one (crypto.md §21), if any.
+    #[serde(default)]
+    pub removal: Option<RemovalWire>,
 }
 
 /// A grant at one epoch.

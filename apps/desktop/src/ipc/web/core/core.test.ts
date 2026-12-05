@@ -402,6 +402,7 @@ describe("the web core against the sharing and rotation vectors", () => {
           certifiedAtMs: 5,
           certificate: core.certify(account.keys.secret, account.id, device.id, device.keys, 5),
           generation: 0,
+          removal: null as { deviceId: string; atMs: number; signature: Uint8Array } | null,
         },
       ],
     });
@@ -515,6 +516,24 @@ describe("the web core against the sharing and rotation vectors", () => {
     expect(core.waitingRole(input, { ...waiting, notBeforeMs: 51 })).toBeNull();
     expect(core.waitingRole(input, { ...waiting, role: 1 })).toBeNull();
     expect(core.waitingRole(input, { ...waiting, role: 3 })).toBeNull();
+
+    // Not once a device of the owner's account signed that device's removal; the server's say-so
+    // alone changes nothing
+    const removedBy = (signature: Uint8Array) => {
+      const listed = person(owner, ownerDevice);
+      const [device] = listed.devices;
+      if (device) device.removal = { deviceId: ownerDevice.id, atMs: 70, signature };
+      return { ...input, people: [listed, person(viewer, viewerDevice)] };
+    };
+    const removal = core.removalSign({
+      deviceSecret: ownerDevice.keys.secret,
+      deviceId: ownerDevice.id,
+      accountId: owner.id,
+      removedId: ownerDevice.id,
+      signedAtMs: 70,
+    });
+    expect(core.waitingRole(removedBy(removal), waiting)).toBeNull();
+    expect(core.waitingRole(removedBy(new Uint8Array(64).fill(7)), waiting)).toBe(2);
 
     // Safety codes are the same from both sides
     expect(core.safetyCode(owner.id, owner.keys, viewer.id, viewer.keys)).toBe(

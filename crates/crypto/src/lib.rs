@@ -60,7 +60,7 @@ pub use rebind::REBIND_CHALLENGE_LEN;
 pub use password::{EXPORT_KEY_LEN, PasswordCertificate, PasswordSecret};
 pub use recovery::RecoverySecret;
 pub use removal::DeviceRemoval;
-pub use roster::{AccountHistory, Added, Author, Roster, RosterDevice, RosterPerson, Waiting};
+pub use roster::{AccountHistory, Added, Author, ListedRemoval, Roster, RosterDevice, RosterPerson, Waiting};
 pub use rotation::{AccountBundle, AccountRotation, RecordIdKey};
 pub use shared::{GuestCertificate, LinkCertificate, LinkSigningKey, MemberStatement, SpaceRecordKey, email_hash, link_session_message};
 pub use safety::SafetyCode;

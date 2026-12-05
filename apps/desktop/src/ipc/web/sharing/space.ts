@@ -129,6 +129,13 @@ export function rosterInput(spaceId: string, wire: RosterWire, pins: Pin[] = [])
                 certifiedAtMs: device.certifiedAtMs,
                 certificate: fromBase64Url(device.certificate),
                 generation: device.generation ?? 0,
+                removal: device.removal
+                  ? {
+                      deviceId: device.removal.deviceId,
+                      atMs: device.removal.atMs,
+                      signature: fromBase64Url(device.removal.signature),
+                    }
+                  : null,
               })),
             },
           ]

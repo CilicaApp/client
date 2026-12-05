@@ -300,6 +300,7 @@ fn roster_person(account: [u8; 16], keys: &AccountKeys, device: [u8; 16], device
         9u64.to_be_bytes().to_vec(),
         cert.signature().to_vec(),
         0u32.to_be_bytes().to_vec(),
+        vec![0],
     ]
 }
 
@@ -396,20 +397,32 @@ fn the_roster_refuses_an_owner_listed_twice_or_with_keys_not_pinned() {
 }
 
 #[test]
-fn an_owner_device_adds_someone_waiting_only_since_they_were_last_removed() {
+fn a_current_owner_device_adds_someone_waiting_only_since_they_were_last_removed() {
     let space = Id::from_bytes(SPACE);
     let (owner, owner_device) = (AccountKeys::generate(), DeviceKeys::generate());
     let (owner_id, sam_id) = ([5u8; 16], [6u8; 16]);
     let grants = [owner_device.grant_space_key(Id::from_bytes(DEVICE), &SpaceKey::generate(), SpaceEpoch::new(space, 0), Id::from_bytes(owner_id), &owner.public_keys(), Role::Owner).to_bytes()];
     let statement = owner_device.sign_member(Id::from_bytes(DEVICE), space, "sam@example.com", Role::Editor, 50).unwrap();
-    let ask = |not_before: u64, signer: [u8; 16]| {
-        let mut args = roster_args(&[], vec![roster_person(owner_id, &owner, DEVICE, &owner_device)], &grants);
+    let ask_with = |not_before: u64, signer: [u8; 16], removal: Option<Vec<Vec<u8>>>| {
+        let mut person = roster_person(owner_id, &owner, DEVICE, &owner_device);
+        if let Some(removal) = removal {
+            person.pop();
+            person.extend(removal);
+        }
+        let mut args = roster_args(&[], vec![person], &grants);
         args.extend([0u32.to_be_bytes().to_vec(), sam_id.to_vec(), vec![2], not_before.to_be_bytes().to_vec(), vec![0], vec![1], b"sam@example.com".to_vec(), signer.to_vec(), 50u64.to_be_bytes().to_vec(), statement.signature().to_vec()]);
         run("waiting_role", &args.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap().remove(0)
     };
+    let ask = |not_before: u64, signer: [u8; 16]| ask_with(not_before, signer, None);
     assert_eq!(ask(0, DEVICE), vec![2]);
     assert_eq!(ask(51, DEVICE), Vec::<u8>::new(), "signed before Sam was last removed");
     assert_eq!(ask(0, [6; 16]), Vec::<u8>::new(), "by a device the roster doesn't list");
+
+    // A device of the account signed its removal; one only the server claims counts for nothing
+    let removal = |signature: [u8; 64]| Some(vec![vec![1], DEVICE.to_vec(), 70u64.to_be_bytes().to_vec(), signature.to_vec()]);
+    let signed = owner_device.sign_removal(Id::from_bytes(DEVICE), Id::from_bytes(owner_id), Id::from_bytes(DEVICE), 70).signature();
+    assert_eq!(ask_with(0, DEVICE, removal(signed)), Vec::<u8>::new());
+    assert_eq!(ask_with(0, DEVICE, removal([7; 64])), vec![2]);
 }
 
 #[test]
