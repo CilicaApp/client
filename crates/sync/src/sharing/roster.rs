@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::wire::{GrantRowWire, PendingGrantWire, RosterWire};
 use crate::connection::Bytes;
-use crate::error::SyncResult;
+use crate::error::{SyncError, SyncResult};
 use crate::keys::{account_history_of, crypto_id};
 
 /// The settings-table key for pinned contacts.
@@ -145,6 +145,17 @@ impl VerifiedRoster {
     /// A person's current published keys, when they verified.
     pub fn keys_of(&self, user: &str) -> Option<AccountPublicKeys> {
         self.histories.get(user).map(|history| history.current().0)
+    }
+
+    /// A person's current keys, to pin once this account (`me`, with keys `mine`) compared `code`
+    /// with them: refused when it isn't the code for the keys listed now, since they changed again
+    /// after the person looked. `None` when their keys didn't verify.
+    pub fn keys_for_code(&self, me: Uuid, mine: &AccountPublicKeys, user: &str, code: &str) -> SyncResult<Option<AccountPublicKeys>> {
+        let Some(keys) = self.keys_of(user) else { return Ok(None) };
+        if safety_code(me, mine, user, &keys).as_deref() != Some(code) {
+            return Err(SyncError::SafetyCodeChanged { name: self.name_of(user) });
+        }
+        Ok(Some(keys))
     }
 }
 
@@ -562,6 +573,19 @@ mod tests {
         let removed = since(Some(3)).await.unwrap();
         assert_eq!((removed.at_ms, removed.removed), (seen.at_ms + 5, true));
         assert!(!since(Some(4)).await.unwrap().removed);
+    }
+
+    #[test]
+    fn new_keys_are_confirmed_only_with_the_code_compared_for_them() {
+        let (space, key) = (Uuid::now_v7(), SpaceKey::generate());
+        let (ann, sam, eve) = (Person::new("ann@example.com"), Person::new("sam@example.com"), Person::new("eve@example.com"));
+        let listed = roster(space, 0, &[(&ann, true, 3), (&sam, true, 2)], vec![ann.grant(space, 0, &key, &ann, Role::Owner), ann.grant(space, 0, &key, &sam, Role::Editor)]);
+        let mine = ann.keys.public_keys();
+        let code = safety_code(ann.id, &mine, &sam.user(), &sam.keys.public_keys()).unwrap();
+        assert_eq!(listed.keys_for_code(ann.id, &mine, &sam.user(), &code).unwrap(), Some(sam.keys.public_keys()));
+        let stale = safety_code(ann.id, &mine, &sam.user(), &AccountKeys::generate().public_keys()).unwrap();
+        assert!(matches!(listed.keys_for_code(ann.id, &mine, &sam.user(), &stale), Err(SyncError::SafetyCodeChanged { .. })));
+        assert_eq!(listed.keys_for_code(ann.id, &mine, &eve.user(), &code).unwrap(), None);
     }
 
     #[tokio::test]

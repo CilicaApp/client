@@ -532,7 +532,8 @@ impl Sharing {
     }
 
     /// After comparing safety codes, accepts someone's new keys and wraps what they're owed.
-    pub async fn trust_new_keys(&self, note: Id, user: &str) -> SyncResult<NoteSharing> {
+    /// `code` is the safety code the person compared: keys that changed again since are refused.
+    pub async fn trust_new_keys(&self, note: Id, user: &str, code: &str) -> SyncResult<NoteSharing> {
         let session = self.session().await?;
         let identity = self.keys.unlocked()?;
         let share = self
@@ -541,12 +542,16 @@ impl Sharing {
             .await?
             .ok_or(SyncError::NotShared)?;
         let space_id = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
-        let keys = match self.load_any(&session, &identity, space_id).await? {
-            Loaded::Open(space) => space.roster.keys_of(user),
-            Loaded::OwnerKeysChanged { roster, .. } => roster.keys_of(user),
+        let loaded = self.load_any(&session, &identity, space_id).await?;
+        let roster = match &loaded {
+            Loaded::Open(space) => &space.roster,
+            Loaded::OwnerKeysChanged { roster, .. } => roster,
             Loaded::Closed => return Err(SyncError::NotShared),
-        }
-        .ok_or_else(|| unverified(&session))?;
+        };
+        let mine = identity.bundle.keys.public_keys();
+        let keys = roster
+            .keys_for_code(identity.account_id, &mine, user, code)?
+            .ok_or_else(|| unverified(&session))?;
         self.contacts
             .trust(&session.connection, user, &keys)
             .await?;

@@ -147,7 +147,15 @@ describe("the share dialog", () => {
     expect((await rejection(api().sharingTransfer("note_onboarding", "user_marco"))).code).toBe(
       "invalid",
     );
-    s = await api().sharingTrustNewKeys("note_onboarding", "user_marco");
+    const stale = "0".repeat(60);
+    expect(
+      (await rejection(api().sharingTrustNewKeys("note_onboarding", "user_marco", stale))).code,
+    ).toBe("conflict");
+    s = await api().sharingTrustNewKeys(
+      "note_onboarding",
+      "user_marco",
+      mockSafetyCode("user_marco"),
+    );
     expect(s.people.find((p) => p.user_id === "user_marco")?.key_changed).toBe(false);
   });
 

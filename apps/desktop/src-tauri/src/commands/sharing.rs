@@ -108,10 +108,11 @@ pub async fn sharing_transfer(sharing: Svc<'_>, note_id: Id, user_id: String) ->
 }
 
 /// After comparing safety codes, accepts someone's new keys so sharing with them can go on.
+/// `safety_code` is the code the person compared; keys that changed again since are refused.
 #[tauri::command]
 #[specta::specta]
-pub async fn sharing_trust_new_keys(sharing: Svc<'_>, note_id: Id, user_id: String) -> AppResult<NoteSharing> {
-    Ok(sharing.trust_new_keys(note_id, &user_id).await?)
+pub async fn sharing_trust_new_keys(sharing: Svc<'_>, note_id: Id, user_id: String, safety_code: String) -> AppResult<NoteSharing> {
+    Ok(sharing.trust_new_keys(note_id, &user_id, &safety_code).await?)
 }
 
 /// After comparing safety codes, accepts the new keys of the owner of a note in Shared with me

@@ -571,8 +571,11 @@ export const commands = {
 	sharingSetLink: (noteId: string, access: LinkAccess) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_set_link", { noteId, access }),
 	/**  Makes another person the owner; this person becomes an editor. */
 	sharingTransfer: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_transfer", { noteId, userId }),
-	/**  After comparing safety codes, accepts someone's new keys so sharing with them can go on. */
-	sharingTrustNewKeys: (noteId: string, userId: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_trust_new_keys", { noteId, userId }),
+	/**
+	 *  After comparing safety codes, accepts someone's new keys so sharing with them can go on.
+	 *  `safety_code` is the code the person compared; keys that changed again since are refused.
+	 */
+	sharingTrustNewKeys: (noteId: string, userId: string, safetyCode: string) => __TAURI_INVOKE<NoteSharing_Serialize>("sharing_trust_new_keys", { noteId, userId, safetyCode }),
 	/**
 	 *  After comparing safety codes, accepts the new keys of the owner of a note in Shared with me
 	 *  that hasn't opened here, so it opens. `safety_code` is the code the person compared; keys that

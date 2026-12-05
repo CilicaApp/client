@@ -847,12 +847,15 @@ export class WebSharing implements RealtimeExtension {
     return this.get(noteId);
   }
 
-  /** After the person compared safety codes: their current keys become the pin, and sharing goes on. */
-  async trustNewKeys(noteId: string, userId: string): Promise<NoteSharing> {
+  /**
+   * After the person compared `safetyCode`: their current keys become the pin, and sharing goes on.
+   * Keys that changed again since are refused.
+   */
+  async trustNewKeys(noteId: string, userId: string, safetyCode: string): Promise<NoteSharing> {
     const space = this.spaceOfNote(noteId);
     if (!space) throw new SharingError("not_found", NOT_SHARED);
     const { wire, open } = await this.listed(space);
-    await this.pinCurrent(wire, userId);
+    await this.pinCurrent(wire, userId, safetyCode);
     if (wire.space.ownerId === this.me.id) await this.grantWaiting(space.spaceId);
     // An owner accepted: the note opens again on the next look
     if (!open) this.refresh();
@@ -880,10 +883,10 @@ export class WebSharing implements RealtimeExtension {
   }
 
   /**
-   * Pins someone's current keys from a roster once the person compared safety codes; with
-   * `safetyCode`, only when it's the code for those keys.
+   * Pins someone's current keys from a roster once the person compared `safetyCode`, only when
+   * it's the code for those keys: keys that changed again since are refused, never pinned unseen.
    */
-  private async pinCurrent(wire: RosterWire, userId: string, safetyCode?: string): Promise<void> {
+  private async pinCurrent(wire: RosterWire, userId: string, safetyCode: string): Promise<void> {
     const person = wire.people.find((p) => p.userId === userId);
     if (!person?.keys) throw new SharingError("not_found", "That person has no keys to trust yet.");
     const history = this.history(userId, person.keys);
@@ -894,7 +897,7 @@ export class WebSharing implements RealtimeExtension {
         `${person.name || "Their"} keys don't verify on their own. Ask them to check their devices in Cilica.`,
       );
     }
-    if (safetyCode !== undefined && this.safetyCodeWith(userId, keys) !== safetyCode)
+    if (this.safetyCodeWith(userId, keys) !== safetyCode)
       throw new SharingError("conflict", codeChanged(person.name));
     await this.pin(userId, keys, history.length - 1);
   }

@@ -63,13 +63,7 @@ impl Loaded {
     pub fn confirm(&self, me: Uuid, mine: &AccountPublicKeys, user: &str, code: &str, refused: impl FnOnce() -> SyncError) -> SyncResult<Option<AccountPublicKeys>> {
         match self {
             Self::Open(_) => Ok(None),
-            Self::OwnerKeysChanged { roster, owner } if owner == user => {
-                let keys = roster.keys_of(user).ok_or_else(refused)?;
-                if safety_code(me, mine, user, &keys).as_deref() != Some(code) {
-                    return Err(SyncError::SafetyCodeChanged { name: roster.name_of(user) });
-                }
-                Ok(Some(keys))
-            }
+            Self::OwnerKeysChanged { roster, owner } if owner == user => Ok(Some(roster.keys_for_code(me, mine, user, code)?.ok_or_else(refused)?)),
             _ => Err(refused()),
         }
     }

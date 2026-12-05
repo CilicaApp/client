@@ -77,7 +77,7 @@ type Change =
   | { kind: "cancelInvite"; inviteId: string }
   | { kind: "link"; access: LinkAccess }
   | { kind: "transfer"; userId: string }
-  | { kind: "trust"; userId: string };
+  | { kind: "trust"; userId: string; safetyCode: string };
 
 /** What a change did: the panel's new state, and for an add, whether nobody had that email. */
 export interface ChangeResult {
@@ -114,7 +114,7 @@ function sendChange(
     case "transfer":
       return api.sharingTransfer(noteId, change.userId);
     case "trust":
-      return api.sharingTrustNewKeys(noteId, change.userId);
+      return api.sharingTrustNewKeys(noteId, change.userId, change.safetyCode);
   }
 }
 
@@ -172,9 +172,10 @@ export function useShareChanges(noteId: string) {
         { kind: "transfer", userId },
         { onDone: () => toast.success(`${name} is now the owner`) },
       ),
-    trust: (userId: string, name: string) =>
+    /** Confirms someone's new keys with the safety code the person compared. */
+    trust: (userId: string, name: string, safetyCode: string) =>
       run(
-        { kind: "trust", userId },
+        { kind: "trust", userId, safetyCode },
         { onDone: () => toast.success(`Confirmed ${name}'s new keys`) },
       ),
   };

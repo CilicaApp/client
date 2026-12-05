@@ -615,6 +615,8 @@ function PersonRow({
   const groups = safetyGroups(person.safety_code);
   // Changed keys open the code straight away: comparing it is the next step
   const [showCode, setShowCode] = useState(person.key_changed);
+  // Confirming sends the code shown, so keys that change again meanwhile are refused
+  const confirmCode = person.key_changed ? person.safety_code : null;
   const meta = personMeta(person, sharing);
   const manageThem = canManage(sharing) && !person.is_you && person.role !== "owner";
 
@@ -673,10 +675,10 @@ function PersonRow({
             label={`Safety code for ${person.name}`}
             hint={safetyHint(person)}
             action={
-              person.key_changed ? (
+              confirmCode ? (
                 <ConfirmKeysButton
                   loading={changes.pendingKind === "trust"}
-                  onConfirm={() => changes.trust(person.user_id, person.name)}
+                  onConfirm={() => changes.trust(person.user_id, person.name, confirmCode)}
                 />
               ) : undefined
             }

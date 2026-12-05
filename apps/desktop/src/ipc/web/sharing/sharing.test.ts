@@ -318,8 +318,9 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     await sharing.settled();
     expect(await keptEpochs(vault, space)).toEqual(["0"]);
 
-    // Once she accepts, the new keys are Ada's pin and the note opens at the new key
-    const accepted = await sharing.trustNewKeys(space.noteId, ada.id);
+    // Once she accepts with the code she compared, the new keys are Ada's pin and the note opens
+    const shown = owner?.safety_code ?? "";
+    const accepted = await sharing.trustNewKeys(space.noteId, ada.id, shown);
     expect(accepted.people.find((p) => p.user_id === ada.id)?.key_changed).toBe(false);
     await sharing.settled();
     expect(await keptEpochs(vault, space)).toEqual(["0", "1"]);
@@ -751,8 +752,15 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     const dialog = await again.get(space.noteId);
     expect(dialog.people.find((p) => p.name === "Bob")?.key_changed).toBe(true);
 
+    // A code for other keys than the ones listed now is refused, and nothing goes to Bob
+    const shown = dialog.people.find((p) => p.name === "Bob")?.safety_code ?? "";
+    await expect(again.trustNewKeys(space.noteId, bob.id, "1".repeat(60))).rejects.toThrow(
+      /changed again/,
+    );
+    expect(space.grants.some((g) => g.userId === bob.id)).toBe(false);
+
     // After comparing safety codes, the person confirms and the key goes to Bob's new keys
-    await again.trustNewKeys(space.noteId, bob.id);
+    await again.trustNewKeys(space.noteId, bob.id, shown);
     expect(space.grants.some((g) => g.userId === bob.id)).toBe(true);
     expect(toBase64Url(swapped.signPk)).toBe(
       space.roster().people.find((p) => p.userId === bob.id)?.keys?.signPk,

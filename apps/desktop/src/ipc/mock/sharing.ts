@@ -536,11 +536,17 @@ export function sharingCommands(ctx: MockContext, seed: SeedKind, docs: MockNote
       return view(noteId);
     },
 
-    sharingTrustNewKeys(noteId: string, userId: string): NoteSharing {
+    sharingTrustNewKeys(noteId: string, userId: string, safetyCode: string): NoteSharing {
       liveNote(noteId);
       const share = shares.get(noteId);
       if (!share) throw appError("invalid", "This note isn't shared.");
-      requireMember(share, userId).key_changed = false;
+      const them = requireMember(share, userId);
+      if (safetyCode !== mockSafetyCode(userId))
+        throw appError(
+          "conflict",
+          `${them.name}'s keys changed again since you looked. Compare the new safety code with ${them.name}, then confirm.`,
+        );
+      them.key_changed = false;
       changed(noteId);
       return view(noteId);
     },
