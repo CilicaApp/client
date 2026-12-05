@@ -139,7 +139,10 @@ export class Keys {
   private pinnedGeneration = 0;
   /** The account's keys at every generation, verified through its rotations. */
   private history: PublicKeys[] = [];
-  /** Devices this browser saw removed from the account: never current again (crypto.md §15). */
+  /**
+   * Devices this browser saw removed from the account, with a removal a device of the account
+   * signed: never current again (crypto.md §15, §21).
+   */
   private removed = new Set<string>();
   /**
    * The password's secret from signing in, kept in memory until this browser is unlocked: it
@@ -295,8 +298,12 @@ export class Keys {
       );
     }
 
-    // Keys here: still on the account, and attached to this session
+    // Keys here: still on the account, and attached to this session. Only a removal a device of
+    // the account signed counts (crypto.md §21); without one the server is misbehaving, and the
+    // keys stay
     if (!directory.devices.some((device) => device.id === this.identity?.deviceId)) {
+      if (!this.signedRemovals(directory).has(this.identity.deviceId))
+        return this.set({ type: "unavailable", problem: UNVERIFIED });
       await this.forgetIdentity();
       return this.set(this.locked(REMOVED));
     }
@@ -810,12 +817,12 @@ export class Keys {
 
   /**
    * A directory's devices whose certificates verify under the generation they name. A device is
-   * current only with a certificate of the account's current generation, when the directory
-   * doesn't also list it as removed and this browser never saw it removed (crypto.md §15). Every
+   * current only with a certificate of the account's current generation, when no device of the
+   * account signed its removal and this browser never saw it removed (crypto.md §15, §21). Every
    * other one counts as removed, whatever the server says: what it wrote before still opens.
    */
   private async trustedIn(directory: KeyStatusWire): Promise<TrustedDevices> {
-    await this.rememberRemoved(directory.removedDevices.map((device) => device.id));
+    await this.rememberRemoved([...this.signedRemovals(directory)]);
     const generation = directory.account?.generation ?? 0;
     const trusted = (device: ListedDeviceWire) => ({ ...listedKeys(device), name: device.name });
     const removed = new Map(
@@ -825,11 +832,48 @@ export class Keys {
     );
     const current = new Map<string, PublicKeys & { name: string }>();
     for (const device of directory.devices) {
-      if (!this.verifies(device) || removed.has(device.id)) continue;
-      const isCurrent = (device.generation ?? 0) === generation && !this.removed.has(device.id);
-      (isCurrent ? current : removed).set(device.id, trusted(device));
+      if (!this.verifies(device)) continue;
+      if ((device.generation ?? 0) === generation && !this.removed.has(device.id))
+        current.set(device.id, trusted(device));
+      else if (!removed.has(device.id)) removed.set(device.id, trusted(device));
     }
     return { current, removed };
+  }
+
+  /**
+   * The devices a directory lists as removed whose removal a device of the account signed
+   * (crypto.md §21): the statement verifies under the signer's certified key, and the signer's
+   * certificate is of a generation no older than the removed device's, so a device removed earlier
+   * can't sign away one that joined or stayed after it. The server can't remove anyone on its own.
+   */
+  private signedRemovals(directory: KeyStatusWire): Set<string> {
+    // Every listed device whose certificate verifies, with its newest generation
+    const certified = new Map<string, { signPk: Uint8Array; generation: number }>();
+    for (const device of [...directory.devices, ...directory.removedDevices]) {
+      const generation = device.generation ?? 0;
+      if ((certified.get(device.id)?.generation ?? -1) >= generation || !this.verifies(device))
+        continue;
+      certified.set(device.id, { signPk: fromBase64Url(device.signPk), generation });
+    }
+
+    // Each removal whose signer could remove that device and signed it
+    const signed = new Set<string>();
+    for (const device of directory.removedDevices) {
+      const removal = device.removal;
+      const target = certified.get(device.id);
+      const signer = removal ? certified.get(removal.deviceId) : undefined;
+      if (!removal || !target || !signer || signer.generation < target.generation) continue;
+      const verified = this.core.verifyRemoval({
+        accountId: this.accountId,
+        removedId: device.id,
+        signerId: removal.deviceId,
+        signedAtMs: removal.atMs,
+        signature: fromBase64Url(removal.signature),
+        signerSignPk: signer.signPk,
+      });
+      if (verified) signed.add(device.id);
+    }
+    return signed;
   }
 
   /** Remembers devices the account removed, keeping them in the vault when any is new. */
@@ -847,7 +891,20 @@ export class Keys {
    */
   async removeThisBrowser(): Promise<void> {
     const identity = this.identity;
-    if (identity) await this.client.removeDevice(identity.deviceId);
+    if (identity) {
+      const atMs = Date.now();
+      const signature = this.core.removalSign({
+        deviceSecret: identity.deviceSecret,
+        deviceId: identity.deviceId,
+        accountId: this.accountId,
+        removedId: identity.deviceId,
+        signedAtMs: atMs,
+      });
+      await this.client.removeDevice(identity.deviceId, {
+        atMs,
+        signature: toBase64Url(signature),
+      });
+    }
     this.lockDown();
   }
 

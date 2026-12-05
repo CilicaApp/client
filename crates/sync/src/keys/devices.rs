@@ -11,7 +11,7 @@ use super::material::AccountDevices;
 use super::store::{CachedSpace, Identity, crypto_id};
 use super::{Keys, now_ms, unverified};
 use crate::account::Session;
-use crate::connection::{Caller, HandoffOutWire, NextEpochWire, PasskeyRewrapWire, PasswordWrapWire, RecertifiedWire, RotateAccountWire, SealedGrantWire, SpaceWire};
+use crate::connection::{Caller, HandoffOutWire, NextEpochWire, PasskeyRewrapWire, PasswordWrapWire, RecertifiedWire, RemoveDeviceWire, RotateAccountWire, SealedGrantWire, SpaceWire};
 use crate::error::{SyncError, SyncResult};
 
 /// The kind the server gives each account's own space.
@@ -68,9 +68,12 @@ impl Keys {
             let (space_id, current) = self.personal_key(&session, &identity).await?;
 
             // Remembered as removed before asking, so it's never trusted again even while the
-            // server still lists it, and a rotation tried again later leaves it out too
+            // server still lists it, and a rotation tried again later leaves it out too. Signed, so
+            // the account's other devices believe it (crypto.md §21)
             self.trust.remember_removed(&session.connection, [target]).await?;
-            let removed = self.settle(session.client.remove_device(Caller::device(&session.token, identity.device_id), target).await).await;
+            let removal = identity.device.sign_removal(identity.device(), identity.account(), crypto_id(target), now_ms());
+            let body = RemoveDeviceWire { at_ms: removal.signed_at_ms(), signature: removal.signature().as_slice().into() };
+            let removed = self.settle(session.client.remove_device(Caller::device(&session.token, identity.device_id), target, &body).await).await;
             if let Err(error) = removed {
                 if error.has_status(404) {
                     return Err(SyncError::UnknownDevice);

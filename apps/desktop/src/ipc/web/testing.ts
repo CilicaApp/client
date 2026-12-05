@@ -77,6 +77,26 @@ export function rotation(core: WebCore) {
   });
 
   /**
+   * `listed`, removed from the account by the desktop, with its signed statement (crypto.md §21).
+   */
+  const removedBy = (id: string, keys: typeof desktop, generation = 1) => ({
+    ...listed(id, keys, generation),
+    removal: {
+      deviceId: DESKTOP,
+      atMs: 9,
+      signature: toBase64Url(
+        core.removalSign({
+          deviceSecret: desktop.secret,
+          deviceId: DESKTOP,
+          accountId: account,
+          removedId: id,
+          signedAtMs: 9,
+        }),
+      ),
+    },
+  });
+
+  /**
    * A server for the account at `generation`: once rotated, by `statement`, the personal space is
    * at epoch 1 and the new keys wait sealed to this browser. `rotate` moves a generation-0 server
    * on, the way another device removing one does.
@@ -90,7 +110,9 @@ export function rotation(core: WebCore) {
       generation: options.generation ?? 1,
       collected: [] as number[],
       devices: [] as ReturnType<typeof listed>[],
-      removedDevices: [] as ReturnType<typeof listed>[],
+      removedDevices: [] as (ReturnType<typeof listed> & {
+        removal?: ReturnType<typeof removedBy>["removal"];
+      })[],
       /** The device that granted the personal space's current key. */
       granter: { id: DESKTOP, secret: desktop.secret },
       /** Whether the rotation left the new keys sealed to this browser. */
@@ -220,8 +242,10 @@ export function rotation(core: WebCore) {
     OLD,
     SPACE,
     old,
+    browser,
     pair,
     listed,
+    removedBy,
     server,
     keptBrowser,
   };

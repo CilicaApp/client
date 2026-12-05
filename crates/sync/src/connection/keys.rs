@@ -129,7 +129,8 @@ pub(crate) struct DeviceRecordWire {
 
 /// A device removed from the account. The server refuses anything new from it; its keys are
 /// listed so what it wrote while it belonged to the account still verifies. When it was removed
-/// (`revokedAt`) isn't read: trust comes from signatures, never from the server's clock.
+/// (`revokedAt`) isn't read: trust comes from signatures, never from the server's clock. It counts
+/// as removed only on a `removal` that verifies (crypto.md §21).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemovedDeviceWire {
@@ -141,6 +142,27 @@ pub(crate) struct RemovedDeviceWire {
     pub certified_at_ms: u64,
     #[serde(default)]
     pub generation: u32,
+    /// The removing device's signed statement; `None` for removals made before statements.
+    #[serde(default)]
+    pub removal: Option<RemovalWire>,
+}
+
+/// A device's signed statement that it removed another (crypto.md §21), as the key directory
+/// lists it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemovalWire {
+    pub device_id: Uuid,
+    pub at_ms: u64,
+    pub signature: Bytes,
+}
+
+/// `DELETE /api/v1/devices/{id}`: this device's statement that it removes that one.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoveDeviceWire {
+    pub at_ms: u64,
+    pub signature: Bytes,
 }
 
 /// What a listed device's certificate covers, current or removed.
@@ -509,9 +531,10 @@ impl ServerClient {
         self.call::<IgnoredAny>(Method::POST, &format!("/api/v1/devices/{device}/rebind"), caller, Some(&body)).await.map(drop)
     }
 
-    /// Removes a device from the account and ends its session.
-    pub(crate) async fn remove_device(&self, caller: Caller<'_>, device: Uuid) -> SyncResult<()> {
-        self.call::<IgnoredAny>(Method::DELETE, &format!("/api/v1/devices/{device}"), caller, None::<&()>).await.map(drop)
+    /// Removes a device from the account and ends its session, with the acting device's signed
+    /// statement that it did.
+    pub(crate) async fn remove_device(&self, caller: Caller<'_>, device: Uuid, removal: &RemoveDeviceWire) -> SyncResult<()> {
+        self.call::<IgnoredAny>(Method::DELETE, &format!("/api/v1/devices/{device}"), caller, Some(removal)).await.map(drop)
     }
 
     /// The spaces the account belongs to, each with its newest grant.

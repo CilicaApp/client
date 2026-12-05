@@ -1,7 +1,8 @@
 //! What this computer remembers about each account's encryption, in the database (nothing here
 //! is secret): the account's public keys as first seen, pinned so a server can't swap them later,
-//! the devices it saw removed from the account, so a server can't bring one back, and whether a
-//! recovery key shown here still has to be confirmed as saved.
+//! the devices it saw removed from the account (by itself, or by another device that signed it),
+//! so a server can't bring one back, and whether a recovery key shown here still has to be
+//! confirmed as saved.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,8 +27,8 @@ struct KnownAccount {
     pinned: Bytes,
     #[serde(default)]
     recovery_key_unsaved: bool,
-    /// Devices removed from the account, by this computer or as the server listed them. None is
-    /// trusted as current again (crypto.md §15).
+    /// Devices removed from the account, by this computer or by another device that signed it
+    /// (crypto.md §21). None is trusted as current again (crypto.md §15).
     #[serde(default)]
     removed_devices: BTreeSet<Uuid>,
 }
@@ -75,15 +76,14 @@ impl TrustRecord {
         Ok(self.load(connection).await?.removed_devices)
     }
 
-    /// Remembers `devices` as removed from the account, and returns every device removed so far.
-    /// Saves only when one is new.
-    pub async fn remember_removed(&self, connection: &ServerConnection, devices: impl IntoIterator<Item = Uuid>) -> SyncResult<BTreeSet<Uuid>> {
+    /// Remembers `devices` as removed from the account. Saves only when one is new.
+    pub async fn remember_removed(&self, connection: &ServerConnection, devices: impl IntoIterator<Item = Uuid>) -> SyncResult<()> {
         let mut removed = self.removed_devices(connection).await?;
         let new: Vec<Uuid> = devices.into_iter().filter(|id| removed.insert(*id)).collect();
         if !new.is_empty() {
             self.update(connection, |record| record.removed_devices.extend(new)).await?;
         }
-        Ok(removed)
+        Ok(())
     }
 
     /// Forgets a device remembered as removed, when the server refused to remove it.

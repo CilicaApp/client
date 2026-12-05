@@ -544,7 +544,8 @@ describe("Keys as the account's first device", () => {
 
 describe("Keys following the account's rotations", () => {
   const fixture = rotation(core);
-  const { v, account, next, firstPub, nextPub, DESKTOP, BROWSER, OLD, old, listed } = fixture;
+  const { v, account, next, firstPub, nextPub, DESKTOP, BROWSER, OLD, old, browser } = fixture;
+  const { listed, removedBy } = fixture;
   const rotatedServer = fixture.server;
   const keptBrowser = async (server: ReturnType<typeof rotatedServer>, vault?: Vault) =>
     fixture.keptBrowser(server, vault ?? (await Vault.open(factory)));
@@ -590,9 +591,43 @@ describe("Keys following the account's rotations", () => {
     expect(trusted.removed.has(OLD)).toBe(true);
   });
 
+  it("forgets its keys only on a removal a device of the account signed", async () => {
+    // The server leaves this browser out and lists it as removed, with no statement
+    const server = rotatedServer();
+    server.devices = server.devices.filter((device) => device.id !== BROWSER);
+    server.removedDevices.push(listed(BROWSER, browser));
+    const vault = await Vault.open(factory);
+    const keys = await keptBrowser(server, vault);
+    const status = await keys.check();
+    expect(status.type === "unavailable" && status.problem).toContain("couldn't verify");
+    expect(await vault.get("keys:identity")).toBeDefined();
+
+    // Nor with one signed by a key that isn't the named device's
+    const forged = removedBy(BROWSER, browser);
+    server.removedDevices = [{ ...forged, removal: { ...forged.removal, deviceId: OLD } }];
+    server.devices.push(listed(OLD, old));
+    expect((await keys.check()).type).toBe("unavailable");
+    expect(await vault.get("keys:identity")).toBeDefined();
+
+    // The desktop removed it and signed that: it's gone
+    server.removedDevices = [removedBy(BROWSER, browser)];
+    const removed = await keys.check();
+    expect(removed.type === "needs_unlock" && removed.problem).toContain("was removed");
+    expect(await vault.get("keys:identity")).toBeUndefined();
+  });
+
+  it("still trusts a device the server lists as removed without a statement", async () => {
+    const server = rotatedServer();
+    server.devices.push(listed(OLD, old));
+    server.removedDevices.push(listed(OLD, old));
+    const keys = await keptBrowser(server);
+    expect((await keys.check()).type).toBe("ready");
+    expect((await keys.trustedDevices()).current.has(OLD)).toBe(true);
+  });
+
   it("never trusts a device it saw removed again, even with a current certificate", async () => {
     const server = rotatedServer();
-    server.removedDevices.push(listed(OLD, old));
+    server.removedDevices.push(removedBy(OLD, old));
     const vault = await Vault.open(factory);
     const keys = await keptBrowser(server, vault);
     expect((await keys.check()).type).toBe("ready");
