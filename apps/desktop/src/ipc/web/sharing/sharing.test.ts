@@ -326,6 +326,23 @@ describe("WebSharing", { timeout: 10_000 }, () => {
     sharing.close();
   });
 
+  it("never opens a space it stopped sharing again, when the server lists it once more", async () => {
+    const { ada, space } = sharedNote();
+    const { sharing, personal } = await sharingFor(space, ada);
+    expect(sharing.notes().has(space.noteId)).toBe(true);
+    await sharing.stop(space.noteId);
+    expect(titleIn(personal, space.noteId)).toBe("Launch plan");
+
+    // The server lists the space again, with the note in it as it was
+    space.stopped = false;
+    sharing.refresh();
+    await sharing.settled();
+    expect(sharing.notes().has(space.noteId)).toBe(false);
+    expect(titleIn(personal, space.noteId)).toBe("Launch plan");
+    expect(await sharing.get(space.noteId)).toMatchObject({ shared: false });
+    sharing.close();
+  });
+
   it("takes a new key only when it chains back to the key it holds", async () => {
     const { ada, space } = sharedNote();
     const mia = person(core, "Mia");

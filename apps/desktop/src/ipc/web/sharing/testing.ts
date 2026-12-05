@@ -92,6 +92,8 @@ export class TestSpace {
   viewer: TestPerson;
   /** The space needs a new key (someone left, the link went off). */
   rotationNeeded = false;
+  /** The owner stopped sharing: the account routes no longer list the space. */
+  stopped = false;
   /** Each epoch's previous key sealed under it. */
   readonly chain: { epoch: number; wrappedPrevious: string }[] = [];
   /** Every request the fake answered, as `METHOD path`. */
@@ -455,22 +457,23 @@ export class TestSpace {
       if (path === "/api/v1/shares" && method === "GET") {
         const member = this.members.find((m) => m.person.id === this.viewer.id && !m.left);
         return json({
-          shared: member
-            ? [
-                {
-                  spaceId: this.spaceId,
-                  role: member.role,
-                  epoch: this.epoch,
-                  ownerId: this.owner.id,
-                  ownerName: this.owner.name,
-                  hasKey: this.grants.some(
-                    (g) => g.userId === this.viewer.id && g.epoch === this.epoch,
-                  ),
-                  rotationNeeded: this.rotationNeeded,
-                  createdAt: "2026-11-26T00:00:00.000Z",
-                },
-              ]
-            : [],
+          shared:
+            member && !this.stopped
+              ? [
+                  {
+                    spaceId: this.spaceId,
+                    role: member.role,
+                    epoch: this.epoch,
+                    ownerId: this.owner.id,
+                    ownerName: this.owner.name,
+                    hasKey: this.grants.some(
+                      (g) => g.userId === this.viewer.id && g.epoch === this.epoch,
+                    ),
+                    rotationNeeded: this.rotationNeeded,
+                    createdAt: "2026-11-26T00:00:00.000Z",
+                  },
+                ]
+              : [],
           invites: [],
         });
       }
@@ -544,6 +547,10 @@ export class TestSpace {
             grantedBy: this.viewer.deviceId,
           });
         return json({ ok: true });
+      }
+      if (path === `/api/v1/shares/${this.spaceId}` && method === "DELETE") {
+        this.stopped = true;
+        return new Response(null, { status: 204 });
       }
       if (people?.[1] && method === "DELETE") {
         const gone = this.members.find((m) => m.person.id === people[1]);

@@ -152,6 +152,11 @@ export class WebSharing implements RealtimeExtension {
   private owners: Record<string, string> = {};
   /** Departures by `"{space} {account}"`. */
   private departures: Record<string, Departure> = {};
+  /**
+   * Spaces this account stopped sharing, here or on another of its devices (`sharing:stopped`):
+   * never opened again, so a server can't replay one to take the note back in.
+   */
+  private stopped = new Set<string>();
   private loaded = false;
   private refreshing: Promise<void> | null = null;
   private again = false;
@@ -189,6 +194,7 @@ export class WebSharing implements RealtimeExtension {
     this.contacts = (await this.vault.get<Record<string, StoredContact>>("sharing:contacts")) ?? {};
     this.owners = (await this.vault.get<Record<string, string>>("sharing:owners")) ?? {};
     this.departures = (await this.vault.get<Record<string, Departure>>("sharing:departures")) ?? {};
+    this.stopped = new Set((await this.vault.get<string[]>("sharing:stopped")) ?? []);
     const kept = (await this.vault.get<ShareWire[]>("sharing:shares")) ?? [];
     for (const share of kept) if (share.hasKey) await this.openKept(share);
     this.shares = kept;
@@ -260,16 +266,20 @@ export class WebSharing implements RealtimeExtension {
 
   /** One look at everything shared. */
   private async round(): Promise<void> {
-    const { shared } = await this.client.shares();
+    const shared = (await this.client.shares()).shared.filter(
+      (share) => !this.stopped.has(share.spaceId),
+    );
     const before = new Set(this.spaces.keys());
 
     // Spaces without a key here are forgotten; one gone from the list entirely is someone
-    // else's note they stopped sharing with this person (or removed them from), so it goes
+    // else's note they stopped sharing with this person (or removed them from), so it goes, or
+    // this account's own that it stopped sharing elsewhere, so it never opens again
     for (const spaceId of before) {
       if (shared.some((share) => share.spaceId === spaceId && share.hasKey)) continue;
       const kept = this.shares.find((share) => share.spaceId === spaceId);
-      const lost =
-        kept && kept.ownerId !== this.me.id && !shared.some((s) => s.spaceId === spaceId);
+      const gone = !shared.some((s) => s.spaceId === spaceId);
+      if (kept?.ownerId === this.me.id && gone) await this.markStopped(spaceId);
+      const lost = kept && kept.ownerId !== this.me.id && gone;
       const removed = lost ? this.removeCopy(spaceId) : null;
       await this.forget(spaceId);
       if (removed !== null && kept) this.hooks.removed(kept.ownerName, removed);
@@ -430,6 +440,12 @@ export class WebSharing implements RealtimeExtension {
     if (this.personal.recordFor("note", noteId)) this.personal.remove("note", noteId);
     this.hooks.personalChanged();
     return typeof title === "string" ? title : "";
+  }
+
+  /** Notes that this account stopped sharing a space. */
+  private async markStopped(spaceId: string): Promise<void> {
+    this.stopped.add(spaceId);
+    await this.vault.write([["sharing:stopped", [...this.stopped]]]);
   }
 
   /** Forgets a space this account is no longer in, with everything this browser kept for it. */
@@ -832,6 +848,7 @@ export class WebSharing implements RealtimeExtension {
     const values = (record ? recordValues(record.state) : null) ?? {};
     const body = space.store.docs.get(noteId)?.state ?? null;
     await this.client.stopSharing(space.spaceId);
+    await this.markStopped(space.spaceId);
 
     // Back into the personal space: its own fields, then its whole body as one update to send
     const own: Record<string, FieldValue> = {};
@@ -1043,6 +1060,7 @@ export class WebSharing implements RealtimeExtension {
     roster: VerifiedRoster,
     wire: RosterWire,
   ): Promise<void> {
+    if (this.stopped.has(spaceId)) throw new SharingError("invalid", STOPPED);
     const mine = this.myKeys();
     const own = mine ? [{ accountId: this.me.id, ...mine }] : [];
     const listed = this.core.roster(rosterInput(spaceId, wire, own));
@@ -1289,6 +1307,8 @@ const NO_OWNER =
   "The server listed this note without an owner this browser can verify, so it was left as it is. Ask the owner to check the note in Cilica.";
 const OWNER_KEYS =
   "The owner's keys changed in a way this browser can't verify, so the note was left as it is. Ask the owner to check their devices in Cilica.";
+const STOPPED =
+  "You stopped sharing this note, so the server listing it again was ignored. Your note is as you left it.";
 const ONE_OWNER =
   "A note has one owner. Add them as an editor, then make them the owner once the note has reached them.";
 const UNLISTED =

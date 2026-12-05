@@ -4,7 +4,7 @@
 //! devices, the grants that say who may do what at each epoch, and the links and guests an owner
 //! vouched for.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cilica_crypto::{AccountHistory, AccountPublicKeys, Added, DevicePublicKeys, EncryptionPublicKey, Id, ListedRemoval, Role, Roster, RosterDevice, RosterPerson, SafetyCode, SigningPublicKey, Waiting};
 use cilica_domain::ServerConnection;
@@ -22,6 +22,9 @@ const CONTACTS_KEY: &str = "server_contact_keys";
 
 /// The settings-table key for each space's pinned first owner.
 const OWNERS_KEY: &str = "server_space_owners";
+
+/// The settings-table key for the spaces this account stopped sharing.
+const STOPPED_KEY: &str = "server_stopped_spaces";
 
 /// The settings-table key for when each person was last removed from a space, or had their role
 /// changed, as this computer knows it.
@@ -265,8 +268,10 @@ impl Contacts {
 // ---------- Pinned owners ---------- //
 
 /// The account that owned each shared space at epoch 0, pinned the first time this computer
-/// verified its roster, per server and account (settings key `server_space_owners`). A space's
-/// first owner never changes, so a roster naming another one is refused. Nothing here is secret.
+/// verified its roster, per server and account (settings key `server_space_owners`), and the
+/// spaces this account stopped sharing (`server_stopped_spaces`). A space's first owner never
+/// changes, so a roster naming another one is refused, and a stopped space never opens again, so
+/// a server can't replay it to take the note back in. Nothing here is secret.
 pub(crate) struct SpaceOwners {
     db: Db,
 }
@@ -278,8 +283,12 @@ impl SpaceOwners {
     }
 
     /// Pins `owner` as the space's first owner on first sight, and afterwards says whether it's
-    /// the one pinned.
+    /// the one pinned. A stopped space has none.
     pub async fn check(&self, connection: &ServerConnection, space: Uuid, owner: Id) -> SyncResult<bool> {
+        if self.stopped(connection).await?.contains(&space) {
+            tracing::warn!("the server listed a shared space this account stopped sharing; left out");
+            return Ok(false);
+        }
         let owner = Uuid::from_bytes(*owner.as_bytes()).to_string();
         let mut all: BTreeMap<String, BTreeMap<String, String>> = self.db.get_json(OWNERS_KEY).await?.unwrap_or_default();
         let book = all.entry(book_key(connection)).or_default();
@@ -289,6 +298,22 @@ impl SpaceOwners {
         book.insert(space.to_string(), owner);
         self.db.set_json(OWNERS_KEY, &all).await?;
         Ok(true)
+    }
+
+    /// This account stopped sharing `space`, on this computer or another of its own: it never
+    /// opens here again, whatever the server lists.
+    pub async fn stop(&self, connection: &ServerConnection, space: Uuid) -> SyncResult<()> {
+        let mut all: BTreeMap<String, BTreeSet<Uuid>> = self.db.get_json(STOPPED_KEY).await?.unwrap_or_default();
+        if all.entry(book_key(connection)).or_default().insert(space) {
+            self.db.set_json(STOPPED_KEY, &all).await?;
+        }
+        Ok(())
+    }
+
+    /// Every space this account stopped sharing, as this computer knows.
+    pub async fn stopped(&self, connection: &ServerConnection) -> SyncResult<BTreeSet<Uuid>> {
+        let mut all: BTreeMap<String, BTreeSet<Uuid>> = self.db.get_json(STOPPED_KEY).await?.unwrap_or_default();
+        Ok(all.remove(&book_key(connection)).unwrap_or_default())
     }
 }
 
@@ -585,5 +610,18 @@ mod tests {
         assert!(!owners.check(&connection(), space, eve).await.unwrap(), "another first owner is refused");
         assert!(owners.check(&connection(), space, sam).await.unwrap(), "and doesn't move the pin");
         assert!(owners.check(&connection(), other, eve).await.unwrap(), "each space has its own");
+    }
+
+    #[tokio::test]
+    async fn a_space_this_account_stopped_sharing_never_opens_again() {
+        let owners = SpaceOwners::new(Db::open_in_memory().await.unwrap());
+        let (space, other) = (Uuid::now_v7(), Uuid::now_v7());
+        let sam = crypto_id(Uuid::now_v7());
+        assert!(owners.check(&connection(), space, sam).await.unwrap());
+        owners.stop(&connection(), space).await.unwrap();
+        owners.stop(&connection(), space).await.unwrap();
+        assert!(!owners.check(&connection(), space, sam).await.unwrap(), "not even under the owner pinned");
+        assert!(owners.check(&connection(), other, sam).await.unwrap());
+        assert_eq!(owners.stopped(&connection()).await.unwrap(), BTreeSet::from([space]));
     }
 }

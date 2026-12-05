@@ -34,15 +34,17 @@ impl Sharing {
         let me = identity.account_id.to_string();
         let caller = Caller::device(&session.token, identity.device_id);
 
-        // What's shared with the account; spaces gone from the list lost their access
-        let listed = session.client.shares(caller).await?.shared;
+        // What's shared with the account, apart from spaces it stopped sharing; spaces gone from
+        // the list lost their access
+        let stopped = self.owners.stopped(&session.connection).await?;
+        let listed: Vec<_> = session.client.shares(caller).await?.shared.into_iter().filter(|row| !stopped.contains(&row.space_id)).collect();
         let known = self.db.shared_spaces().await?;
         for share in &known {
             if !listed.iter().any(|row| row.space_id.to_string() == share.space_id) {
                 let space = Uuid::parse_str(&share.space_id).map_err(|_| SyncError::NotShared)?;
                 match share.note_id {
                     // This account stopped sharing it (on another computer): it's an own note again
-                    Some(note) if share.owner_id == me => self.back_to_personal(space, note).await?,
+                    Some(note) if share.owner_id == me => self.back_to_personal(&session, space, note).await?,
                     // Someone else's note: removed, or they stopped sharing it, so the copy here goes
                     _ => self.forget(share, true).await?,
                 }
@@ -354,7 +356,10 @@ impl Sharing {
     /// Wraps keys for members waiting whom the owner added (and whose keys check out), and moves
     /// spaces that need it to a new key: someone left or was removed, the link was turned off, or a member's keys rotated.
     async fn owner_duties(&self, session: &Session, identity: &Identity) -> SyncResult<()> {
-        let pending = session.client.shares_pending(Caller::device(&session.token, identity.device_id)).await?;
+        let mut pending = session.client.shares_pending(Caller::device(&session.token, identity.device_id)).await?;
+        let stopped = self.owners.stopped(&session.connection).await?;
+        pending.rotations.retain(|rotation| !stopped.contains(&rotation.space_id));
+        pending.grants.retain(|grant| !stopped.contains(&grant.space_id));
         for rotation in &pending.rotations {
             let space = self.reload(session, identity, rotation.space_id).await?;
             if let Err(error) = self.rotate(session, identity, &space, Rotation::Renew).await {
@@ -434,8 +439,10 @@ impl Sharing {
         Ok(())
     }
 
-    /// After stopping sharing: the note's body goes back into the personal space, sent whole.
-    pub(super) async fn back_to_personal(&self, space: Uuid, note: Id) -> SyncResult<()> {
+    /// After stopping sharing (here or on another of this account's computers): the space never
+    /// opens here again, and the note's body goes back into the personal space, sent whole.
+    pub(super) async fn back_to_personal(&self, session: &Session, space: Uuid, note: Id) -> SyncResult<()> {
+        self.owners.stop(&session.connection, space).await?;
         self.db.forget_share(&space.to_string()).await?;
         self.keys.forget_space(space)?;
         self.state().spaces.remove(&space);

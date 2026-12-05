@@ -560,7 +560,7 @@ impl Sharing {
             .client
             .stop_share(Caller::device(&session.token, identity.device_id), space.id)
             .await?;
-        self.back_to_personal(space.id, note).await?;
+        self.back_to_personal(&session, space.id, note).await?;
         tracing::info!("stopped sharing a note");
         self.changed(Some(note));
         Ok(())
