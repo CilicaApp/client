@@ -45,6 +45,24 @@ pub(crate) async fn queue_doc_update(tx: &mut Transaction<'static, Sqlite>, note
     Ok(())
 }
 
+/// Saves a record (creating or replacing it) on a connection or inside a transaction.
+pub(crate) async fn save_record(executor: impl sqlx::SqliteExecutor<'_>, record: &StoredRecord) -> StoreResult<()> {
+    sqlx::query(
+        "INSERT INTO sync_records (record_id, collection, local_id, change, state, dirty, pending) VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(record_id) DO UPDATE SET change = excluded.change, state = excluded.state, dirty = excluded.dirty, pending = excluded.pending",
+    )
+    .bind(&record.record_id)
+    .bind(&record.collection)
+    .bind(&record.local_id)
+    .bind(record.change)
+    .bind(&record.state)
+    .bind(i64::from(record.dirty))
+    .bind(i64::from(record.pending))
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 // ---------- Types ---------- //
 
 /// Whether changes are captured, for which account, and the newest clock.
@@ -305,20 +323,7 @@ impl Db {
 
     /// Saves a record (creating or replacing it).
     pub async fn sync_save_record(&self, record: &StoredRecord) -> StoreResult<()> {
-        sqlx::query(
-            "INSERT INTO sync_records (record_id, collection, local_id, change, state, dirty, pending) VALUES (?, ?, ?, ?, ?, ?, ?) \
-             ON CONFLICT(record_id) DO UPDATE SET change = excluded.change, state = excluded.state, dirty = excluded.dirty, pending = excluded.pending",
-        )
-        .bind(&record.record_id)
-        .bind(&record.collection)
-        .bind(&record.local_id)
-        .bind(record.change)
-        .bind(&record.state)
-        .bind(i64::from(record.dirty))
-        .bind(i64::from(record.pending))
-        .execute(self.pool())
-        .await?;
-        Ok(())
+        save_record(self.pool(), record).await
     }
 
     /// Forgets a record (one deleted before it ever reached the server).
