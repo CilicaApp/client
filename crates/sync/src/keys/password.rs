@@ -80,8 +80,7 @@ impl Keys {
         tracing::info!("unlocked this device with the password");
 
         // Set up before endorsements, or endorsing older keys: bring it up to date
-        if !opened.current {
-            let identity = self.identity()?;
+        if let (false, Ok(identity)) = (opened.current, self.identity()) {
             if let Err(error) = self.seal_to_password(session, &identity, secret).await {
                 tracing::info!(code = ?error.code(), "could not bring password unlock up to date");
             }
