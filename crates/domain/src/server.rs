@@ -316,8 +316,8 @@ pub struct AccountDevice {
     pub added_at: Timestamp,
     pub last_seen_at: Timestamp,
     pub this_device: bool,
-    /// False when the device's certificate isn't signed by the account's keys: the server listed
-    /// a device the account never approved.
+    /// False when this computer doesn't trust the device as current: its certificate isn't signed
+    /// by the account's current keys, or a device of the account removed it.
     pub verified: bool,
 }
 
