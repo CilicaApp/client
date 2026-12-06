@@ -2967,6 +2967,8 @@ mark {
   max-width: 320px;
   padding: var(--space-2);
   display: grid;
+  /* One column no wider than the popover, so a long name ellipsises instead of scrolling. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 .nt-popover[data-state="closed"] {
@@ -3506,6 +3508,7 @@ mark {
 }
 .nt-popover-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   max-height: 220px;
   overflow-y: auto;
