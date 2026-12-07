@@ -10,7 +10,7 @@ import { errorMessage, toAppError } from "@/ipc/client";
 import type { EncryptionStatus } from "@/ipc/types";
 import { matchesLastGroup, recoveryKeyGroups, recoveryKeyShape } from "@/lib/recoveryKey";
 import { toast } from "@/lib/toast";
-import { Button, Field, Icon, RecoveryKeyPanel, Spinner } from "@/ui";
+import { Button, Field, Icon, type PixelArtName, RecoveryKeyPanel, Spinner } from "@/ui";
 import { StartOverLink, UnlockChoices, WaitingForPasskey } from "./UnlockChoices";
 import { type EncryptionFlow as Flow, saveRecoveryKeyFile, useAutoSetUp } from "./useEncryption";
 
@@ -109,10 +109,13 @@ export function SaveRecoveryKey({
   code,
   flow,
   size,
+  art,
 }: {
   code: string;
   flow: Flow;
   size: "sm" | "md";
+  /** An illustration beside the key, where there's room (setting up sync). */
+  art?: PixelArtName;
 }) {
   const [checking, setChecking] = useState(false);
   const [typed, setTyped] = useState("");
@@ -147,8 +150,8 @@ export function SaveRecoveryKey({
 
   if (!checking) {
     return (
-      <RecoveryKeyPanel groups={groups} hint={KEEP_IT_SAFE}>
-        <div className="nt-signin-actions">
+      <RecoveryKeyPanel groups={groups} hint={KEEP_IT_SAFE} art={art}>
+        <div className="nt-recovery-actions">
           <Button size={size} icon={Download} onClick={saveFile}>
             Save as file…
           </Button>
@@ -172,6 +175,7 @@ export function SaveRecoveryKey({
     : null;
   return (
     <RecoveryKeyPanel
+      art={art}
       groups={groups.map((group, index) => (index === groups.length - 1 ? "····" : group))}
       hint={
         <label htmlFor={fieldId}>

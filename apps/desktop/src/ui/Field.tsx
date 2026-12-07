@@ -11,7 +11,8 @@ export interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   trailing?: ReactNode;
   /** Error text under the field; also switches the field to its error state (shakes once). */
   error?: string | null;
-  size?: "sm" | "md";
+  /** `lg` (40px) in forms that are the point of the page (signing in). */
+  size?: "sm" | "md" | "lg";
   fieldClassName?: string;
   ref?: Ref<HTMLInputElement>;
 }
@@ -35,6 +36,7 @@ export function Field({
         className={cn(
           "nt-field",
           size === "sm" && "nt-field-sm",
+          size === "lg" && "nt-field-lg",
           error && "nt-field-error",
           fieldClassName,
         )}

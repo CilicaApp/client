@@ -1,4 +1,4 @@
-import type { LucideIcon, LucideProps } from "lucide-react";
+import { Check, type LucideIcon, type LucideProps } from "lucide-react";
 import { cn } from "./cn";
 
 /**
@@ -42,4 +42,9 @@ export function Icon({ icon: Glyph, size = "md", motion, className, ...props }: 
       {...props}
     />
   );
+}
+
+/** A success tick that draws itself once as it appears: a step done, a check passed. */
+export function DrawnCheck({ size = "md" }: { size?: "md" | "sm" }) {
+  return <Icon icon={Check} size={size} className="nt-drawn-check" />;
 }

@@ -1,11 +1,13 @@
 /**
  * Settings › Account and sync, signed in: the end-to-end encryption row (with the flow to set it
- * up or unlock this computer) that opens the Sync group, a notice while this device holds the
- * only copy of the keys, the ways to unlock besides the password (passkeys with Add and Remove,
- * and the recovery key with Make a new one) and the account's devices with Remove. The page
- * arranges them; the encryption flow's state is shared, so the page owns it and passes it in.
+ * up or unlock this computer) in the Sync group, a banner while this device holds the only copy
+ * of the keys, the ways to unlock as three illustrated cards (the password, passkeys with Add and
+ * the list to remove them, and the recovery key with Make a new one) and the account's devices,
+ * each drawn, with Remove. The page arranges them; the encryption flow's state is shared, so the
+ * page owns it and passes it in.
  */
 import {
+  Check,
   CircleCheck,
   Fingerprint,
   KeyRound,
@@ -21,13 +23,18 @@ import { errorMessage } from "@/ipc/client";
 import type { AccountDevice, AccountPasskey, EncryptionStatus } from "@/ipc/types";
 import { toast } from "@/lib/toast";
 import {
+  Banner,
   Button,
   Chip,
   ConfirmDialog,
-  Notice,
+  PixelArt,
+  type PixelArtName,
+  SettingsCard,
   SettingsGroup,
   SettingsRow,
   SkeletonText,
+  WayCard,
+  WayCards,
 } from "@/ui";
 import { EncryptionFlow } from "./EncryptionFlow";
 import { deviceLine, encryptionSummary, passkeyLine } from "./encryption";
@@ -82,18 +89,89 @@ export function EncryptionRow({ status, flow }: { status: EncryptionStatus; flow
 }
 
 /**
- * Passkeys and the recovery key, the ways besides the password to unlock notes on a new computer
- * or browser. The password always unlocks, so it has no row. The recovery key row waits while a
- * new key is being saved (the flow shows it in the Sync group).
+ * The ways to unlock notes on a new computer or browser, as three cards: the password (in use
+ * when password unlock is on), passkeys (Add a passkey, with the account's passkeys listed under
+ * the cards to remove them) and the recovery key (Make a new one; it waits while a new key is
+ * being saved, which the flow shows in the Sync group).
  */
-export function UnlockGroup({ flow, recovery }: { flow: Flow; recovery: boolean }) {
+export function UnlockGroup({
+  flow,
+  status,
+}: {
+  flow: Flow;
+  status: Extract<EncryptionStatus, { type: "ready" }>;
+}) {
+  const passkeys = usePasskeyList();
+  const [confirming, setConfirming] = useState(false);
+
   return (
     <SettingsGroup
+      bare
       title="Ways to unlock"
       footer="Signing in with your password opens your notes on a new computer or browser. A passkey or your recovery key does too. A passkey takes one touch: Touch ID, Windows Hello, your phone or a security key."
     >
-      <PasskeyRows />
-      {recovery && <RecoveryKeyRow flow={flow} />}
+      <WayCards label="Ways to unlock">
+        <WayCard
+          art="key"
+          title="Password"
+          description="The one you sign in with."
+          foot={
+            status.password_unlock ? (
+              <Chip tone="success" icon={Check}>
+                In use
+              </Chip>
+            ) : (
+              <Chip>Signs in only</Chip>
+            )
+          }
+        />
+        <WayCard
+          art="touch"
+          title="Passkey"
+          description={
+            passkeys.watching
+              ? "Finish in the browser window that opened. It shows up here when you're done."
+              : "Opens your notes with one touch."
+          }
+          foot={
+            <Button size="sm" icon={Fingerprint} loading={passkeys.adding} onClick={passkeys.add}>
+              Add a passkey
+            </Button>
+          }
+        />
+        <WayCard
+          art="keyCheck"
+          title="Recovery key"
+          description="For when none of your other devices is at hand."
+          foot={
+            flow.recoveryKey ? (
+              <Chip tone="accent">Saving a new one</Chip>
+            ) : !status.recovery_key_saved ? (
+              <Chip tone="warning" icon={TriangleAlert}>
+                Not saved yet
+              </Chip>
+            ) : (
+              <Button
+                size="sm"
+                icon={KeyRound}
+                loading={flow.newRecoveryKey.isPending}
+                onClick={() => setConfirming(true)}
+              >
+                Make a new one
+              </Button>
+            )
+          }
+        />
+      </WayCards>
+      <PasskeyList passkeys={passkeys} />
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Make a new recovery key?"
+        body="Your current recovery key stops working, so throw away any copies of it. You'll save the new one next."
+        confirmLabel="Make a new one"
+        onConfirm={() => flow.newRecoveryKey.mutate()}
+      />
     </SettingsGroup>
   );
 }
@@ -111,11 +189,12 @@ export function KeyBackupNotice({ flow }: { flow: Flow }) {
   const add = useAddPasskey();
   if (!devices || !passkeys || signOutRisk(devices, passkeys).type !== "only_copy") return null;
   return (
-    <SettingsGroup>
-      <Notice
+    <SettingsGroup bare>
+      <Banner
         tone="warning"
+        title={`Only ${THIS_DEVICE} has your keys.`}
         action={
-          <span className="nt-settings-label-chips">
+          <>
             <Button
               size="sm"
               variant="primary"
@@ -142,21 +221,26 @@ export function KeyBackupNotice({ flow }: { flow: Flow }) {
             >
               New recovery key
             </Button>
-          </span>
+          </>
         }
       >
-        <strong>Only {THIS_DEVICE} has your keys.</strong>{" "}
         {can.manageKeys
           ? `If you lose ${THIS_DEVICE} or it stops working, only your recovery key can open your notes.`
           : "If you sign out or clear this browser's data, only your recovery key can open your notes."}
-      </Notice>
+      </Banner>
     </SettingsGroup>
   );
 }
 
 // ───────── Devices ─────────
 
-/** The account's devices, this one first, each other one with Remove. */
+/** A device's picture: this one with a tick, a browser, or a computer. */
+function deviceArt(device: AccountDevice): PixelArtName {
+  if (device.this_device) return "laptopCheck";
+  return device.platform === "web" ? "browser" : "laptop";
+}
+
+/** The account's devices, this one first, each drawn, each other one with Remove. */
 export function Devices() {
   const { data: devices, isError } = useDevices(true);
   const remove = useRemoveDevice();
@@ -165,6 +249,7 @@ export function Devices() {
   return (
     <SettingsGroup
       title="Devices"
+      count={devices?.length}
       footer={
         can.manageKeys
           ? "Removing a device signs it out and changes your encryption key, so it can't read anything new. Notes already on it stay there."
@@ -186,10 +271,11 @@ export function Devices() {
         devices.map((device) => (
           <SettingsRow
             key={device.id}
+            lead={<PixelArt name={deviceArt(device)} size="md" />}
             label={
               <span className="nt-settings-label-chips">
                 {device.name}
-                {device.this_device && <Chip>This device</Chip>}
+                {device.this_device && <Chip tone="accent">This device</Chip>}
                 {!device.verified && (
                   <Chip tone="danger" icon={ShieldAlert}>
                     Not added by you
@@ -241,15 +327,13 @@ export function Devices() {
 const WATCH_MS = 10 * 60_000;
 
 /**
- * The account's passkeys, with Add and Remove. In the app, adding happens in the browser it opens,
- * so the list keeps looking until the new passkey shows up.
+ * The account's passkeys and adding one. In the app, adding happens in the browser it opens, so
+ * the list keeps looking until the new passkey shows up.
  */
-function PasskeyRows() {
+function usePasskeyList() {
   const [watchingFrom, setWatchingFrom] = useState<number | null>(null);
   const { data: passkeys, isError } = usePasskeys(true, watchingFrom !== null);
-  const add = useAddPasskey();
-  const remove = useRemovePasskey();
-  const [removing, setRemoving] = useState<AccountPasskey | null>(null);
+  const addPasskey = useAddPasskey();
   const before = useRef(0);
 
   // Stop looking once the new passkey arrives, or after the page in the browser has expired
@@ -264,9 +348,9 @@ function PasskeyRows() {
     return () => clearTimeout(timer);
   }, [passkeys, watchingFrom]);
 
-  const start = () => {
+  const add = () => {
     before.current = passkeys?.filter((p) => p.unlocks).length ?? 0;
-    add.mutate(undefined, {
+    addPasskey.mutate(undefined, {
       onSuccess: (adding) => {
         if (adding.type === "in_browser") setWatchingFrom(Date.now());
         else toast.success("Passkey added");
@@ -279,8 +363,24 @@ function PasskeyRows() {
     });
   };
 
+  return {
+    passkeys,
+    isError,
+    add,
+    adding: addPasskey.isPending || watchingFrom !== null,
+    watching: watchingFrom !== null,
+  };
+}
+
+/** The account's passkeys under the cards, each with Remove; nothing while there are none. */
+function PasskeyList({ passkeys: list }: { passkeys: ReturnType<typeof usePasskeyList> }) {
+  const { passkeys, isError } = list;
+  const remove = useRemovePasskey();
+  const [removing, setRemoving] = useState<AccountPasskey | null>(null);
+  if (passkeys && passkeys.length === 0) return null;
+
   return (
-    <>
+    <SettingsCard>
       {!passkeys ? (
         <SettingsRow
           label={isError ? "Cilica couldn't load your passkeys" : "Loading your passkeys…"}
@@ -328,24 +428,6 @@ function PasskeyRows() {
           />
         ))
       )}
-      <SettingsRow
-        label="Add a passkey"
-        description={
-          watchingFrom !== null
-            ? "Finish in the browser window that opened. It shows up here when you're done."
-            : "Sign in and unlock a new computer or browser with one touch."
-        }
-        control={
-          <Button
-            size="sm"
-            icon={Fingerprint}
-            loading={add.isPending || watchingFrom !== null}
-            onClick={start}
-          >
-            Add a passkey
-          </Button>
-        }
-      />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
@@ -362,39 +444,6 @@ function PasskeyRows() {
           remove.mutate(removing.id, { onSuccess: () => toast.success("Removed the passkey") });
         }}
       />
-    </>
-  );
-}
-
-// ───────── Recovery key ─────────
-
-/** Making a new recovery key, which replaces the old one. */
-function RecoveryKeyRow({ flow }: { flow: Flow }) {
-  const [confirming, setConfirming] = useState(false);
-  return (
-    <>
-      <SettingsRow
-        label="Recovery key"
-        description="Unlocks your notes on a new device when none of your other devices is at hand. Make a new one if you've lost it or think someone else has seen it."
-        control={
-          <Button
-            size="sm"
-            icon={KeyRound}
-            loading={flow.newRecoveryKey.isPending}
-            onClick={() => setConfirming(true)}
-          >
-            Make a new one
-          </Button>
-        }
-      />
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title="Make a new recovery key?"
-        body="Your current recovery key stops working, so throw away any copies of it. You'll save the new one next."
-        confirmLabel="Make a new one"
-        onConfirm={() => flow.newRecoveryKey.mutate()}
-      />
-    </>
+    </SettingsCard>
   );
 }

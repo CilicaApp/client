@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SyncOverview } from "@/ipc/types";
 import {
+  connectedLine,
   formatBytes,
   lastSyncedLine,
   needsAttention,
@@ -63,9 +64,8 @@ describe("Settings › Account and sync", () => {
     expect(syncStatusRow(overview({ last_synced_at: "2026-11-26T11:55:00Z" }), now)).toEqual({
       label: "Synced",
       description: "Synced 5 minutes ago. Your notes are backed up, encrypted, on the server.",
-      tone: "success",
     });
-    expect(syncStatusRow(overview({ status: { type: "offline" } }), now).tone).toBe("warning");
+    expect(syncStatusRow(overview({ status: { type: "offline" } }), now).label).toBe("Offline");
     expect(
       syncStatusRow(
         overview({ status: { type: "problem", problem: "storage_full", message: "Full." } }),
@@ -94,5 +94,28 @@ describe("Settings › Account and sync", () => {
     expect(storageFraction(overview({ storage_used_bytes: 1, storage_quota_bytes: 4 }))).toBe(0.25);
     expect(storageFraction(overview({ storage_used_bytes: 9, storage_quota_bytes: 4 }))).toBe(1);
     expect(storageFraction(overview({ storage_used_bytes: 1 }))).toBeNull();
+  });
+});
+
+describe("the line once sync is set up", () => {
+  it("counts every note once the first sync is done", () => {
+    expect(connectedLine({ type: "synced" }, 128, "notes.example.com", "this Mac")).toBe(
+      "All 128 notes are on notes.example.com, locked so only you can read them. This Mac keeps its own copy.",
+    );
+  });
+
+  it("doesn't count what it doesn't know, or one note as all", () => {
+    expect(connectedLine({ type: "synced" }, null, "cloud.cilica.si", "this Mac")).toMatch(
+      /^Your notes are on cloud\.cilica\.si/,
+    );
+    expect(connectedLine({ type: "synced" }, 1, "cloud.cilica.si", "this Mac")).toMatch(
+      /^Your notes are on/,
+    );
+  });
+
+  it("says the notes are still on their way while they are", () => {
+    expect(connectedLine({ type: "syncing", done: 12 }, 128, "cloud.cilica.si", "this Mac")).toBe(
+      "Your notes are syncing to cloud.cilica.si, locked so only you can read them.",
+    );
   });
 });

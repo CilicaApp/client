@@ -280,6 +280,9 @@ mark {
 .nt-field-sm input {
   font-size: 13px;
 }
+.nt-field-lg {
+  height: var(--size-control-lg);
+}
 .nt-field-msg {
   margin: 0;
   font: 450 13px / 18px var(--font-sans);
@@ -6834,11 +6837,41 @@ fieldset.nt-import-speakers {
   margin-top: 1px;
   color: var(--danger);
 }
-/* A recovery key: groups of four in a grid that wraps, selectable as one string */
+/* A recovery key: groups of four in a grid that wraps, selectable as one string, on a sunken
+   well. As a card of its own (setting up sync) the well sits inset from the card's edge, its
+   corners concentric with the card's. */
 .nt-recovery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.nt-recovery-card {
+  padding: var(--space-1-5);
+}
+.nt-recovery-well {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3);
+  border-radius: calc(var(--radius-md) * var(--sq));
+  background: var(--bg-sunken);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+}
+.nt-recovery-card > .nt-recovery-well {
+  border-radius: calc((var(--radius-lg) - var(--space-1-5)) * var(--sq));
+}
+.nt-recovery-body {
+  display: flex;
+  flex-direction: column;
   align-items: stretch;
+  gap: var(--space-3);
+}
+.nt-recovery-card > .nt-recovery-body {
+  padding: 0 var(--space-3) var(--space-3);
 }
 .nt-recovery-code {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(5.2em, 1fr));
   gap: var(--space-1) var(--space-3);
@@ -6846,6 +6879,16 @@ fieldset.nt-import-speakers {
   letter-spacing: 0.08em;
   color: var(--ink);
   user-select: all;
+}
+/* Save and copy, then the confirm at the far end */
+.nt-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.nt-recovery-actions > :last-child {
+  margin-left: auto;
 }
 .nt-recovery-check {
   display: flex;
@@ -6878,18 +6921,15 @@ fieldset.nt-import-speakers {
 }
 
 /* ───────── Walkthrough: setting up sync (Walkthrough.tsx) ───────── */
-/* A line per step. Done lines are full and quiet, the current one fills on a gentle spring as
-   you arrive, later ones wait. A step that doesn't apply folds away and the rest close up. */
-.nt-walk-top {
-  margin-bottom: var(--space-8);
-}
+/* A way out and what's being set up, then the steps down a hairline rail. Each step's node is its
+   icon at text size; a finished one becomes a tick that draws itself and folds to one line. */
 .nt-walk-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   min-height: var(--size-control-sm);
-  margin: 0 0 var(--space-3) calc(-1 * var(--space-2));
+  margin: 0 0 var(--space-6) calc(-1 * var(--space-2));
 }
 .nt-walk-caption {
   font: 500 12px / 16px var(--font-sans);
@@ -6899,101 +6939,94 @@ fieldset.nt-import-speakers {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.nt-walk-lines {
-  display: flex;
+.nt-rail {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.nt-walk-lines li {
-  flex: 1 1 0;
-  min-width: 0;
-  padding-right: var(--space-1-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  transition:
-    flex-grow var(--spring-smooth-dur) var(--spring-smooth),
-    padding var(--spring-smooth-dur) var(--spring-smooth),
-    opacity var(--dur-base) var(--ease-out);
-}
-.nt-walk-lines li:last-child {
-  padding-right: 0;
-}
-.nt-walk-lines li[data-skip] {
-  flex-grow: 0;
-  padding-right: 0;
-  opacity: 0;
-  overflow: hidden;
-}
-.nt-walk-line {
+.nt-rail-step {
   position: relative;
-  height: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--fill-press);
-  overflow: hidden;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: var(--space-4);
 }
-.nt-walk-line::after {
+/* The rail: a hairline from under one node to the next */
+.nt-rail-step:not(:last-child)::after {
   content: "";
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--ink);
-  transform-origin: left center;
-  transform: scaleX(0);
-  transition: transform var(--spring-gentle-dur) var(--spring-gentle);
+  left: 8.5px;
+  top: calc(20px + var(--space-1-5));
+  bottom: var(--space-1-5);
+  width: 1px;
+  background: var(--line-strong);
 }
-.nt-walk-lines li[data-state="now"] .nt-walk-line::after {
-  transform: scaleX(1);
-}
-.nt-walk-lines li[data-state="done"] .nt-walk-line::after {
-  transform: scaleX(1);
-  background: var(--ink-3);
-}
-.nt-walk-label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  font: 500 12px / 16px var(--font-sans);
+.nt-rail-node {
+  width: 18px;
+  height: 20px;
+  display: grid;
+  place-items: center;
   color: var(--ink-4);
-  white-space: nowrap;
   transition: color var(--dur-base) var(--ease-out);
 }
-.nt-walk-label > span:not(.nt-sr-only) {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.nt-rail-step[data-state="now"] .nt-rail-node {
+  color: var(--accent-text);
 }
-.nt-walk-label svg {
-  display: none;
-  width: 12px;
-  height: 12px;
-  flex: none;
+.nt-rail-main {
+  min-width: 0;
+  padding-bottom: var(--space-5);
 }
-.nt-walk-lines li[data-state="now"] .nt-walk-label {
+.nt-rail-step:last-child .nt-rail-main {
+  padding-bottom: 0;
+}
+.nt-rail-main .nt-settings-group:last-child {
+  margin-bottom: 0;
+}
+.nt-rail-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  font: 550 14px / 20px var(--font-sans);
+  color: var(--ink-3);
+}
+.nt-rail-line small {
+  font: 450 13px / 20px var(--font-sans);
+  color: var(--ink-3);
+}
+.nt-rail-step[data-state="done"] .nt-rail-line {
   color: var(--ink);
-  font-weight: 600;
+  animation: nt-rail-in var(--spring-snappy-dur) var(--spring-snappy) both;
 }
-.nt-walk-lines li[data-state="done"] .nt-walk-label {
-  color: var(--ink-2);
+/* The open step rises in: its heading, then what it needs */
+.nt-rail-step[data-state="now"] .nt-rail-main > * {
+  animation: nt-rail-in var(--spring-gentle-dur) var(--spring-gentle) 40ms both;
 }
-.nt-walk-lines li[data-state="done"] .nt-walk-label svg {
-  display: block;
-  animation: nt-walk-pop var(--spring-bouncy-dur) var(--spring-bouncy) both;
+.nt-rail-step[data-state="now"] .nt-rail-main > .nt-walk-head {
+  animation-delay: 0ms;
 }
-@keyframes nt-walk-pop {
+@keyframes nt-rail-in {
   from {
     opacity: 0;
-    transform: scale(0.5);
+    transform: translateY(8px);
   }
+}
+/* What a step needs when it's more than one card: a banner over a card, a card and a group */
+.nt-walk-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.nt-walk-body > .nt-settings-group {
+  margin: 0;
 }
 
 .nt-walk-head {
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 .nt-walk-count {
-  margin: 0 0 var(--space-1-5);
-  font: 500 12px / 16px var(--font-sans);
+  margin: 0;
+  font: 500 12px / 20px var(--font-sans);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -7015,6 +7048,7 @@ fieldset.nt-import-speakers {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
+  margin-top: var(--space-5);
   padding-top: var(--space-5);
   box-shadow: inset 0 0.5px 0 var(--line);
 }
@@ -7024,59 +7058,102 @@ fieldset.nt-import-speakers {
   font: 450 12.5px / 17px var(--font-sans);
   color: var(--ink-3);
 }
-.nt-walk-big {
-  display: flex;
+/* A large count during a long step, its unit quieter beside it */
+.nt-walk-count-big {
+  display: inline-flex;
   align-items: baseline;
   gap: var(--space-1-5);
-  margin: 0;
-  font: 640 28px / 34px var(--font-sans);
-  letter-spacing: -0.024em;
+  font: 620 20px / 26px var(--font-sans);
+  letter-spacing: -0.017em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
-.nt-walk-big small {
-  font: 500 14px / 20px var(--font-sans);
-  letter-spacing: 0;
-  color: var(--ink-3);
-}
-.nt-walk-done {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.nt-walk-done svg {
-  color: var(--success);
-  width: 24px;
-  height: 24px;
-  animation: nt-walk-pop var(--spring-bouncy-dur) var(--spring-bouncy) both;
-}
-
-/* What a server adds: four short lines, no cards */
-.nt-gains {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-5);
-  margin: 0 0 var(--space-6);
-  padding: 0;
-  list-style: none;
-}
-.nt-gains li {
-  display: flex;
-  gap: var(--space-2);
-  font: 450 13px / 18px var(--font-sans);
+.nt-walk-count-big small {
+  font: 450 14px / 26px var(--font-sans);
+  letter-spacing: -0.006em;
   color: var(--ink-2);
 }
-.nt-gains li svg {
-  flex: none;
-  margin-top: 1px;
-  color: var(--success);
-}
-.nt-gains strong {
-  font-weight: 560;
+.nt-walk-signed-in {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   color: var(--ink);
 }
 
-/* Where to sync: two places, each drawn as its address over the devices that reach it */
+/* Work the app does, or where things stand: an illustration beside a line that says what */
+.nt-art-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-4) var(--space-4);
+}
+.nt-art-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.nt-art-card-text > .nt-progress {
+  align-self: stretch;
+  margin: var(--space-1) 0;
+}
+.nt-art-card-text > .nt-settings-desc {
+  margin-top: 0;
+}
+.nt-art-card-title {
+  font: 600 15px / 20px var(--font-sans);
+  letter-spacing: -0.009em;
+  color: var(--ink);
+}
+.nt-art-card > .nt-chip {
+  flex: none;
+}
+
+/* What a server adds: two by two in one card, split by hairlines */
+.nt-gains {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+}
+.nt-gains li {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.nt-gains li:nth-child(1) {
+  box-shadow: inset -0.5px 0 0 var(--line);
+}
+.nt-gains li:nth-child(3) {
+  box-shadow:
+    inset -0.5px 0 0 var(--line),
+    inset 0 0.5px 0 var(--line);
+}
+.nt-gains li:nth-child(4) {
+  box-shadow: inset 0 0.5px 0 var(--line);
+}
+.nt-gains .nt-ico {
+  margin-top: 1px;
+  color: var(--ink-2);
+}
+.nt-gains strong {
+  display: block;
+  font: 550 14px / 20px var(--font-sans);
+  color: var(--ink);
+}
+.nt-gains strong + span {
+  display: block;
+  margin-top: 2px;
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink-2);
+}
+
+/* Where to sync: two places, each drawn in a well above its name. The picked one is ringed and
+   ticked, its picture lifted and at full strength. */
 .nt-places {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -7091,7 +7168,7 @@ fieldset.nt-import-speakers {
   text-align: left;
   font: inherit;
   color: inherit;
-  border-radius: var(--radius-lg);
+  border-radius: calc(var(--radius-lg) * var(--sq));
   background: var(--bg-raised);
   box-shadow:
     inset 0 0 0 0.5px var(--line),
@@ -7120,11 +7197,13 @@ fieldset.nt-import-speakers {
   outline: none;
   box-shadow: var(--focus);
 }
-.nt-place-preview {
+/* A drawing's well, inset from its card's edge with corners concentric with the card's */
+.nt-place-preview,
+.nt-way-preview {
   position: relative;
-  height: 104px;
+  height: 112px;
   margin: var(--space-1-5) var(--space-1-5) 0;
-  border-radius: var(--radius-md);
+  border-radius: calc((var(--radius-lg) - var(--space-1-5)) * var(--sq));
   background-color: var(--bg-sunken);
   background-image: radial-gradient(var(--line-strong) 0.8px, transparent 0.8px);
   background-size: 12px 12px;
@@ -7132,63 +7211,21 @@ fieldset.nt-import-speakers {
   display: grid;
   place-items: center;
 }
-.nt-place-address {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  height: 30px;
-  padding: 0 var(--space-3) 0 var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--bg-raised);
-  box-shadow:
-    inset 0 0 0 0.5px var(--line),
-    var(--shadow-float);
-  font: 500 13px / 1 var(--font-mono);
-  letter-spacing: -0.01em;
-  color: var(--ink);
-  white-space: nowrap;
-  transition: transform var(--spring-bouncy-dur) var(--spring-bouncy);
+.nt-place-preview .nt-pixel-art {
+  opacity: 0.7;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--spring-bouncy-dur) var(--spring-bouncy);
 }
-.nt-place-address svg {
-  width: 13px;
-  height: 13px;
-  color: var(--ink-3);
-}
-.nt-place-address [data-hint] {
-  color: var(--ink-3);
-}
-.nt-place[aria-checked="true"] .nt-place-address {
+.nt-place[aria-checked="true"] .nt-place-preview .nt-pixel-art {
+  opacity: 1;
   transform: translateY(-3px);
-}
-.nt-place-address-flat {
-  background: var(--bg-sunken);
-  box-shadow: inset 0 0 0 0.5px var(--line);
-}
-.nt-place-devices {
-  position: absolute;
-  bottom: var(--space-3);
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-  gap: 22px;
-  color: var(--ink-4);
-}
-.nt-place-devices::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -14px;
-  height: 12px;
-  width: 0.5px;
-  background: var(--line-strong);
 }
 .nt-place-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  /* The same inset as a settings row, so the title lines up with the group under the cards */
+  /* The same inset as a settings row, so the title lines up with the panel under the cards */
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
 .nt-place-text strong {
@@ -7198,6 +7235,12 @@ fieldset.nt-import-speakers {
 .nt-place-text span {
   font: 450 13px / 18px var(--font-sans);
   color: var(--ink-2);
+}
+.nt-place-text .nt-place-meta {
+  margin-top: var(--space-1-5);
+  font: 450 12px / 16px var(--font-sans);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 .nt-place-tick {
   position: absolute;
@@ -7224,6 +7267,30 @@ fieldset.nt-import-speakers {
 .nt-place[aria-checked="true"] .nt-place-tick {
   opacity: 1;
   transform: none;
+}
+/* What the picked place needs, in a card under the places */
+.nt-place-panel {
+  margin-top: var(--space-3);
+}
+/* A server's address as a quiet pill */
+.nt-address-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--bg-sunken);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: -0.01em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.nt-address-pill .nt-ico {
+  width: 12px;
+  height: 12px;
+  color: var(--ink-3);
 }
 
 /* A radio's dot, for plan cards and rows that are choices */
@@ -7402,29 +7469,36 @@ fieldset.nt-import-speakers {
 @container settings (max-width: 560px) {
   .nt-gains,
   .nt-places,
-  .nt-plan-options {
+  .nt-plan-options,
+  .nt-ways,
+  .nt-offers-list {
     grid-template-columns: 1fr;
   }
-  .nt-walk-lines li:not([data-state="now"]) .nt-walk-label > span:not(.nt-sr-only) {
-    display: none;
+  .nt-gains li:nth-child(n) {
+    box-shadow: none;
+  }
+  .nt-gains li + li {
+    box-shadow: inset 0 0.5px 0 var(--line);
   }
   .nt-choice-row-body {
     margin-left: var(--space-4);
   }
+  .nt-art-card {
+    flex-wrap: wrap;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .nt-walk-lines li,
-  .nt-walk-line::after,
+  .nt-rail-node,
   .nt-place,
-  .nt-place-address,
+  .nt-place-preview .nt-pixel-art,
   .nt-place-tick,
   .nt-plan-option,
-  .nt-radio-dot::after {
+  .nt-radio-dot::after,
+  .nt-offers-all .nt-ico {
     transition-duration: 1ms;
   }
-  .nt-walk-label svg,
-  .nt-walk-done svg {
-    animation: none;
+  .nt-place[aria-checked="true"] .nt-place-preview .nt-pixel-art {
+    transform: none;
   }
 }
 .nt-walk-signin {
@@ -7434,27 +7508,13 @@ fieldset.nt-import-speakers {
   gap: var(--space-3);
   padding-block: var(--space-4);
 }
-.nt-walk-progress {
-  margin-top: var(--space-3);
-}
-/* An address to look up, under its settings row's label: the field takes the width */
-.nt-address-form {
-  display: flex;
-  /* Top-aligned, so an error under the field leaves the button beside the field */
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-.nt-address-form > .nt-field-wrap {
-  flex: 1;
-  min-width: 0;
-}
 .nt-settings-row > .nt-connect-problem {
   margin-top: var(--space-2);
 }
 /* The step heading takes focus when a step changes; it isn't a control, so no ring */
 .nt-walk-head h2:focus {
   outline: none;
+  box-shadow: none;
 }
 
 /* ───────── Looking up a server (ServerLookup.tsx) ───────── */
@@ -7462,13 +7522,17 @@ fieldset.nt-import-speakers {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 40px;
+  height: var(--size-control-lg);
   margin-top: var(--space-3);
-  padding: 0 var(--space-1) 0 var(--space-3);
+  padding: 0 var(--space-1-5) 0 var(--space-3);
   border-radius: calc(var(--radius-md) * var(--sq));
   background: var(--bg-sunken);
   box-shadow: inset 0 0 0 1px var(--line-strong);
   transition: box-shadow var(--dur-base) var(--ease-out);
+}
+/* Look up sits the same inset from every edge, its corners concentric with the field's */
+.nt-lookup-field > .nt-btn {
+  --r: calc((var(--radius-md) - var(--space-1-5)) * var(--sq));
 }
 .nt-lookup-field:focus-within {
   box-shadow:
@@ -7514,16 +7578,17 @@ fieldset.nt-import-speakers {
   color: var(--danger);
 }
 .nt-lookup-checks {
-  display: grid;
-  gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
   margin: 0;
   padding: var(--space-3) 0 0;
   list-style: none;
 }
 .nt-lookup-checks li {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   font: 450 13px / 18px var(--font-sans);
   color: var(--ink-3);
   transition: color var(--dur-base) var(--ease-out);
@@ -7542,19 +7607,27 @@ fieldset.nt-import-speakers {
   flex: none;
 }
 .nt-lookup-check-mark i {
-  width: 12px;
-  height: 12px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px var(--line-strong);
+  background: var(--ink-4);
 }
 .nt-lookup-check-mark .nt-spinner {
   width: 12px;
   height: 12px;
 }
-.nt-lookup-check-mark svg {
+
+/* A tick that draws itself (DrawnCheck): finished steps, checks that passed, a success banner */
+.nt-drawn-check {
   color: var(--success);
-  animation: nt-walk-pop var(--spring-bouncy-dur) var(--spring-bouncy) both;
 }
+.nt-drawn-check path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: nt-draw var(--dur-slow) var(--ease-out) 40ms forwards;
+}
+
+/* The server being signed in to: a round mark, so it sits like an avatar wherever it goes */
 .nt-server-head {
   display: flex;
   align-items: center;
@@ -7566,9 +7639,13 @@ fieldset.nt-import-speakers {
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-md);
+  border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+.nt-server-mark[data-size="sm"] {
+  width: 32px;
+  height: 32px;
 }
 .nt-server-who {
   flex: 1;
@@ -7577,67 +7654,228 @@ fieldset.nt-import-speakers {
   flex-direction: column;
 }
 .nt-server-who strong {
-  font: 640 17px / 22px var(--font-sans);
-  letter-spacing: -0.012em;
+  font: 600 14px / 20px var(--font-sans);
   color: var(--ink);
 }
 .nt-server-who span {
-  font: 450 12.5px / 18px var(--font-sans);
-  color: var(--ink-3);
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink-2);
 }
+/* What it offers: a few chips that pop in, and one that opens the whole list */
 .nt-offers {
-  margin-top: var(--space-4);
+  margin-top: var(--space-3);
 }
-.nt-offers h4 {
-  margin: 0 0 var(--space-2);
-  font: 600 11px / 14px var(--font-sans);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--ink-3);
+.nt-offers-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
 }
-.nt-offers ul {
+.nt-offers-chips .nt-chip {
+  animation: nt-offer-pop var(--spring-snappy-dur) var(--spring-snappy) both;
+  animation-delay: calc(var(--k) * 24ms + 120ms);
+}
+@keyframes nt-offer-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+.nt-offers-chips .nt-offers-all {
+  background: transparent;
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+}
+.nt-offers-all:hover {
+  background: var(--fill-hover);
+}
+.nt-offers-all .nt-ico {
+  transition: transform var(--spring-snappy-dur) var(--spring-snappy);
+}
+.nt-offers-all[aria-expanded="true"] .nt-ico {
+  transform: rotate(180deg);
+}
+.nt-offers-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1-5) var(--space-5);
+  gap: var(--space-1) var(--space-6);
   margin: 0;
-  padding: 0;
+  padding: var(--space-3) 0 0;
   list-style: none;
+  font: 450 13px / 20px var(--font-sans);
+  color: var(--ink);
 }
-.nt-offers li {
+.nt-offers-list li {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font: 450 13px / 18px var(--font-sans);
-  color: var(--ink);
-  animation: nt-offer-in var(--spring-gentle-dur) var(--spring-gentle) both;
-  animation-delay: calc(var(--k) * 35ms);
 }
-.nt-offers li svg {
-  flex: none;
+.nt-offers-list .nt-ico {
   color: var(--success);
 }
-.nt-offers li[data-off] {
+.nt-offers-list li[data-off] {
+  color: var(--ink-3);
+}
+.nt-offers-list li[data-off] .nt-ico {
   color: var(--ink-4);
 }
-.nt-offers li[data-off] svg {
-  color: var(--ink-4);
+
+/* ───────── Banners (Notice.tsx) ─────────
+   A note on its own soft ground above what it's about. With a drawing it marks a moment, and
+   rises in on a bouncy spring. The close button sits the drawing's inset from the corner, its
+   corners concentric with the banner's. */
+.nt-banner {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: calc(var(--radius-lg) * var(--sq));
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink);
 }
-@keyframes nt-offer-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
+.nt-banner-info {
+  background: var(--info-soft);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--info) 28%, transparent);
 }
-/* The trust note above Sign in */
-@container settings (max-width: 560px) {
-  .nt-offers ul {
-    grid-template-columns: 1fr;
-  }
+.nt-banner-warning {
+  background: var(--warning-soft);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--warning) 28%, transparent);
 }
-@media (prefers-reduced-motion: reduce) {
-  .nt-offers li,
-  .nt-lookup-check-mark svg {
-    animation: none;
+.nt-banner-success {
+  background: var(--success-soft);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--success) 28%, transparent);
+}
+.nt-banner-icon {
+  margin-top: 1px;
+}
+.nt-banner-info > .nt-banner-icon {
+  color: var(--info);
+}
+.nt-banner-warning > .nt-banner-icon {
+  color: var(--warning);
+}
+.nt-banner-success > .nt-banner-icon {
+  color: var(--success);
+}
+.nt-banner-art {
+  align-items: center;
+  gap: var(--space-4);
+  padding-left: var(--space-3);
+  animation: nt-rail-in var(--spring-bouncy-dur) var(--spring-bouncy) 120ms both;
+}
+.nt-banner-body {
+  flex: 1;
+  min-width: 0;
+}
+.nt-banner-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font: 600 15px / 20px var(--font-sans);
+  letter-spacing: -0.009em;
+}
+.nt-banner-title + .nt-banner-text {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+.nt-banner-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.nt-banner:has(> .nt-banner-dismiss) {
+  padding-right: calc(var(--space-1-5) + var(--size-control-sm) + var(--space-2));
+}
+.nt-banner > .nt-banner-dismiss {
+  --r: calc((var(--radius-lg) - var(--space-1-5)) * var(--sq));
+  position: absolute;
+  top: var(--space-1-5);
+  right: var(--space-1-5);
+}
+/* Shown once, it folds away with the space under it */
+.nt-banner-fold .nt-banner {
+  margin-bottom: var(--space-6);
+}
+
+/* ───────── Account and sync: rows, sync, ways to unlock ───────── */
+/* Something drawn before a settings row's text: an avatar, a server mark, a device */
+.nt-settings-lead {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+/* Sync's state as a row label: the sidebar's cloud beside its word */
+.nt-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.nt-sync-status > .nt-ico {
+  color: var(--ink-3);
+}
+.nt-sync-status[data-state="synced"] > .nt-ico {
+  color: var(--success);
+}
+.nt-sync-status[data-state="syncing"] > .nt-ico {
+  color: var(--accent-text);
+}
+.nt-sync-status[data-state="problem"] > .nt-ico {
+  color: var(--warning);
+}
+.nt-tabular {
+  font-variant-numeric: tabular-nums;
+}
+/* Ways to unlock: a card each, three across, the drawing in a well like a place's */
+.nt-ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+.nt-way {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: calc(var(--radius-lg) * var(--sq));
+  background: var(--bg-raised);
+  box-shadow:
+    inset 0 0 0 0.5px var(--line),
+    var(--shadow-sm);
+}
+.nt-way-preview {
+  height: 88px;
+}
+.nt-way-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4) 0;
+}
+.nt-way-text strong {
+  font: 600 14px / 20px var(--font-sans);
+  color: var(--ink);
+}
+.nt-way-text span {
+  font: 450 13px / 18px var(--font-sans);
+  color: var(--ink-2);
+}
+.nt-way-foot {
+  margin-top: auto;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  display: flex;
+}
+@supports (corner-shape: squircle) {
+  .nt-place,
+  .nt-place-preview,
+  .nt-way,
+  .nt-way-preview,
+  .nt-recovery-well,
+  .nt-lookup-field,
+  .nt-banner {
+    corner-shape: squircle;
   }
 }
 

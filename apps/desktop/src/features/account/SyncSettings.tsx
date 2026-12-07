@@ -1,13 +1,14 @@
 /**
  * Settings › Account and sync, once this computer can unlock the account's notes: the Sync
- * group's rows after encryption. How sync is going and when it last finished (with Sync now),
- * storage used against the plan's limit, and Back up recordings for this computer.
+ * group's rows before encryption. How sync is going (its cloud and word as the label) and when it
+ * last finished, with Sync now; storage used against the plan's limit; and Back up recordings for
+ * this computer.
  */
 
-import { CircleCheck, RefreshCw, TriangleAlert } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { can } from "@/app/platform";
-import { Button, Chip, Progress, SettingsRow, SkeletonText, Switch } from "@/ui";
-import { storageFraction, storageLine, syncStatusRow } from "./sync";
+import { Button, Progress, SettingsRow, SkeletonText, Switch, SyncStatusLabel } from "@/ui";
+import { storageFraction, storageLine, syncMark, syncStatusRow } from "./sync";
 import { useBackUpRecordings, useSyncNow, useSyncOverview } from "./useSync";
 
 /** What sync does with your notes, under the Sync group once this computer is unlocked. */
@@ -36,21 +37,9 @@ export function SyncRows() {
     <>
       <SettingsRow
         label={
-          <span className="nt-settings-label-chips">
-            Sync
-            <Chip
-              tone={row.tone}
-              icon={
-                row.tone === "success"
-                  ? CircleCheck
-                  : row.tone === "warning"
-                    ? TriangleAlert
-                    : undefined
-              }
-            >
-              {row.label}
-            </Chip>
-          </span>
+          <SyncStatusLabel state={syncMark(overview.status)?.state ?? null}>
+            {row.label}
+          </SyncStatusLabel>
         }
         description={row.description}
         control={
@@ -70,7 +59,7 @@ export function SyncRows() {
         <SettingsRow
           label="Storage"
           description="What your account keeps on the server, encrypted. Images and backed-up recordings count toward it."
-          control={<span className="t-callout">{storage}</span>}
+          control={<span className="t-callout nt-tabular">{storage}</span>}
         >
           {fraction !== null && <Progress value={fraction} label={`Storage used: ${storage}`} />}
         </SettingsRow>

@@ -355,6 +355,33 @@ const ARTS = {
     s.rect(7, 13, 5, 1, "g");
     s.rect(7, 15, 3, 1, "W");
   },
+  /** Cilica Cloud: a cloud in front of the sun, light on its edge and its shadow on the ground. */
+  cloud: (s: PixelSketch) => {
+    s.sun(19.5, 2.5, 4);
+    // Row by row, from its left edge to its right; each end is outline
+    const rows: readonly [y: number, from: number, to: number][] = [
+      [3, 8, 15],
+      [4, 7, 16],
+      [5, 4, 21],
+      [6, 3, 22],
+      [7, 3, 22],
+      [8, 3, 22],
+      [9, 3, 22],
+      [10, 4, 21],
+    ];
+    for (const [y, from, to] of rows) {
+      s.rect(from, y, to - from + 1, 1, "f");
+      s.set(from, y, "o");
+      s.set(to, y, "o");
+    }
+    s.rect(9, 2, 6, 1, "o");
+    s.rect(16, 4, 4, 1, "o");
+    s.rect(4, 5, 3, 1, "o");
+    s.rect(5, 11, 16, 1, "o");
+    s.rect(6, 8, 2, 1, "W");
+    s.rect(6, 9, 14, 1, "s");
+    s.rect(8, 13, 8, 1, "g");
+  },
   /** The server that keeps notes it can't read: two stacked units, one light on. */
   server: (s: PixelSketch) => {
     s.sun(19, 4.5, 5);
@@ -1157,8 +1184,9 @@ function paint(cv: HTMLCanvasElement, name: PixelArtName, locked: boolean): void
 // ───────── Component ─────────
 
 /**
- * One illustration, repainted when the theme changes. `lg` over a heading, `md` in a row, `sm`
- * inline. `locked` draws it grey with no sun, for something not earned yet.
+ * One illustration, repainted when the theme changes. `lg` over a heading or in a card's preview,
+ * `card` leading a card or banner, `md` in a row, `sm` inline. `locked` draws it grey with no sun,
+ * for something not earned yet.
  */
 export function PixelArt({
   name,
@@ -1167,7 +1195,7 @@ export function PixelArt({
   className,
 }: {
   name: PixelArtName;
-  size?: "lg" | "md" | "sm";
+  size?: "lg" | "card" | "md" | "sm";
   locked?: boolean;
   className?: string;
 }) {

@@ -64,16 +64,22 @@ export function SettingsGroup({
       ) : (
         heading
       )}
-      {bare ? children : <div className="nt-card nt-settings-card">{children}</div>}
+      {bare ? children : <SettingsCard>{children}</SettingsCard>}
       {footer && <p className="nt-settings-foot">{footer}</p>}
     </section>
   );
+}
+
+/** A card of settings rows split by hairlines, for a group that holds more than one card. */
+export function SettingsCard({ children }: { children: ReactNode }) {
+  return <div className="nt-card nt-settings-card">{children}</div>;
 }
 
 export function SettingsRow({
   label,
   description,
   control,
+  lead,
   htmlFor,
   id,
   children,
@@ -81,6 +87,8 @@ export function SettingsRow({
   label: ReactNode;
   description?: ReactNode;
   control?: ReactNode;
+  /** What the row is about, before its text: an avatar, a server's mark, a device's picture. */
+  lead?: ReactNode;
   htmlFor?: string;
   id?: string;
   /** Extra content under the row (a swatch grid, a list). */
@@ -89,6 +97,7 @@ export function SettingsRow({
   return (
     <div className="nt-settings-row">
       <div className="nt-settings-row-main">
+        {lead && <div className="nt-settings-lead">{lead}</div>}
         <div className="nt-settings-text">
           {htmlFor ? (
             <label id={id} htmlFor={htmlFor} className="nt-settings-label">

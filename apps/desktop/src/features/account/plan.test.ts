@@ -8,6 +8,7 @@ import {
   planState,
   seatsLine,
   signUpLine,
+  signUpShort,
 } from "./plan";
 
 const UNLIMITED = {
@@ -118,6 +119,9 @@ describe("server words", () => {
   it("explains each sign-up policy", () => {
     expect(signUpLine("invite")).toContain("Invite only");
     expect(signUpLine("closed")).toContain("Not taking new accounts");
+    // And in a few words beside the server's address, agreeing with the line
+    expect(signUpLine("invite")).toContain(signUpShort("invite"));
+    expect(signUpLine("closed")).toContain(signUpShort("closed"));
   });
 
   it("shows only the operator links that are set", () => {

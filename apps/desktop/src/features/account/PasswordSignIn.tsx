@@ -3,9 +3,10 @@
  * uses one. Signing in on a new device is all it takes: when the account allows it, the password
  * also unlocks its notes here. A passkey, forgetting the password and making an account go to the
  * server's own pages in the browser. Shared by the setup walkthrough and the first-run step.
- * One unframed form: the fields, Sign in across the width, a passkey under an "or" rule.
+ * One unframed form of 40px controls: the fields, Sign in across the width, a passkey under an
+ * "or" rule, and how to get an account.
  */
-import { Fingerprint, KeyRound, Mail, ShieldCheck } from "lucide-react";
+import { Fingerprint, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import type { ServerInfo } from "@/ipc/types";
 import {
@@ -18,6 +19,7 @@ import {
   SignInLink,
 } from "@/ui";
 import { openInBrowser, type useServerSignIn } from "./hooks";
+import { signUpLine } from "./plan";
 import { type SignInState, serverPage } from "./signIn";
 
 type Flow = ReturnType<typeof useServerSignIn>;
@@ -52,7 +54,7 @@ function PasswordForm({ state, flow }: { state: PasswordState; flow: Flow }) {
       onSubmit={submit}
       problem={problem && <ConnectProblem title="Sign-in didn't work.">{problem}</ConnectProblem>}
       submit={
-        <Button type="submit" variant="primary" loading={busy} disabled={!ready}>
+        <Button type="submit" variant="primary" size="lg" loading={busy} disabled={!ready}>
           Sign in
         </Button>
       }
@@ -61,22 +63,25 @@ function PasswordForm({ state, flow }: { state: PasswordState; flow: Flow }) {
           <Button
             type="button"
             variant="secondary"
+            size="lg"
             icon={Fingerprint}
             disabled={busy}
             onClick={() => void flow.start(url)}
           >
-            Sign in with a passkey
+            Use a passkey
           </Button>
         )
       }
       footer={
-        canSignUp(server) && (
+        canSignUp(server) ? (
           <>
             No account?
             <SignInLink onClick={() => openInBrowser(serverPage.signUp(url))}>
               Create one
             </SignInLink>
           </>
+        ) : (
+          server && signUpLine(server.sign_up)
         )
       }
     >
@@ -84,6 +89,7 @@ function PasswordForm({ state, flow }: { state: PasswordState; flow: Flow }) {
         <SetupField label="Email" htmlFor={emailId}>
           <Field
             id={emailId}
+            size="lg"
             icon={Mail}
             type="email"
             autoComplete="username"
@@ -104,7 +110,8 @@ function PasswordForm({ state, flow }: { state: PasswordState; flow: Flow }) {
         >
           <Field
             id={passwordId}
-            icon={KeyRound}
+            size="lg"
+            icon={LockKeyhole}
             type="password"
             autoComplete="current-password"
             value={password}
@@ -136,7 +143,7 @@ function CodeForm({ state, flow }: { state: CodeState; flow: Flow }) {
       onSubmit={submit}
       problem={problem && <ConnectProblem title="That didn't work.">{problem}</ConnectProblem>}
       submit={
-        <Button type="submit" variant="primary" loading={busy} disabled={!ready}>
+        <Button type="submit" variant="primary" size="lg" loading={busy} disabled={!ready}>
           Continue
         </Button>
       }
@@ -165,6 +172,7 @@ function CodeForm({ state, flow }: { state: CodeState; flow: Flow }) {
         >
           <Field
             id={codeId}
+            size="lg"
             icon={ShieldCheck}
             inputMode={backup ? "text" : "numeric"}
             autoComplete="one-time-code"

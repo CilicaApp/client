@@ -1,26 +1,50 @@
 /**
- * Setting up sync, as a walkthrough with a line per step: sign in, choose a plan (a
- * new Cilica Cloud account), make this device's keys or unlock it, save the recovery key (a new
- * account), then the first sync. Which step is on screen comes from the account and encryption
- * status (setup.ts), so leaving and coming back lands on the right one. The page owns the sign-in
- * and encryption flows and passes them in, so nothing is lost as the account signs in.
+ * Setting up sync, as steps down a rail: sign in, choose a plan (a new Cilica Cloud account), make
+ * this device's keys or unlock it, save the recovery key (a new account), then the first sync. The
+ * open step shows its heading and what it needs; finished ones fold to a line with a tick. Which
+ * step is open comes from the account and encryption status (setup.ts), so leaving and coming back
+ * lands on the right one. The page owns the sign-in and encryption flows and passes them in, so
+ * nothing is lost as the account signs in. Once the first sync is done it hands back to the page.
  */
-import { ArrowLeft, Check, ExternalLink, RotateCw, Server } from "lucide-react";
+import {
+  ArrowLeft,
+  AudioLines,
+  CircleUserRound,
+  Clock,
+  CreditCard,
+  ExternalLink,
+  Fingerprint,
+  Globe,
+  LifeBuoy,
+  Link,
+  LockKeyhole,
+  type LucideIcon,
+  RefreshCw,
+  RotateCw,
+  Server,
+  Share2,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { can } from "@/app/platform";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { toAppError } from "@/ipc/client";
-import type { AccountStatus, EncryptionStatus, ServerInfo } from "@/ipc/types";
+import type { AccountStatus, EncryptionStatus, ServerFeature, ServerInfo } from "@/ipc/types";
 import {
   AddressPill,
+  ArtCard,
+  AssembleLoader,
+  Banner,
   Button,
   ChoiceRow,
   ChoiceRows,
   ConnectProblem,
   ConnectWaiting,
-  Icon,
-  Notice,
-  OfferGrid,
+  DecryptLoader,
+  DrawnCheck,
+  OfferChips,
   PlanOption,
   PlanOptions,
   Progress,
@@ -28,13 +52,14 @@ import {
   ServerHeader,
   SettingsGroup,
   SettingsRow,
-  Spinner,
+  Shimmer,
   Switch,
   WalkActions,
+  WalkBar,
   WalkCount,
   WalkHead,
-  WalkLines,
-  WalkSteps,
+  WalkRail,
+  WalkRailStep,
 } from "@/ui";
 import { CILICA_PLAN, TEAM_INCLUDES } from "./cloudPlans";
 import {
@@ -42,6 +67,7 @@ import {
   EncryptionProblem,
   EnterPassword,
   EnterRecoveryKey,
+  SaveRecoveryKey,
 } from "./EncryptionFlow";
 import {
   CILICA_PLANS_URL,
@@ -51,7 +77,7 @@ import {
   useSignOut,
 } from "./hooks";
 import { PasswordSignIn } from "./PasswordSignIn";
-import { FEATURE_LABELS, SERVER_FEATURES, signUpLine } from "./plan";
+import { FEATURE_LABELS, SERVER_FEATURES, signUpShort } from "./plan";
 import {
   currentStep,
   keysStepCopy,
@@ -59,6 +85,7 @@ import {
   type SetupFacts,
   type SetupStepKey,
   setupLines,
+  stepLine,
   type Walk,
 } from "./setup";
 import { shownServer } from "./signIn";
@@ -66,7 +93,17 @@ import { StartOverLink } from "./UnlockChoices";
 import { type EncryptionFlow as Flow, useAutoSetUp } from "./useEncryption";
 import { useBackUpRecordings, useSyncOverview, useSyncStatus } from "./useSync";
 
-const ORDER: readonly SetupStepKey[] = ["signin", "plan", "keys", "recovery", "sync"];
+/** Each step's node on the rail, until it's done. */
+const STEP_ICONS: Record<SetupStepKey, LucideIcon> = {
+  signin: CircleUserRound,
+  plan: CreditCard,
+  keys: LockKeyhole,
+  recovery: LifeBuoy,
+  sync: RefreshCw,
+};
+
+/** How long the finished rail stays, every step ticked, before the page says it's connected. */
+const FINISH_MS = 900;
 
 /** "cloud.cilica.si" from "https://cloud.cilica.si". */
 const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -79,6 +116,7 @@ export function SetupWalkthrough({
   encryption,
   flow,
   onLeave,
+  onFinish,
 }: {
   account: AccountStatus;
   walk: Walk;
@@ -86,8 +124,10 @@ export function SetupWalkthrough({
   signIn: ReturnType<typeof useServerSignIn>;
   encryption: EncryptionStatus | undefined;
   flow: Flow;
-  /** Back to the page before setup (not signed in), or out of it once finished. */
+  /** Back to the page before setup (not signed in), or out of it signed out. */
   onLeave: () => void;
+  /** Set up: on to the signed-in page, which says it's connected. */
+  onFinish: () => void;
 }) {
   const signedIn = account.type === "signed_in" ? account : null;
   const details = signedIn?.details ?? null;
@@ -100,7 +140,7 @@ export function SetupWalkthrough({
   const step = currentStep(walk, facts);
   const sync = useSyncStatus();
   const finished = step === "sync" && sync.data?.type === "synced";
-  const lines = setupLines(walk, facts);
+  const lines = setupLines(walk, facts).filter((line) => !line.skip);
   const { states, index, count } = lineStates(lines, step, finished);
   const signOut = useSignOut();
 
@@ -112,25 +152,63 @@ export function SetupWalkthrough({
     if (step === "plan" && !walk.planShown) onWalk({ ...walk, planShown: true });
   }, [step, walk, onWalk]);
 
-  // Steps slide in from the side they're heading
-  const previous = useRef(step);
-  const direction = ORDER.indexOf(step) >= ORDER.indexOf(previous.current) ? 1 : -1;
+  // Once the first sync is done, every step ticks, then the page moves on by itself
+  const finish = useRef(onFinish);
+  finish.current = onFinish;
   useEffect(() => {
-    previous.current = step;
-  }, [step]);
+    if (!finished) return;
+    const timer = setTimeout(() => finish.current(), FINISH_MS);
+    return () => clearTimeout(timer);
+  }, [finished]);
 
   const serverName =
     signedIn?.connection.server_name ??
     shownServer(signIn.state)?.name ??
     (walk.where === "cloud" ? "Cilica Cloud" : host(walk.url));
+  const words = {
+    here: THIS_DEVICE,
+    email: signedIn?.connection.account_email ?? null,
+    plan: details?.entitlements.plan.name ?? null,
+    unlockedWith: flow.recover.isSuccess
+      ? "your recovery key"
+      : flow.unlockWithPassword.isSuccess
+        ? "your password"
+        : flow.unlockWithPasskey.isSuccess
+          ? "your passkey"
+          : null,
+  };
   const stepCount = `Step ${index + 1} of ${count}`;
+
+  const body = (key: SetupStepKey) => {
+    switch (key) {
+      case "signin":
+        return <SignInStep count={stepCount} walk={walk} signIn={signIn} onBack={onLeave} />;
+      case "plan":
+        return (
+          <PlanStep
+            count={stepCount}
+            upgrade={details?.server.links.upgrade ?? null}
+            onLater={() => onWalk({ ...walk, planLater: true })}
+          />
+        );
+      case "keys":
+        return <KeysStep count={stepCount} status={encryption} flow={flow} server={serverName} />;
+      case "recovery":
+        return <RecoveryStep count={stepCount} status={encryption} flow={flow} />;
+      case "sync":
+        return (
+          <SyncStep
+            count={stepCount}
+            url={signedIn?.connection.url ?? walk.url}
+            onDone={onFinish}
+          />
+        );
+    }
+  };
 
   return (
     <div className="nt-settings-page">
-      <WalkLines
-        label="Setting up sync"
-        lines={lines}
-        states={states}
+      <WalkBar
         leading={
           signedIn ? (
             <Button
@@ -155,25 +233,29 @@ export function SetupWalkthrough({
             </Button>
           )
         }
-        caption={`Setting up ${serverName}`}
+        caption={
+          <>
+            Setting up <span className="t-mono">{host(signedIn?.connection.url ?? walk.url)}</span>
+          </>
+        }
       />
-      <WalkSteps step={step} direction={direction}>
-        {step === "signin" ? (
-          <SignInStep count={stepCount} walk={walk} signIn={signIn} onBack={onLeave} />
-        ) : step === "plan" ? (
-          <PlanStep
-            count={stepCount}
-            upgrade={details?.server.links.upgrade ?? null}
-            onLater={() => onWalk({ ...walk, planLater: true })}
-          />
-        ) : step === "keys" ? (
-          <KeysStep count={stepCount} status={encryption} flow={flow} server={serverName} />
-        ) : step === "recovery" ? (
-          <RecoveryStep count={stepCount} status={encryption} flow={flow} />
-        ) : (
-          <SyncStep count={stepCount} server={serverName} onDone={onLeave} />
-        )}
-      </WalkSteps>
+      <WalkRail label="Setting up sync">
+        {lines.map(({ key }) => {
+          const state = states[key];
+          const line = stepLine(key, state === "done" ? "done" : "later", walk, words);
+          return (
+            <WalkRailStep
+              key={key}
+              icon={STEP_ICONS[key]}
+              state={state}
+              title={line.title}
+              hint={line.hint}
+            >
+              {state === "now" && body(key)}
+            </WalkRailStep>
+          );
+        })}
+      </WalkRail>
     </div>
   );
 }
@@ -214,8 +296,6 @@ function SignInStep({
       onBack();
     };
     const server = state.phase === "password" ? state.server : null;
-    const privacy =
-      "Your password never leaves this device. Nothing from your notes is sent until encryption is set up.";
     return (
       <>
         <WalkHead
@@ -227,19 +307,27 @@ function SignInStep({
               : "On a new device, your email and password are all it takes to open your notes."
           }
         />
-        <SettingsGroup footer={server ? `${signUpLine(server.sign_up)} ${privacy}` : privacy}>
-          {state.phase === "password" && (
-            <SignInServer
-              url={url}
-              name={server?.name ?? (walk.where === "cloud" ? "Cilica Cloud" : host(url))}
-              server={server}
-              onChange={leave}
-            />
+        <div className="nt-walk-body">
+          {server && (
+            <Banner icon={ShieldCheck}>
+              Only connect to a server you trust. It can't read your notes, but it does see who you
+              share with.
+            </Banner>
           )}
-          <div className="nt-settings-row">
-            <PasswordSignIn flow={signIn} />
-          </div>
-        </SettingsGroup>
+          <SettingsGroup footer="Your password never leaves this device. Nothing from your notes is sent until encryption is set up.">
+            {state.phase === "password" && (
+              <SignInServer
+                url={url}
+                name={server?.name ?? (walk.where === "cloud" ? "Cilica Cloud" : host(url))}
+                server={server}
+                onChange={leave}
+              />
+            )}
+            <div className="nt-settings-row">
+              <PasswordSignIn flow={signIn} />
+            </div>
+          </SettingsGroup>
+        </div>
       </>
     );
   }
@@ -262,8 +350,8 @@ function SignInStep({
           ) : state.phase === "waiting" ? (
             <ConnectWaiting working={false}>Waiting for you in your browser.</ConnectWaiting>
           ) : state.phase === "signed_in" ? (
-            <span className="nt-walk-done t-callout">
-              <Icon icon={Check} size="sm" />
+            <span className="nt-walk-signed-in t-callout">
+              <DrawnCheck size="sm" />
               Signed in
             </span>
           ) : (
@@ -297,10 +385,24 @@ function SignInStep({
   );
 }
 
+/** Each feature's icon, and a shorter name where its chip needs one. */
+const FEATURE_CHIPS: Record<ServerFeature, { icon: LucideIcon; short?: string }> = {
+  sync: { icon: RefreshCw, short: "Sync" },
+  backup: { icon: LifeBuoy },
+  web_editor: { icon: Globe },
+  sharing: { icon: Share2 },
+  link_sharing: { icon: Link },
+  collaboration: { icon: Users },
+  transcription: { icon: AudioLines },
+  ai: { icon: Sparkles },
+  remote_tasks: { icon: Clock },
+  passkey_unlock: { icon: Fingerprint },
+};
+
 /**
- * The server being signed in to, as the first rows of the sign-in card: its name beside a server
- * mark, its address and version, and Change to pick another. Then, when it was looked up,
- * everything Cilica can do there with a tick or a dash, and a word on trusting it.
+ * The server being signed in to, as the first row of the sign-in card: its name beside a server
+ * mark, its address, version and who can join, and Change to pick another. Then, when it was
+ * looked up, what it offers as chips, and a chip that opens everything Cilica can do there.
  */
 function SignInServer({
   url,
@@ -315,45 +417,37 @@ function SignInServer({
   onChange: () => void;
 }) {
   return (
-    <>
-      <SettingsRow
-        label={
-          <ServerHeader
-            icon={Server}
-            name={name}
-            meta={
+    <div className="nt-settings-row">
+      <ServerHeader
+        icon={Server}
+        name={name}
+        meta={
+          <>
+            <span className="t-mono">{host(url)}</span>
+            {server && (
               <>
-                <span className="t-mono">{host(url)}</span>
-                {server && <> · version {server.version}</>}
+                {" "}
+                · version {server.version} · {signUpShort(server.sign_up)}
               </>
-            }
-            action={
-              <Button size="sm" variant="ghost" onClick={onChange}>
-                Change
-              </Button>
-            }
-          />
+            )}
+          </>
         }
-      >
-        {server && (
-          <OfferGrid
-            title="What it supports"
-            items={SERVER_FEATURES.map((feature) => ({
-              label: FEATURE_LABELS[feature],
-              on: server.features.includes(feature),
-            }))}
-          />
-        )}
-      </SettingsRow>
+        action={
+          <Button size="sm" variant="ghost" onClick={onChange}>
+            Change
+          </Button>
+        }
+      />
       {server && (
-        <div className="nt-settings-row">
-          <Notice>
-            Only connect to a server you trust. It can't read your notes, but it does see who you
-            share with.
-          </Notice>
-        </div>
+        <OfferChips
+          items={SERVER_FEATURES.map((feature) => ({
+            label: FEATURE_LABELS[feature],
+            ...FEATURE_CHIPS[feature],
+            on: server.features.includes(feature),
+          }))}
+        />
       )}
-    </>
+    </div>
   );
 }
 
@@ -473,34 +567,34 @@ function KeysStep({
   server: string;
 }) {
   const copy = keysStepCopy(status, THIS_DEVICE, server);
-  const locked = status?.type === "needs_unlock" || status?.type === "awaiting_passkey";
+  const kept = `The keys stay on ${THIS_DEVICE}. The server holds only a locked copy it can't open.`;
   return (
     <>
       <WalkHead count={count} title={copy.title} description={copy.description} />
-      {locked ? (
+      {status?.type === "needs_unlock" || status?.type === "awaiting_passkey" ? (
         <SettingsGroup>
           <UnlockRows status={status} flow={flow} />
         </SettingsGroup>
       ) : status?.type === "needs_set_up" ? (
-        <SettingsGroup>
-          <SettingsRow
-            label="Making your keys"
-            description={`Cilica keeps them on ${THIS_DEVICE}. The server gets only a locked copy it can't open.`}
-            control={
-              flow.setUp.isError ? (
+        <ArtCard
+          art={<AssembleLoader shapes={["key"]} inline />}
+          title={
+            flow.setUp.isError ? "Your keys weren't made" : <Shimmer>Making your keys…</Shimmer>
+          }
+          description={kept}
+          live
+        >
+          {flow.setUp.isError && (
+            <>
+              <EncryptionProblem>{toAppError(flow.setUp.error).message}</EncryptionProblem>
+              <span>
                 <Button size="sm" icon={RotateCw} onClick={() => flow.setUp.mutate()}>
                   Try again
                 </Button>
-              ) : (
-                <Spinner />
-              )
-            }
-          >
-            {flow.setUp.isError && (
-              <EncryptionProblem>{toAppError(flow.setUp.error).message}</EncryptionProblem>
-            )}
-          </SettingsRow>
-        </SettingsGroup>
+              </span>
+            </>
+          )}
+        </ArtCard>
       ) : status?.type === "started_over" ? (
         <WalkActions
           note={
@@ -518,7 +612,12 @@ function KeysStep({
           </Button>
         </WalkActions>
       ) : status?.type === "keys_changed" || status?.type === "unavailable" ? null : (
-        <ConnectWaiting>Checking your account…</ConnectWaiting>
+        <ArtCard
+          art={<DecryptLoader art="note" inline />}
+          title={<Shimmer>Checking your account…</Shimmer>}
+          description={kept}
+          live
+        />
       )}
     </>
   );
@@ -646,22 +745,18 @@ function RecoveryStep({
         title="Save your recovery key"
         description="If you lose every device, this key is the only way back into your notes. Nobody can reset it for you, so keep it in a password manager or on paper."
       />
-      {status && <EncryptionFlow status={status} flow={flow} />}
+      {flow.recoveryKey ? (
+        <SaveRecoveryKey code={flow.recoveryKey} flow={flow} size="md" art="keyCheck" />
+      ) : (
+        status && <EncryptionFlow status={status} flow={flow} />
+      )}
     </>
   );
 }
 
 // ───────── First sync ─────────
 
-function SyncStep({
-  count,
-  server,
-  onDone,
-}: {
-  count: string;
-  server: string;
-  onDone: () => void;
-}) {
+function SyncStep({ count, url, onDone }: { count: string; url: string; onDone: () => void }) {
   const { data: status } = useSyncStatus();
   const { data: overview } = useSyncOverview();
   const backUp = useBackUpRecordings();
@@ -672,60 +767,57 @@ function SyncStep({
     <>
       <WalkHead
         count={count}
-        title={
-          done ? (
-            <span className="nt-walk-done">
-              <Icon icon={Check} />
-              You're set up
-            </span>
-          ) : (
-            "Sending your notes"
-          )
-        }
-        description={
-          done
-            ? `Your notes are on ${server} and ${THIS_DEVICE}. Sign in on another device to find them there.`
-            : `Each note is locked before it leaves ${THIS_DEVICE}. You can leave this page; sync carries on in the background.`
-        }
+        title="Syncing your notes"
+        description={`Each note is locked on ${THIS_DEVICE} before it's sent. You can leave this page and it carries on.`}
       />
-      <SettingsGroup>
-        <div className="nt-settings-row">
-          {status?.type === "problem" || status?.type === "offline" ? (
-            <EncryptionProblem>
-              {status.type === "problem"
-                ? status.message
-                : "The server can't be reached. Changes are kept here and sync when it can."}
-            </EncryptionProblem>
-          ) : (
-            <>
+      <div className="nt-walk-body">
+        {status?.type === "problem" || status?.type === "offline" ? (
+          <SettingsGroup>
+            <div className="nt-settings-row">
+              <EncryptionProblem>
+                {status.type === "problem"
+                  ? status.message
+                  : "The server can't be reached. Changes are kept here and sync when it can."}
+              </EncryptionProblem>
+            </div>
+          </SettingsGroup>
+        ) : (
+          <ArtCard
+            art={<AssembleLoader shapes={["laptop"]} inline />}
+            title={
               <WalkCount
                 value={items !== null ? <RollingNumber value={items} /> : done ? "All" : "…"}
                 unit={done ? "your notes are synced" : items !== null ? "items so far" : "starting"}
               />
-              <Progress
-                value={done ? 1 : null}
-                label={done ? "Synced" : "Syncing"}
-                className="nt-walk-progress"
-              />
-            </>
-          )}
-        </div>
-        {can.record && overview && (
-          <SettingsRow
-            id="setup-back-up-recordings"
-            label="Back up recordings"
-            description="Meeting audio is large and counts toward your storage. Turn off to keep it on this device only."
-            control={
-              <Switch
-                aria-labelledby="setup-back-up-recordings"
-                checked={overview.back_up_recordings}
-                disabled={backUp.isPending}
-                onCheckedChange={(on) => backUp.mutate(on)}
-              />
             }
-          />
+            description={
+              <>
+                Sending to <span className="t-mono">{host(url)}</span>
+              </>
+            }
+            live
+          >
+            <Progress value={done ? 1 : null} label={done ? "Synced" : "Syncing"} />
+          </ArtCard>
         )}
-      </SettingsGroup>
+        {can.record && overview && (
+          <SettingsGroup>
+            <SettingsRow
+              id="setup-back-up-recordings"
+              label="Back up recordings"
+              description="Meeting audio is large and counts toward your storage. Turn off to keep it on this device only."
+              control={
+                <Switch
+                  aria-labelledby="setup-back-up-recordings"
+                  checked={overview.back_up_recordings}
+                  disabled={backUp.isPending}
+                  onCheckedChange={(on) => backUp.mutate(on)}
+                />
+              }
+            />
+          </SettingsGroup>
+        )}
+      </div>
       <WalkActions note={done ? undefined : "It carries on if you leave."}>
         <Button variant="primary" onClick={onDone}>
           Done

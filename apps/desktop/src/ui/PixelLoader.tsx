@@ -1,6 +1,7 @@
 /**
- * Large pixel loaders for the browser pages' Wait screens, drawn from the same illustrations and
- * palette as PixelArt. Both are decorative (the line under them says what's happening) and still
+ * Pixel loaders, drawn from the same illustrations and palette as PixelArt: large on the browser
+ * pages' Wait screens, or `inline` at one illustration's size (96×80) beside a line in a card
+ * (setting up sync). Both are decorative (the line beside them says what's happening) and still
  * under reduce motion, showing their first finished shape.
  *
  * - `AssembleLoader`: warm pixels rise from below and fly into place, cooling to their true colours,
@@ -8,7 +9,7 @@
  * - `DecryptLoader`: one illustration starts as flickering noise and settles top down, holds, then
  *   scrambles again. Shared links, whose note is decrypted in the browser.
  */
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { cn } from "./cn";
 import {
   ART_H,
@@ -113,9 +114,12 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3;
 /** Shapes built from rising pixels, one after another, in a loop. */
 export function AssembleLoader({
   shapes,
+  inline = false,
   className,
 }: {
   shapes: readonly PixelArtName[];
+  /** At one illustration's size, cropped to the art. */
+  inline?: boolean;
   className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -172,14 +176,16 @@ export function AssembleLoader({
   });
 
   return (
-    <canvas
-      ref={ref}
-      className={cn("nt-pixel-loader", className)}
-      data-kind="assemble"
-      width={GRID_W}
-      height={GRID_H}
-      aria-hidden
-    />
+    <InlineFrame inline={inline}>
+      <canvas
+        ref={ref}
+        className={cn("nt-pixel-loader", className)}
+        data-kind="assemble"
+        width={GRID_W}
+        height={GRID_H}
+        aria-hidden
+      />
+    </InlineFrame>
   );
 }
 
@@ -195,7 +201,16 @@ const FLICKER = 0.07;
 const NOISE: readonly (PixelInk | null)[] = ["o", "s", "g", "w", "f", "W", null, null];
 
 /** One illustration resolving out of noise, top down, in a loop. */
-export function DecryptLoader({ art, className }: { art: PixelArtName; className?: string }) {
+export function DecryptLoader({
+  art,
+  inline = false,
+  className,
+}: {
+  art: PixelArtName;
+  /** At one illustration's size. */
+  inline?: boolean;
+  className?: string;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   const state = useRef({
     round: -1,
@@ -236,14 +251,27 @@ export function DecryptLoader({ art, className }: { art: PixelArtName; className
   });
 
   return (
-    <canvas
-      ref={ref}
-      className={cn("nt-pixel-loader", className)}
-      data-kind="decrypt"
-      width={ART_W}
-      height={ART_H}
-      aria-hidden
-    />
+    <InlineFrame inline={inline}>
+      <canvas
+        ref={ref}
+        className={cn("nt-pixel-loader", className)}
+        data-kind="decrypt"
+        width={ART_W}
+        height={ART_H}
+        aria-hidden
+      />
+    </InlineFrame>
+  );
+}
+
+/** The 96×80 frame an inline loader is cropped to; nothing around a full-size one. */
+function InlineFrame({ inline, children }: { inline: boolean; children: ReactNode }) {
+  return inline ? (
+    <span className="nt-pixel-loader-inline" aria-hidden>
+      {children}
+    </span>
+  ) : (
+    children
   );
 }
 

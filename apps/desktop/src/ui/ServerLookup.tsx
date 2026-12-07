@@ -1,15 +1,17 @@
 /**
  * Looking up a server by its address (Settings › Account and sync › Your own server): one tall
- * field with the button inside it and the checks a lookup makes ticking by; then, on the sign-in
- * step, the server it found: who it is and everything it could offer with a tick or a dash.
- * Presentational only; the account feature owns the lookup.
+ * field with the button inside it and the checks a lookup makes on one line, ticking by; then, on
+ * the sign-in step, the server it found: who it is, a few of the things it offers as chips, and
+ * everything it could offer with a tick or a dash behind "All features". Presentational only; the
+ * account feature owns the lookup.
  */
-import { Check, CircleAlert, type LucideIcon, Minus } from "lucide-react";
-import type { CSSProperties, FormEvent, ReactNode } from "react";
+import { Check, ChevronDown, CircleAlert, type LucideIcon, Minus } from "lucide-react";
+import { type CSSProperties, type FormEvent, type ReactNode, useId, useState } from "react";
 import { Button } from "./Button";
+import { Chip } from "./Chip";
 import { Collapse } from "./Collapse";
 import { cn } from "./cn";
-import { Icon } from "./Icon";
+import { DrawnCheck, Icon } from "./Icon";
 import { Spinner } from "./Spinner";
 
 /** The address field: `https://` before it, Look up inside it, an error under it. */
@@ -72,7 +74,7 @@ export function ServerAddressField({
 
 export type LookupCheckState = "wait" | "run" | "ok";
 
-/** The checks a lookup makes, each waiting, running or done, ticking by in turn. */
+/** The checks a lookup makes on one line that wraps, each waiting, running or done in turn. */
 export function LookupChecks({
   open,
   checks,
@@ -90,7 +92,7 @@ export function LookupChecks({
               {check.state === "run" ? (
                 <Spinner />
               ) : check.state === "ok" ? (
-                <Icon icon={Check} size="sm" />
+                <DrawnCheck size="sm" />
               ) : (
                 <i />
               )}
@@ -103,10 +105,7 @@ export function LookupChecks({
   );
 }
 
-/**
- * Who the server is: its name large, its address and version under it, and a way back. With
- * `icon`, a tinted mark leads it, so the server stands out at the top of a step (signing in).
- */
+/** Who the server is: a round mark, its name, its address and version under it, and a way back. */
 export function ServerHeader({
   name,
   meta,
@@ -115,16 +114,12 @@ export function ServerHeader({
 }: {
   name: string;
   meta: ReactNode;
-  icon?: LucideIcon;
+  icon: LucideIcon;
   action?: ReactNode;
 }) {
   return (
     <div className="nt-server-head">
-      {icon && (
-        <span className="nt-server-mark" aria-hidden="true">
-          <Icon icon={icon} size="md" />
-        </span>
-      )}
+      <ServerMark icon={icon} />
       <div className="nt-server-who">
         <strong>{name}</strong>
         <span>{meta}</span>
@@ -134,30 +129,64 @@ export function ServerHeader({
   );
 }
 
-/** Everything a server could offer, two to a row, ticked or dashed, under a small title. */
-export function OfferGrid({
-  title,
-  items,
-}: {
-  title: string;
-  items: readonly { label: string; on: boolean }[];
-}) {
+/** A server's mark: its glyph on the accent's soft ground, round like an account's avatar. */
+export function ServerMark({ icon, size = "md" }: { icon: LucideIcon; size?: "sm" | "md" }) {
+  return (
+    <span className="nt-server-mark" data-size={size} aria-hidden="true">
+      <Icon icon={icon} size={size} />
+    </span>
+  );
+}
+
+export interface Offer {
+  label: string;
+  /** A shorter name for its chip ("Sync"). */
+  short?: string;
+  icon: LucideIcon;
+  on: boolean;
+}
+
+/**
+ * What a server offers: the first few as chips with their icons, and a chip that opens everything
+ * it could offer, ticked or dashed, two to a line.
+ */
+export function OfferChips({ items, max = 4 }: { items: readonly Offer[]; max?: number }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   return (
     <div className="nt-offers">
-      <h4>{title}</h4>
-      <ul>
-        {items.map((item, k) => (
-          <li
-            key={item.label}
-            data-off={item.on ? undefined : ""}
-            style={{ "--k": k } as CSSProperties}
-          >
-            <Icon icon={item.on ? Check : Minus} size="sm" />
-            {item.label}
-            {!item.on && <span className="nt-sr-only">, not offered</span>}
-          </li>
-        ))}
-      </ul>
+      <div className="nt-offers-chips">
+        {items
+          .filter((item) => item.on)
+          .slice(0, max)
+          .map((item, k) => (
+            <Chip key={item.label} icon={item.icon} style={{ "--k": k } as CSSProperties}>
+              {item.short ?? item.label}
+            </Chip>
+          ))}
+        <button
+          type="button"
+          className="nt-chip nt-offers-all"
+          aria-expanded={open}
+          aria-controls={listId}
+          style={{ "--k": max } as CSSProperties}
+          onClick={() => setOpen(!open)}
+        >
+          All {items.length} features
+          <Icon icon={ChevronDown} size="sm" />
+        </button>
+      </div>
+      <Collapse open={open} id={listId}>
+        <ul className="nt-offers-list">
+          {items.map((item) => (
+            <li key={item.label} data-off={item.on ? undefined : ""}>
+              <Icon icon={item.on ? Check : Minus} size="sm" />
+              {item.label}
+              {!item.on && <span className="nt-sr-only">, not offered</span>}
+            </li>
+          ))}
+        </ul>
+      </Collapse>
     </div>
   );
 }

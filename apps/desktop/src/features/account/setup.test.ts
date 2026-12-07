@@ -8,6 +8,7 @@ import {
   newWalk,
   type SetupFacts,
   setupLines,
+  stepLine,
   unlockReason,
 } from "./setup";
 
@@ -88,6 +89,14 @@ describe("setting up sync", () => {
     expect(
       keysPath({ type: "ready", recovery_key_saved: true, password_unlock: false }, true),
     ).toBe("new");
+    // Unlocked straight from signing in with the password: the keys were there already
+    expect(
+      keysPath({ type: "ready", recovery_key_saved: true, password_unlock: true }, false),
+    ).toBe("existing");
+    // A new account's keys before its recovery key is saved say nothing yet
+    expect(
+      keysPath({ type: "ready", recovery_key_saved: false, password_unlock: true }, false),
+    ).toBeNull();
   });
 
   it("opens the walkthrough by itself only when this device has something to do", () => {
@@ -119,7 +128,6 @@ describe("setting up sync", () => {
     // An account with keys unlocks instead and has no recovery key to save
     const existing = { ...newWalk("cloud", "https://cloud.cilica.si"), keys: "existing" as const };
     expect(shown(existing)).toEqual(["signin", "keys", "sync"]);
-    expect(setupLines(existing, facts()).find((l) => l.key === "keys")?.label).toBe("Unlock");
   });
 
   it("counts the step among the lines that apply", () => {
@@ -130,6 +138,46 @@ describe("setting up sync", () => {
     expect(states.recovery).toBe("now");
     expect(states.sync).toBe("later");
     expect(lineStates(lines, "sync", true).states.sync).toBe("done");
+  });
+});
+
+describe("the line a step folds to", () => {
+  const words = { here: "this Mac", email: "sam@example.com", plan: "Cilica", unlockedWith: null };
+  const walk = newWalk("cloud", "https://cloud.cilica.si");
+
+  it("says who signed in", () => {
+    expect(stepLine("signin", "done", walk, words)).toEqual({
+      title: "Signed in",
+      hint: "as sam@example.com",
+    });
+  });
+
+  it("names how an account with keys was unlocked, or where when nobody chose", () => {
+    const existing = { ...walk, keys: "existing" as const };
+    expect(stepLine("keys", "later", existing, words).title).toBe("Unlock your notes");
+    expect(stepLine("keys", "done", existing, words)).toEqual({
+      title: "Notes unlocked",
+      hint: "on this Mac",
+    });
+    expect(
+      stepLine("keys", "done", existing, { ...words, unlockedWith: "your recovery key" }).hint,
+    ).toBe("with your recovery key");
+  });
+
+  it("says a new account's keys were made here", () => {
+    const fresh = { ...walk, keys: "new" as const };
+    expect(stepLine("keys", "later", fresh, words).title).toBe("Turn on encryption");
+    expect(stepLine("keys", "done", fresh, words)).toEqual({
+      title: "Encryption on",
+      hint: "Your keys were made on this Mac.",
+    });
+  });
+
+  it("says when the plan was left for later", () => {
+    expect(stepLine("plan", "done", walk, words)).toEqual({ title: "Plan chosen", hint: "Cilica" });
+    expect(stepLine("plan", "done", { ...walk, planLater: true }, words).hint).toBe(
+      "Choose one any time in Account and sync.",
+    );
   });
 });
 

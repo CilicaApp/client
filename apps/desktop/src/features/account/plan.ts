@@ -52,6 +52,20 @@ export function signUpLine(policy: SignUpPolicy): string {
   }
 }
 
+/** Who can create an account, in a few words beside a server's address. */
+export function signUpShort(policy: SignUpPolicy): string {
+  switch (policy) {
+    case "open":
+      return "Anyone can join";
+    case "invite":
+      return "Invite only";
+    case "domains":
+      return "Some email addresses";
+    case "closed":
+      return "Not taking new accounts";
+  }
+}
+
 /** One thing a plan includes, with its limit. */
 export interface PlanLine {
   feature: ServerFeature;

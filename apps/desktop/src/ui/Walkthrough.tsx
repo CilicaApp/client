@@ -1,17 +1,20 @@
 /**
- * A settings page that walks through a few steps (Settings › Account and sync, setting up sync): a
- * line per step across the top, one step on screen that slides in from the side it's heading, and
- * the choices the steps are made of. Large choices drawn as the place they lead to, plan cards side
- * by side, and rows that open what a choice needs under them. No icons in tiles: icons appear only
- * at text size. Presentational only; the account feature owns the steps and the flow.
+ * Settings › Account and sync, before and while sync is set up. Choosing a place: what a server
+ * adds two by two in one card, the places drawn as pixel illustrations with what the picked one
+ * needs in a card under them, and the work the app does in a card beside a loader. Setting up: the
+ * steps down a hairline rail with an icon for each, the open one with its heading and what it
+ * needs, finished ones folded to a line with a tick, later ones a quiet line; plan cards side by
+ * side, and rows that open what a choice needs under them. Icons appear only at text size, never
+ * in tiles. Presentational only; the account feature owns the steps and the flow.
  */
-import { Check, Globe, Laptop, Lock, Monitor } from "lucide-react";
+import { Check, LockKeyhole, type LucideIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import { reducedTransition, springs, tweens } from "@/app/motion";
 import { Collapse } from "./Collapse";
-import { cn } from "./cn";
-import { Icon } from "./Icon";
+import { DrawnCheck, Icon } from "./Icon";
+import { PixelArt, type PixelArtName } from "./PixelArt";
+import { SettingsCard } from "./Settings";
 
 /** Arrow keys move between the radios in a group and pick the one they land on. */
 function moveBetweenRadios(e: KeyboardEvent<HTMLElement>) {
@@ -26,53 +29,69 @@ function moveBetweenRadios(e: KeyboardEvent<HTMLElement>) {
   next?.click();
 }
 
-// ───────── Progress ─────────
+// ───────── Steps down a rail ─────────
 
-export type WalkLineState = "done" | "now" | "later";
+/** The line above the steps: a way out on the left, what's being set up on the right. */
+export function WalkBar({ leading, caption }: { leading?: ReactNode; caption?: ReactNode }) {
+  return (
+    <div className="nt-walk-bar">
+      {leading}
+      {caption && <span className="nt-walk-caption">{caption}</span>}
+    </div>
+  );
+}
+
+/** The steps, one under another on a hairline rail. */
+export function WalkRail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <ol className="nt-rail" aria-label={label}>
+      {children}
+    </ol>
+  );
+}
+
+export type WalkStepState = "done" | "now" | "later";
 
 /**
- * A line per step. Done lines are full with a tick by the label, the current one fills as it
- * arrives, later ones wait. A line that doesn't apply folds away and the others close up.
- * `leading` and `caption` sit above the lines: a way out and what's being set up.
+ * One step on the rail, its icon as the node. The open step (`now`) shows its children: a
+ * WalkHead and what the step needs. A finished one folds to one line, its node a tick that draws
+ * itself; a later one is one quiet line with a hint of what it will ask.
  */
-export function WalkLines({
-  label,
-  lines,
-  states,
-  leading,
-  caption,
+export function WalkRailStep({
+  icon,
+  state,
+  title,
+  hint,
+  children,
 }: {
-  label: string;
-  lines: readonly { key: string; label: string; skip: boolean }[];
-  states: Record<string, WalkLineState>;
-  leading?: ReactNode;
-  caption?: ReactNode;
+  icon: LucideIcon;
+  state: WalkStepState;
+  /** The folded line: what was done, or what comes. */
+  title: string;
+  hint?: ReactNode;
+  children?: ReactNode;
 }) {
   return (
-    <div className="nt-walk-top">
-      <div className="nt-walk-bar">
-        {leading}
-        {caption && <span className="nt-walk-caption">{caption}</span>}
+    <li
+      className="nt-rail-step"
+      data-state={state}
+      aria-current={state === "now" ? "step" : undefined}
+    >
+      <span className="nt-rail-node" aria-hidden>
+        {state === "done" ? <DrawnCheck /> : <Icon icon={icon} />}
+      </span>
+      <div className="nt-rail-main">
+        {state === "now" ? (
+          children
+        ) : (
+          <p className="nt-rail-line">
+            {title}
+            {hint && <small>{hint}</small>}
+            {state === "done" && <span className="nt-sr-only">, done</span>}
+          </p>
+        )}
       </div>
-      <ol className="nt-walk-lines" aria-label={label}>
-        {lines.map((line) => (
-          <li
-            key={line.key}
-            data-state={states[line.key]}
-            data-skip={line.skip ? "" : undefined}
-            aria-hidden={line.skip || undefined}
-            aria-current={states[line.key] === "now" ? "step" : undefined}
-          >
-            <span className="nt-walk-line" />
-            <span className="nt-walk-label">
-              <Icon icon={Check} size="sm" />
-              <span>{line.label}</span>
-              {states[line.key] === "done" && <span className="nt-sr-only">, done</span>}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </div>
+    </li>
   );
 }
 
@@ -150,24 +169,68 @@ export function WalkActions({ note, children }: { note?: ReactNode; children: Re
 /** A large count during a long step ("128 items so far"), rolling as it grows. */
 export function WalkCount({ value, unit }: { value: ReactNode; unit: string }) {
   return (
-    <p className="nt-walk-big">
+    <span className="nt-walk-count-big">
       {value}
       <small>{unit}</small>
-    </p>
+    </span>
+  );
+}
+
+/**
+ * Work the app does on its own, in a card: a pixel illustration or loader beside a line that says
+ * what (in shimmer while it works, or a count), anything that tracks it (a progress bar), and a
+ * quieter line under it. Also says where things stand ("Your notes are on this Mac only") with a
+ * chip at the end.
+ */
+export function ArtCard({
+  art,
+  title,
+  description,
+  trailing,
+  live = false,
+  children,
+}: {
+  art: ReactNode;
+  title: ReactNode;
+  description?: ReactNode;
+  /** A chip at the end. */
+  trailing?: ReactNode;
+  /** The title changes as the work goes; screen readers hear it. */
+  live?: boolean;
+  /** Between the title and the description: a progress bar, a problem. */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="nt-card nt-art-card">
+      {art}
+      <div className="nt-art-card-text">
+        <div className="nt-art-card-title" aria-live={live ? "polite" : undefined}>
+          {title}
+        </div>
+        {children}
+        {description && <div className="nt-settings-desc">{description}</div>}
+      </div>
+      {trailing}
+    </div>
   );
 }
 
 // ───────── What it adds ─────────
 
-/** Short lines with a tick, two to a row: what a choice adds. No cards. */
-export function GainList({ items }: { items: readonly { title: string; text: string }[] }) {
+/** What a choice adds, two by two in one card split by hairlines: an icon, a title, a line. */
+export function GainGrid({
+  items,
+}: {
+  items: readonly { icon: LucideIcon; title: string; text: string }[];
+}) {
   return (
-    <ul className="nt-gains">
+    <ul className="nt-card nt-gains">
       {items.map((item) => (
         <li key={item.title}>
-          <Icon icon={Check} size="sm" />
+          <Icon icon={item.icon} />
           <span>
-            <strong>{item.title}.</strong> {item.text}
+            <strong>{item.title}</strong>
+            <span>{item.text}</span>
           </span>
         </li>
       ))}
@@ -186,20 +249,23 @@ export function PlaceChoices({ label, children }: { label: string; children: Rea
 }
 
 /**
- * A place your notes could live, drawn as its address above the devices that reach it, like a
- * theme choice is drawn as its window. The picked one is ringed and its address lifts.
+ * A place your notes could live, drawn as a pixel illustration in a well above its name, a line
+ * about it and a quiet price or limit. The picked one is ringed with a tick, and its picture lifts
+ * and comes to full strength.
  */
 export function PlaceChoice({
   title,
   description,
-  address,
+  meta,
+  art,
   checked,
   onSelect,
 }: {
   title: string;
   description: string;
-  /** The address in the preview; parts in a `<span data-hint>` show quieter. */
-  address: ReactNode;
+  /** "From $4.65 a month", "Free for up to 10 people". */
+  meta?: string;
+  art: PixelArtName;
   checked: boolean;
   onSelect: () => void;
 }) {
@@ -214,19 +280,12 @@ export function PlaceChoice({
       onClick={onSelect}
     >
       <span className="nt-place-preview" aria-hidden>
-        <span className="nt-place-address">
-          <Icon icon={Lock} size="sm" />
-          <span>{address}</span>
-        </span>
-        <span className="nt-place-devices">
-          <Icon icon={Laptop} size="sm" />
-          <Icon icon={Monitor} size="sm" />
-          <Icon icon={Globe} size="sm" />
-        </span>
+        <PixelArt name={art} />
       </span>
       <span className="nt-place-text">
         <strong>{title}</strong>
         <span>{description}</span>
+        {meta && <span className="nt-place-meta">{meta}</span>}
       </span>
       <span className="nt-place-tick" aria-hidden>
         <Icon icon={Check} size="sm" />
@@ -235,11 +294,21 @@ export function PlaceChoice({
   );
 }
 
-/** A server's address as a quiet pill, as it appears in a place's preview. */
+/** What the picked place needs (Sign in, a server's address) in a card under the places. */
+export function PlacePanel({ footer, children }: { footer?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="nt-place-panel">
+      <SettingsCard>{children}</SettingsCard>
+      {footer && <p className="nt-settings-foot">{footer}</p>}
+    </div>
+  );
+}
+
+/** A server's address as a quiet pill: where signing in goes. */
 export function AddressPill({ children }: { children: ReactNode }) {
   return (
-    <span className="nt-place-address nt-place-address-flat">
-      <Icon icon={Lock} size="sm" />
+    <span className="nt-address-pill">
+      <Icon icon={LockKeyhole} size="sm" />
       {children}
     </span>
   );
@@ -348,7 +417,7 @@ export function ChoiceRow({
   children?: ReactNode;
 }) {
   return (
-    <div className={cn("nt-settings-row nt-choice-row")} data-checked={checked ? "" : undefined}>
+    <div className="nt-settings-row nt-choice-row" data-checked={checked ? "" : undefined}>
       {/* biome-ignore lint/a11y/useSemanticElements: a styled button keeps the settings-row look */}
       <button
         type="button"

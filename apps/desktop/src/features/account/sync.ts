@@ -48,24 +48,22 @@ export function lastSyncedLine(at: string | null, now: number = Date.now()): str
   return `Synced on ${date.toLocaleDateString(undefined, { day: "numeric", month: "long" })}`;
 }
 
-/** The status row: label, what it means, and its tone. */
+/** The status row: its label (beside the mark's cloud) and what it means. */
 export function syncStatusRow(
   overview: SyncOverview,
   now: number = Date.now(),
-): { label: string; description: string; tone: "neutral" | "success" | "warning" } {
+): { label: string; description: string } {
   const status = overview.status;
   switch (status.type) {
     case "off":
       return {
         label: "Off",
         description: "Sync starts once this computer can unlock your notes.",
-        tone: "neutral",
       };
     case "synced":
       return {
         label: "Synced",
         description: `${lastSyncedLine(overview.last_synced_at, now)}. Your notes are backed up, encrypted, on the server.`,
-        tone: "success",
       };
     case "syncing":
       return {
@@ -73,13 +71,11 @@ export function syncStatusRow(
         description: status.done
           ? `Downloading your notes: ${status.done.toLocaleString()} items so far. You can keep working.`
           : "Sending and fetching changes. You can keep working.",
-        tone: "neutral",
       };
     case "offline":
       return {
         label: "Offline",
         description: `${lastSyncedLine(overview.last_synced_at, now)}. Changes are kept here and sync when the server can be reached.`,
-        tone: "warning",
       };
     case "problem":
       return {
@@ -90,7 +86,6 @@ export function syncStatusRow(
               ? "Not syncing"
               : "Problem",
         description: status.message,
-        tone: "warning",
       };
   }
 }
@@ -121,4 +116,20 @@ export function storageLine(overview: SyncOverview): string | null {
 export function storageFraction(overview: SyncOverview): number | null {
   if (overview.storage_used_bytes === null || !overview.storage_quota_bytes) return null;
   return Math.min(1, Math.max(0, overview.storage_used_bytes / overview.storage_quota_bytes));
+}
+
+/**
+ * The line under "Connected to …" once setup finishes: where the notes are (all of them, counted,
+ * once the first sync is done) and that `here` keeps its own copy. `notes` is null while unknown.
+ */
+export function connectedLine(
+  status: SyncStatus | undefined,
+  notes: number | null,
+  host: string,
+  here: string,
+): string {
+  const locked = "locked so only you can read them";
+  if (status?.type !== "synced") return `Your notes are syncing to ${host}, ${locked}.`;
+  const which = notes !== null && notes > 1 ? `All ${notes.toLocaleString()} notes` : "Your notes";
+  return `${which} are on ${host}, ${locked}. ${here.charAt(0).toUpperCase()}${here.slice(1)} keeps its own copy.`;
 }

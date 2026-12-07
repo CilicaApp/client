@@ -786,6 +786,10 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
   width: 96px;
   height: 80px;
 }
+.nt-pixel-art[data-size="card"] {
+  width: 72px;
+  height: 60px;
+}
 .nt-pixel-art[data-size="md"] {
   width: 48px;
   height: 40px;
@@ -801,6 +805,25 @@ button.nt-setup-step-head:hover .nt-setup-step-title {
 .nt-pixel-loader[data-kind="decrypt"] {
   width: 288px;
   height: 240px;
+}
+/* A loader the size of one illustration (96×80, 4×), beside a line in a card. The assemble grid
+   is wider and taller than its art, so it is drawn at the same scale and cropped to the art, with
+   pixels flying in from the edges. */
+.nt-pixel-loader-inline {
+  display: block;
+  flex: none;
+  width: 96px;
+  height: 80px;
+  overflow: hidden;
+}
+.nt-pixel-loader-inline > .nt-pixel-loader[data-kind="decrypt"] {
+  width: 96px;
+  height: 80px;
+}
+.nt-pixel-loader-inline > .nt-pixel-loader[data-kind="assemble"] {
+  width: 192px;
+  height: 128px;
+  margin: -16px 0 0 -48px;
 }
 
 /* Stops and faults quiet the scene: the sun sits low (SceneArt) and the art dims */

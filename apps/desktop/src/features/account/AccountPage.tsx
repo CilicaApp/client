@@ -1,30 +1,50 @@
 /**
- * Settings › Account and sync. Not signed in: a settings page of what a server adds and where to
- * sync (Cilica Cloud, or a server someone runs), with Sign in. Signing in starts a walkthrough
- * (SetupWalkthrough) that ends with the first sync, and a signed-in device that still has setup
- * to do (locked, keys to make, a recovery key to save) opens on it. Signed in and set up: a few
- * groups of related rows like Appearance: the account and its server, Sync, the plan with what it
- * includes, passkeys and the recovery key, and the account's devices.
+ * Settings › Account and sync. Not signed in: where the notes are now, what a server adds, and
+ * where to sync (Cilica Cloud, or a server someone runs), each drawn, with Sign in. Signing in
+ * starts a walkthrough (SetupWalkthrough) down to the first sync, and a signed-in device that
+ * still has setup to do (locked, keys to make, a recovery key to save) opens on it. Once set up,
+ * the page says so in a banner the first time. Signed in and set up: a few groups of plain rows
+ * like General: the account and its server, Sync, the ways to unlock, the account's devices and
+ * the plan with what it includes.
  */
-import { Check, CircleAlert, ExternalLink, TriangleAlert, WifiOff } from "lucide-react";
+import {
+  Check,
+  CircleAlert,
+  CloudOff,
+  ExternalLink,
+  Server,
+  TriangleAlert,
+  WifiOff,
+} from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { can, isWeb } from "@/app/platform";
+import { colorIndexFor } from "@/features/collab/colors";
+import { useNotes } from "@/features/notes/hooks";
 import { THIS_DEVICE } from "@/features/onboarding/shared";
 import { OFFERS_FOOTER, ServiceOfferRows } from "@/features/services/ServiceOffers";
 import { SignOutDialog } from "@/features/web/SignOutDialog";
 import type { AccountStatus, EncryptionStatus, Entitlements, OperatorLinks } from "@/ipc/types";
+import { plural } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import {
+  AddressPill,
+  ArtCard,
+  Avatar,
+  Banner,
   Button,
   Chip,
+  Collapse,
   ConfirmDialog,
-  GainList,
+  GainGrid,
   type LookupCheckState,
   LookupChecks,
+  PixelArt,
   PlaceChoice,
   PlaceChoices,
+  PlacePanel,
   ServerAddressField,
+  ServerMark,
   SettingsActions,
   SettingsFacts,
   SettingsGroup,
@@ -55,7 +75,9 @@ import { SetupWalkthrough } from "./SetupWalkthrough";
 import { SYNC_FOOTER, SyncRows } from "./SyncSettings";
 import { keysPath, needsSetup, newWalk, type Walk } from "./setup";
 import { shownServer } from "./signIn";
+import { connectedLine } from "./sync";
 import { type EncryptionFlow, useEncryptionFlow, useEncryptionStatus } from "./useEncryption";
+import { useSyncStatus } from "./useSync";
 
 const TITLE = "Account and sync";
 
@@ -70,6 +92,8 @@ export function AccountPage() {
   const [walk, setWalk] = useState<Walk | null>(null);
   // The own server last looked up, so coming back from its sign-in keeps the address typed
   const [lastOwn, setLastOwn] = useState<string | null>(null);
+  // Setup just finished here: the signed-in page says so once, until dismissed
+  const [banner, setBanner] = useState<"shown" | "dismissed" | null>(null);
 
   // A signed-in device with setup still to do opens on the walkthrough by itself
   const shown: Walk | null =
@@ -112,9 +136,19 @@ export function AccountPage() {
             // Back to choosing a server: start from its address, not the server it found
             if (!signedIn) signIn.reset();
           }}
+          onFinish={() => {
+            setWalk(null);
+            setBanner("shown");
+          }}
         />
       ) : signedIn ? (
-        <SignedIn status={signedIn} encryption={encryption} flow={flow} />
+        <SignedIn
+          status={signedIn}
+          encryption={encryption}
+          flow={flow}
+          banner={banner}
+          onDismissBanner={() => setBanner("dismissed")}
+        />
       ) : (
         <NotSignedIn
           signIn={signIn}
@@ -138,17 +172,22 @@ function SignedIn({
   status,
   encryption,
   flow,
+  banner,
+  onDismissBanner,
 }: {
   status: SignedInStatus;
   encryption: EncryptionStatus | undefined;
   flow: EncryptionFlow;
+  /** Setup just finished: say so at the top, folding away once dismissed. */
+  banner: "shown" | "dismissed" | null;
+  onDismissBanner: () => void;
 }) {
   const refresh = useRefreshAccount(true);
   const signOut = useSignOut();
   const [confirm, setConfirm] = useState<"sign_out" | "change" | null>(null);
   const { connection, details, problem } = status;
   const name = connection.server_name;
-  const unlocked = encryption?.type === "ready";
+  const unlocked = encryption?.type === "ready" ? encryption : null;
 
   const leave = () =>
     signOut.mutate(undefined, { onSuccess: () => toast.success(`Signed out of ${name}`) });
@@ -162,6 +201,12 @@ function SignedIn({
           : `Signed in to ${name}. Your notes stay on ${THIS_DEVICE}.`
       }
     >
+      {banner && (
+        <Collapse open={banner === "shown"} className="nt-banner-fold">
+          <ConnectedBanner name={name} url={connection.url} onDismiss={onDismissBanner} />
+        </Collapse>
+      )}
+
       {problem && (
         <SettingsGroup>
           <SettingsRow
@@ -182,6 +227,13 @@ function SignedIn({
 
       <SettingsGroup>
         <SettingsRow
+          lead={
+            <Avatar
+              name={details?.account.name || connection.account_email}
+              color={colorIndexFor(connection.account_id)}
+              size="lg"
+            />
+          }
           label={details?.account.name || connection.account_email}
           description={
             details && !details.account.email_verified
@@ -197,8 +249,14 @@ function SignedIn({
           }
         />
         <SettingsRow
+          lead={<ServerMark icon={Server} size="sm" />}
           label={name}
-          description={connection.url}
+          description={
+            <>
+              <span className="t-mono">{host(connection.url)}</span>
+              {details && <> · version {details.server.version}</>}
+            </>
+          }
           control={
             // The web editor belongs to the server that serves it
             isWeb ? undefined : (
@@ -212,18 +270,21 @@ function SignedIn({
 
       {encryption && (
         <SettingsGroup title="Sync" footer={unlocked ? SYNC_FOOTER : UNLOCK_FOOTER}>
-          <EncryptionRow status={encryption} flow={flow} />
           {unlocked && <SyncRows />}
+          <EncryptionRow status={encryption} flow={flow} />
         </SettingsGroup>
       )}
       {unlocked && !flow.recoveryKey && <KeyBackupNotice flow={flow} />}
+
+      {unlocked && <UnlockGroup flow={flow} status={unlocked} />}
+      {unlocked && <Devices />}
 
       {details ? (
         <PlanGroup
           entitlements={details.entitlements}
           server={details.server.name}
           links={details.server.links}
-          offers={unlocked && can.assistant}
+          offers={Boolean(unlocked) && can.assistant}
         />
       ) : (
         !problem && (
@@ -232,11 +293,6 @@ function SignedIn({
           </SettingsGroup>
         )
       )}
-
-      {unlocked && (
-        <UnlockGroup flow={flow} recovery={encryption.recovery_key_saved && !flow.recoveryKey} />
-      )}
-      {unlocked && <Devices />}
 
       {isWeb && unlocked ? (
         // In a browser, signing out deletes its keys, so it warns when they're the only copy
@@ -268,6 +324,34 @@ function SignedIn({
         onConfirm={leave}
       />
     </SettingsPage>
+  );
+}
+
+/** "cloud.cilica.si" from "https://cloud.cilica.si". */
+const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+
+/** How many notes there are on this device, once the list has loaded. */
+function useNoteCount(): number | null {
+  const { data: notes } = useNotes();
+  return notes ? notes.filter((note) => !note.deleted_at).length : null;
+}
+
+/** Setup just finished: connected to the server, and where the notes are now. */
+function ConnectedBanner({
+  name,
+  url,
+  onDismiss,
+}: {
+  name: string;
+  url: string;
+  onDismiss: () => void;
+}) {
+  const { data: sync } = useSyncStatus();
+  const notes = useNoteCount();
+  return (
+    <Banner tone="success" art="laptopCheck" title={`Connected to ${name}`} onDismiss={onDismiss}>
+      {connectedLine(sync, notes, host(url), THIS_DEVICE)}
+    </Banner>
   );
 }
 
@@ -348,9 +432,9 @@ function PlanGroup({
 type Where = "cloud" | "own";
 
 /**
- * Before setup: what a server adds, and where to sync, each drawn as its address. Cilica Cloud
- * signs in straight away (plans come once the account exists); your own server is looked up by
- * its address first.
+ * Before setup: where the notes are now, what a server adds, and where to sync, each place drawn.
+ * Cilica Cloud signs in straight away (plans come once the account exists); your own server is
+ * looked up by its address first.
  */
 function NotSignedIn({
   signIn,
@@ -365,54 +449,69 @@ function NotSignedIn({
   const [where, setWhere] = useState<Where>(() =>
     shownServer(signIn.state) || lastOwn ? "own" : "cloud",
   );
+  const notes = useNoteCount();
   return (
     <SettingsPage
       title={TITLE}
       description={`You're using Cilica free on ${THIS_DEVICE}, with nothing sent anywhere. Connect a server to keep an encrypted copy and pick up where you left off on any device.`}
     >
-      <GainList items={serverFeatures(THIS_DEVICE).slice(0, 4)} />
+      <SettingsGroup bare>
+        <ArtCard
+          art={<PixelArt name="laptop" size="card" />}
+          title={`Your notes are on ${THIS_DEVICE} only`}
+          description={`${notes !== null ? `${plural(notes, "note")}. ` : ""}No account, and nothing leaves ${THIS_DEVICE}.`}
+          trailing={<Chip icon={CloudOff}>Not syncing</Chip>}
+        />
+      </SettingsGroup>
+      <SettingsGroup bare title="What a server adds">
+        <GainGrid items={serverFeatures(THIS_DEVICE)} />
+      </SettingsGroup>
       <SettingsGroup bare title="Where should your notes sync?">
         <PlaceChoices label="Where to sync">
           <PlaceChoice
             title="Cilica Cloud"
             description="Hosted for you. Nothing to set up."
-            address={CILICA_CLOUD_URL.replace(/^https:\/\//, "")}
+            meta={`From ${CILICA_PLAN.price} ${CILICA_PLAN.per}`}
+            art="cloud"
             checked={where === "cloud"}
             onSelect={() => setWhere("cloud")}
           />
           <PlaceChoice
             title="Your own server"
             description="Run Cilica Server on a machine you or your team control."
-            address={
-              <>
-                <span data-hint>notes.</span>yours<span data-hint>.com</span>
-              </>
-            }
+            meta="Free for up to 10 people"
+            art="server"
             checked={where === "own"}
             onSelect={() => setWhere("own")}
           />
         </PlaceChoices>
-      </SettingsGroup>
-      <WalkSteps step={where} direction={where === "own" ? 1 : -1}>
-        {where === "cloud" ? (
-          <SettingsGroup
-            title="Cilica Cloud"
-            footer={`Nothing changes on ${THIS_DEVICE} until you're signed in.`}
-          >
-            <SettingsRow
-              label="Sign in or create an account"
-              description={`New here? You choose a plan once your account is made. Plans start at ${CILICA_PLAN.price} ${CILICA_PLAN.per}.`}
-              control={
-                <Button variant="primary" onClick={() => onStart("cloud", CILICA_CLOUD_URL)}>
-                  Sign in
-                </Button>
-              }
+        <WalkSteps step={where} direction={where === "own" ? 1 : -1}>
+          {where === "cloud" ? (
+            <PlacePanel footer={`Nothing changes on ${THIS_DEVICE} until you're signed in.`}>
+              <SettingsRow
+                label={
+                  <span className="nt-settings-label-chips">
+                    Sign in or create an account
+                    <AddressPill>{host(CILICA_CLOUD_URL)}</AddressPill>
+                  </span>
+                }
+                description="New here? You choose a plan once your account is made."
+                control={
+                  <Button variant="primary" onClick={() => onStart("cloud", CILICA_CLOUD_URL)}>
+                    Sign in
+                  </Button>
+                }
+              />
+            </PlacePanel>
+          ) : (
+            <OwnServer
+              signIn={signIn}
+              initialUrl={lastOwn}
+              onSignIn={(url) => onStart("own", url)}
             />
-          </SettingsGroup>
-        ) : (
-          <OwnServer signIn={signIn} initialUrl={lastOwn} onSignIn={(url) => onStart("own", url)} />
-        )}
-      </WalkSteps>
+          )}
+        </WalkSteps>
+      </SettingsGroup>
     </SettingsPage>
   );
 }
@@ -422,9 +521,9 @@ const TICK_MS = 140;
 
 /**
  * A server you or your team runs. Its address, then while it's looked up the checks that makes
- * (reaching it, that it's a Cilica server, what it offers), ticking by once it answers; then
- * straight on to signing in, where the server found (who it is, what it offers, who can join) is
- * shown beside the form.
+ * (reaching it, that it's a Cilica server, what it offers) on one line, ticking by once it
+ * answers; then straight on to signing in, where the server found (who it is, what it offers, who
+ * can join) is shown above the form.
  */
 function OwnServer({
   signIn,
@@ -438,9 +537,7 @@ function OwnServer({
 }) {
   const { state } = signIn;
   const addressId = useId();
-  const [address, setAddress] = useState(() =>
-    initialUrl ? initialUrl.replace(/^https?:\/\//, "").replace(/\/$/, "") : "",
-  );
+  const [address, setAddress] = useState(() => (initialUrl ? host(initialUrl) : ""));
   const server = shownServer(state);
   const checking = state.phase === "checking";
   const failed = state.phase === "failed" ? state.message : null;
@@ -469,7 +566,7 @@ function OwnServer({
   useEffect(() => {
     if (found) advance.current(found);
   }, [found]);
-  const host = (server?.url ?? address).replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const shownHost = host(server?.url ?? address);
   // Done once ticked; the next one runs, while waiting for the server or as the ticks go by
   const checkState = (n: number): LookupCheckState =>
     ticked >= n
@@ -479,8 +576,7 @@ function OwnServer({
         : "wait";
 
   return (
-    <SettingsGroup
-      title="Your own server"
+    <PlacePanel
       footer={
         <>
           Free for personal use and organisations of up to 10 people.{" "}
@@ -521,7 +617,7 @@ function OwnServer({
             {
               label: (
                 <>
-                  Reaching <span className="t-mono">{host}</span>
+                  Reaching <span className="t-mono">{shownHost}</span>
                 </>
               ),
               state: checkState(1),
@@ -531,6 +627,6 @@ function OwnServer({
           ]}
         />
       </SettingsRow>
-    </SettingsGroup>
+    </PlacePanel>
   );
 }

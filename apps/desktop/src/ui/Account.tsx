@@ -1,11 +1,14 @@
 /**
  * Panels for signing in: the form in the app and the browser sign-in, shared by the setup step and
- * Settings › Account and sync, and the waiting and problem lines inside a step. Setting up sync's steps and choices are in Walkthrough.tsx.
- * Presentational only; the account feature owns the flows and talks to the backend.
+ * Settings › Account and sync, and the waiting and problem lines inside a step; then, signed in,
+ * the ways to unlock as illustrated cards. Setting up sync's steps and choices are in
+ * Walkthrough.tsx. Presentational only; the account feature owns the flows and talks to the
+ * backend.
  */
 import { CircleAlert } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { Icon } from "./Icon";
+import { PixelArt, type PixelArtName } from "./PixelArt";
 import { Spinner } from "./Spinner";
 
 /**
@@ -129,5 +132,43 @@ export function ConnectProblem({ title, children }: { title: string; children: R
         <strong>{title}</strong> {children}
       </div>
     </div>
+  );
+}
+
+/** The ways to unlock notes on a new device, as cards in a row (one column when narrow). */
+export function WayCards({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <ul className="nt-ways" aria-label={label}>
+      {children}
+    </ul>
+  );
+}
+
+/**
+ * One way to unlock: its illustration in a well, what it is, then its state (a chip) or the one
+ * thing to do with it (a button).
+ */
+export function WayCard({
+  art,
+  title,
+  description,
+  foot,
+}: {
+  art: PixelArtName;
+  title: string;
+  description: string;
+  foot: ReactNode;
+}) {
+  return (
+    <li className="nt-way">
+      <span className="nt-way-preview" aria-hidden>
+        <PixelArt name={art} size="card" />
+      </span>
+      <div className="nt-way-text">
+        <strong>{title}</strong>
+        <span>{description}</span>
+      </div>
+      <div className="nt-way-foot">{foot}</div>
+    </li>
   );
 }
