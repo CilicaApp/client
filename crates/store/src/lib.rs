@@ -121,6 +121,38 @@ pub enum StoreError {
 
 pub type StoreResult<T> = Result<T, StoreError>;
 
+/// Copy the database to `backups/before-migration-<version>-<time>.db` when `migrator` has
+/// migrations it hasn't applied yet. Does nothing for a new database.
+async fn back_up_before_migrating(
+    pool: &sqlx::SqlitePool,
+    migrator: &sqlx::migrate::Migrator,
+    backups: &Path,
+) -> StoreResult<Option<PathBuf>> {
+    let has_history: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !has_history {
+        return Ok(None);
+    }
+    let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations").fetch_all(pool).await?;
+    let Some(first) = migrator
+        .iter()
+        .filter(|m| !m.migration_type.is_down_migration() && !applied.contains(&m.version))
+        .map(|m| m.version)
+        .min()
+    else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(backups).map_err(sqlx::Error::Io)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+    let file = backups.join(format!("before-migration-{first:04}-{stamp}.db"));
+    sqlx::query("VACUUM INTO ?").bind(file.to_string_lossy().into_owned()).execute(pool).await?;
+    tracing::info!(file = %file.display(), "backed up the database before migrating");
+    Ok(Some(file))
+}
+
 impl From<StoreError> for AppError {
     fn from(e: StoreError) -> Self {
         let code = match &e {
@@ -155,7 +187,10 @@ impl Db {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal);
         let pool = SqlitePoolOptions::new().max_connections(4).connect_with(options).await?;
-        Self::migrate(pool).await
+        // A development build shares the installed app's database, so keep a copy before it adds
+        // migrations from a branch.
+        let backups = cfg!(debug_assertions).then(|| path.with_file_name("backups"));
+        Self::migrate(pool, backups.as_deref()).await
     }
 
     /// A private in-memory database, for tests.
@@ -163,14 +198,19 @@ impl Db {
         let options = SqliteConnectOptions::new().in_memory(true).foreign_keys(true);
         // One connection: every connection to `:memory:` is its own database.
         let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
-        Self::migrate(pool).await
+        Self::migrate(pool, None).await
     }
 
-    async fn migrate(pool: sqlx::SqlitePool) -> StoreResult<Self> {
+    /// Run pending migrations, first copying the database into `backups` when there are any.
+    async fn migrate(pool: sqlx::SqlitePool, backups: Option<&Path>) -> StoreResult<Self> {
         let mut migrator = sqlx::migrate!("./migrations");
-        // Worktrees share one database, so a debug build may meet migrations from a newer branch.
-        // They only ever add tables and columns, so skip them here; release builds stay strict.
-        migrator.set_ignore_missing(cfg!(debug_assertions));
+        // Development builds and worktrees share the installed app's database, so it may hold
+        // migrations from a branch this build doesn't have. They only ever add tables and columns,
+        // so skip them rather than refusing to open the notes.
+        migrator.set_ignore_missing(true);
+        if let Some(backups) = backups {
+            back_up_before_migrating(&pool, &migrator, backups).await?;
+        }
         migrator.run(&pool).await?;
         Ok(Self { pool, data_dir: None, merged_speakers: Arc::default() })
     }
@@ -196,6 +236,43 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn backs_up_before_new_migrations_and_skips_unknown_ones() {
+        let root = std::env::temp_dir().join(format!("cilica-store-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("cilica.db");
+        let backups = root.join("backups");
+        let migrator = sqlx::migrate!("./migrations");
+        let latest = migrator.iter().map(|m| m.version).max().unwrap();
+
+        // A new database has nothing to keep.
+        let db = Db::open(&path).await.unwrap();
+        assert!(back_up_before_migrating(db.pool(), &migrator, &backups).await.unwrap().is_none());
+
+        // Pretend the newest migration hasn't run: it is pending, so a copy is kept.
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?").bind(latest).execute(db.pool()).await.unwrap();
+        let copy = back_up_before_migrating(db.pool(), &migrator, &backups).await.unwrap().unwrap();
+        assert!(copy.file_name().unwrap().to_string_lossy().starts_with(&format!("before-migration-{latest:04}-")));
+        assert!(copy.metadata().unwrap().len() > 0);
+
+        db.pool().close().await;
+
+        // A migration from another branch that this build doesn't have doesn't stop it opening.
+        let other = root.join("other.db");
+        let db = Db::open(&other).await.unwrap();
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) VALUES (9999, 'from a branch', CURRENT_TIMESTAMP, 1, X'00', 0)",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        db.pool().close().await;
+        let db = Db::open(&other).await.unwrap();
+        db.pool().close().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[tokio::test]
     async fn migrations_apply() {
