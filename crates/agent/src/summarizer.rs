@@ -14,7 +14,7 @@ use cilica_llm::{CancellationToken, ChatMessage, ChatRequest, Effort, Provider, 
 use crate::Agent;
 use crate::gists::clean_gist;
 use crate::ops::UndoOp;
-use crate::prompt::quoted;
+use crate::prompt::{local_day, quoted};
 
 pub const JOTTINGS_HEADING: &str = "## Your notes";
 const STREAM_EVERY: Duration = Duration::from_millis(120);
@@ -30,7 +30,7 @@ Write Markdown with exactly these sections, in this order:
 - One line per decision, with the timecode in brackets, like [12:34].
 
 ## Action items
-- [ ] Owner: what they will do (due: date or "no date") [12:34]
+- [ ] Owner needs to <verb> … [due YYYY-MM-DD] [12:34]
 
 ## Open questions
 - Questions raised and not settled.
@@ -39,6 +39,11 @@ Write Markdown with exactly these sections, in this order:
 - [12:34] "Up to 3 lines that mattered most, each copied word for word from the transcript, one sentence at most."
 
 The Quotes section is lifted out and shown under the transcript, so write it last and put nothing after it.
+
+Times and dates are written as Cilica's pills, plain bracketed text that stays readable anywhere:
+- After any point that came from a specific moment, add its timecode as [m:ss] (or [h:mm:ss]), like [12:34].
+- Add [due YYYY-MM-DD] to an action item only when a date or deadline was said. Work out relative dates ("tomorrow", "by Tuesday") from the meeting's date; leave it off when none was said.
+- Never put these inside code or links.
 
 Rules: use the speakers' names as they appear; "You" is the user. Weave in what the jottings add (they show what the user cared about) without copying them, because they stay below your notes. If a section has nothing, write "- None". When the meeting works through a formula, you may write it as LaTeX: $x^2$ inline or a block between "$$" lines; keep dollar amounts as plain text. No preamble, no closing remarks, no emoji."#;
 
@@ -186,7 +191,11 @@ impl Agent {
         let mut req = ChatRequest::new(
             model.model.clone(),
             SUMMARY_SYSTEM,
-            vec![ChatMessage::user(format!("Meeting: \"{}\"\n\n{material}\n\n{jottings_block}\n\nWrite the meeting notes now.", note.title))],
+            vec![ChatMessage::user(format!(
+                "Meeting: \"{}\", held {}\n\n{material}\n\n{jottings_block}\n\nWrite the meeting notes now.",
+                note.title,
+                local_day(note.started_at.unwrap_or(note.created_at))
+            ))],
         );
         req.max_tokens = 16_000;
         req.effort = Some(Effort::Medium);
