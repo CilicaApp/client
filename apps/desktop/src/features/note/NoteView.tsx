@@ -4,6 +4,7 @@
  */
 
 import {
+  ArrowLeft,
   AudioLines,
   Calendar,
   Clock,
@@ -233,12 +234,40 @@ function LoadedNote({
     if (next !== note.title.trim()) rename.mutate({ noteId: note.id, title: next });
   };
 
+  // A moment pill opened the transcript: where it points, and the pill to come back to.
+  const [jump, setJump] = useState<{ ms: number; pos: number } | null>(null);
+  const revealAt = useRef<number | null>(null);
+
   const switchPanel = (next: NotePanel) => {
     if (next === panel) return;
     if (panel === "notes") void flush();
+    if (next === "notes") setJump(null);
     setFind((f) => ({ ...f, open: false }));
     setPanel(next);
   };
+
+  const openMoment = useCallback((ms: number, pos: number) => {
+    setJump({ ms, pos });
+    setMode("view");
+    setPanel((current) => {
+      if (current === "notes") void editorRef.current?.flush();
+      return "transcript";
+    });
+  }, []);
+
+  const backToNote = () => {
+    revealAt.current = jump?.pos ?? null;
+    switchPanel("notes");
+  };
+
+  // Back on the Notes side after a jump: the pill you left from is selected and in view.
+  useEffect(() => {
+    if (panel !== "notes" || revealAt.current === null) return;
+    const pos = revealAt.current;
+    revealAt.current = null;
+    const frame = requestAnimationFrame(() => editorRef.current?.reveal(pos));
+    return () => cancelAnimationFrame(frame);
+  }, [panel]);
 
   // The assistant sees which panel is showing; the note's tab remembers it.
   useEffect(() => {
@@ -543,6 +572,7 @@ function LoadedNote({
                         note={note}
                         onStreamingChange={setStreaming}
                         onTextChange={(text) => setWords(countWords(text))}
+                        onOpenMoment={openMoment}
                       />
                     </article>
                     {!streaming && (note.title.trim() || note.body_md.trim()) && (
@@ -559,7 +589,25 @@ function LoadedNote({
                 </div>
               </ScrollArea>
             ) : (
-              <TranscriptPanel noteId={note.id} isMeeting={note.kind === "meeting"} atMs={atMs} />
+              <>
+                <TranscriptPanel
+                  noteId={note.id}
+                  isMeeting={note.kind === "meeting"}
+                  atMs={jump?.ms ?? atMs}
+                />
+                {jump && (
+                  <Button
+                    variant="glass"
+                    size="sm"
+                    icon={ArrowLeft}
+                    iconMotion="arrow"
+                    className="nt-back-to-note"
+                    onClick={backToNote}
+                  >
+                    Back to note
+                  </Button>
+                )}
+              </>
             )}
           </motion.div>
         </AnimatePresence>

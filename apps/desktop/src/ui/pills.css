@@ -1,0 +1,207 @@
+/* Pills in a note: moments in the meeting ([22:48]) and due dates ([due 2026-12-08]).
+   Chips set inline: the Chip's ground, tones and type (550 12px), 2px shorter so they sit in a
+   line of text, with 12px icons so the padding reads even. On hover a pill darkens one step,
+   lifts 1px and its icon plays one motion (`nt-anim-host`: tip, turn, ring); icons never grow.
+   A press settles to 97%. */
+
+.nt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 22px;
+  padding: 0 7px;
+  margin: 0 1px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-press);
+  color: var(--ink-2);
+  font: 550 12px / 16px var(--font-sans);
+  white-space: nowrap;
+  vertical-align: middle;
+  cursor: default;
+  user-select: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--spring-snappy-dur) var(--spring-snappy);
+}
+.nt-pill svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--spring-bouncy-dur) var(--spring-bouncy);
+}
+/* Selected, like a selected [[link]] or equation: an accent wash over its own ground. */
+.ProseMirror-focused .nt-pill.is-selected {
+  background-image: linear-gradient(var(--accent-soft), var(--accent-soft));
+}
+/* Just typed or pasted: springs in. */
+.nt-pill.is-new {
+  animation: nt-pop-in var(--spring-bouncy-dur) var(--spring-bouncy);
+}
+
+/* What a pill does on hover, when it does something. */
+.nt-pill:is([data-state="link"], .nt-pill-due) {
+  cursor: pointer;
+}
+.nt-pill:is([data-state="link"], .nt-pill-due):hover {
+  transform: translateY(-1px);
+}
+.nt-pill:is([data-state="link"], .nt-pill-due):active {
+  transform: scale(0.97);
+  transition-duration: var(--dur-instant);
+}
+
+/* ───────── Moments ───────── */
+.nt-pill-time {
+  padding: 0 8px 0 7px;
+}
+/* Geist Mono reads larger than Inter at the same size, so the time is set a step down. */
+.nt-pill-time .nt-pill-label {
+  font: 500 11px / 16px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.nt-pill-time[data-state="link"]:hover {
+  background: var(--line-strong);
+  color: var(--ink);
+}
+/* After the recording ends, or in a note with none: a plain mark that goes nowhere. */
+.nt-pill-time:not([data-state="link"]) {
+  color: var(--ink-3);
+}
+
+/* ───────── Due dates ───────── */
+.nt-pill-icon {
+  display: inline-grid;
+}
+.nt-pill-pre {
+  opacity: 0.72;
+}
+.nt-pill-pre[hidden] {
+  display: none;
+}
+.nt-pill .nt-pill-chev {
+  width: 10px;
+  height: 10px;
+  margin-left: -1px;
+  opacity: 0.7;
+}
+.nt-pill-due:hover .nt-pill-chev {
+  transform: translateY(1px);
+}
+.nt-pill-due[data-open] .nt-pill-chev {
+  transform: rotate(180deg);
+}
+.nt-pill-due[data-state="later"]:is(:hover, [data-open]) {
+  background: var(--line-strong);
+  color: var(--ink);
+}
+.nt-pill-due[data-state="soon"] {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.nt-pill-due[data-state="overdue"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.nt-pill-due[data-state="done"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+/* The tones darken by laying the hover wash over their own ground. */
+.nt-pill-due:not([data-state="later"]):is(:hover, [data-open]) {
+  background-image: linear-gradient(var(--fill-hover), var(--fill-hover));
+}
+/* Ticking the task draws the tick. */
+.nt-pill-due.is-ticked .nt-pill-icon path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: nt-draw 320ms var(--ease-out) 60ms forwards;
+}
+
+/* ───────── Back to note (over the transcript after a jump) ───────── */
+.nt-back-to-note {
+  position: absolute;
+  left: 50%;
+  bottom: var(--space-4);
+  z-index: 2;
+  translate: -50% 0;
+  animation: nt-pop-in var(--spring-bouncy-dur) var(--spring-bouncy);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Feedback stays (the wash, the icon), the travel goes. */
+  .nt-pill:is([data-state="link"], .nt-pill-due):is(:hover, :active) {
+    transform: none;
+  }
+  .nt-pill.is-new,
+  .nt-back-to-note {
+    animation: nt-fade-in var(--dur-fast) linear;
+  }
+}
+
+/* ───────── Calendar (Pick a date) ───────── */
+.nt-cal {
+  width: 236px;
+  padding: var(--space-1);
+}
+.nt-cal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  padding: 0 0 var(--space-1) var(--space-2);
+}
+/* With Back in the corner, the month sits just after it. */
+.nt-cal-head-back {
+  padding-left: 0;
+}
+.nt-cal-month {
+  flex: 1;
+  font: 600 13px / 18px var(--font-sans);
+  color: var(--ink);
+}
+.nt-cal-weekdays,
+.nt-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.nt-cal-weekdays span {
+  text-align: center;
+  font: 550 11px / 20px var(--font-sans);
+  color: var(--ink-4);
+}
+.nt-cal-day {
+  height: 30px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  font: 500 13px / 1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--spring-snappy-dur) var(--spring-snappy);
+}
+.nt-cal-day:hover {
+  background: var(--fill-hover);
+}
+.nt-cal-day:active {
+  transform: scale(0.92);
+  transition-duration: var(--dur-instant);
+}
+.nt-cal-out {
+  color: var(--ink-4);
+}
+.nt-cal-today {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-weight: 650;
+}
+.nt-cal-day[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}

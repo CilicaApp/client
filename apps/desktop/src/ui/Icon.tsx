@@ -23,7 +23,10 @@ export type IconMotion =
   | "users"
   | "x"
   | "unlink"
-  | "pencil";
+  | "pencil"
+  | "tip"
+  | "sun"
+  | "shake";
 
 export interface IconProps extends Omit<LucideProps, "ref"> {
   icon: LucideIcon;

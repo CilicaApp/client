@@ -3,6 +3,7 @@ export * from "./Achievements";
 export * from "./Avatar";
 export * from "./Band";
 export * from "./Button";
+export * from "./Calendar";
 export * from "./Checkbox";
 export * from "./Chip";
 export * from "./ChoiceCards";

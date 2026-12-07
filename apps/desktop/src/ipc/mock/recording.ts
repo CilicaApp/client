@@ -45,7 +45,7 @@ import { requireLiveNote, requireNote, writeBody } from "./notes";
 import type { MockContext } from "./state";
 import { idleRecording } from "./state";
 import { Timers } from "./timers";
-import { appError, clock, iso, newId, notFound, wordChunks } from "./util";
+import { appError, clock, dueIn, iso, newId, notFound, wordChunks } from "./util";
 import { type MockMeeting, mockPersonMeetings, mockPersonVoice } from "./voice";
 
 /** How long after a final line Cilica's speaker detection names who said it. */
@@ -347,10 +347,10 @@ The team agreed to launch the beta on the 24th with a feature freeze this Friday
 
 ## Action items
 
-- [ ] Finish export to Markdown and put it in review (Others, Thursday)
-- [ ] Design the sidebar empty states (You, Friday)
-- [ ] Write the launch email (You, before the 24th)
-- [ ] Set up the invite script and a sign-ups dashboard (Others)
+- [ ] Others need to finish export to Markdown and put it in review ${dueIn(3)} [0:42]
+- [ ] You need to design the sidebar empty states ${dueIn(4)} [1:05]
+- [ ] You need to write the launch email [1:30]
+- [ ] Others need to set up the invite script and a sign-ups dashboard
 
 ## Open questions
 

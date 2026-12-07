@@ -3,7 +3,8 @@
  * round-trip through @tiptap/markdown (see markdown.test.ts): headings 1–6, bold, italic,
  * strikethrough, superscript `^x^`, subscript `~x~`, inline code, links, images, quotes, rules, bullet / numbered / task lists,
  * tables (with a view-only row filter, sorting and column sums), fenced code blocks with syntax
- * colouring, `$inline$` and `$$block$$` equations, and Obsidian's `[[links]]` and `#tags`.
+ * colouring, `$inline$` and `$$block$$` equations, Obsidian's `[[links]]` and `#tags`, and the
+ * meeting pills: moments `[22:48]` and due dates `[due 2026-12-08]` (pills.ts).
  */
 import type { AnyExtension, NodeViewRenderer } from "@tiptap/core";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
@@ -27,6 +28,7 @@ import {
 } from "./inlineLinkHint";
 import { MarkdownPaste, TaskShortcut } from "./markdownInput";
 import { MathBlock, MathEscape, type MathHandlers, MathInline } from "./math";
+import { DueDate, type PillHandlers, PillSupport, TimeRef } from "./pills";
 import { Subscript, Superscript } from "./scripts";
 import { StreamHighlight } from "./streamHighlight";
 import { type OnWordEnd, SwearWatch } from "./swearWatch";
@@ -51,6 +53,8 @@ export interface NoteExtensionOptions {
   linkHint?: { match: InlineLinkMatcher; handlers: () => InlineLinkHandlers | null };
   /** Who opens the equation editor. Without it equations still draw and round-trip. */
   math?: () => MathHandlers | null;
+  /** What moments point at, and who opens them and the due date menu. Without it pills still round-trip. */
+  pills?: () => PillHandlers | null;
   /** Who opens a table column's menu (the button in its header). */
   tableMenu?: () => OnColumnMenu;
   /** Saves pasted, dropped and web images as attachments. Without it they stay as they came. */
@@ -132,6 +136,9 @@ export function noteExtensions(options: NoteExtensionOptions = {}): AnyExtension
     StreamHighlight,
     SwearWatch.configure({ onWordEnd: options.onWordEnd ?? null }),
     WikiLink.configure(options.links ?? {}),
+    TimeRef.configure({ handlers: options.pills ?? (() => null) }),
+    DueDate.configure({ handlers: options.pills ?? (() => null) }),
+    PillSupport,
     WikiSuggest.configure({ handlers: options.suggest ?? (() => null) }),
     Tags.configure({ onOpen: options.onOpenTag ?? null }),
     InlineLinkHintExtension.configure({

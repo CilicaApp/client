@@ -150,9 +150,13 @@ body {
 :is(.nt-btn, .nt-iconbtn, .nt-row, .nt-menu-item, .nt-anim-host):is(:hover, :focus-visible) .nt-i-x { transform: rotate(90deg) scale(.9); }
 :is(.nt-btn, .nt-iconbtn, .nt-row, .nt-menu-item, .nt-anim-host):is(:hover, :focus-visible) .nt-i-unlink { transform: rotate(-15deg) scale(1.08); }
 :is(.nt-btn, .nt-iconbtn, .nt-row, .nt-menu-item, .nt-anim-host):is(:hover, :focus-visible) .nt-i-pencil { transform: translate(1px, -1px) rotate(-10deg); }
+:is(.nt-btn, .nt-iconbtn, .nt-row, .nt-menu-item, .nt-anim-host):is(:hover, :focus-visible) .nt-i-tip { animation: nt-tip 500ms var(--ease-out); }
+:is(.nt-btn, .nt-iconbtn, .nt-row, .nt-menu-item, .nt-anim-host):is(:hover, :focus-visible) .nt-i-sun { transform: rotate(45deg); }
+:is(.nt-btn, .nt-iconbtn, .nt-row, .nt-menu-item, .nt-anim-host):is(:hover, :focus-visible) .nt-i-shake { animation: nt-wiggle 360ms var(--ease-out); }
 @keyframes nt-ring { 0%{transform:rotate(0)} 20%{transform:rotate(14deg)} 40%{transform:rotate(-12deg)} 60%{transform:rotate(8deg)} 80%{transform:rotate(-4deg)} 100%{transform:rotate(0)} }
 @keyframes nt-tip { 0%{transform:rotate(0)} 30%{transform:rotate(-10deg) translateY(-1px)} 60%{transform:rotate(6deg)} 100%{transform:rotate(0)} }
 @keyframes nt-pop { 0%{transform:scale(1)} 40%{transform:scale(.82)} 75%{transform:scale(1.1)} 100%{transform:scale(1)} }
+@keyframes nt-wiggle { 25%{transform:translateX(-1.5px)} 50%{transform:translateX(1.5px)} 75%{transform:translateX(-1px)} }
 
 /* ───────── Kbd ───────── */
 .nt-kbd {

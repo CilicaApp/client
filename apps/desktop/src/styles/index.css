@@ -15,6 +15,7 @@
 @import "../ui/ui.css" layer(components);
 @import "../ui/assistant.css" layer(components);
 @import "../ui/links.css" layer(components);
+@import "../ui/pills.css" layer(components);
 @import "../ui/about.css" layer(components);
 @import "../ui/tabs.css" layer(components);
 @import "../ui/peek.css" layer(components);

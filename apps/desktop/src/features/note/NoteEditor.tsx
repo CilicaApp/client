@@ -22,6 +22,7 @@ import { noteExtensions } from "./editor/extensions";
 import type { InlineLinkHandlers } from "./editor/inlineLinkHint";
 import { normalizeMarkdown } from "./editor/markdown";
 import type { MathHandlers } from "./editor/math";
+import type { PillHandlers } from "./editor/pills";
 import type { ColumnMenuTarget } from "./editor/tableTools";
 import type { SuggestHandlers } from "./editor/wikiSuggest";
 import { InlineLinkHint, useInlineLinkMatcher } from "./InlineLinkHint";
@@ -35,6 +36,7 @@ import { useRevealImage } from "./images/useRevealImage";
 import { LinkSuggest } from "./LinkSuggest";
 import { MathEdit } from "./MathEdit";
 import { useOpenEditor } from "./openEditor";
+import { type OpenMoment, Pills } from "./Pills";
 import { useActivePane } from "./pane";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { TableColumnMenu } from "./TableColumnMenu";
@@ -49,6 +51,8 @@ export interface NoteEditorHandle {
   /** Replace the body (version restore); records it as saved. */
   replace: (markdown: string) => void;
   focusStart: () => void;
+  /** Scroll to the node at `pos` and select it (coming back from the transcript to a pill). */
+  reveal: (pos: number) => void;
 }
 
 /** Replace the whole document without moving the caret more than needed. */
@@ -68,12 +72,15 @@ export function NoteEditor({
   note,
   onStreamingChange,
   onTextChange,
+  onOpenMoment,
   ref,
 }: {
   note: Note;
   onStreamingChange?: (streaming: boolean) => void;
   /** Plain text of the body, on mount and after every edit (for the word count). */
   onTextChange?: (text: string) => void;
+  /** A moment pill was clicked: show the transcript there. */
+  onOpenMoment?: OpenMoment;
   ref?: Ref<NoteEditorHandle>;
 }) {
   const queryClient = useQueryClient();
@@ -96,6 +103,7 @@ export function NoteEditor({
   const suggest = useRef<SuggestHandlers | null>(null);
   const linkHint = useRef<InlineLinkHandlers | null>(null);
   const math = useRef<MathHandlers | null>(null);
+  const pills = useRef<PillHandlers | null>(null);
   const matchTitle = useInlineLinkMatcher(note);
   const [columnMenu, setColumnMenu] = useState<ColumnMenuTarget | null>(null);
   const editor = useEditor({
@@ -116,6 +124,7 @@ export function NoteEditor({
       suggest: () => suggest.current,
       linkHint: { match: matchTitle, handlers: () => linkHint.current },
       math: () => math.current,
+      pills: () => pills.current,
       onOpenTag: (tag) => openGraph(`t:${tag.toLowerCase()}`),
       images: { saver: () => imageSaver, view: ImageNodeView },
       tableMenu: () => setColumnMenu,
@@ -233,6 +242,13 @@ export function NoteEditor({
         editor.commands.setTextSelection(1);
         editor.view.focus();
       },
+      reveal: (pos: number) => {
+        if (!editor || pos >= editor.state.doc.content.size) return;
+        editor.commands.setNodeSelection(pos);
+        editor.view.focus();
+        const dom = editor.view.nodeDOM(pos);
+        if (dom instanceof HTMLElement) dom.scrollIntoView({ block: "center" });
+      },
     }),
     [editor, autosave, text, streaming],
   );
@@ -246,6 +262,7 @@ export function NoteEditor({
       <InlineLinkHint editor={editor} handlers={linkHint} />
       <SelectionToolbar editor={editor} />
       <MathEdit editor={editor} handlers={math} />
+      <Pills editor={editor} noteId={note.id} handlers={pills} onOpenMoment={onOpenMoment} />
       <ImageToolbar editor={editor} />
       <TableColumnMenu editor={editor} target={columnMenu} onClose={() => setColumnMenu(null)} />
       <ImageViewerHost />

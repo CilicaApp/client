@@ -22,7 +22,7 @@ import {
   type MockState,
 } from "./state";
 import { weekStart } from "./swears";
-import { ago, iso, snippetFrom, time } from "./util";
+import { ago, dueIn, iso, snippetFrom, time } from "./util";
 
 export type SeedKind = "demo" | "empty";
 
@@ -91,10 +91,10 @@ The team agreed to ship the shorter onboarding before the pricing change. Setup 
 
 ## Action items
 
-- [x] Send the pricing deck to Marco (You, today)
-- [ ] Share the rollout plan (Priya, Thursday)
-- [ ] Book five usability sessions for step 3 (Marco, before Thursday)
-- [ ] Draft the follow-up email to Marco (You, Friday)
+- [x] You need to send the pricing deck to Marco ${dueIn(0)} [3:12]
+- [ ] Priya needs to share the rollout plan ${dueIn(1)} [9:45]
+- [ ] Marco needs to book five usability sessions for step 3 ${dueIn(-2)} [16:30]
+- [ ] You need to draft the follow-up email to Marco ${dueIn(5)} [18:05]
 
 ## Open questions
 
@@ -117,8 +117,8 @@ Marco walked through how his team buys tools. Seat-based pricing feels punishing
 
 ## Action items
 
-- [ ] Write up the active-member model with two worked examples (You, next Tuesday)
-- [ ] Ask finance whether monthly true-ups are possible (Priya)
+- [ ] You need to write up the active-member model with two worked examples ${dueIn(8)} [25:02]
+- [ ] Priya needs to ask finance whether monthly true-ups are possible [31:15]
 
 ## Open questions
 

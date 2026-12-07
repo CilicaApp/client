@@ -1,6 +1,7 @@
 /** Small helpers shared by the mock backend. */
 
 import type { AppError, ErrorCode } from "@/ipc/types";
+import { dueMarkdown, isoDay } from "@/lib/pills";
 import { bodyOf } from "@/lib/properties";
 
 let counter = 0;
@@ -125,3 +126,9 @@ export function wordChunks(text: string, wordsPerChunk = 1): string[] {
   }
   return out;
 }
+
+/** A due date pill `days` from today, so sample notes show every state. */
+export const dueIn = (days: number) => {
+  const now = new Date();
+  return dueMarkdown(isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)));
+};
