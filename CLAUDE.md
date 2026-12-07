@@ -12,7 +12,7 @@ Read these before writing code:
 
 | What | Command (from the repo root) |
 | --- | --- |
-| Run the desktop app | `bun run dev` |
+| Run the desktop app (as "Cilica Dev", beside the installed app; see below) | `bun run dev` |
 | Run the UI alone in a browser (mock backend) | `bun run dev:web` → http://localhost:1420 |
 | Typecheck / lint / test the UI | `bun run typecheck`, `bun run --cwd apps/desktop lint`, `bun run --cwd apps/desktop test` |
 | Check / test one crate | `cargo check -p cilica-<crate>`, `cargo test -p cilica-<crate>` |
@@ -20,6 +20,8 @@ Read these before writing code:
 | Regenerate `tokens.css` from `tokens.json` | `bun run tokens` |
 | Regenerate the README's import image (`docs/images/import-apps.svg`) after changing the import catalogue or its logos | `bun run import-apps` |
 | Regenerate the disk image background (`src-tauri/dmg/background.tiff`) after changing the setup art or dark tokens (needs Chrome) | `bun run dmg-background` |
+
+`bun run dev` merges `src-tauri/tauri.dev.conf.json`: identifier `app.cilica.desktop.dev`, name "Cilica Dev" and the icons in `icons/dev/` (made from `icons/source/icon-macos-dev.svg` with `bunx tauri icon`). Its own identifier gives it its own single-instance lock, window position and login item, but it reads and writes the installed app's notes and keychain (`core::DATA_IDENTIFIER`). A lock on `cilica.lock` in the data folder lets only one copy open the notes at a time. Before a debug build applies new migrations to that database it saves a copy to `backups/`, and every build skips applied migrations it doesn't know, so migrations must only add tables and columns.
 
 Package manager is **bun**. Rust edition 2024. Add dependencies with `cargo add` / `bun add` (never hand-type versions).
 

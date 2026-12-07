@@ -3,8 +3,9 @@
 
 use keyring::{Entry, Error, Result};
 
-/// Keychain service every key is saved under.
-const SERVICE: &str = "app.cilica.desktop";
+/// Keychain service every key is saved under. Development builds use the installed app's, since
+/// they share its notes and the settings there name these keys.
+const SERVICE: &str = crate::core::DATA_IDENTIFIER;
 /// Service used before the rename. Only read (once per key) and deleted, never written.
 const LEGACY_SERVICE: &str = "app.margin.desktop";
 

@@ -3,7 +3,7 @@
   "private": true,
   "workspaces": ["apps/*"],
   "scripts": {
-    "dev": "bun run --cwd apps/desktop tauri dev",
+    "dev": "bun run --cwd apps/desktop tauri dev --config src-tauri/tauri.dev.conf.json",
     "dev:web": "bun run --cwd apps/desktop dev",
     "build": "bun run --cwd apps/desktop tauri build",
     "typecheck": "bun run --cwd apps/desktop typecheck",

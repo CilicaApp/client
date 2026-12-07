@@ -537,10 +537,31 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
                 request_quit(app);
             }
         }
+        RunEvent::Ready if app.try_state::<AlreadyOpen>().is_some() => show_already_open(app),
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } => show_main(app),
+        RunEvent::Reopen { .. } if app.try_state::<AlreadyOpen>().is_none() => show_main(app),
         _ => {}
     }
+}
+
+/// Managed instead of the rest of setup when another copy of Cilica (the installed app or a
+/// development build) has the notes open. The main window stays hidden; once the app has
+/// finished launching, [`on_run_event`] says so and exits. (A dialog shown during setup, before
+/// launch finishes, closes on its own on macOS.)
+pub struct AlreadyOpen;
+
+/// Tell the person another copy has the notes open, then exit once they dismiss it.
+fn show_already_open(app: &AppHandle) {
+    let app = app.clone();
+    app.dialog()
+        .message("Another copy of Cilica is using your notes, and two copies can't edit them at once. Quit the other one, then open this one again.")
+        .title("Cilica is already open")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCustom("Quit".into()))
+        .show({
+            let app = app.clone();
+            move |_| app.exit(0)
+        });
 }
 
 /// Quit, asking first while a recording is running (Cmd+Q, tray Quit, closing the window).

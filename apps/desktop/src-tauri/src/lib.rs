@@ -249,7 +249,12 @@ pub fn run() {
     app.setup(move |app| {
         builder.mount_events(app);
         let handle = app.handle().clone();
-        let core = tauri::async_runtime::block_on(core::Core::init(&handle))?;
+        let data_dir = core::data_dir(&handle)?;
+        let Some(lock) = core::DataLock::acquire(&data_dir)? else {
+            app.manage(shell::AlreadyOpen);
+            return Ok(());
+        };
+        let core = tauri::async_runtime::block_on(core::Core::init(&handle, data_dir, lock))?;
         legacy::remove_login_item();
         commands::settings::setup(&handle, &core)?;
         commands::achievements::setup(&handle, &core)?;
